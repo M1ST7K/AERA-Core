@@ -142,6 +142,30 @@ describe('Core server-only confirmed external-write executor', () => {
     } finally { await f.pg.close() }
   })
 
+  it('seals the exact request against provider authorization callback mutation', async () => {
+    const f = await fixture()
+    try {
+      expect(await f.confirm()).toBe(true)
+      f.verifyFresh.mockImplementationOnce(async (validated) => {
+        expect(Object.isFrozen(validated)).toBe(true)
+        expect(Object.isFrozen(validated.request)).toBe(true)
+        expect(Object.isFrozen(validated.request.body)).toBe(true)
+        expect(() => {
+          (validated.request.body as { assignee: number }).assignee = 999
+        }).toThrow()
+        return authority
+      })
+      expect(await f.run()).toEqual({ status: 'succeeded' })
+      expect(f.send).toHaveBeenCalledWith(expect.objectContaining({
+        write: expect.objectContaining({
+          request: expect.objectContaining({
+            body: expect.objectContaining({ assignee: 7 }),
+          }),
+        }),
+      }))
+    } finally { await f.pg.close() }
+  })
+
   it('hashes canonical sorted JSON, exact path, precondition and every changed field', () => {
     expect(exactExternalWriteHash(write)).toBe(exactExternalWriteHash({
       ...write, request: { ...write.request,
@@ -158,6 +182,11 @@ describe('Core server-only confirmed external-write executor', () => {
     })).toThrow()
     expect(() => exactExternalWriteHash({
       ...write, expectedVersion: null,
+    })).toThrow()
+    const sparse: unknown[] = new Array(2)
+    sparse[1] = 'hidden'
+    expect(() => exactExternalWriteHash({
+      ...write, request: { ...write.request, body: sparse },
     })).toThrow()
   })
 })
