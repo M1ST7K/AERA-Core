@@ -59,6 +59,8 @@ export type MoyskladReadPage = MoyskladReadIdentity & {
   checkedAt: string
   /** Timestamp AFTER provider GET; expiry must be evaluated at actual commit time. */
   committedAt?: string
+  /** Owner-approved grant captured before provider GET, to reject stale reconsent responses. */
+  consentApprovedAt?: string
   rows: Array<{ id: string; value: Record<string, unknown> }>
 }
 
@@ -99,6 +101,7 @@ function validPage(page: MoyskladReadPage): boolean {
       Number.isFinite(Date.parse(page.committedAt)) &&
       Date.parse(page.committedAt) >= Date.parse(page.checkedAt)
     )) &&
+    (page.consentApprovedAt === undefined || Number.isFinite(Date.parse(page.consentApprovedAt))) &&
     page.rows.every((row) => row.id.length > 0 && row.id.length <= 256 &&
       row.value && typeof row.value === 'object' && !Array.isArray(row.value) &&
       row.value['id'] === row.id) &&
@@ -184,6 +187,8 @@ export class DrizzleMoyskladReadStore {
           eq(moyskladReadConsents.connectionId, page.connectionId),
         )).for('update').limit(1)
       if (!consent || !consent.enabled || consent.revokedAt !== null ||
+          (page.consentApprovedAt !== undefined &&
+            Date.parse(consent.approvedAt) !== Date.parse(page.consentApprovedAt)) ||
           new Date(consent.expiresAt).getTime() <= Date.parse(page.committedAt ?? page.checkedAt) ||
           !consent.collections.includes(moyskladArchiveConsentCollection(page.collection) ?? '')) return false
       const [connection] = await tx.select().from(connections).where(and(
@@ -248,7 +253,7 @@ export class DrizzleMoyskladReadStore {
     at: string,
     after?: MoyskladReadIdentity,
     limit = 8,
-  ): Promise<Array<MoyskladReadIdentity & { collections: string[] }>> {
+  ): Promise<Array<MoyskladReadIdentity & { collections: string[]; approvedAt: string }>> {
     if (!Number.isFinite(Date.parse(at)) || !Number.isInteger(limit) || limit < 1 || limit > 32)
       throw new Error('Invalid MoySklad archive scheduling request')
     const later = after
@@ -260,9 +265,10 @@ export class DrizzleMoyskladReadStore {
           ),
         )
       : undefined
-    return this.db.select({
+    const rows = await this.db.select({
       workspaceId: moyskladReadConsents.workspaceId,
       connectionId: moyskladReadConsents.connectionId,
+      approvedAt: moyskladReadConsents.approvedAt,
       collections: moyskladReadConsents.collections,
     }).from(moyskladReadConsents).where(and(
       eq(moyskladReadConsents.enabled, true),
@@ -273,6 +279,7 @@ export class DrizzleMoyskladReadStore {
       asc(moyskladReadConsents.workspaceId),
       asc(moyskladReadConsents.connectionId),
     ).limit(limit)
+    return rows.map((row) => ({ ...row, approvedAt: new Date(row.approvedAt).toISOString() }))
   }
 
   /** Cursor states only: no plaintext provider records or consent identity exposed. */

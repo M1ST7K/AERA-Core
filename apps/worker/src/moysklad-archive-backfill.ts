@@ -12,7 +12,7 @@ const MAX_PAGE_BYTES = 2_000_000
 
 type ArchiveStore = Pick<DrizzleMoyskladReadStore,
   'activeConsentsPage' | 'connectionProgress' | 'isAuthorized' | 'commitPage'>
-type Scope = MoyskladReadIdentity & { collections: string[] }
+type Scope = MoyskladReadIdentity & { collections: string[]; approvedAt: string }
 
 export type ArchiveSweepResult = {
   attemptedPages: number
@@ -95,9 +95,15 @@ export class MoyskladArchiveAutoBackfill {
     const empty = { attempted: 0, committed: 0, denied: 0, limited: 0 }
     const repo = await this.runtime.store.forWorkspace(scope.workspaceId)
     const connection = await repo.getConnection(scope.connectionId)
-    if (!connection || connection.providerKey !== REST_CONNECTOR_KEY ||
+    if (!connection || connection.id !== scope.connectionId ||
+        connection.workspaceId !== scope.workspaceId ||
+        connection.providerKey !== REST_CONNECTOR_KEY ||
         connection.health.status === 'disconnected' ||
         connection.health.status === 'action_required')
+      return empty
+    // A paused integration must not keep copying sensitive provider data.
+    const pauses = await repo.listConnectionPauses()
+    if (pauses.some((pause) => pause.connectionId === scope.connectionId))
       return empty
     const configured = parseRestConfig(connection.config ?? {})
     if (!configured.ok || configured.value.template !== 'moysklad' ||
@@ -191,6 +197,7 @@ export class MoyskladArchiveAutoBackfill {
       ...identity, expectedOffset: offset,
       nextOffset: typeof page.next?.offset === 'number' ? page.next.offset : null,
       reportedTotal, checkedAt,
+      consentApprovedAt: scope.approvedAt,
       committedAt: (this.options.now ?? (() => new Date()))().toISOString(),
       rows,
     })
