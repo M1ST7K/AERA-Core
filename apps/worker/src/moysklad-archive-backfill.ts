@@ -34,6 +34,7 @@ export class MoyskladArchiveAutoBackfill {
   private after: MoyskladReadIdentity | undefined
   private readonly nextCollection = new Map<string, number>()
   private readonly pauseUntil = new Map<string, number>()
+  private readonly deniedUntil = new Map<string, number>()
 
   constructor(
     private readonly store: ArchiveStore,
@@ -109,6 +110,7 @@ export class MoyskladArchiveAutoBackfill {
     const available = scope.collections.filter((c) => {
       const meta = moyskladCollection(c)
       if (!meta || meta.group === 'report') return false
+      if ((this.deniedUntil.get(key + ':' + c) ?? 0) > now.getTime()) return false
       const state = byCollection.get(c)?.state
       return !state || state === 'partial' || state === 'not_started'
     }) as MoySkladReadCollection[]
@@ -150,7 +152,7 @@ export class MoyskladArchiveAutoBackfill {
     } catch (error) {
       if (isConnectorError(error) && error.code === 'AUTH_SCOPE_MISSING') {
         // A missing provider permission is NOT a zero-row archive.
-        this.pauseUntil.set(key, now.getTime() + 60 * 60_000)
+        this.deniedUntil.set(key + ':' + selected, now.getTime() + 60 * 60_000)
         return { attempted: 1, committed: 0, denied: 1, limited: 0 }
       }
       if (isConnectorError(error) && error.code === 'RATE_LIMITED') {
