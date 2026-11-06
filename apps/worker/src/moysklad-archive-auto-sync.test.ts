@@ -1,7 +1,10 @@
 import { ConnectorError } from '@aera/connector-sdk'
+import { parseRestConfig, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
+import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { describe, expect, it, vi } from 'vitest'
 import {
   MoyskladArchiveAutoSync,
+  providerArchivePage,
   type ArchivePageAuthority,
   type PendingArchivePage,
   type ReadArchivePage,
@@ -70,6 +73,58 @@ describe('MoySklad opt-in auto-sync boundary', () => {
     const s = setup({ commit: false })
     expect(await s.worker.tick()).toEqual({ committed: 0, rejected: 1, deferred: 0 })
     expect(s.commitPage).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses a fixed GET URL to read auto-scheduled positions, never arbitrary provider paths', async () => {
+    const doc = 'b18b7b90-4493-4e53-a721-c0e44b0b9e05'
+    const pos = '51c380cf-97ef-469f-b650-b441ea7c4186'
+    const config = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad', auth: { kind: 'bearer' },
+      resources: [{ key: 'orders', entityType: 'order',
+        path: '/entity/customerorder', idPath: 'id' }],
+    })
+    if (!config.ok) throw new Error('Fixture REST config rejected')
+    const vaultCalls: unknown[] = []
+    const runtime = {
+      store: { forWorkspace: async () => ({
+        getConnection: async () => ({
+          providerKey: 'rest-api', health: { status: 'healthy' }, config: config.value,
+        }),
+        listConnectionPauses: async () => [],
+      }) },
+      vault: { get: async (_repo: unknown, key: unknown) => {
+        vaultCalls.push(key)
+        return { token: 'private-test-token' }
+      } },
+    } as unknown as IntegrationRuntime
+    const paths: string[] = []
+    const transport: RestTransport = async (request) => {
+      paths.push(request.url.pathname)
+      return {
+        status: 200, headers: {},
+        body: { meta: { size: 1 }, rows: [{ id: pos, quantity: 2 }] },
+        bytes: 140, durationMs: 1,
+      }
+    }
+    const read = providerArchivePage(
+      runtime, { allowlist: ['api.moysklad.ru'] } as EgressPolicy, transport,
+    )
+    const received = await read({
+      ...pending, collection: 'positions:customerorder:' + doc,
+    }, at)
+    expect(received).toMatchObject({
+      collection: 'positions:customerorder:' + doc, reportedTotal: 1,
+      rows: [{ id: pos, value: { id: pos, quantity: 2 } }],
+    })
+    expect(paths).toEqual(['/api/remap/1.2/entity/customerorder/' + doc + '/positions'])
+    expect(vaultCalls).toHaveLength(1)
+    const invalid = await expect(read({
+      ...pending, collection: 'positions:customerorder:../../secrets',
+    }, at)).rejects.toThrow()
+    expect(paths).toHaveLength(1)
+    expect(vaultCalls).toHaveLength(1)
+    void invalid
   })
 
   it('backs off on provider 429 without immediately requesting the same credentials twice', async () => {

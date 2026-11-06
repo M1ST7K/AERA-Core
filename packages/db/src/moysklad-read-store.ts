@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
-import { and, asc, count, eq, gt, isNull, lte, or } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, isNull, like, lte, or } from 'drizzle-orm'
 import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -72,6 +72,14 @@ export type MoyskladReadPage = MoyskladReadIdentity & {
 const ARCHIVE_POSITION_SCOPE =
   /^positions:([a-z][a-z0-9]{1,39}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 const SIMPLE_ARCHIVE_COLLECTION = /^[a-z][a-z0-9]{1,39}$/
+
+/** Keep in sync with the fixed read-only positions allowlist in connector-presets. */
+const POSITION_DOCUMENT_COLLECTIONS = new Set([
+  'customerorder', 'purchaseorder', 'demand', 'supply', 'invoiceout', 'invoicein',
+  'salesreturn', 'purchasereturn', 'retaildemand', 'retailsalesreturn',
+  'move', 'enter', 'loss', 'inventory', 'pricelist',
+  'internalorder', 'commissionreportin', 'commissionreportout', 'processingorder',
+])
 
 export function moyskladArchiveConsentCollection(key: string): string | null {
   const positions = ARCHIVE_POSITION_SCOPE.exec(key)
@@ -250,6 +258,21 @@ export class DrizzleMoyskladReadStore {
           set: { ...sealed, seenAt: page.checkedAt },
         })
       }
+      // Schedule positions in the SAME transaction as the parent-page checkpoint.
+      // A crash after fetching the parent must not permanently skip its line items.
+      // Only fixed document types and strict provider UUIDs may generate nested work.
+      if (POSITION_DOCUMENT_COLLECTIONS.has(page.collection)) {
+        const nested = page.rows.flatMap((record) => {
+          const key = moyskladArchivePositionsKey(page.collection, record.id)
+          return key ? [{
+            workspaceId: page.workspaceId, connectionId: page.connectionId,
+            collection: key, nextOffset: 0, fetchedCount: 0, reportedTotal: null,
+            state: 'not_started' as const, checkedAt: page.checkedAt,
+          }] : []
+        })
+        if (nested.length)
+          await tx.insert(moyskladReadProgress).values(nested).onConflictDoNothing()
+      }
       await tx.update(moyskladReadProgress).set({
         nextOffset: page.nextOffset ?? page.expectedOffset + page.rows.length,
         fetchedCount: progress.fetchedCount + page.rows.length,
@@ -360,10 +383,12 @@ export class DrizzleMoyskladReadStore {
       }).from(moyskladReadProgress).where(and(
         eq(moyskladReadProgress.workspaceId, grant.workspaceId),
         eq(moyskladReadProgress.connectionId, grant.connectionId),
+        inArray(moyskladReadProgress.collection, grant.collections),
       ))
       const byCollection = new Map(progress.map((p) => [p.collection, p]))
       const turn = rotation % grant.collections.length
       const ordered = grant.collections.slice(turn).concat(grant.collections.slice(0, turn))
+      let scheduled = false
       for (const collection of ordered) {
         if (!/^[a-z][a-z0-9]{1,39}$/.test(collection)) continue
         const checkpoint = byCollection.get(collection)
@@ -374,7 +399,29 @@ export class DrizzleMoyskladReadStore {
           collection, nextOffset: checkpoint?.nextOffset ?? 0,
           approvedAt: new Date(grant.approvedAt).toISOString(),
         })
+        scheduled = true
         break // one pending collection per consent in this scheduler window
+      }
+      // Once primary collection pages are exhausted, work through the encrypted
+      // line-item backlog without decrypting parent record payloads. The key is
+      // created by commitPage from an actual, validated provider document UUID.
+      if (!scheduled) {
+        const nested = await this.db.select({
+          collection: moyskladReadProgress.collection,
+          nextOffset: moyskladReadProgress.nextOffset,
+        }).from(moyskladReadProgress).where(and(
+          eq(moyskladReadProgress.workspaceId, grant.workspaceId),
+          eq(moyskladReadProgress.connectionId, grant.connectionId),
+          like(moyskladReadProgress.collection, 'positions:%'),
+          inArray(moyskladReadProgress.state, ['not_started', 'partial']),
+        )).orderBy(asc(moyskladReadProgress.collection)).limit(16)
+        const eligible = nested.find((p) =>
+          grant.collections.includes(moyskladArchiveConsentCollection(p.collection) ?? ''))
+        if (eligible) pages.push({
+          workspaceId: grant.workspaceId, connectionId: grant.connectionId,
+          collection: eligible.collection, nextOffset: eligible.nextOffset,
+          approvedAt: new Date(grant.approvedAt).toISOString(),
+        })
       }
       if (pages.length === max) break
     }
