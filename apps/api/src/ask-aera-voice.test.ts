@@ -11,7 +11,7 @@ function mock() {
   const auth = { resolveAccess: vi.fn(async () => ({ userId: 'user_a' })) }
   const repo = {
     getWorkspace: vi.fn(async () => ({ status: 'active' })),
-    appendAudit: vi.fn(async () => {}),
+    appendAudit: vi.fn(async (_audit: unknown) => {}),
   }
   const tenants = {
     listMemberships: vi.fn(async () => [{ workspaceId: 'ws_a', status: 'active', role: 'owner' }]),
