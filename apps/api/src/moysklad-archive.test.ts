@@ -55,7 +55,9 @@ function setup(options: {
     coveragePercent: null, complete: false as const,
   }))
   const commitPage = vi.fn(async () => options.commitAccepted ?? true)
-  const store = { grant, revoke, isAuthorized, coverage, commitPage } as unknown as DrizzleMoyskladReadStore
+  const consentVersion = vi.fn(async () =>
+    options.collectionAuthorized ? '2026-11-06T11:59:00.000Z' : null)
+  const store = { grant, revoke, isAuthorized, consentVersion, coverage, commitPage } as unknown as DrizzleMoyskladReadStore
   const transport: RestTransport = async (req) => {
     requests.push({
       method: req.method, url: req.url.toString(),
@@ -85,7 +87,7 @@ function setup(options: {
       return { repo, role: options.role ?? 'owner' }
     },
   })
-  return { app, get, grant, revoke, isAuthorized, coverage, commitPage, requests, permissions }
+  return { app, get, grant, revoke, isAuthorized, consentVersion, coverage, commitPage, requests, permissions }
 }
 
 const post = (app: Hono<Env>, path: string, body?: object) =>

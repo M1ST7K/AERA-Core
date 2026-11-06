@@ -96,6 +96,53 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
     } finally { await pg.close() }
   })
 
+  it('refuses a stale auto-sync page after the owner reconsents to the same collection', async () => {
+    const { pg, store } = await initialized()
+    try {
+      await store.grant({ ...identity, approvedBy: 'owner_1', approvedAt: at,
+        expiresAt: '2026-11-07T10:00:00.000Z', collections: ['product'] })
+      const jobs = await store.listPendingPages(at, 4)
+      expect(jobs).toHaveLength(1)
+      await store.grant({ ...identity, approvedBy: 'owner_1',
+        approvedAt: '2026-11-06T10:00:01.000Z',
+        expiresAt: '2026-11-07T10:00:01.000Z', collections: ['product'] })
+      expect(await store.commitPage({
+        ...identity, collection: 'product', expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        committedAt: '2026-11-06T10:00:02.000Z',
+        consentApprovedAt: jobs[0]!.approvedAt,
+        rows: [{ id: 'p1', value: { id: 'p1', name: 'Old grant snapshot' } }],
+      })).toBe(false)
+      expect((await store.coverage({ ...identity, collection: 'product' })).storedCount).toBe(0)
+    } finally { await pg.close() }
+  })
+
+  it('lists only active scoped unfinished pages for the automatic read-only worker', async () => {
+    const { pg, store } = await initialized()
+    try {
+      expect(await store.listPendingPages(at, 4)).toEqual([])
+      await store.grant({
+        ...identity, approvedBy: 'owner_1', approvedAt: at,
+        expiresAt: '2026-11-07T10:00:00.000Z',
+        collections: ['product', 'customerorder'],
+      })
+      expect(await store.listPendingPages(at, 4)).toMatchObject([
+        { ...identity, collection: 'product', nextOffset: 0, approvedAt: at },
+        { ...identity, collection: 'customerorder', nextOffset: 0, approvedAt: at },
+      ])
+      expect(await store.commitPage({
+        ...identity, collection: 'product', expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: 'p1', value: { id: 'p1', name: 'Private' } }],
+      })).toBe(true)
+      expect(await store.listPendingPages(at, 4)).toEqual([
+        { ...identity, collection: 'customerorder', nextOffset: 0, approvedAt: at },
+      ])
+      expect(await store.listPendingPages('2026-11-07T10:00:00.000Z', 4)).toEqual([])
+      await expect(store.listPendingPages('bad-time', 4)).rejects.toThrow()
+    } finally { await pg.close() }
+  })
+
   it('purges old raw snapshots immediately upon new, narrower consent and denies expired reads', async () => {
     const { pg, store } = await initialized()
     try {
