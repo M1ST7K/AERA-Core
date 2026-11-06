@@ -394,8 +394,8 @@ const moysklad: ApiPreset = {
   method: 'api',
   docsUrl: 'https://dev.moysklad.ru/doc/api/remap/1.2/',
   reads: L(
-    'Заказы покупателей (сумма, статус), входящие платежи, розничные продажи и возвраты (проведённые), контрагентов.',
-    'Customer orders (total, status), incoming payments, retail sales and returns (posted), counterparties.',
+    'Заказы, поступления денег, розничные продажи и возвраты, контрагенты, товары, модификации, услуги, комплекты и склады. Остатки, позиции документов и остальные сущности требуют отдельного полного read-контракта.',
+    'Orders, incoming payments, retail sales and returns, counterparties, products, variants, services, bundles and stores. Stock and full document lines require a separate complete read contract.',
   ),
   fields: [
     secret(
@@ -414,7 +414,7 @@ const moysklad: ApiPreset = {
       key,
       entityType,
       path,
-      query: { expand, order: 'created,asc' },
+      query: { ...(expand ? { expand } : {}), order: 'created,asc' },
       responseRoot: 'rows',
       pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
       // expand works with at most 100 rows per request.
@@ -424,6 +424,8 @@ const moysklad: ApiPreset = {
       idPath: 'id',
       createdAtPath: 'created',
       updatedAtPath: 'updated',
+      // The owner's token can have uneven rights: a single 403 must not hide other resources.
+      onDenied: 'skip' as const,
     })
     return {
       baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
@@ -441,6 +443,13 @@ const moysklad: ApiPreset = {
         list('retail', 'payment', '/entity/retaildemand', 'agent'),
         list('retail_returns', 'payment', '/entity/retailsalesreturn', 'agent'),
         list('counterparties', 'customer', '/entity/counterparty', 'owner'),
+        // Safe reference-only reads. Never map invoices, outgoing payments or stock movements
+        // onto canonical paid revenue or orders: that would inflate business metrics.
+        list('products', 'product_or_service', '/entity/product', ''),
+        list('variants', 'product_or_service', '/entity/variant', ''),
+        list('services', 'product_or_service', '/entity/service', ''),
+        list('bundles', 'product_or_service', '/entity/bundle', ''),
+        list('stores', 'location', '/entity/store', ''),
       ],
       fieldMaps: {
         orders: {
@@ -483,6 +492,11 @@ const moysklad: ApiPreset = {
           relations: { customer: { path: 'agent.id', target: 'counterparties' } },
         },
         counterparties: { label: { path: 'name' } },
+        products: { label: { path: 'name' } },
+        variants: { label: { path: 'name' } },
+        services: { label: { path: 'name' } },
+        bundles: { label: { path: 'name' } },
+        stores: { label: { path: 'name' } },
       },
       statusMaps: {
         order: {

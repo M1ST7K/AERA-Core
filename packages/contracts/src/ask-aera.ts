@@ -36,7 +36,7 @@ export type AskAeraRequestDto = {
 export type AskAeraResponseDto = {
   workspaceId: string
   recognized: boolean
-  kind: 'help' | 'sources' | 'changes' | 'metric' | 'insight' | 'brief' | 'open'
+  kind: 'help' | 'sources' | 'changes' | 'metric' | 'insight' | 'brief' | 'open' | 'confirmation_required'
   answer: string
   periodDays: number | null
   sources: AskAeraSourceDto[]
