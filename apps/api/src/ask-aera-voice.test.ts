@@ -56,12 +56,28 @@ describe('ASK voice audio guard', () => {
       .toThrow('VOICE_SIZE_INVALID')
   })
 
+  it('passes a named audio file to Cloud.ru without persisting it', async () => {
+    const audio = checkedVoiceAudio(webm, 'audio/webm')
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const file = (init?.body as FormData).get('file')
+      expect(file).toBeInstanceOf(File)
+      expect((file as File).name).toBe('ask-recording.webm')
+      expect((file as File).size).toBe(webm.length)
+      return new Response(JSON.stringify({ text: 'hello', language: 'en', duration: 0.5 }), { status: 200 })
+    })
+    expect((await transcribeAskVoice(audio, { apiKey: 'test', fetcher: fetcher as typeof fetch })).text)
+      .toBe('hello')
+    expect(fetcher).toHaveBeenCalledTimes(1)
+  })
+
   it('never trusts empty, overlength, or malformed STT as a transcript', async () => {
     const audio = checkedVoiceAudio(webm, 'audio/webm')
     for (const result of [
       { text: '   ', duration: 1 },
       { text: 'test', duration: 35 },
       { text: 'x'.repeat(501), duration: 1 },
+      { text: 'duration missing' },
+      { text: 'negative duration', duration: -1 },
     ]) {
       await expect(transcribeAskVoice(audio, {
         apiKey: 'test',
