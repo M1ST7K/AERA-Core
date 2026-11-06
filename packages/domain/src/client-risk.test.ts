@@ -67,7 +67,7 @@ describe('client risk lifecycle', () => {
             kind: 'payment',
             amountMinor: 10_000,
             currency: 'RUB',
-            receivedAt: '2026-08-01T12:00:00.000Z',
+            receivedAt: '2026-09-15T12:00:00.000Z',
           },
         ],
       }),

@@ -1,11 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
-import type {
-  AeraDatabase,
-  AppNotification,
-  NotificationKind,
-  NotificationStore,
-} from '@aera/db'
+import type { AeraDatabase, AppNotification, NotificationKind, NotificationStore } from '@aera/db'
 import {
   formatReport,
   noticeDeliveryOutcome,
@@ -17,7 +12,7 @@ import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
 import type { NoticeChannelAdapter } from './channels'
 import { bearer, HttpError, jsonObject, type Env } from './http'
-import { NotificationCenter } from './notifications'
+import type { NotificationCenter } from './notifications'
 
 const KIND_SETTING: Record<NotificationKind, 'digest' | 'signals' | 'dataProblems' | 'trial'> = {
   digest: 'digest',
@@ -103,12 +98,11 @@ export function startNoticeChannelRuntime(options: {
   // Keep cursor across sweeps: a fixed LIMIT 250 would permanently starve later
   // registration-trial notices when the backlog contains 250 older events.
   let nextCopyCursor: { createdAt: string; id: string } | null = null
+  // A channel that was off when AERA first saw a notice never gets that notice later: turning
+  // e-mail on must not resend the backlog the sweep re-reads after its cursor resets.
+  const declined = new Set<string>()
 
-  const send = async (
-    adapter: NoticeChannelAdapter,
-    item: AppNotification,
-    attempts: number,
-  ) => {
+  const send = async (adapter: NoticeChannelAdapter, item: AppNotification, attempts: number) => {
     let result
     try {
       result = await adapter.send(item.userId, item.workspaceId, {
@@ -154,9 +148,11 @@ export function startNoticeChannelRuntime(options: {
         FROM user_notifications
         WHERE created_at >= ${since}
           AND dedup_key NOT LIKE 'report:web-push:%'
-          ${after
-            ? sql`AND (created_at, id) > (${after.createdAt}::timestamptz, ${after.id})`
-            : sql``}
+          ${
+            after
+              ? sql`AND (created_at, id) > (${after.createdAt}::timestamptz, ${after.id})`
+              : sql``
+          }
         ORDER BY created_at ASC, id ASC
         LIMIT 250`),
     )
@@ -168,7 +164,12 @@ export function startNoticeChannelRuntime(options: {
       for (const adapter of options.adapters) {
         // Telegram digest/signal delivery has its own scheduler. Only trial messages belong here.
         if (adapter.channel === 'telegram' && item.kind !== 'trial') continue
-        if (!settings[CHANNEL_SETTING[adapter.channel]]) continue
+        const decision = `${item.id}|${adapter.channel}`
+        if (declined.has(decision)) continue
+        if (!settings[CHANNEL_SETTING[adapter.channel]]) {
+          declined.add(decision)
+          continue
+        }
         const at = now()
         const leaseUntil = new Date(at.getTime() + LEASE_MS).toISOString()
         const claimed = rowsOf<{ notification_id: string }>(
@@ -248,7 +249,8 @@ export function startNoticeChannelRuntime(options: {
         LIMIT 100`),
     )
     for (const report of reports) {
-      if (!(await activeMember(options.tenants, report.recipient_user_id, report.workspace_id))) continue
+      if (!(await activeMember(options.tenants, report.recipient_user_id, report.workspace_id)))
+        continue
       if (!(await options.store.listSubscriptions(report.recipient_user_id)).length) continue
       const formatted = formatReport(
         'web_push',

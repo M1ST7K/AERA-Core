@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { forecastNativeDeals } from './deal-forecast-native'
 
 const NOW = new Date('2026-10-31T12:00:00.000Z')
+/** Younger than the 14-day won cycle, so the age penalty stays out of the authority checks. */
+const RECENT = '2026-10-28T00:00:00.000Z'
 const WORKSPACE = 'ws_forecast'
 
 const pipeline: CrmPipeline = {
@@ -16,9 +18,7 @@ const pipeline: CrmPipeline = {
   updatedAt: '2026-01-01T00:00:00.000Z',
 }
 
-const openStage = (
-  overrides: Partial<CrmStage> = {},
-): CrmStage => ({
+const openStage = (overrides: Partial<CrmStage> = {}): CrmStage => ({
   id: 'stg_open',
   workspaceId: WORKSPACE,
   pipelineId: pipeline.id,
@@ -52,11 +52,7 @@ const lostStage: CrmStage = {
   forecastCategory: 'closed_lost',
 }
 
-function deal(
-  id: string,
-  stageId: string,
-  overrides: Partial<CrmDeal> = {},
-): CrmDeal {
+function deal(id: string, stageId: string, overrides: Partial<CrmDeal> = {}): CrmDeal {
   return {
     objectType: 'deal',
     id,
@@ -90,11 +86,7 @@ function closedDeals(won: number, lost: number): CrmDeal[] {
   ]
 }
 
-const input = (
-  deals: CrmDeal[],
-  stages: CrmStage[],
-  audits: CrmAuditEvent[] = [],
-) => ({
+const input = (deals: CrmDeal[], stages: CrmStage[], audits: CrmAuditEvent[] = []) => ({
   deals,
   stages,
   pipelines: [pipeline],
@@ -105,7 +97,7 @@ const input = (
 
 describe('native AERA CRM deal forecast authority', () => {
   it('keeps the owner-defined stage category even when history would classify it differently', () => {
-    const current = deal('open_1', openStage().id)
+    const current = deal('open_1', openStage().id, { createdAt: RECENT })
     const forecast = forecastNativeDeals(
       input([current, ...closedDeals(10, 0)], [openStage(), wonStage, lostStage]),
     )
@@ -125,7 +117,7 @@ describe('native AERA CRM deal forecast authority', () => {
 
   it('uses pipeline history only as a probability fallback, never as category authority', () => {
     const stage = openStage({ probability: null, forecastCategory: 'commit' })
-    const current = deal('open_2', stage.id)
+    const current = deal('open_2', stage.id, { createdAt: RECENT })
     const forecast = forecastNativeDeals(
       input([current, ...closedDeals(5, 5)], [stage, wonStage, lostStage]),
     )
@@ -144,8 +136,20 @@ describe('native AERA CRM deal forecast authority', () => {
   })
 
   it('uses the CRM stage-change audit as an explainable moved-back adjustment', () => {
-    const early = openStage({ id: 'stg_early', name: 'Квалификация', position: 0, probability: 50, forecastCategory: 'pipeline' })
-    const late = openStage({ id: 'stg_late', name: 'Предложение', position: 1, probability: 70, forecastCategory: 'best_case' })
+    const early = openStage({
+      id: 'stg_early',
+      name: 'Квалификация',
+      position: 0,
+      probability: 50,
+      forecastCategory: 'pipeline',
+    })
+    const late = openStage({
+      id: 'stg_late',
+      name: 'Предложение',
+      position: 1,
+      probability: 70,
+      forecastCategory: 'best_case',
+    })
     const current = deal('open_3', early.id)
     const audit: CrmAuditEvent = {
       id: 'cae_move_back',

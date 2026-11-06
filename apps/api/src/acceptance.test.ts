@@ -415,6 +415,8 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
     const before = await call<RevenueDto>(api.app, 'GET', `/workspaces/${workspace.id}/revenue`, {
       token: session.accessToken,
     })
+    // Registration also opens a personal trial workspace, so compare with the list before restart.
+    const meBefore = await call<MeDto>(api.app, 'GET', '/me', { token: session.accessToken })
     const restarted = await bootstrapProductionApi(config, {
       scrypt: FAST,
       database: { db: pg.db, close: async () => {} },
@@ -425,7 +427,8 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
     expect(restored.status).toBe(200)
     session = restored.body
     const me = await call<MeDto>(restarted.app, 'GET', '/me', { token: session.accessToken })
-    expect(me.body.workspaces.map((w) => w.id)).toEqual([workspace.id])
+    expect(me.body.workspaces.map((w) => w.id)).toEqual(meBefore.body.workspaces.map((w) => w.id))
+    expect(me.body.workspaces.map((w) => w.id)).toContain(workspace.id)
     const after = await call<RevenueDto>(
       restarted.app,
       'GET',

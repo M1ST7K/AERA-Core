@@ -516,17 +516,6 @@ const RU_FIXTURES: Record<string, Fixture> = {
           update_date: '2026-09-03 10:00:00',
         },
       ],
-      payments: [
-        {
-          date: 1788955200,
-          paymentMethod: 'card',
-          paymentTypeId: '7',
-          paymentTypeHandle: 'service-sell',
-          clientId: '55',
-          visitId: '123',
-          amount: '3500',
-        },
-      ],
     },
     expected: [
       { resource: 'clients', id: '55', type: 'customer' },
@@ -537,14 +526,6 @@ const RU_FIXTURES: Record<string, Fixture> = {
         amountMinor: 350_000,
         currency: 'RUB',
         status: '1',
-        customer: '55',
-      },
-      {
-        resource: 'payments',
-        id: '1788955200:7:card:3500',
-        type: 'payment',
-        amountMinor: 350_000,
-        direction: 'incoming',
         customer: '55',
       },
     ],
@@ -1417,6 +1398,7 @@ it('SQNS app3 host produces only privacy-minimized, unverified read projections'
   expect(compiled.config.baseUrl).toBe('https://app3.sqns.ru/api/v2')
   expect(compiled.fieldMaps['clients']).not.toHaveProperty('label')
   expect(compiled.fieldMaps['visits']).not.toHaveProperty('label')
-  expect(compiled.fieldMaps['payments']).not.toHaveProperty('confirmed')
+  expect(compiled.fieldMaps).not.toHaveProperty('payments')
+  expect(compiled.config.resources.map((r) => r.key)).toEqual(['clients', 'visits'])
   expect(publicPreset(preset, 'ru').notes).toContain('несовместимость API AERA')
 })

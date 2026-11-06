@@ -97,7 +97,8 @@ export function pickAuthoritative<T extends { connectionId: string }>(
   concept: AuthorityConcept,
   candidates: readonly T[],
 ): T | undefined {
-  const order = policy.order[concept]
+  // A policy saved before a concept existed has no order for it: no source is allowed.
+  const order = policy.order[concept] ?? []
   let best: T | undefined
   let bestRank = Number.POSITIVE_INFINITY
   for (const candidate of candidates) {

@@ -38,7 +38,26 @@ async function api(method: string, path: string, body?: unknown) {
   })
 }
 
+/** Creating a Telegram subscription needs a linked account; the test then switches it to e-mail. */
+async function linkTelegram() {
+  await ctx.telegramStore!.upsertAccount({
+    telegramUserId: '9001',
+    workspaceId: DEMO_WORKSPACE_ID,
+    userId: DEMO_USER_ID,
+    username: null,
+    firstName: null,
+    lastName: null,
+    isPlatformAdmin: false,
+    lastSeenAt: clock.toISOString(),
+    notificationsEnabled: true,
+    digestEnabled: true,
+    criticalAlertsEnabled: true,
+    language: 'ru',
+  })
+}
+
 async function createSubscription() {
+  await linkTelegram()
   const viewResponse = await api('POST', '/analytics/views', {
     name: 'Сводка недели',
     visibility: 'shared',
@@ -103,7 +122,13 @@ describe('regular reports: email delivery', () => {
       deliveryChannel: 'email',
     } as never)
 
-    const sent: Array<{ workspaceId: string; from: string; to: string; subject: string; text: string }> = []
+    const sent: Array<{
+      workspaceId: string
+      from: string
+      to: string
+      subject: string
+      text: string
+    }> = []
     const email: NonNullable<ReportDeps['email']> = {
       users: {
         getUser: async () => ({
