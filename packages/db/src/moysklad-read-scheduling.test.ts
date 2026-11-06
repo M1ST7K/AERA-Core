@@ -39,6 +39,50 @@ describe('MoySklad fair encrypted-archive scheduling (0077)', () => {
     } finally { await pg.close() }
   })
 
+  it('does not starve consented positions behind more than 16 obsolete scope checkpoints', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const store = new DrizzleMoyskladReadStore(
+        pg.db, new MoyskladReadCipher(Buffer.alloc(32, 43).toString('base64')),
+      )
+      await pg.db.insert(schema.workspaces).values({
+        id: 'stale_w', name: 'Fixture', baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow', locale: 'ru',
+      })
+      await pg.db.insert(schema.connections).values({
+        id: 'stale_c', workspaceId: 'stale_w', kind: 'business', position: 0,
+        providerKey: 'rest-api', providerVersion: '1.0.0',
+        displayName: 'Fixture', accountDescriptor: 'fixture',
+        category: 'accounting', capabilities: {}, status: 'healthy',
+        config: { template: 'moysklad' },
+      })
+      const scope = { workspaceId: 'stale_w', connectionId: 'stale_c' }
+      await store.grant({
+        ...scope, approvedBy: 'owner', approvedAt: at, expiresAt: until,
+        collections: ['purchaseorder'],
+      })
+      const doc = 'b18b7b90-4493-4e53-a721-c0e44b0b9e05'
+      expect(await store.commitPage({
+        ...scope, collection: 'purchaseorder', expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: doc, value: { id: doc } }],
+      })).toBe(true)
+      // Simulate historical orphaned progress after a scope or migration bug.
+      // These checkpoints must not obscure the currently approved category.
+      await pg.db.insert(schema.moyskladReadProgress).values(
+        Array.from({ length: 17 }, (_, i) => ({
+          ...scope, collection: 'positions:customerorder:00000000-0000-4000-8000-' +
+            String(i).padStart(12, '0'),
+          nextOffset: 0, fetchedCount: 0, reportedTotal: null,
+          state: 'not_started' as const, checkedAt: at,
+        })),
+      )
+      expect((await store.pendingPageWindow(at, 4)).pages).toMatchObject([{
+        ...scope, collection: 'positions:purchaseorder:' + doc, nextOffset: 0,
+      }])
+    } finally { await pg.close() }
+  })
+
   it('covers grants beyond the first 16 without duplicate or skipped workspace cursors', async () => {
     const pg = await createPgliteDb()
     const store = new DrizzleMoyskladReadStore(
