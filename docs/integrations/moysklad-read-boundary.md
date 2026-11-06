@@ -72,3 +72,15 @@ Reference: official MoySklad JSON API 1.2 employee-context permissions docs: htt
 `AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED=true` opts the **production worker only** into a bounded auto-fetch (maximum four 100-record pages per 30-second tick) of **already owner-consented** permitted categories. Defaults OFF; the independent API consent gate also remains OFF unless explicitly configured. The worker lists only active per-connection grants; checks commercial freeze/pause, exact MoySklad account/REST template, collection allowlist and current consent before vault access; rechecks consent at DB commit with a post-GET timestamp. The database CAS prevents duplicate page commits, resume offsets survive worker restarts, and errors/403/429 enter temporary source cooldown without logging data. Never writes to an external provider or canonical financial tables.
 
 Report-style rows without stable `id`, automatic nested positions, missing-permission audit, stable snapshot/reconciliation, durable provider-error states and live token/PII/regulatory acceptance remain **open** under #368. Source exhaustion is `page_exhausted_unverified` (never declared 100%). This flag MUST NOT be enabled in production before closed release TZ, exact-SHA executable test/build/migration checks and user-approved retention/collection scope.
+
+### Provider permission-name fidelity
+
+Official MoySklad JSON API 1.2 `/context/employee` uses permission names that
+**do not necessarily match entity endpoints**: `good` represents product/service,
+`myCompany` represents organizations, and `stock` is a special report permission.
+The safe parser recognizes only `ALL` and the documented constrained scopes
+`OWN`, `OWN_SHARED`, `OWN_GROUP`, `OWN_GROUP_SHARED`;
+an unexpected scope or conflicting direct/alias values is `unknown`, not a claim
+of access. Non-mapped resource types are also `unknown` until an actual GET.
+All these statuses remain **hints**, never permission to read PII outside owner scope,
+never proof of a complete import, and never consent to external CRM writes.
