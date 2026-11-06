@@ -144,7 +144,7 @@ describe('0076 external CRM approval ledger (Postgres CAS)', () => {
       }
       expect(await store.claim(approvedClaim)).toBe(false)
       await pg.db.update(s.connections).set({
-        config: { template: 'bitrix24' }, status: 'error',
+        config: { template: 'bitrix24' }, status: 'degraded',
       }).where(eq(s.connections.id, 'conn_a'))
       expect(await store.claim(approvedClaim)).toBe(false)
       await pg.db.update(s.connections).set({ status: 'disconnected' })
