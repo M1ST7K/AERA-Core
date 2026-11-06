@@ -728,7 +728,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
       // Only a refusal for missing read rights on a resource declared skippable is softened.
       const deniedSkips = (error: unknown) =>
         firstPage &&
-        resource.availability?.onDenied === 'skip' &&
+        (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
         isConnectorError(error) &&
         error.code === 'AUTH_SCOPE_MISSING'
       let available: boolean
@@ -806,8 +806,16 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
       state.pending[resource.key] = pending
       state.seen += records.length
       const limitReached = state.seen >= MAX_RECORDS_PER_RESOURCE_SCAN
-      if (limitReached) warnings.add('RECORD_LIMIT_REACHED')
-      if (next && !limitReached) state.page = next
+      // The scan budget is a continuation boundary, NOT a reason to discard unread pages.
+      // Keep the per-resource pending watermark and next-page cursor durable across jobs;
+      // commit the watermark only after the resource is truly exhausted.
+      if (limitReached && next) {
+        warnings.add('RESOURCE_SCAN_CONTINUING')
+        state.page = next
+        state.seen = 0
+        return result(JSON.stringify(state), true)
+      }
+      if (next) state.page = next
       else {
         if (!pending.at && resource.entityType === 'marketing_performance') {
           // Report rows carry no change time: the next scan re-reads the recent days, which

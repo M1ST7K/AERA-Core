@@ -196,6 +196,8 @@ export type RestResource = {
     unavailable: string[]
     onDenied?: 'skip'
   }
+  /** Optional, visible per-resource 403: the user has not granted this data category. */
+  onDenied?: 'skip'
 }
 
 export type RestConfig = {
@@ -733,6 +735,9 @@ export function parseResource(
       errors[`${prefix}.errorEnvelope`] = 'INVALID'
     else errorEnvelope = { path: flagPath, values: flagValues as string[], statusPath }
   }
+  const onDenied = raw['onDenied']
+  if (onDenied !== undefined && onDenied !== 'skip')
+    errors[`${prefix}.onDenied`] = 'UNSUPPORTED'
   const statusFormat = raw['statusFormat']
   if (statusFormat !== undefined && statusFormat !== 'pipeline_prefix')
     errors[`${prefix}.statusFormat`] = 'UNSUPPORTED'
@@ -781,6 +786,7 @@ export function parseResource(
     errors[`${prefix}.maxLookbackDays`] = 'REQUIRED'
   if (Object.keys(errors).length > before) return undefined
   const resource: RestResource = {
+    ...(onDenied === 'skip' ? { onDenied: 'skip' as const } : {}),
     key: key!,
     entityType: entityType as RestEntityType,
     path: path!,

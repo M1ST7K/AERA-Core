@@ -185,6 +185,31 @@ describe('Ask Aera HTTP route', () => {
     expect(meter.consumeCalls).toBe(1)
   })
 
+  it('prompts for a separate CRM write confirmation without changing records or spending quota', async () => {
+    const { app, meter, workspaceId } = await setup()
+    const request = await ask(app, workspaceId, {
+      message: 'Создай задачу в amoCRM для клиента',
+    })
+    expect(request.status).toBe(200)
+    const proposed = (await request.json()) as {
+      kind: string
+      answer: string
+      aiRequests: unknown
+    }
+    expect(proposed.kind).toBe('confirmation_required')
+    expect(proposed.answer).toContain('Подтверждаете')
+    expect(proposed.answer).toContain('данные не изменены')
+    expect(proposed.aiRequests).toBeNull()
+    expect(meter.consumeCalls).toBe(0)
+
+    const unbound = await ask(app, workspaceId, { message: 'Подтверждаю' })
+    expect(unbound.status).toBe(200)
+    const reply = (await unbound.json()) as { kind: string; answer: string }
+    expect(reply.kind).toBe('confirmation_required')
+    expect(reply.answer).toContain('Нет подготовленного действия')
+    expect(meter.consumeCalls).toBe(0)
+  })
+
   it('validates message and locale at the HTTP boundary', async () => {
     const { app, meter, workspaceId } = await setup()
 
