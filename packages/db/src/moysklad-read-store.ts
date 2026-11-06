@@ -385,50 +385,53 @@ export class DrizzleMoyskladReadStore {
         eq(moyskladReadProgress.connectionId, grant.connectionId),
         inArray(moyskladReadProgress.collection, grant.collections),
       ))
-      const byCollection = new Map(progress.map((p) => [p.collection, p]))
-      const turn = rotation % grant.collections.length
-      const ordered = grant.collections.slice(turn).concat(grant.collections.slice(0, turn))
+      // Finish already discovered document line items BEFORE choosing another
+      // primary collection. A denied/429/unsupported base resource must not
+      // permanently block valid positions from a previously fetched document.
+      // Nested keys are durably created with their parent page in commitPage;
+      // they can be processed safely while unrelated collections remain partial.
       let scheduled = false
-      for (const collection of ordered) {
-        if (!/^[a-z][a-z0-9]{1,39}$/.test(collection)) continue
-        const checkpoint = byCollection.get(collection)
-        if (checkpoint && checkpoint.state !== 'partial' &&
-            checkpoint.state !== 'not_started') continue
-        pages.push({
-          workspaceId: grant.workspaceId, connectionId: grant.connectionId,
-          collection, nextOffset: checkpoint?.nextOffset ?? 0,
-          approvedAt: new Date(grant.approvedAt).toISOString(),
-        })
-        scheduled = true
-        break // one pending collection per consent in this scheduler window
-      }
-      // Once primary collection pages are exhausted, work through the encrypted
-      // line-item backlog without decrypting parent record payloads. The key is
-      // created by commitPage from an actual, validated provider document UUID.
-      if (!scheduled) {
-        // Filter by CURRENT consent before LIMIT, otherwise more than 16 old
-        // or malformed checkpoints can hide legitimate nested work forever.
-        // Only fixed document-type names are interpolated into SQL LIKE.
-        const documentTypes = grant.collections.filter((name) =>
-          POSITION_DOCUMENT_COLLECTIONS.has(name))
-        if (documentTypes.length) {
-          const nested = await this.db.select({
-            collection: moyskladReadProgress.collection,
-            nextOffset: moyskladReadProgress.nextOffset,
-          }).from(moyskladReadProgress).where(and(
-            eq(moyskladReadProgress.workspaceId, grant.workspaceId),
-            eq(moyskladReadProgress.connectionId, grant.connectionId),
-            or(...documentTypes.map((name) =>
-              like(moyskladReadProgress.collection, `positions:${name}:%`))),
-            inArray(moyskladReadProgress.state, ['not_started', 'partial']),
-          )).orderBy(asc(moyskladReadProgress.collection)).limit(16)
-          const eligible = nested.find((p) =>
-            grant.collections.includes(moyskladArchiveConsentCollection(p.collection) ?? ''))
-          if (eligible) pages.push({
+      const documentTypes = grant.collections.filter((name) =>
+        POSITION_DOCUMENT_COLLECTIONS.has(name))
+      if (documentTypes.length) {
+        // Filter by CURRENT consent before LIMIT so obsolete scopes cannot hide
+        // authorized work. Names interpolated into LIKE are from a fixed allowlist.
+        const nested = await this.db.select({
+          collection: moyskladReadProgress.collection,
+          nextOffset: moyskladReadProgress.nextOffset,
+        }).from(moyskladReadProgress).where(and(
+          eq(moyskladReadProgress.workspaceId, grant.workspaceId),
+          eq(moyskladReadProgress.connectionId, grant.connectionId),
+          or(...documentTypes.map((name) =>
+            like(moyskladReadProgress.collection, `positions:${name}:%`))),
+          inArray(moyskladReadProgress.state, ['not_started', 'partial']),
+        )).orderBy(asc(moyskladReadProgress.collection)).limit(16)
+        const eligible = nested.find((p) =>
+          grant.collections.includes(moyskladArchiveConsentCollection(p.collection) ?? ''))
+        if (eligible) {
+          pages.push({
             workspaceId: grant.workspaceId, connectionId: grant.connectionId,
             collection: eligible.collection, nextOffset: eligible.nextOffset,
             approvedAt: new Date(grant.approvedAt).toISOString(),
           })
+          scheduled = true
+        }
+      }
+      if (!scheduled) {
+        const byCollection = new Map(progress.map((p) => [p.collection, p]))
+        const turn = rotation % grant.collections.length
+        const ordered = grant.collections.slice(turn).concat(grant.collections.slice(0, turn))
+        for (const collection of ordered) {
+          if (!/^[a-z][a-z0-9]{1,39}$/.test(collection)) continue
+          const checkpoint = byCollection.get(collection)
+          if (checkpoint && checkpoint.state !== 'partial' &&
+              checkpoint.state !== 'not_started') continue
+          pages.push({
+            workspaceId: grant.workspaceId, connectionId: grant.connectionId,
+            collection, nextOffset: checkpoint?.nextOffset ?? 0,
+            approvedAt: new Date(grant.approvedAt).toISOString(),
+          })
+          break // one pending collection per consent in this scheduler window
         }
       }
       if (pages.length === max) break
