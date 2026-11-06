@@ -97,3 +97,9 @@ consent, TTL, post-GET recheck and encrypted storage. Revocation purges nested
 records and cursors together. Unknown/unsupported document IDs are never
 requested. Full coverage remains `complete:false` until independent source
 snapshot reconciliation and live token acceptance; no external CRM writes.
+
+Stock-report auto backfill is intentionally skipped until a dedicated, validated
+row-identity adapter exists: report rows are **not guaranteed** to have the
+entity UUID id needed for durable cursors. It remains `not_started`/`complete:false`
+and does not prevent supported business/document collections or their nested
+positions from progressing. This is a visible completeness gap in Core #368.
