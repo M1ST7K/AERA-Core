@@ -365,6 +365,11 @@ export function registerEffectiveEntitlementRoutes(
       return response
     }
 
+    // Security response is server-authoritative. No LLM is allowed to rewrite,
+    // weaken or imply execution of an unconfirmed external CRM operation.
+    if (result.response.kind === 'confirmation_required')
+      return c.json<AskAeraResponseDto>(await remember(result.response))
+
     if (asksAboutAssistantOrigin(message))
       // The provider and model behind AERA are confidential; this answer never reaches a model.
       return c.json<AskAeraResponseDto>(
