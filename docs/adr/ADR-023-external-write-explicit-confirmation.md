@@ -74,3 +74,30 @@ authenticated prepare/present and separate confirm endpoints/UX, scoped provider
 mutation adapters (beginning with reviewed CRM task/assignee actions), audit/
 reconciliation persistence, runnable tests, sandbox security/legal review and
 closed Core #348. No Website/Desktop/Mobile changes in this Core-only PR.
+
+
+## 06.11 — Trusted two-interaction proposal service (Core-only, NOT wired)
+
+`apps/api/src/external-write-review.ts` is a separate, **non-routed** server
+service that can ask a trusted provider adapter to resolve a current record,
+wire request and bounded explicit field-level before/after diff. No browser/LLM
+can submit `TrustedExternalWrite` directly. The service rejects selector
+mismatches, unsafe requests, non-changes, irreversible/unsupported operations,
+and stale/frozen/no-scope authorization **before** storing a SHA-256-bound,
+five-minute immutable proposal through the 0076 ledger. It clones and freezes
+the exact wire *before* awaited fresh authorization to prevent time-of-check
+mutation. Its return value always states `executed:false`.
+
+Only a later, separate authenticated first-party interaction may call the
+internal `confirmReviewedExternalWrite` with exactly the displayed proposal
+ID and digest for the same actor/workspace. Postgres CAS enforces different
+later time, TTL and one-time confirmation; separate executor from #392 still
+requires fresh scope/version and claim before outbound I/O. No public route,
+provider adapter, chat/Telegram/MAX or MCP tool calls this service, and it
+DOES NOT enable provider write traffic.
+
+Still OPEN: first allowlisted provider-specific resolver and mutation adapter
+with readback/audit/reconciliation; authenticated HTTP/BFF/native UX with
+presented-proof and independent user confirmation; sandbox end-to-end
+tests, legal/privacy/security signoff, closed Core #348 and accepted
+single-repo release. Do not confuse synthetic fixtures with a live write.
