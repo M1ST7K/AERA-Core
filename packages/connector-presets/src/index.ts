@@ -16,6 +16,7 @@ export * from './google-analytics-insights'
 export * from './required-integrations'
 export * from './required-runtime'
 export * from './manifest'
+export * from './moysklad-read'
 
 const ruPresets = RU_PRESETS.map(withReleaseCompatibility)
 const globalPresets = GLOBAL_PRESETS.map((preset) =>
