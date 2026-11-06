@@ -424,7 +424,13 @@ export function registerEffectiveEntitlementRoutes(
       }
     }
 
-    if (!cloudRu || !result.response.recognized || result.response.kind === 'sources')
+    // A security confirmation must be issued verbatim by Core, never rewritten by an LLM.
+    if (
+      result.response.kind === 'confirmation_required' ||
+      !cloudRu ||
+      !result.response.recognized ||
+      result.response.kind === 'sources'
+    )
       return c.json<AskAeraResponseDto>(await remember(result.response))
 
     try {
