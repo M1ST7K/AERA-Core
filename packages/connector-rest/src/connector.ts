@@ -142,12 +142,21 @@ export function httpStatusError(response: JsonResponse): ConnectorError {
     return new ConnectorError(code, `Provider rejected the credentials (HTTP ${status})`)
   }
   if (status === 429) {
-    const header = String(response.headers['retry-after'] ?? '')
-    const seconds = /^\d+$/.test(header)
-      ? Number(header)
-      : Number.isNaN(Date.parse(header))
+    // MoySklad JSON API 1.2 sends X-Lognex-Retry-After in MILLISECONDS.
+    // Prefer that provider-specific value to RFC Retry-After (seconds or HTTP date).
+    // Never parse client-controlled values as arbitrary expressions, and cap the delay.
+    const moyskladMs = String(response.headers['x-lognex-retry-after'] ?? '')
+    const retryAfter = String(response.headers['retry-after'] ?? '')
+    const providerMilliseconds = /^\d+$/.test(moyskladMs) ? Number(moyskladMs) : NaN
+    const providerSeconds = Number.isFinite(providerMilliseconds)
+      ? Math.ceil(providerMilliseconds / 1_000)
+      : NaN
+    const standardSeconds = /^\d+$/.test(retryAfter)
+      ? Number(retryAfter)
+      : Number.isNaN(Date.parse(retryAfter))
         ? 60
-        : Math.ceil((Date.parse(header) - Date.now()) / 1000)
+        : Math.ceil((Date.parse(retryAfter) - Date.now()) / 1_000)
+    const seconds = Number.isFinite(providerSeconds) ? providerSeconds : standardSeconds
     return new ConnectorError('RATE_LIMITED', 'Provider rate limit reached', {
       retryAfterSeconds: Math.min(3_600, Math.max(1, seconds)),
     })
