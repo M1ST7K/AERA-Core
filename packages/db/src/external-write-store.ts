@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { and, eq, gt, inArray, isNull, lt } from 'drizzle-orm'
-import { externalWriteProposals } from './schema'
+import { and, eq, gt, inArray, isNull, lt, ne } from 'drizzle-orm'
+import { connections, externalWriteProposals } from './schema'
 import type { AeraDatabase } from './store'
 
 export type ExternalWriteProposalStatus =
@@ -39,6 +39,10 @@ export type ExternalWriteClaim = {
   now: string
   canWriteWorkspace: boolean
   providerHasWritePermission: boolean
+  /** Validated by authoritative Core at execution, never the client. */
+  providerVersionMatches: boolean
+  sessionActive: boolean
+  workspaceActive: boolean
 }
 
 /**
@@ -88,6 +92,20 @@ export class DrizzleExternalWriteApprovalStore {
   constructor(private readonly db: AeraDatabase) {}
 
   async prepare(proposal: PreparedExternalWrite): Promise<void> {
+    // A client-provided connection/provider association must never cross tenant or provider.
+    const [connection] = await this.db.select({
+      id: connections.id, providerKey: connections.providerKey,
+      config: connections.config, status: connections.status,
+    }).from(connections).where(and(
+      eq(connections.id, proposal.connectionId),
+      eq(connections.workspaceId, proposal.workspaceId),
+    )).limit(1)
+    const configuredProvider = connection?.providerKey === 'rest-api'
+      ? (connection.config as { template?: unknown }).template
+      : connection?.providerKey
+    if (!connection || connection.status === 'disconnected' ||
+        configuredProvider !== proposal.providerKey)
+      throw new Error('EXTERNAL_WRITE_CONNECTION_MISMATCH')
     // No upsert: the proposal id and immutable contents are never replaced.
     await this.db.insert(externalWriteProposals).values({
       ...proposal,
@@ -98,10 +116,13 @@ export class DrizzleExternalWriteApprovalStore {
     })
   }
 
-  async get(workspaceId: string, proposalId: string): Promise<ExternalWriteProposal | null> {
+  async get(
+    workspaceId: string, proposalId: string, actorId: string,
+  ): Promise<ExternalWriteProposal | null> {
     const [row] = await this.db.select().from(externalWriteProposals).where(and(
       eq(externalWriteProposals.workspaceId, workspaceId),
       eq(externalWriteProposals.id, proposalId),
+      eq(externalWriteProposals.actorId, actorId),
     )).limit(1)
     return row ? fromRow(row) : null
   }
@@ -112,14 +133,20 @@ export class DrizzleExternalWriteApprovalStore {
     proposalId: string
     actorId: string
     confirmedAt: string
+    exactPayloadHash: string
+    sessionActive: boolean
+    workspaceActive: boolean
+    canWriteWorkspace: boolean
   }): Promise<boolean> {
-    if (!Number.isFinite(Date.parse(input.confirmedAt))) return false
+    if (!input.sessionActive || !input.workspaceActive || !input.canWriteWorkspace ||
+        !Number.isFinite(Date.parse(input.confirmedAt))) return false
     const rows = await this.db.update(externalWriteProposals)
       .set({ status: 'approved', confirmedAt: input.confirmedAt })
       .where(and(
         eq(externalWriteProposals.id, input.proposalId),
         eq(externalWriteProposals.workspaceId, input.workspaceId),
         eq(externalWriteProposals.actorId, input.actorId),
+        eq(externalWriteProposals.exactPayloadHash, input.exactPayloadHash),
         eq(externalWriteProposals.status, 'prepared'),
         isNull(externalWriteProposals.confirmedAt),
         lt(externalWriteProposals.presentedAt, input.confirmedAt),
@@ -137,7 +164,15 @@ export class DrizzleExternalWriteApprovalStore {
    */
   async claim(input: ExternalWriteClaim): Promise<boolean> {
     if (!input.canWriteWorkspace || !input.providerHasWritePermission ||
+        !input.providerVersionMatches || !input.sessionActive || !input.workspaceActive ||
         !Number.isFinite(Date.parse(input.now))) return false
+    const [connection] = await this.db.select({ id: connections.id })
+      .from(connections).where(and(
+        eq(connections.id, input.connectionId),
+        eq(connections.workspaceId, input.workspaceId),
+        ne(connections.status, 'disconnected'),
+      )).limit(1)
+    if (!connection) return false
     const rows = await this.db.update(externalWriteProposals)
       .set({ status: 'claimed', consumedAt: input.now })
       .where(and(
