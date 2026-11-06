@@ -18,6 +18,7 @@ async function initialized() {
     id: 'conn_a', workspaceId: 'ws_a', kind: 'business', position: 0,
     providerKey: 'rest-api', providerVersion: '1', displayName: 'Test MoySklad',
     accountDescriptor: 'test', category: 'accounting', capabilities: {}, status: 'healthy',
+    config: { template: 'moysklad' },
   })
   const cipher = new MoyskladReadCipher(Buffer.alloc(32, 42).toString('base64'))
   return { pg, store: new DrizzleMoyskladReadStore(pg.db as never, cipher), cipher }
@@ -33,6 +34,14 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
         rows: [{ id: 'product-1', value: { id: 'product-1', name: 'Secret customer purchase' } }],
       }
       expect(await store.commitPage(first)).toBe(false)
+      await pg.db.insert(s.workspaces).values({
+        id: 'ws_b', name: 'Other', baseCurrency: 'RUB',
+        timezone: 'Europe/Moscow', locale: 'ru',
+      })
+      await expect(store.grant({ ...identity, workspaceId: 'ws_b',
+        approvedBy: 'owner_b', approvedAt: at,
+        expiresAt: '2026-12-01T10:00:00.000Z', collections: ['product'] },
+      )).rejects.toThrow('MoySklad connection mismatch')
       await store.grant({ ...identity, approvedBy: 'owner_1', approvedAt: at,
         expiresAt: '2026-12-01T10:00:00.000Z', collections: ['product', 'customerorder'] })
       expect(await store.commitPage(first)).toBe(true)

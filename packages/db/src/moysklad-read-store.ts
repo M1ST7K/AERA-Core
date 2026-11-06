@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
 import { and, count, eq, lt } from 'drizzle-orm'
-import { moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
+import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
 import type { AeraDatabase } from './store'
 
 export type MoyskladReadIdentity = { workspaceId: string; connectionId: string }
@@ -101,6 +101,15 @@ export class DrizzleMoyskladReadStore {
         Date.parse(input.expiresAt) <= Date.parse(input.approvedAt) ||
         Date.parse(input.expiresAt) - Date.parse(input.approvedAt) > 30 * 24 * 60 * 60_000)
       throw new Error('MoySklad read consent must be explicit, scoped and time-limited')
+    // A connection id is never authority over another workspace or another provider.
+    const [connection] = await this.db.select().from(connections).where(and(
+      eq(connections.id, input.connectionId),
+      eq(connections.workspaceId, input.workspaceId),
+    )).limit(1)
+    if (!connection || connection.providerKey !== 'rest-api' ||
+        (connection.config as Record<string, unknown>)['template'] !== 'moysklad' ||
+        connection.status === 'disconnected')
+      throw new Error('MoySklad connection mismatch')
     await this.db.insert(moyskladReadConsents).values({
       ...input, enabled: true, revokedAt: null,
     }).onConflictDoUpdate({
@@ -122,6 +131,14 @@ export class DrizzleMoyskladReadStore {
       if (!consent || !consent.enabled || consent.revokedAt !== null ||
           new Date(consent.expiresAt).getTime() <= Date.parse(page.checkedAt) ||
           !consent.collections.includes(page.collection)) return false
+      const [connection] = await tx.select().from(connections).where(and(
+        eq(connections.id, page.connectionId),
+        eq(connections.workspaceId, page.workspaceId),
+      )).limit(1)
+      if (!connection || connection.status === 'disconnected' ||
+          connection.providerKey !== 'rest-api' ||
+          (connection.config as Record<string, unknown>)['template'] !== 'moysklad')
+        return false
 
       await tx.insert(moyskladReadProgress).values({
         workspaceId: page.workspaceId, connectionId: page.connectionId,
