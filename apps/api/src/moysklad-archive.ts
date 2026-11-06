@@ -52,7 +52,7 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     const parsed = parseRestConfig(connection.config ?? {})
     if (!parsed.ok || parsed.value.template !== 'moysklad' ||
-        parsed.value.baseUrl !== BASE_URL || parsed.value.auth.kind !== 'bearer')
+        parsed.value.baseUrl !== BASE_URL || (parsed.value.auth.kind !== 'bearer' && parsed.value.auth.kind !== 'basic'))
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     return { repo, connection, config: parsed.value }
   }
@@ -130,7 +130,7 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
     const current = await deps.store.coverage(identity)
     const parsed = parseRestConfig({
       baseUrl: config.baseUrl,
-      auth: { kind: 'bearer' },
+      auth: config.auth,
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
       resources: [{
         key: 'moysklad_count_probe', entityType: 'product_or_service',
@@ -224,7 +224,7 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
 
     const parsed = parseRestConfig({
       baseUrl: config.baseUrl,
-      auth: { kind: 'bearer' },
+      auth: config.auth,
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
       timezone: '+03:00',
       resources: [{

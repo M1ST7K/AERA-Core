@@ -765,6 +765,8 @@ export type ConnectorPresetDto = {
   oauth?: true
   /** Present when OAuth is the only way: the preset has no key to paste. */
   oauthOnly?: true
+  /** Account sign-in with automatic server-side probe, activation and initial sync. */
+  accountLogin?: { notice: string; fields: ConnectorPresetFieldDto[] }
   fields: ConnectorPresetFieldDto[]
   integrators: Array<{ id: string; name: string; url: string }>
   instructions: {
@@ -1104,7 +1106,11 @@ export type CrmActionPreviewDto = {
   provider: string
   connectionId: string
   action: CrmActionIntentDto
-  changes: Array<{ field: string; before: string | number | boolean | null; after: string | number | boolean | null }>
+  changes: Array<{
+    field: string
+    before: string | number | boolean | null
+    after: string | number | boolean | null
+  }>
   /** Message key of the consequence text. */
   consequence: string
   presentedAt: string

@@ -7,6 +7,7 @@ import {
 } from '@aera/connector-generic-webhook'
 import {
   compilePreset,
+  accountLoginPreset,
   CONNECTION_CATEGORY,
   discoverPresetValues,
   PresetError,
@@ -237,12 +238,17 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
     return c.json<ConnectorPresetsDto>({ locale, presets })
   })
 
-  app.post('/workspaces/:workspaceId/sources/presets/:presetId', async (c) => {
+  const activatePreset = async (c: Context<Env>) => {
     const { repo } = await deps.access(c, 'integrations.manage')
     if (!limiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const preset = presetById(c.req.param('presetId'))
+    let preset = presetById(c.req.param('presetId') ?? '')
     if (!preset) throw new HttpError(404, 'PRESET_NOT_FOUND', 'errors.presetNotFound')
+    if (c.req.path.endsWith('/login')) {
+      if (preset.method !== 'api' || !preset.accountLogin)
+        throw new HttpError(409, 'ACCOUNT_LOGIN_UNSUPPORTED', 'errors.presetInvalid')
+      preset = accountLoginPreset(preset)
+    }
     const body = await jsonObject(c)
     const displayName = displayNameOf(body, preset)
     const actorId = c.get('userId')
@@ -314,5 +320,7 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
       category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
     })
     return c.json<ActivatedPresetSourceDto>({ ...activated, webhook: null }, 201)
-  })
+  }
+  app.post('/workspaces/:workspaceId/sources/presets/:presetId', activatePreset)
+  app.post('/workspaces/:workspaceId/sources/presets/:presetId/login', activatePreset)
 }

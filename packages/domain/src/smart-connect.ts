@@ -59,6 +59,7 @@ export function initialAttemptState(action: string): ConnectAttemptState {
   switch (action) {
     case 'connect':
     case 'install':
+    case 'login':
       return 'WAITING_PROVIDER_AUTH'
     case 'api_key':
       return 'WAITING_API_KEY'
