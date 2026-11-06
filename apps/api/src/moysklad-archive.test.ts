@@ -1,0 +1,229 @@
+import type { DrizzleMoyskladReadStore } from '@aera/db'
+import { parseRestConfig, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
+import type { Connection, WorkspacePermission, WorkspaceRole } from '@aera/domain'
+import type { WorkspaceRepository } from '@aera/ingestion'
+import type { IntegrationRuntime } from '@aera/integration-runtime'
+import { Hono } from 'hono'
+import { describe, expect, it, vi } from 'vitest'
+import { HttpError, type Env } from './http'
+import { registerMoyskladArchiveRoutes } from './moysklad-archive'
+
+const BASE = 'https://api.moysklad.ru/api/remap/1.2'
+const TOKEN = 'vault-secret-do-not-export'
+const AT = new Date('2026-11-06T12:00:00.000Z')
+const root = '/workspaces/ws_a/connections/conn_a/moysklad/archive'
+
+const connectionFor = (template = 'moysklad') => {
+  const parsed = parseRestConfig({
+    baseUrl: BASE, template, auth: { kind: 'bearer' },
+    resources: [{ key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' }],
+  })
+  if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
+  return {
+    id: 'conn_a', providerKey: 'rest-api', workspaceId: 'ws_a',
+    config: parsed.value, health: { status: 'healthy' },
+  } as unknown as Connection
+}
+
+const providerResponse = (status: number) => ({
+  status, headers: status === 429 ? { 'retry-after': '7' } : {},
+  body: status === 200
+    ? { meta: { size: 1 }, rows: [{ id: 'p1', name: 'Sensitive Customer Name' }] }
+    : null,
+  bytes: 120, durationMs: 1,
+})
+
+function setup(options: {
+  role?: WorkspaceRole
+  template?: string
+  access?: boolean
+  providerStatus?: number
+  collectionAuthorized?: boolean
+  commitAccepted?: boolean
+  preexistingState?: string
+} = {}) {
+  const permissions: WorkspacePermission[] = []
+  const requests: Array<{ method: string | undefined; url: string; authorization: string | undefined }> = []
+  const get = vi.fn(async () => ({ token: TOKEN }))
+  const grant = vi.fn(async () => {})
+  const revoke = vi.fn(async () => {})
+  const isAuthorized = vi.fn(async () => options.collectionAuthorized ?? false)
+  const coverage = vi.fn(async () => ({
+    workspaceId: 'ws_a', connectionId: 'conn_a', collection: 'product',
+    state: options.preexistingState ?? 'not_started', fetchedCount: 0,
+    nextOffset: 0, storedCount: 0, reportedTotal: null,
+    coveragePercent: null, complete: false as const,
+  }))
+  const commitPage = vi.fn(async () => options.commitAccepted ?? true)
+  const store = { grant, revoke, isAuthorized, coverage, commitPage } as unknown as DrizzleMoyskladReadStore
+  const transport: RestTransport = async (req) => {
+    requests.push({
+      method: req.method, url: req.url.toString(),
+      authorization: req.headers?.['authorization'],
+    })
+    return providerResponse(options.providerStatus ?? 200)
+  }
+  const repo = {
+    workspaceId: 'ws_a', getConnection: async () => connectionFor(options.template),
+  } as WorkspaceRepository
+  const app = new Hono<Env>()
+  app.use('*', async (c, next) => { c.set('userId', 'owner_a'); await next() })
+  app.onError((error, c) =>
+    error instanceof HttpError
+      ? c.json({ error: error.code }, error.status)
+      : c.json({ error: 'INTERNAL' }, 500),
+  )
+  registerMoyskladArchiveRoutes(app, {
+    store,
+    runtime: { vault: { get } } as unknown as IntegrationRuntime,
+    restEgress: { allowlist: ['api.moysklad.ru'] } as EgressPolicy,
+    restTransport: transport,
+    now: () => AT,
+    access: async (_c, permission = 'workspace.read') => {
+      permissions.push(permission)
+      if (options.access === false) throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+      return { repo, role: options.role ?? 'owner' }
+    },
+  })
+  return { app, get, grant, revoke, isAuthorized, coverage, commitPage, requests, permissions }
+}
+
+const post = (app: Hono<Env>, path: string, body?: object) =>
+  app.request(path, {
+    method: 'POST',
+    ...(body ? {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    } : {}),
+  })
+
+describe('MoySklad encrypted archive: default-off owner-only manual page boundary', () => {
+  it('requires authentic owner role and rejects untrusted connection before reading the vault', async () => {
+    for (const options of [
+      { role: 'member' as const }, { role: 'admin' as const },
+      { template: 'retailcrm' }, { access: false },
+    ]) {
+      const { app, get, grant, requests } = setup(options)
+      const response = await post(app, root + '/consent', {
+        confirmation: 'I_UNDERSTAND_ENCRYPTED_MOYSKLAD_ARCHIVE',
+        collections: ['product'], retentionDays: 7,
+      })
+      expect([403, 404]).toContain(response.status)
+      expect(get).not.toHaveBeenCalled()
+      expect(grant).not.toHaveBeenCalled()
+      expect(requests).toHaveLength(0)
+    }
+  })
+
+  it('validates explicit owner-scoped collection list and retention bounds', async () => {
+    const { app, grant, get } = setup()
+    for (const body of [
+      { collections: ['product'], retentionDays: 7 },
+      { confirmation: 'yes', collections: ['product'], retentionDays: 7 },
+      { confirmation: 'I_UNDERSTAND_ENCRYPTED_MOYSKLAD_ARCHIVE', collections: ['../../secrets'], retentionDays: 7 },
+      { confirmation: 'I_UNDERSTAND_ENCRYPTED_MOYSKLAD_ARCHIVE', collections: ['product', 'product'], retentionDays: 7 },
+      { confirmation: 'I_UNDERSTAND_ENCRYPTED_MOYSKLAD_ARCHIVE', collections: ['product'], retentionDays: 31 },
+      { confirmation: 'I_UNDERSTAND_ENCRYPTED_MOYSKLAD_ARCHIVE', collections: ['product'], retentionDays: 0 },
+    ]) {
+      expect((await post(app, root + '/consent', body)).status).toBe(422)
+    }
+    expect(grant).not.toHaveBeenCalled()
+    const ok = await post(app, root + '/consent', {
+      confirmation: 'I_UNDERSTAND_ENCRYPTED_MOYSKLAD_ARCHIVE',
+      collections: ['product', 'customerorder'], retentionDays: 7,
+    })
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toMatchObject({
+      state: 'consented', collections: ['product', 'customerorder'],
+      importedIntoCanonicalAnalytics: false,
+    })
+    expect(grant).toHaveBeenCalledWith({
+      workspaceId: 'ws_a', connectionId: 'conn_a',
+      approvedBy: 'owner_a', approvedAt: AT.toISOString(),
+      expiresAt: '2026-11-13T12:00:00.000Z',
+      collections: ['product', 'customerorder'],
+    })
+    expect(get).not.toHaveBeenCalled()
+  })
+
+  it('does not touch vault credentials or provider unless collection-specific consent is active', async () => {
+    const { app, get, commitPage, requests, isAuthorized } = setup()
+    const response = await post(app, root + '/step/product')
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ error: 'READ_ARCHIVE_CONSENT_REQUIRED' })
+    expect(isAuthorized).toHaveBeenCalledWith({
+      workspaceId: 'ws_a', connectionId: 'conn_a', collection: 'product', at: AT.toISOString(),
+    })
+    expect(get).not.toHaveBeenCalled()
+    expect(commitPage).not.toHaveBeenCalled()
+    expect(requests).toHaveLength(0)
+  })
+
+  it('saves only bounded, read-only provider pages; response never leaks source rows or token', async () => {
+    const { app, get, requests, commitPage, permissions } = setup({ collectionAuthorized: true })
+    const response = await post(app, root + '/step/product')
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    const dto = await response.json() as Record<string, unknown>
+    expect(dto).toMatchObject({
+      collection: 'product', fetchedInStep: 1, complete: false,
+      storedCount: 0, importedIntoCanonicalAnalytics: false,
+    })
+    expect(JSON.stringify(dto)).not.toContain('Sensitive Customer Name')
+    expect(JSON.stringify(dto)).not.toContain(TOKEN)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.method).not.toBe('POST')
+    expect(requests[0]?.url).toContain('/api/remap/1.2/entity/product')
+    expect(requests[0]?.url).toContain('limit=100')
+    expect(requests[0]?.authorization).toBe('Bearer ' + TOKEN)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(commitPage).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: 'ws_a', connectionId: 'conn_a', collection: 'product',
+      expectedOffset: 0, nextOffset: null, reportedTotal: 1,
+      rows: [{ id: 'p1', value: { id: 'p1', name: 'Sensitive Customer Name' } }],
+    }))
+    expect(permissions).toEqual(['integrations.manage'])
+  })
+
+  it('rejects stale archive cursors and never fetches again after unverified exhaustion', async () => {
+    for (const state of ['provider_total_changed', 'page_exhausted_unverified']) {
+      const { app, get, requests } = setup({ collectionAuthorized: true, preexistingState: state })
+      expect((await post(app, root + '/step/product')).status).toBe(409)
+      expect(get).not.toHaveBeenCalled()
+      expect(requests).toHaveLength(0)
+    }
+    const failed = setup({ collectionAuthorized: true, commitAccepted: false })
+    expect((await post(failed.app, root + '/step/product')).status).toBe(409)
+  })
+
+  it('returns controlled provider 403/429 status and never archives denied category', async () => {
+    for (const [status, expected] of [
+      [403, 403], [429, 429], [503, 502],
+    ] as const) {
+      const { app, commitPage, get } = setup({
+        providerStatus: status, collectionAuthorized: true,
+      })
+      expect((await post(app, root + '/step/product')).status).toBe(expected)
+      expect(get).toHaveBeenCalledTimes(1)
+      expect(commitPage).not.toHaveBeenCalled()
+    }
+  })
+
+  it('revoke purges archive without reading provider secrets; status is always unverified', async () => {
+    const { app, get, revoke, isAuthorized } = setup()
+    const coverageResponse = await app.request(root + '/coverage/product')
+    expect(coverageResponse.status).toBe(200)
+    expect(await coverageResponse.json()).toMatchObject({
+      authorized: false, state: 'not_started',
+      complete: false, importedIntoCanonicalAnalytics: false,
+    })
+    const response = await app.request(root + '/consent', { method: 'DELETE' })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ state: 'revoked', recordsPurged: true })
+    expect(revoke).toHaveBeenCalledWith({
+      workspaceId: 'ws_a', connectionId: 'conn_a', at: AT.toISOString(),
+    })
+    expect(isAuthorized).toHaveBeenCalledTimes(1)
+    expect(get).not.toHaveBeenCalled()
+  })
+})
