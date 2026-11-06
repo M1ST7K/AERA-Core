@@ -95,7 +95,7 @@ export function checkExternalWriteApproval(
 // This classifier only determines how read-only Ask AERA responds.
 // It is NOT an authorization check and must never trigger a provider write.
 const CHANGE_VERB =
-  /(?:^|[\s,:;!?])(?:создай|создайте|создать|добавь|добавьте|добавить|измени|измените|изменить|поменяй|поменяйте|поменять|обнови|обновите|обновить|исправь|исправить|внеси|внесите|внести|удали|удалите|удалить|назначь|назначить|перенеси|перенести|отправь|отправить|закрой|закрыть|create|add|update|edit|change|delete|remove|assign|send|close)(?=$|[\s.,:;!?])/iu
+  /(?:^|[\s,:;!?])(?:создай|создайте|создать|сделай|сделайте|сделать|заведи|заведите|завести|добавь|добавьте|добавить|измени|измените|изменить|поменяй|поменяйте|поменять|обнови|обновите|обновить|исправь|исправить|внеси|внесите|внести|удали|удалите|удалить|назначь|назначить|перенеси|перенести|отправь|отправить|закрой|закрыть|поставь|поставьте|поставить|запиши|запишите|записать|create|add|update|edit|change|delete|remove|assign|send|close)(?=$|[\s.,:;!?])/iu
 const WRITE_OBJECT =
   /(?:crm|битрикс|amo.?crm|мой.?склад|moysklad|hubspot|salesforce|zoho|pipedrive|сделк|задач|контакт|лид|контрагент|заказ|счет|счёт|платеж|платёж|карточк|ответственн|статус|запис|клиент|company|deal|lead|task|contact|order|invoice|record|customer)/iu
 const INFORMATIONAL_OPENING =
