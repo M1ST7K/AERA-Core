@@ -44,9 +44,23 @@ export type EntityFieldMap = {
    */
   status?: { path: FieldPath; classPath?: FieldPath }
   label?: { path: FieldPath }
-  relations?: Partial<Record<'customer' | 'lead' | 'outcome', { path: FieldPath; target: string }>>
+  relations?: Partial<
+    Record<
+      'customer' | 'lead' | 'outcome',
+      {
+        path: FieldPath
+        target: string
+        /** Only when another field holds one of these values (e.g. the owner type is «deal»). */
+        when?: { path: FieldPath; values: string[] }
+      }
+    >
+  >
   confirmed?: { always: true } | { path: FieldPath; values: string[] }
   refund?: { path: FieldPath; values: string[] }
+  /** Communication: which native values mean an incoming or outgoing message. */
+  messageDirection?: { path: FieldPath; incoming: string[]; outgoing: string[] }
+  /** Communication: the source marks the message done (an incoming one may be closed unanswered). */
+  messageClosed?: { path: FieldPath; values: string[] }
   crossReferences?: Array<{ field: string; path: FieldPath }>
   eventType?: { path: FieldPath }
   eventCount?: { path: FieldPath }

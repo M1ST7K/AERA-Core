@@ -148,6 +148,7 @@ export function extractRecord(
   for (const role of ['customer', 'lead', 'outcome'] as const) {
     const rule = map.relations?.[role]
     if (!rule) continue
+    if (rule.when && !matches(readPath(record, rule.when.path), rule.when.values)) continue
     const target = scalarString(readPath(record, rule.path))
     if (target !== undefined) {
       payload[`${role}_id`] = target
@@ -165,6 +166,17 @@ export function extractRecord(
       ? 'refund'
       : 'incoming'
   }
+  if (map.messageDirection) {
+    const raw = readPath(record, map.messageDirection.path)
+    if (matches(raw, map.messageDirection.incoming)) payload['message_direction'] = 'incoming'
+    else if (matches(raw, map.messageDirection.outgoing)) payload['message_direction'] = 'outgoing'
+    else invalid.push('message_direction')
+  }
+  if (map.messageClosed)
+    payload['message_closed'] = matches(
+      readPath(record, map.messageClosed.path),
+      map.messageClosed.values,
+    )
   const read = (rule: { path: string } | { fixed: string }) =>
     'fixed' in rule ? rule.fixed : scalarString(readPath(record, rule.path))
   if (map.campaignId) {

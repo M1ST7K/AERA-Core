@@ -20,6 +20,7 @@ import {
   type PaymentDecision,
   type AnalyticsAnnotation,
   type SavedChart,
+  type MailSlaPolicy,
   type StaleDealPolicy,
   type AnalyticsView,
   type DashboardLayout,
@@ -53,6 +54,12 @@ import {
 } from './platform-repository'
 
 /** Job states that still represent outstanding work for a connection. */
+
+export type StoredMailSlaPolicy = {
+  policy: MailSlaPolicy
+  updatedBy: string
+  updatedAt: string
+}
 
 export type StoredStaleDealPolicy = {
   policy: StaleDealPolicy
@@ -330,6 +337,9 @@ export interface WorkspaceRepository extends PlatformRepository {
   /** Stale-deal thresholds (R04); undefined until the owner saves one, then the default applies. */
   getStaleDealPolicy(): Promise<StoredStaleDealPolicy | undefined>
   setStaleDealPolicy(policy: StoredStaleDealPolicy): Promise<void>
+  /** E-mail reply SLA (R05); undefined until the owner saves one, then the default applies. */
+  getMailSlaPolicy(): Promise<StoredMailSlaPolicy | undefined>
+  setMailSlaPolicy(policy: StoredMailSlaPolicy): Promise<void>
 
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
   listAudit(): Promise<AuditEntry[]>
@@ -414,6 +424,7 @@ type WorkspaceData = {
   analyticsAnnotations: Map<string, AnalyticsAnnotation>
   savedCharts: Map<string, SavedChart>
   staleDealPolicy?: StoredStaleDealPolicy
+  mailSlaPolicy?: StoredMailSlaPolicy
   lifecycle: LifecycleMemory
   platform: PlatformState
   work: WorkState
@@ -826,6 +837,10 @@ export class MemoryTenantStore implements TenantStore {
       getStaleDealPolicy: async () => (d.staleDealPolicy ? clone(d.staleDealPolicy) : undefined),
       setStaleDealPolicy: async (policy) => {
         d.staleDealPolicy = clone(policy)
+      },
+      getMailSlaPolicy: async () => (d.mailSlaPolicy ? clone(d.mailSlaPolicy) : undefined),
+      setMailSlaPolicy: async (policy) => {
+        d.mailSlaPolicy = clone(policy)
       },
 
       appendAudit: async (entry) => {

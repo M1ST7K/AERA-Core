@@ -27,16 +27,28 @@ export type StaleDealPolicy = {
   rules: StaleDealRule[]
   /** Native deal fields the owner treats as key, on top of the source's required fields. */
   keyFields: string[]
+  /**
+   * Who gets the alert in Telegram/MAX: AERA user ids the owner chose (the head of sales), never
+   * every linked member. Empty = nobody, the list stays in the cabinet only.
+   */
+  recipients: string[]
+  /** Local hours in the workspace time zone when nothing is sent; null = no quiet hours. */
+  quietHours: { startHour: number; endHour: number } | null
 }
+
+export const STALE_DEAL_RECIPIENT_LIMIT = 20
 
 export const DEFAULT_STALE_DEAL_POLICY: StaleDealPolicy = {
   version: 1,
   defaultDays: STALE_DEAL_DAYS.default,
   rules: [],
   keyFields: [],
+  recipients: [],
+  quietHours: { startHour: 21, endHour: 9 },
 }
 
-export type StaleDealPolicyError = 'defaultDays' | 'rules' | 'keyFields'
+export type StaleDealPolicyError =
+  'defaultDays' | 'rules' | 'keyFields' | 'recipients' | 'quietHours'
 
 const ID = /^[A-Za-z0-9_.:-]{1,120}$/
 const FIELD = /^[A-Za-z0-9_.[\]-]{1,120}$/
@@ -81,9 +93,47 @@ export function parseStaleDealPolicy(
     return { error: 'keyFields' }
   if (rawFields.some((field) => typeof field !== 'string' || !FIELD.test(field)))
     return { error: 'keyFields' }
-  return {
-    policy: { version: 1, defaultDays, rules, keyFields: [...new Set(rawFields as string[])] },
+  const rawRecipients = body['recipients'] ?? []
+  if (!Array.isArray(rawRecipients) || rawRecipients.length > STALE_DEAL_RECIPIENT_LIMIT)
+    return { error: 'recipients' }
+  if (rawRecipients.some((id) => typeof id !== 'string' || !ID.test(id)))
+    return { error: 'recipients' }
+  const rawQuiet = body['quietHours'] === undefined ? DEFAULT_QUIET : body['quietHours']
+  let quietHours: StaleDealPolicy['quietHours'] = null
+  if (rawQuiet !== null) {
+    const quiet =
+      rawQuiet && typeof rawQuiet === 'object' ? (rawQuiet as Record<string, unknown>) : null
+    const hour = (value: unknown): value is number =>
+      typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 23
+    if (
+      !quiet ||
+      !hour(quiet['startHour']) ||
+      !hour(quiet['endHour']) ||
+      quiet['startHour'] === quiet['endHour']
+    )
+      return { error: 'quietHours' }
+    quietHours = { startHour: quiet['startHour'], endHour: quiet['endHour'] }
   }
+  return {
+    policy: {
+      version: 1,
+      defaultDays,
+      rules,
+      keyFields: [...new Set(rawFields as string[])],
+      recipients: [...new Set(rawRecipients as string[])],
+      quietHours,
+    },
+  }
+}
+
+const DEFAULT_QUIET = { startHour: 21, endHour: 9 }
+
+/** True inside the quiet window; the window may cross midnight (21 → 9). */
+export function inQuietHours(quiet: StaleDealPolicy['quietHours'], localHour: number): boolean {
+  if (!quiet) return false
+  return quiet.startHour < quiet.endHour
+    ? localHour >= quiet.startHour && localHour < quiet.endHour
+    : localHour >= quiet.startHour || localHour < quiet.endHour
 }
 
 /** Threshold for one stage: the stage rule, else the pipeline rule, else the default. */

@@ -60,8 +60,8 @@ const bitrix24: ApiPreset = {
   method: 'api',
   docsUrl: 'https://apidocs.bitrix24.ru/api-reference/crm/deals/crm-deal-list.html',
   reads: L(
-    'Сделки (сумма, валюта, стадия), лиды и контакты CRM через входящий вебхук.',
-    'CRM deals (amount, currency, stage), leads and contacts through an inbound webhook.',
+    'Сделки (сумма, валюта, стадия), лиды и контакты CRM, а также время и направление писем по сделкам (без текста писем) через входящий вебхук.',
+    'CRM deals (amount, currency, stage), leads and contacts, plus the time and direction of deal e-mails (never their text) through an inbound webhook.',
   ),
   notes: L(
     'Вебхуку достаточно права «CRM (crm)». Битрикс24 отдаёт по 50 записей за запрос.',
@@ -123,6 +123,33 @@ const bitrix24: ApiPreset = {
           },
         },
         list('contacts', 'customer', '/crm.contact.list.json'),
+        // R05: CRM e-mail activities as metadata for the reply SLA (crm.activity.list, TYPE_ID 4 =
+        // e-mail; DIRECTION 1 incoming, 2 outgoing; OWNER_TYPE_ID 2 = deal). Only the ids, times,
+        // direction and links are mapped: SUBJECT and DESCRIPTION are never read into AERA.
+        // Activities have no DATE_MODIFY; LAST_UPDATED is their change time.
+        {
+          ...list('emails', 'communication', '/crm.activity.list.json'),
+          // `select` asks Bitrix24 for these fields only, so the e-mail body never even crosses
+          // the wire into AERA's raw event store.
+          query: {
+            'order[ID]': 'ASC',
+            'filter[TYPE_ID]': '4',
+            ...Object.fromEntries(
+              [
+                'ID',
+                'OWNER_ID',
+                'OWNER_TYPE_ID',
+                'DIRECTION',
+                'COMPLETED',
+                'CREATED',
+                'LAST_UPDATED',
+              ].map((field, index) => [`select[${index}]`, field]),
+            ),
+          },
+          createdAtPath: 'CREATED',
+          updatedAtPath: 'LAST_UPDATED',
+          updatedSinceParam: 'filter[>LAST_UPDATED]',
+        },
       ],
       fieldMaps: {
         deals: {
@@ -141,6 +168,17 @@ const bitrix24: ApiPreset = {
           relations: { customer: { path: 'CONTACT_ID', target: 'contacts' } },
         },
         contacts: { label: { path: 'NAME' } },
+        emails: {
+          messageDirection: { path: 'DIRECTION', incoming: ['1'], outgoing: ['2'] },
+          messageClosed: { path: 'COMPLETED', values: ['Y'] },
+          relations: {
+            outcome: {
+              path: 'OWNER_ID',
+              target: 'deals',
+              when: { path: 'OWNER_TYPE_ID', values: ['2'] },
+            },
+          },
+        },
       },
       statusMaps: {
         // APOLOGY is the second built-in failure stage of every funnel («Анализ причины провала»).

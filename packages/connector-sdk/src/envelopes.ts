@@ -71,40 +71,46 @@ type AttributesFor<T extends CanonicalType> = T extends 'customer'
       ? { expectedValue?: Money; displayLabel?: string; statusClass?: string }
       : T extends 'payment'
         ? { direction: PaymentDirection; amount: Money; confirmed: boolean }
-        : T extends 'web_session'
-          ? Pick<WebSessionEntity, 'utm' | 'clickIds'> &
-              Partial<Pick<WebSessionEntity, 'landingPage' | 'referrer' | 'analyticsClientId'>>
-          : T extends 'marketing_performance'
-            ? Partial<
-                Pick<
-                  MarketingPerformanceEntity,
-                  | 'eventType'
-                  | 'eventCount'
-                  | 'periodStart'
-                  | 'periodEnd'
-                  | 'campaignId'
-                  | 'campaignName'
-                  | 'adAccountId'
-                  | 'adGroupId'
-                  | 'adId'
-                  | 'landingPage'
-                  | 'audienceType'
-                  | 'impressions'
-                  | 'clicks'
-                  | 'sessions'
-                  | 'activeUsers'
-                  | 'engagedSessions'
-                  | 'views'
-                  | 'addToCarts'
-                  | 'checkouts'
-                  | 'transactions'
-                  | 'spend'
-                  | 'conversions'
-                  | 'conversionValue'
-                  | 'utm'
+        : T extends 'communication'
+          ? {
+              channel: 'email'
+              messageDirection: 'incoming' | 'outgoing'
+              closedWithoutReply?: boolean
+            }
+          : T extends 'web_session'
+            ? Pick<WebSessionEntity, 'utm' | 'clickIds'> &
+                Partial<Pick<WebSessionEntity, 'landingPage' | 'referrer' | 'analyticsClientId'>>
+            : T extends 'marketing_performance'
+              ? Partial<
+                  Pick<
+                    MarketingPerformanceEntity,
+                    | 'eventType'
+                    | 'eventCount'
+                    | 'periodStart'
+                    | 'periodEnd'
+                    | 'campaignId'
+                    | 'campaignName'
+                    | 'adAccountId'
+                    | 'adGroupId'
+                    | 'adId'
+                    | 'landingPage'
+                    | 'audienceType'
+                    | 'impressions'
+                    | 'clicks'
+                    | 'sessions'
+                    | 'activeUsers'
+                    | 'engagedSessions'
+                    | 'views'
+                    | 'addToCarts'
+                    | 'checkouts'
+                    | 'transactions'
+                    | 'spend'
+                    | 'conversions'
+                    | 'conversionValue'
+                    | 'utm'
+                  >
                 >
-              >
-            : { displayLabel: string }
+              : { displayLabel: string }
 
 type EnvelopeBase = {
   workspaceId: string

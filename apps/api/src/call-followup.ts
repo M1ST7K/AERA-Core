@@ -12,8 +12,10 @@ import {
   type CallDocument,
   type CallWithoutDeal,
   type CanonicalRecord,
+  type Connection,
   type CrmObjectType,
   type FollowupCrmActivity,
+  type FollowupCrmParty,
   type PotentialCallLoss,
   type Workspace,
   type WorkspaceRole,
@@ -24,6 +26,12 @@ import type { Hono } from 'hono'
 import { bearer, HttpError, type Env } from './http'
 import type { ExtraAlert } from './telegram-notifications'
 import { escapeHtml, windowFor, type Lang } from './telegram-text'
+import {
+  recordStaleDealReceipt,
+  staleDealAlertKey,
+  staleDealAlertText,
+  staleDealDelivery,
+} from './stale-deal-alerts'
 
 const HOUR = 3_600_000
 const MAX_NATIVE_PAGES = 50
@@ -31,7 +39,12 @@ const MAX_NATIVE_PAGES = 50
 export const callPhoneHash = (phoneKey: string): string =>
   createHash('sha256').update(phoneKey, 'utf8').digest('hex')
 
-async function* nativeRecords(crm: CrmStore, workspaceId: string, type: CrmObjectType) {
+async function* nativeRecords(
+  crm: CrmStore,
+  workspaceId: string,
+  type: CrmObjectType,
+  scan: { complete: boolean } = { complete: true },
+) {
   let cursor: string | undefined
   for (let page = 0; page < MAX_NATIVE_PAGES; page += 1) {
     const result = await crm.listRecords(workspaceId, type, {
@@ -45,6 +58,8 @@ async function* nativeRecords(crm: CrmStore, workspaceId: string, type: CrmObjec
     if (!result.nextCursor) return
     cursor = result.nextCursor
   }
+  // Page cap reached: older contacts were not checked.
+  scan.complete = false
 }
 
 const refKey = (connectionId: string, type: string, id: string) => `${connectionId}|${type}|${id}`
@@ -53,15 +68,26 @@ function phoneHash(record: CanonicalRecord): string | null {
   return record.crossReferences.find((xref) => xref.field === 'phone_hash')?.value ?? null
 }
 
-function syncedActivities(records: readonly CanonicalRecord[]): FollowupCrmActivity[] {
+type SyncedLookup = {
+  activities: FollowupCrmActivity[]
+  parties: FollowupCrmParty[]
+  /** Per connection: contacts/leads that carry a phone, i.e. what could be matched at all. */
+  phoneRecords: Map<string, number>
+}
+
+function syncedActivities(records: readonly CanonicalRecord[]): SyncedLookup {
   const hashes = new Map<string, string>()
   const activities: FollowupCrmActivity[] = []
+  const parties: FollowupCrmParty[] = []
+  const phoneRecords = new Map<string, number>()
 
   for (const record of records) {
     if (record.deleted || (record.canonicalType !== 'customer' && record.canonicalType !== 'lead'))
       continue
     const hash = phoneHash(record)
     if (!hash) continue
+    phoneRecords.set(record.connectionId, (phoneRecords.get(record.connectionId) ?? 0) + 1)
+    parties.push({ phoneHash: hash })
     hashes.set(
       refKey(record.connectionId, record.source.providerEntityType, record.source.providerEntityId),
       hash,
@@ -99,18 +125,29 @@ function syncedActivities(records: readonly CanonicalRecord[]): FollowupCrmActiv
     })
   }
 
-  return activities
+  return { activities, parties, phoneRecords }
+}
+
+type NativeLookup = {
+  activities: FollowupCrmActivity[]
+  parties: FollowupCrmParty[]
+  contacts: number
+  companies: number
+  complete: boolean
 }
 
 async function nativeActivities(
   crm: CrmStore,
   workspaceId: string,
   wantedPhones: ReadonlySet<string>,
-): Promise<FollowupCrmActivity[]> {
+): Promise<NativeLookup> {
   const parties: Array<{ type: 'contact' | 'company'; id: string; phoneKey: string }> = []
+  const scan = { complete: true }
+  const checked = { contact: 0, company: 0 }
   for (const type of ['contact', 'company'] as const) {
-    for await (const record of nativeRecords(crm, workspaceId, type)) {
+    for await (const record of nativeRecords(crm, workspaceId, type, scan)) {
       if (record.objectType !== 'contact' && record.objectType !== 'company') continue
+      checked[type] += 1
       const phoneKey = normalizePhone(record.phone)
       if (!phoneKey || !wantedPhones.has(phoneKey)) continue
       parties.push({ type, id: record.id, phoneKey })
@@ -136,7 +173,85 @@ async function nativeActivities(
       })
     }
   }
-  return [...activities.values()]
+  return {
+    activities: [...activities.values()],
+    parties: parties.map((party) => ({ phoneKey: party.phoneKey })),
+    contacts: checked.contact,
+    companies: checked.company,
+    complete: scan.complete,
+  }
+}
+
+/**
+ * Which CRM sources the «звонок без сделки» check looked in. A source that could not be read
+ * says why, so «сделки нет» is never claimed for a CRM AERA could not see.
+ */
+export type CallLookupSource = {
+  connectionId: string
+  displayName: string
+  providerKey: string
+  status: string
+  /** Contacts/leads with a phone AERA could match against. */
+  phoneRecords: number
+  checked: boolean
+  /**
+   * `disconnected`: not read. `needs_permission`: the source asks to re-authorise or grant access.
+   * `no_phone_data`: nothing to match (no phones synced, or no access to contacts).
+   */
+  issue: 'disconnected' | 'needs_permission' | 'no_phone_data' | null
+}
+
+export type CallLookupFootprint = {
+  /** AERA's own CRM. `complete: false` = the contact scan hit its page cap. */
+  aeraCrm: { contacts: number; companies: number; complete: boolean }
+  sources: CallLookupSource[]
+}
+
+export type CallsWithoutDealScan = {
+  items: CallWithoutDeal[]
+  lookup: CallLookupFootprint
+  calls: ReadonlyMap<string, CallDocument>
+}
+
+const PHONE_SOURCE_TYPES = new Set(['customer', 'lead', 'opportunity', 'booking', 'order'])
+
+function lookupSources(
+  connections: readonly Connection[],
+  records: readonly CanonicalRecord[],
+  phoneRecords: ReadonlyMap<string, number>,
+): CallLookupSource[] {
+  const relevant = new Set(
+    records
+      .filter((record) => !record.deleted && PHONE_SOURCE_TYPES.has(record.canonicalType))
+      .map((record) => record.connectionId),
+  )
+  return connections
+    .filter((connection) => connection.category === 'crm' || relevant.has(connection.id))
+    .map((connection) => {
+      const phones = phoneRecords.get(connection.id) ?? 0
+      const status = connection.health.status
+      const issue: CallLookupSource['issue'] =
+        status === 'disconnected'
+          ? 'disconnected'
+          : status === 'action_required'
+            ? 'needs_permission'
+            : phones === 0
+              ? 'no_phone_data'
+              : null
+      return {
+        connectionId: connection.id,
+        displayName: connection.displayName,
+        providerKey: connection.providerKey,
+        status,
+        phoneRecords: phones,
+        checked: status !== 'disconnected',
+        issue,
+      }
+    })
+    .sort(
+      (a, b) =>
+        a.displayName.localeCompare(b.displayName) || a.connectionId.localeCompare(b.connectionId),
+    )
 }
 
 export async function loadCallsWithoutDeal(
@@ -145,6 +260,15 @@ export async function loadCallsWithoutDeal(
   now: Date,
   hours = CALL_FOLLOWUP_LIMITS.defaultHours,
 ): Promise<CallWithoutDeal[]> {
+  return (await scanCallsWithoutDeal(repo, crm, now, hours)).items
+}
+
+export async function scanCallsWithoutDeal(
+  repo: WorkspaceRepository,
+  crm: CrmStore,
+  now: Date,
+  hours = CALL_FOLLOWUP_LIMITS.defaultHours,
+): Promise<CallsWithoutDealScan> {
   const from = new Date(
     now.getTime() - (hours + CALL_FOLLOWUP_LIMITS.lookbackHours) * HOUR,
   ).toISOString()
@@ -162,34 +286,103 @@ export async function loadCallsWithoutDeal(
       limit: 50,
     }),
   )
-  const calls = documents
-    .filter((doc): doc is CallDocument => doc.kind === 'call')
-    .map((doc) => ({
-      id: doc.id,
-      phoneKey: doc.phoneKey,
-      direction: doc.direction,
-      outcome: doc.outcome,
-      occurredAt: doc.occurredAt,
-      durationSeconds: doc.durationSeconds,
-    }))
+  const callDocs = documents.filter((doc): doc is CallDocument => doc.kind === 'call')
+  const calls = callDocs.map((doc) => ({
+    id: doc.id,
+    phoneKey: doc.phoneKey,
+    direction: doc.direction,
+    outcome: doc.outcome,
+    occurredAt: doc.occurredAt,
+    durationSeconds: doc.durationSeconds,
+  }))
   const wanted = new Set(
     calls
       .filter((call) => call.direction === 'inbound' && call.phoneKey)
       .map((call) => call.phoneKey as string),
   )
-  if (wanted.size === 0) return []
+  const byId = new Map(callDocs.map((doc) => [doc.id, doc]))
+  const empty = (): CallsWithoutDealScan => ({
+    items: [],
+    lookup: { aeraCrm: { contacts: 0, companies: 0, complete: true }, sources: [] },
+    calls: byId,
+  })
+  if (wanted.size === 0) return empty()
 
-  const [native, synced] = await Promise.all([
+  const [native, records, connections] = await Promise.all([
     nativeActivities(crm, repo.workspaceId, wanted),
-    repo.listRecords().then(syncedActivities),
+    repo.listRecords(),
+    repo.listConnections(),
   ])
-  return findCallsWithoutDeal({
+  const synced = syncedActivities(records)
+  const items = findCallsWithoutDeal({
     calls,
-    activities: [...native, ...synced],
+    activities: [...native.activities, ...synced.activities],
+    parties: [...native.parties, ...synced.parties],
     now,
     hours,
     phoneHash: callPhoneHash,
   })
+  return {
+    items,
+    lookup: {
+      aeraCrm: {
+        contacts: native.contacts,
+        companies: native.companies,
+        complete: native.complete,
+      },
+      sources: lookupSources(connections, records, synced.phoneRecords),
+    },
+    calls: byId,
+  }
+}
+
+/** One call behind an item, with its telephony reference when AERA has it. */
+export type CallEvidence = {
+  id: string
+  occurredAt: string | null
+  outcome: string | null
+  durationSeconds: number | null
+  /**
+   * The telephony's own call id (MANGO `entry_id`) and connection. null for calls logged before
+   * AERA kept the reference, or entered by hand. MANGO has no public per-call URL, so the stable
+   * reference is this id, not a link.
+   */
+  provider: { connectionId: string; providerCallId: string } | null
+}
+
+export async function callEvidence(
+  repo: WorkspaceRepository,
+  docs: readonly CallDocument[],
+): Promise<CallEvidence[]> {
+  return repo.runSales(async (writer) =>
+    Promise.all(
+      docs.map(async (doc) => {
+        let provider: CallEvidence['provider'] = null
+        const hash =
+          doc.subjectType === 'telephony_call' && doc.subjectId?.startsWith('mango:')
+            ? doc.subjectId.slice('mango:'.length)
+            : null
+        if (hash && /^[a-f0-9]{40}$/.test(hash)) {
+          const marker = await writer.get(`idem_mango_call_${hash}`)
+          const body =
+            marker?.kind === 'idempotency' &&
+            marker.responseBody &&
+            typeof marker.responseBody === 'object'
+              ? (marker.responseBody as Record<string, unknown>)
+              : null
+          if (typeof body?.['entryId'] === 'string' && typeof body['connectionId'] === 'string')
+            provider = { connectionId: body['connectionId'], providerCallId: body['entryId'] }
+        }
+        return {
+          id: doc.id,
+          occurredAt: doc.occurredAt,
+          outcome: doc.outcome,
+          durationSeconds: doc.durationSeconds,
+          provider,
+        }
+      }),
+    ),
+  )
 }
 
 /**
@@ -515,11 +708,22 @@ export function registerCallFollowupRoutes(
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     const at = now()
-    const items = await loadCallsWithoutDeal(repo, deps.crm, at)
-    const potentialLoss = await loadCallLoss(repo, items, at)
+    const scan = await scanCallsWithoutDeal(repo, deps.crm, at)
+    const potentialLoss = await loadCallLoss(repo, scan.items, at)
+    const items = await Promise.all(
+      scan.items.map(async ({ phoneKey, callIds, ...item }) => ({
+        ...item,
+        key: callItemKey(phoneKey),
+        calls: await callEvidence(
+          repo,
+          callIds.flatMap((id) => scan.calls.get(id) ?? []),
+        ),
+      })),
+    )
     return c.json({
       hours: CALL_FOLLOWUP_LIMITS.defaultHours,
-      items: items.map(({ phoneKey, ...item }) => ({ ...item, key: callItemKey(phoneKey) })),
+      items,
+      lookup: scan.lookup,
       potentialLoss,
       canCreateTask: workspaceRoleHasPermission(membership.role, 'tasks.write'),
     })
@@ -616,6 +820,7 @@ export function startMaxCallFollowupScheduler(
           const known = new Set(account.lastAlertFingerprint?.split('|').filter(Boolean) ?? [])
           const freshKeys = new Set(current.filter((key) => !known.has(key)))
           const freshItems = items.filter((item) => freshKeys.has(callAlertKey(item.phoneKey)))
+          let callsDelivered = true
           if (freshItems.length > 0) {
             const loss = await loadCallLoss(repo, items, at).catch(() => null)
             const result = await options.send(
@@ -629,14 +834,45 @@ export function startMaxCallFollowupScheduler(
                 loss ? { ...loss, ...lossFor(loss, freshItems) } : null,
               ),
             )
-            if (result.kind !== 'accepted') continue
+            callsDelivered = result.kind === 'accepted'
           }
-          const otherKeys = [...known].filter((key) => !key.startsWith('call:'))
+          // Stale deals (R04) share this sweep so both write one fingerprint without racing.
+          const stale = await staleDealDelivery({
+            repo,
+            workspace,
+            userId: account.userId,
+            role: membership.role,
+            at,
+          })
+          const knownStale = [...known].filter((key) => key.startsWith('stale:'))
+          const freshStale = stale.deals.filter((deal) => !known.has(staleDealAlertKey(deal)))
+          let staleKeys = stale.keys.filter((key) => known.has(key))
+          if (freshStale.length > 0 && !stale.hold) {
+            const result = await options.send(
+              account.chatId,
+              staleDealAlertText(workspace.name, freshStale, account.language, false),
+            )
+            if (result.kind === 'accepted') {
+              staleKeys = stale.keys
+              await recordStaleDealReceipt(repo, {
+                userId: account.userId,
+                channel: 'max',
+                count: freshStale.length,
+                at,
+              }).catch(() => undefined)
+            } else staleKeys = knownStale
+          }
+          const otherKeys = [...known].filter(
+            (key) => !key.startsWith('call:') && !key.startsWith('stale:'),
+          )
+          const callKeys = callsDelivered
+            ? current
+            : [...known].filter((key) => key.startsWith('call:'))
           await options.maxStore.updateDeliveryState(
             account.maxUserId,
             {
               lastAlertFingerprint:
-                [...new Set([...otherKeys, ...current])].sort().join('|') || null,
+                [...new Set([...otherKeys, ...callKeys, ...staleKeys])].sort().join('|') || null,
             },
             at.toISOString(),
           )

@@ -77,7 +77,9 @@ const json = (status: number, body: unknown, headers: Record<string, string> = {
   ({ status, headers, body, bytes: 0, durationMs: 1 }) as JsonResponse
 const list = (records: unknown[]) => json(200, { result: records, total: records.length, time: {} })
 
-type Routes = Partial<Record<'mode' | 'deals' | 'leads' | 'contacts', () => JsonResponse>>
+type Routes = Partial<
+  Record<'mode' | 'deals' | 'leads' | 'contacts' | 'emails', () => JsonResponse>
+>
 
 function transportFor(routes: Routes, seen: string[] = []) {
   return async (request: SafeRequest): Promise<JsonResponse> => {
@@ -91,7 +93,9 @@ function transportFor(routes: Routes, seen: string[] = []) {
           ? routes.leads
           : path.endsWith('/crm.contact.list.json')
             ? routes.contacts
-            : undefined
+            : path.endsWith('/crm.activity.list.json')
+              ? (routes.emails ?? (() => list([])))
+              : undefined
     if (!route) return json(404, { error: 'ERROR_METHOD_NOT_FOUND' })
     return route()
   }
@@ -384,5 +388,58 @@ describe('Bitrix24 errors are never read as "leads switched off"', () => {
           json(404, { error: 'ERROR_METHOD_NOT_FOUND', error_description: 'Method not found!' }),
       }),
     ).toBe('VALIDATION_FAILED')
+  })
+})
+
+describe('Bitrix24 e-mail activities (R05 reply SLA)', () => {
+  const email = (id: string, direction: '1' | '2', owner: [string, string], completed = 'N') => ({
+    ID: id,
+    OWNER_TYPE_ID: owner[0],
+    OWNER_ID: owner[1],
+    DIRECTION: direction,
+    COMPLETED: completed,
+    CREATED: '2026-09-02T10:00:00+03:00',
+    LAST_UPDATED: '2026-09-02T10:00:00+03:00',
+    // A portal that ignores `select` still must not leak content into the canonical payload.
+    SUBJECT: 'Коммерческое предложение',
+    DESCRIPTION: 'Текст письма клиента',
+  })
+
+  it('reads only e-mail metadata and links an e-mail to a deal only when the deal owns it', async () => {
+    const { connector } = connectorFor(classic)
+    const { events, seen } = await syncAll({
+      ...classic,
+      emails: () =>
+        list([
+          email('91', '1', ['2', '1']),
+          email('92', '2', ['2', '1']),
+          email('93', '1', ['3', '7'], 'Y'),
+        ]),
+    })
+    expect(seen.some((path) => path.endsWith('/crm.activity.list.json'))).toBe(true)
+    const byId = (id: string) =>
+      events.find((e) => e.providerEntityType === 'emails' && e.providerEntityId === id)
+    expect(byId('91')?.payload).toMatchObject({
+      message_direction: 'incoming',
+      message_closed: false,
+      outcome_id: '1',
+      outcome_type: 'deals',
+    })
+    expect(byId('92')?.payload['message_direction']).toBe('outgoing')
+    // Owned by a contact, not a deal: no deal link is invented.
+    expect(byId('93')?.payload['outcome_id']).toBeUndefined()
+    expect(byId('93')?.payload['message_closed']).toBe(true)
+    const text = JSON.stringify(events.filter((e) => e.providerEntityType === 'emails'))
+    expect(text).not.toContain('Коммерческое')
+    expect(text).not.toContain('Текст письма')
+
+    const normalized = await connector.normalize({
+      envelope: { providerEntityType: 'emails', providerEntityId: '91' } as never,
+      payload: byId('91')!.payload,
+    } as never)
+    expect(normalized[0]).toMatchObject({
+      canonicalType: 'communication',
+      attributes: { channel: 'email', messageDirection: 'incoming' },
+    })
   })
 })

@@ -244,6 +244,16 @@ export const staleDealPolicies = pgTable('stale_deal_policies', {
   updatedAt: tstz('updated_at').notNull(),
 })
 
+/** AI Revenue R05: the e-mail reply SLA target and business hours per workspace (no PII). */
+export const mailSlaPolicies = pgTable('mail_sla_policies', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  policy: jsonb('policy').notNull(),
+  updatedBy: text('updated_by').notNull(),
+  updatedAt: tstz('updated_at').notNull(),
+})
+
 export const savedCharts = pgTable(
   'saved_charts',
   {
@@ -1770,6 +1780,7 @@ export const TENANT_TABLES = [
   analyticsAnnotations,
   savedCharts,
   staleDealPolicies,
+  mailSlaPolicies,
   connections,
   connectorCredentials,
   mappingProfiles,

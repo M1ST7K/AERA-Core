@@ -73,11 +73,26 @@ export type CallWithoutDeal = {
    * stay in the list but never feed the potential-loss estimate.
    */
   qualified: boolean
+  /** AERA call-log ids of this number in the window, newest first (at most 5): the evidence. */
+  callIds: string[]
+  /**
+   * What the CRM lookup found for this number. `no_party`: no contact/customer has it.
+   * `party_without_deal`: a contact has it but no lead/deal was opened around the call, which
+   * also covers a deal the AERA connection may not be allowed to read.
+   */
+  match: 'no_party' | 'party_without_deal'
 }
+
+/** A CRM contact/customer that carries a phone (raw key or SHA-256 of it). */
+export type FollowupCrmParty = { phoneKey?: string | null; phoneHash?: string | null }
+
+export const CALL_EVIDENCE_IDS = 5
 
 export type CallFollowupInput = {
   calls: readonly FollowupCall[]
   activities: readonly FollowupCrmActivity[]
+  /** Contacts/customers seen during the lookup; only used to explain the match. */
+  parties?: readonly FollowupCrmParty[]
   now: Date
   hours?: number
   /** SHA-256(normalized phone), supplied by the I/O layer so this domain package stays crypto-free. */
@@ -96,14 +111,18 @@ export function findCallsWithoutDeal(input: CallFollowupInput): CallWithoutDeal[
   const hours = clampFollowupHours(input.hours)
   const now = input.now.getTime()
   const from = now - (hours + CALL_FOLLOWUP_LIMITS.lookbackHours) * HOUR
-  const groups = new Map<string, { at: number[]; missed: number; qualified: boolean }>()
+  const groups = new Map<
+    string,
+    { at: number[]; ids: Array<{ id: string; at: number }>; missed: number; qualified: boolean }
+  >()
 
   for (const call of input.calls) {
     if (call.direction !== 'inbound' || !call.phoneKey) continue
     const at = call.occurredAt ? Date.parse(call.occurredAt) : Number.NaN
     if (!Number.isFinite(at) || at < from || at > now) continue
-    const group = groups.get(call.phoneKey) ?? { at: [], missed: 0, qualified: false }
+    const group = groups.get(call.phoneKey) ?? { at: [], ids: [], missed: 0, qualified: false }
     group.at.push(at)
+    group.ids.push({ id: call.id, at })
     const missed = call.outcome === 'missed' || call.outcome === 'voicemail'
     if (missed) group.missed += 1
     const duration = call.durationSeconds
@@ -130,6 +149,9 @@ export function findCallsWithoutDeal(input: CallFollowupInput): CallWithoutDeal[
       return activity.phoneKey === phoneKey || (hash !== undefined && activity.phoneHash === hash)
     })
     if (handled) continue
+    const known = (input.parties ?? []).some(
+      (party) => party.phoneKey === phoneKey || (hash !== undefined && party.phoneHash === hash),
+    )
     result.push({
       phoneKey,
       masked: maskPhone(phoneKey),
@@ -138,6 +160,11 @@ export function findCallsWithoutDeal(input: CallFollowupInput): CallWithoutDeal[
       firstAt: new Date(firstAt).toISOString(),
       lastAt: new Date(lastAt).toISOString(),
       qualified: group.qualified,
+      callIds: group.ids
+        .sort((a, b) => b.at - a.at || a.id.localeCompare(b.id))
+        .slice(0, CALL_EVIDENCE_IDS)
+        .map((item) => item.id),
+      match: known ? 'party_without_deal' : 'no_party',
     })
   }
 

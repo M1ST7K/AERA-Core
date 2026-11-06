@@ -34,6 +34,10 @@ export type ExtraAlert = {
   compose: (freshKeys: ReadonlySet<string>) => string
   /** Optional one-tap actions for the fresh items, shown above «Посмотреть в AERA». */
   actions?: (freshKeys: ReadonlySet<string>) => ReadonlyArray<AlertAction>
+  /** True inside the recipient's quiet hours: keys stay current, nothing is sent now. */
+  hold?: boolean
+  /** Called after the message was sent, for a delivery receipt. */
+  onDelivered?: (freshKeys: ReadonlySet<string>) => Promise<void>
 }
 
 export type AlertAction = { text: string; callback_data: string }
@@ -41,6 +45,8 @@ export type AlertAction = { text: string; callback_data: string }
 type ExtraAlertInput = {
   repo: WorkspaceRepository
   workspace: Workspace
+  /** The AERA user the Telegram account belongs to (per-user visibility and opt-in). */
+  userId: string
   role: WorkspaceRole
   lang: Lang
   at: Date
@@ -224,6 +230,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             const input = {
               repo,
               workspace,
+              userId: account.userId,
               role: membership.role,
               lang,
               at,
@@ -292,7 +299,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             let sentExtra = false
             for (const extra of extras) {
               const freshKeys = new Set(extra.keys.filter((key) => !known.has(key)))
-              if (freshKeys.size === 0) continue
+              if (freshKeys.size === 0 || extra.hold) continue
               await send(
                 options.config,
                 account.telegramUserId,
@@ -302,6 +309,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               )
               await remember([...freshKeys])
               sentExtra = true
+              await extra.onDelivered?.(freshKeys).catch(() => undefined)
             }
             // Resolved problems are forgotten, so a recurrence is reported again. The active
             // mature CAC-period key above is deliberately retained until a newer period takes over.

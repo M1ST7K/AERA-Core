@@ -142,6 +142,8 @@ describe('stale deal routes', () => {
     const { call } = await app()
     expect((await call('member', 'PUT', '/policy', { defaultDays: 7 })).status).toBe(403)
     expect((await call('owner', 'PUT', '/policy', { defaultDays: 0 })).status).toBe(400)
+    expect((await call('owner', 'PUT', '/policy', { recipients: ['stranger'] })).status).toBe(400)
+    expect((await call('owner', 'PUT', '/policy', { recipients: ['member'] })).status).toBe(200)
     expect((await call('stranger', 'GET', '')).status).toBe(404)
   })
 })

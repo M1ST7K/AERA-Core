@@ -91,6 +91,7 @@ const RELATIONS_FOR: Partial<Record<CanonicalType, Array<'customer' | 'lead' | '
   booking: ['customer', 'lead'],
   order: ['customer', 'lead'],
   payment: ['customer', 'outcome'],
+  communication: ['customer', 'outcome'],
 }
 
 /**
@@ -182,12 +183,23 @@ export function validateMapping(
       if (!map.campaignId) add(k, 'campaignId', 'CAMPAIGN_REQUIRED')
       if (!resource.createdAtPath) add(k, 'createdAtPath', 'DATE_REQUIRED')
     }
+    if ((map.messageDirection || map.messageClosed) && type !== 'communication')
+      add(
+        k,
+        map.messageDirection ? 'messageDirection' : 'messageClosed',
+        'FIELD_NOT_ALLOWED_FOR_TYPE',
+      )
+    if (type === 'communication') {
+      if (!map.messageDirection) add(k, 'messageDirection', 'DIRECTION_REQUIRED')
+      if (!resource.createdAtPath) add(k, 'createdAtPath', 'DATE_REQUIRED')
+      if (map.label) add(k, 'label', 'FIELD_NOT_ALLOWED_FOR_TYPE')
+    }
     if (type === 'payment') {
       if (!map.amount) add(k, 'amount', 'AMOUNT_REQUIRED')
       if (!map.confirmed) add(k, 'confirmed', 'CONFIRMATION_RULE_REQUIRED')
     }
     for (const [role, rule] of Object.entries(map.relations ?? {}) as Array<
-      ['customer' | 'lead' | 'outcome', { path: string; target: string }]
+      ['customer' | 'lead' | 'outcome', { path: string; target: string; when?: { path: string } }]
     >) {
       if (!(RELATIONS_FOR[type] ?? []).includes(role)) {
         add(k, `relations.${role}`, 'FIELD_NOT_ALLOWED_FOR_TYPE')
@@ -197,6 +209,8 @@ export function validateMapping(
       if (!target || !RELATION_TARGET[role](target.entityType))
         add(k, `relations.${role}`, 'UNKNOWN_RELATION_TARGET')
       if (!isValidPath(rule.path)) add(k, `relations.${role}`, 'INVALID_PATH')
+      if (rule.when && !isValidPath(rule.when.path))
+        add(k, `relations.${role}.when`, 'INVALID_PATH')
     }
     const xrefNames = new Set<string>()
     for (const xref of map.crossReferences ?? []) {

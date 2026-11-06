@@ -24,6 +24,7 @@ import {
   isWorkspaceReportingPeriod,
   parseAnalyticsViewState,
   parseSavedChartSpec,
+  parseMailSlaPolicy,
   parseStaleDealPolicy,
 } from '@aera/domain'
 import {
@@ -1124,6 +1125,32 @@ export class DrizzleTenantStore implements TenantStore {
         // A stored policy that no longer parses is ignored, so the default applies.
         if ('error' in parsed) return undefined
         return { policy: parsed.policy, updatedBy: row.updatedBy, updatedAt: iso(row.updatedAt) }
+      },
+      async getMailSlaPolicy() {
+        const [row] = await db.select().from(s.mailSlaPolicies).where(W(s.mailSlaPolicies)).limit(1)
+        if (!row) return undefined
+        const policy = parseMailSlaPolicy(row.policy)
+        if (!policy) return undefined
+        return { policy, updatedBy: row.updatedBy, updatedAt: iso(row.updatedAt) }
+      },
+      async setMailSlaPolicy(stored) {
+        const values = {
+          workspaceId,
+          policy: stored.policy,
+          updatedBy: stored.updatedBy,
+          updatedAt: stored.updatedAt,
+        }
+        await db
+          .insert(s.mailSlaPolicies)
+          .values(values)
+          .onConflictDoUpdate({
+            target: s.mailSlaPolicies.workspaceId,
+            set: {
+              policy: values.policy,
+              updatedBy: values.updatedBy,
+              updatedAt: values.updatedAt,
+            },
+          })
       },
       async setStaleDealPolicy(stored) {
         const values = {

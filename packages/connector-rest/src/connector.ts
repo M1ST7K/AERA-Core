@@ -317,13 +317,19 @@ export function createRestClient(options: RestConnectorOptions) {
       // endpoint or method. None of these proves the user's password is wrong.
       // Only an explicit authentication refusal (401) is credential evidence.
       if (response.status === 404 || response.status === 405)
-        throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token endpoint path or method is unsupported')
+        throw new ConnectorError(
+          'PROVIDER_SCHEMA_CHANGED',
+          'Token endpoint path or method is unsupported',
+        )
       throw error
     }
     const token = scalarString(readPath(response.body, auth.tokenPath))
     // eslint-disable-next-line no-control-regex
     if (!token || /[\u0000-\u001f\u007f]/.test(token))
-      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Token endpoint response has no usable access token')
+      throw new ConnectorError(
+        'PROVIDER_SCHEMA_CHANGED',
+        'Token endpoint response has no usable access token',
+      )
     exchanged = { token, key, expiresAt: Date.now() + auth.ttlSeconds * 1000 }
     return token
   }
@@ -964,6 +970,27 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
                   : refund
                     ? 'refunded'
                     : 'payment_recorded',
+              relations: { ...(customer ? { customer } : {}), ...(outcome ? { outcome } : {}) },
+              crossReferences,
+              presentFields,
+            }),
+          ]
+        }
+        case 'communication': {
+          const direction = payload['message_direction']
+          if (direction !== 'incoming' && direction !== 'outgoing')
+            throw new ConnectorError('MAPPING_INVALID', 'Message has no direction')
+          // Metadata only: channel, direction, closed flag and links. No subject or body.
+          return [
+            buildEnvelope(envelope, {
+              canonicalType: 'communication',
+              attributes: {
+                channel: 'email',
+                messageDirection: direction,
+                ...(direction === 'incoming' && payload['message_closed'] === true
+                  ? { closedWithoutReply: true }
+                  : {}),
+              },
               relations: { ...(customer ? { customer } : {}), ...(outcome ? { outcome } : {}) },
               crossReferences,
               presentFields,
