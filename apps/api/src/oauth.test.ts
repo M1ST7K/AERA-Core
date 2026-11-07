@@ -610,10 +610,10 @@ describe('api: oauth connect', () => {
       false,
       true,
       true,
-      false,
+      true, // Metrica configured for consent-first counter discovery
       false,
       true,
-      true, // Metrica configured for consent-first counter discovery
+      false,
       false,
       true,
       true,
