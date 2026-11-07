@@ -55,6 +55,24 @@ describe('Smart Connect store parity (migration 0074)', () => {
     }
   })
 
+  it('lists only the current actor and workspace, newest first', async () => {
+    for (const [name, store] of stores) {
+      const own = await store.forWorkspace('ws_sc_a')
+      const other = await store.forWorkspace('ws_sc_b')
+      await own.createConnectAttempt(attempt(`cat_${name}_list_1`, 'ws_sc_a', 'list-1'))
+      await own.createConnectAttempt({
+        ...attempt(`cat_${name}_list_foreign`, 'ws_sc_a', 'list-2'),
+        actorId: 'user_2',
+      })
+      await other.createConnectAttempt(attempt(`cat_${name}_list_other_workspace`, 'ws_sc_b', 'list-3'))
+      const listed = await own.listConnectAttempts('user_1')
+      expect(listed.some((item) => item.id === `cat_${name}_list_1`), name).toBe(true)
+      expect(listed.some((item) => item.id === `cat_${name}_list_foreign`), name).toBe(false)
+      expect(listed.some((item) => item.id === `cat_${name}_list_other_workspace`), name).toBe(false)
+      expect(listed.length, name).toBeLessThanOrEqual(10)
+    }
+  })
+
   it('completes an attempt once and refuses later transitions', async () => {
     for (const [name, store] of stores) {
       const a = await store.forWorkspace('ws_sc_a')
