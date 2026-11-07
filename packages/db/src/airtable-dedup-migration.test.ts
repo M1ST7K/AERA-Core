@@ -75,7 +75,9 @@ describe('migration 0080: one active Airtable dataset per tenant', () => {
       .where(eq(connections.id, 'conn_air_table2'))
     await pg.db.insert(connections).values(source('conn_air_reconnect', 'ws_air_a', TABLE_TWO))
     const all = await pg.db.select().from(connections)
-    expect(all.filter((row) => row.workspaceId === 'ws_air_a' && row.status !== 'disconnected')).toHaveLength(2)
+    expect(
+      all.filter((row) => row.workspaceId === 'ws_air_a' && row.status !== 'disconnected'),
+    ).toHaveLength(2)
     expect(all.filter((row) => row.workspaceId === 'ws_air_b')).toHaveLength(1)
   })
 
