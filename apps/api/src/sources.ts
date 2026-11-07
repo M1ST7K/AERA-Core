@@ -54,7 +54,7 @@ import {
   type WorkspacePermission,
   type WorkspaceRole,
 } from '@aera/domain'
-import { enqueueSyncJob, type WorkspaceRepository } from '@aera/ingestion'
+import { ActiveSourceIdentityConflictError, enqueueSyncJob, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { STALE_AFTER_SECONDS } from '@aera/metrics'
 import type { Context, Hono } from 'hono'
@@ -468,6 +468,8 @@ export async function activateRestSource(
     } catch (error) {
       if (error instanceof EntitlementError)
         throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+      if (error instanceof ActiveSourceIdentityConflictError)
+        throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
       throw error
     }
   }
