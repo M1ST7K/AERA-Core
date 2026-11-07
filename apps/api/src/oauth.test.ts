@@ -166,8 +166,7 @@ function ads(request: SafeRequest): JsonResponse | null {
         refresh_token: 'air-refresh-1',
         token_type: 'Bearer',
         expires_in: 3600,
-        scope:
-          'data.records:read data.recordComments:read schema.bases:read user.email:read workspacesAndBases:read',
+        scope: 'data.records:read schema.bases:read',
       })
     }
     if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'air-refresh-1')
@@ -1556,8 +1555,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(url.searchParams.get('redirect_uri')).toBe(
       'https://aera-platform.ru/api/connect/callback/airtable',
     )
-    expect(url.searchParams.get('scope')).toBe(
-      'data.records:read data.recordComments:read schema.bases:read user.email:read workspacesAndBases:read',
+    expect(url.searchParams.get('scope')).toBe('data.records:read schema.bases:read')
+    expect(url.searchParams.get('scope')).not.toMatch(
+      /workspacesAndBases|recordComments|user\.email/,
     )
     expect(url.searchParams.get('scope')).not.toMatch(/write|manage/)
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
@@ -1641,6 +1641,52 @@ describe('api: generic oauth providers (ADR-018)', () => {
       tableId: 'tbl12345678901234',
     })
     expect(replay.status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('marks the owned Airtable attempt FAILED when a consumed callback cannot exchange tokens', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const ws = `/workspaces/${workspaceId}`
+    const opened = await call<SmartConnectAttemptCreatedDto>(
+      owner,
+      'POST',
+      `${ws}/smart-connect/attempts`,
+      { providerId: 'airtable', idempotencyKey: 'airtable-bad-token-once' },
+    )
+    expect(opened.status).toBe(201)
+    expect(opened.body.attempt.state).toBe('WAITING_PROVIDER_AUTH')
+    const started = await call<OAuthStartDto>(owner, 'POST', `${ws}/sources/oauth/airtable/start`, {
+      attemptId: opened.body.attempt.id,
+    })
+    expect(started.status).toBe(200)
+    const failed = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/complete', {
+      code: 'invalid-grant-code',
+      state: stateOf(started.body.authorizeUrl),
+      nonce: started.body.nonce,
+    })
+    expect(failed.status).toBe(502)
+    expect(failed.body.error.code).toBe('OAUTH_EXCHANGE_FAILED')
+    const progress = await call<{ attempt: { state: string; failureCode: string } }>(
+      owner,
+      'GET',
+      `${ws}/smart-connect/attempts/${opened.body.attempt.id}`,
+    )
+    expect(progress.status).toBe(200)
+    expect(progress.body.attempt).toMatchObject({
+      state: 'FAILED',
+      failureCode: 'OAUTH_EXCHANGE_FAILED',
+    })
+    expect(
+      await (await api.runtime.store.forWorkspace(workspaceId)).listConnections(),
+    ).toHaveLength(0)
+    const replay = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/complete', {
+      code: 'air-code',
+      state: stateOf(started.body.authorizeUrl),
+      nonce: started.body.nonce,
+    })
+    expect(replay.status).toBeGreaterThanOrEqual(400)
+    expect(
+      await (await api.runtime.store.forWorkspace(workspaceId)).listConnections(),
+    ).toHaveLength(0)
   })
 
   it('binds a standalone merchant OAuth callback to the signed shop and stores an offline token', async () => {
