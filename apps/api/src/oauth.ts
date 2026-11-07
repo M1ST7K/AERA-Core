@@ -214,7 +214,10 @@ export function verifyOAuthState(token: string, secret: string, now: Date): OAut
       (typeof state.scope !== 'string' ||
         !state.scope.trim() ||
         state.scope.length > 2_048 ||
-        /[\u0000-\u001f\u007f]/.test(state.scope))) ||
+        Array.from(state.scope).some((character) => {
+          const code = character.charCodeAt(0)
+          return code < 32 || code === 127
+        }))) ||
     (state.vals !== undefined &&
       (typeof state.vals !== 'object' ||
         state.vals === null ||
@@ -1319,7 +1322,7 @@ async function completeBitrix(
   url.searchParams.set('client_secret', client.clientSecret)
   url.searchParams.set('code', code)
   let tokens: OAuthTokens
-  let grantedScopes: string[] = []
+  let grantedScopes: string[]
   try {
     const response = await (deps.restTransport ?? safeGetJson)({
       url,
