@@ -85,62 +85,21 @@ prepare_runtime_env() {
     grep -q "^${key}=true$" "$RUNTIME_ENV_FILE" && flags_on+=("$key")
   done
   printf 'deploy: feature flags on: %s\n' "${flags_on[*]:-none}"
-  local voice_workspaces
+  local voice_workspaces voice_count
+  voice_count="$(grep -c '^AERA_ASK_VOICE_STT_WORKSPACE_IDS=' "$RUNTIME_ENV_FILE" || true)"
+  [[ "$voice_count" -le 1 ]] || fail "duplicate voice STT workspace allowlist"
   voice_workspaces="$(grep '^AERA_ASK_VOICE_STT_WORKSPACE_IDS=' "$RUNTIME_ENV_FILE" || true)"
-  if grep -q '^AERA_ASK_VOICE_STT_ENABLED=true "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 ]]; then
-    RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"; chmod 600 "$RUNTIME_API_ENV_FILE"
-    if [[ "$cloudru_count" == "1" ]]; then for key in "${api_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done; fi
-    if [[ -n "$voice_workspaces" ]]; then printf '%s\n' "$voice_workspaces" >> "$RUNTIME_API_ENV_FILE"; fi
-    if [[ "$max_count" == "4" ]]; then for key in "${max_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
-    for key in "${payment_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
-    if [[ "$woocommerce_count" == "2" ]]; then for key in "${woocommerce_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
-    # Sign-in through AERA for MCP clients (ADR-021): API only.
-    if [[ "$mcp_oauth_count" == "2" ]]; then for key in "${mcp_oauth_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
-    # AI unit prices and operator ids: only set values reach the API, the worker never needs them.
-    for key in "${ai_spend_keys[@]}"; do grep "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
-  fi
-
-  RUNTIME_COMPOSE_FILE="$(mktemp /tmp/aera-runtime.XXXXXX.yml)"; chmod 600 "$RUNTIME_COMPOSE_FILE"
-  { printf 'services:\n'; printf '  api:\n'; printf '    env_file:\n'; printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"; [[ -z "$RUNTIME_API_ENV_FILE" ]] || printf '      - %s\n' "$RUNTIME_API_ENV_FILE"; printf '  worker:\n'; printf '    env_file:\n'; printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"; } > "$RUNTIME_COMPOSE_FILE"
-  printf 'deploy: MCP sign-in through AERA: %s\n' "$([[ "$mcp_oauth_count" == "2" ]] && printf enabled || printf disabled)"
-  printf 'deploy: AI spend settings: %s\n' "$([[ "$ai_spend_count" -gt 0 ]] && printf "$ai_spend_count" || printf none)"
-  printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s, MAX: %s, payment keys: %s, OAuth clients: GOOGLE_ANALYTICS%s, WooCommerce keys: %s)\n' "$RUNTIME_ENV_FILE" "$([[ "$cloudru_count" == "1" ]] && printf enabled || printf disabled)" "$([[ "$max_count" == "4" ]] && printf enabled || printf disabled)" "$([[ "$payment_count" -gt 0 ]] && printf "$payment_count" || printf none)" "${oauth_names[*]:+ ${oauth_names[*]}}" "$([[ "$woocommerce_count" == "2" ]] && printf enabled || printf disabled)"
-}
-prepare_runtime_env
-
-docker() { command docker --host unix:///var/run/docker.sock "$@"; }
-compose() { local args=(--project-name aera-production --env-file /dev/null -f "$COMPOSE_FILE"); [[ -z "$RUNTIME_COMPOSE_FILE" ]] || args+=(-f "$RUNTIME_COMPOSE_FILE"); docker compose "${args[@]}" "$@"; }
-compose version >/dev/null
-[[ -f "$COMPOSE_FILE" ]] || fail "compose file not found: $COMPOSE_FILE"
-rollback_tag=""
-old_image_id="$(docker image inspect aera-app:prod --format '{{.Id}}' 2>/dev/null || true)"
-if [[ -n "$old_image_id" ]]; then rollback_tag="aera-app:rollback-$(date -u +%Y%m%dT%H%M%SZ)"; docker tag "$old_image_id" "$rollback_tag"; printf 'deploy: preserved previous image as %s\n' "$rollback_tag"; fi
-printf 'deploy: building %s at %s\n' "$sha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-compose build --pull migrate
-printf 'deploy: starting production stack\n'
-compose up -d --remove-orphans
-service_health() { local service="$1" container_id; container_id="$(compose ps -q "$service" 2>/dev/null || true)"; [[ -n "$container_id" ]] || return 0; docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container_id" 2>/dev/null || true; }
-attempts=$(( (WAIT_SECONDS + 1) / 2 )); last_health=""; api_health=""; worker_health=""
-for ((attempt = 1; attempt <= attempts; attempt += 1)); do
-  api_health="$(service_health api)"; worker_health="$(service_health worker)"; last_health="$(curl --fail --silent --show-error --max-time 5 "$PUBLIC_HEALTH_URL" 2>/dev/null || true)"
-  if [[ "$api_health" == "healthy" && "$worker_health" == "healthy" && "$last_health" == *'"status":"ok"'* && "$last_health" == *"\"commitSha\":\"$sha\""* ]]; then printf 'deploy: api=healthy worker=healthy commitSha=%s\n' "$sha"; compose ps; exit 0; fi
-  sleep 2
-done
-printf 'deploy: health did not converge to %s within %ss (api=%s worker=%s)\n' "$sha" "$WAIT_SECONDS" "${api_health:-missing}" "${worker_health:-missing}" >&2
-if [[ -n "$last_health" ]]; then printf 'deploy: last health payload: %s\n' "$last_health" >&2; fi
-compose ps >&2 || true
-if [[ -n "$rollback_tag" ]]; then printf 'deploy: previous image is preserved as %s\n' "$rollback_tag" >&2; printf 'deploy: do not roll application code back automatically after migrations; assess schema compatibility first\n' >&2; fi
-exit 1
- "$RUNTIME_ENV_FILE"; then
-    [[ "$voice_workspaces" =~ ^AERA_ASK_VOICE_STT_WORKSPACE_IDS=ws_[a-zA-Z0-9_-]+(,ws_[a-zA-Z0-9_-]+)*$ ]] || fail "voice STT requires a valid workspace allowlist"
-    [[ "$cloudru_count" == "1" ]] || fail "voice STT requires Cloud.ru API key"
-  fi
   if [[ -n "$voice_workspaces" ]]; then
     [[ "$voice_workspaces" =~ ^AERA_ASK_VOICE_STT_WORKSPACE_IDS=ws_[a-zA-Z0-9_-]+(,ws_[a-zA-Z0-9_-]+)*$ ]] || fail "invalid voice STT workspace allowlist"
+  fi
+  if grep -q '^AERA_ASK_VOICE_STT_ENABLED=true$' "$RUNTIME_ENV_FILE"; then
+    [[ -n "$voice_workspaces" ]] || fail "voice STT requires a workspace allowlist"
+    [[ "$cloudru_count" == "1" ]] || fail "voice STT requires Cloud.ru API key"
   fi
   if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 ]]; then
     RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"; chmod 600 "$RUNTIME_API_ENV_FILE"
     if [[ "$cloudru_count" == "1" ]]; then for key in "${api_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done; fi
+    if [[ -n "$voice_workspaces" ]]; then printf '%s\n' "$voice_workspaces" >> "$RUNTIME_API_ENV_FILE"; fi
     if [[ "$max_count" == "4" ]]; then for key in "${max_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
     for key in "${payment_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
     if [[ "$woocommerce_count" == "2" ]]; then for key in "${woocommerce_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
