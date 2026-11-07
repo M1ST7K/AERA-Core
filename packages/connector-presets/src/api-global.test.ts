@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { discoverPresetValues } from './compile'
+import { compileOAuthPreset, discoverPresetValues } from './compile'
 import { GLOBAL_PRESETS } from './global'
 import { presetById } from './index'
 import { describePresetFixtures, HISTORY_FROM, NOW, type Fixture } from './testing'
@@ -1183,6 +1183,23 @@ const GLOBAL_FIXTURES: Record<string, Fixture> = {
 }
 
 describePresetFixtures('global api presets', GLOBAL_PRESETS, GLOBAL_FIXTURES)
+
+it('Airtable OAuth supports explicitly classified bookings/products without silently coercing to deals', () => {
+  const preset = presetById('airtable')!
+  for (const entity of ['booking', 'product_or_service']) {
+    const compiled = compileOAuthPreset(preset, {
+      baseId: 'appAAAAAAAAAAAAAA',
+      tableId: 'tblBBBBBBBBBBBBBB',
+      entity,
+      currency: 'USD',
+    })
+    expect(compiled.config.resources[0]?.entityType).toBe(entity)
+    expect(compiled.config.resources[0]?.path).toBe('/appAAAAAAAAAAAAAA/tblBBBBBBBBBBBBBB')
+    expect(compiled.config.resources[0]?.query?.['returnFieldsByFieldId']).toBe('true')
+    expect(compiled.secrets).toEqual({})
+  }
+})
+
 
 it('discovers the Calendly organization with the customer token', async () => {
   const seen: string[] = []
