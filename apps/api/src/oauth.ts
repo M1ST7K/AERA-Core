@@ -72,6 +72,10 @@ import {
   PendingAirtableSelections,
 } from './airtable-discovery'
 import { listGoogleAnalyticsProperties } from './google-analytics'
+import {
+  listYandexMetricaCounters,
+  PendingYandexMetricaSelections,
+} from './yandex-metrica-discovery'
 import { HttpError, jsonObject, type Env } from './http'
 import {
   buildAuthorizationCodeRequest,
@@ -122,6 +126,7 @@ export const OAUTH_STATE_TTL_MS = 10 * 60_000
 export const GOOGLE_ANALYTICS_SELECTION_TTL_MS = 10 * 60_000
 const GOOGLE_ANALYTICS_PROVIDER = 'google-analytics' as const
 const AIRTABLE_PROVIDER = 'airtable' as const
+const METRICA_PROVIDER = 'yandex_metrica' as const
 const MAX_PENDING_GOOGLE_ANALYTICS_SELECTIONS = 1_000
 const MAX_PENDING_GOOGLE_ANALYTICS_DISCOVERIES = 1_000
 /** The catalog preset whose template an OAuth-connected Bitrix24 portal runs on. */
@@ -148,7 +153,8 @@ function oauthContextKeys(preset: ApiPreset | undefined): Set<string> {
 
 /** Non-secret preset inputs the site sends as `values` to /start (generic providers only). */
 function oauthFields(provider: OAuthProviderId): string[] {
-  if (SPECIAL.has(provider) || provider === AIRTABLE_PROVIDER) return []
+  if (SPECIAL.has(provider) || provider === AIRTABLE_PROVIDER || provider === METRICA_PROVIDER)
+    return []
   const preset = oauthPreset(provider)
   const fromProvider = oauthContextKeys(preset)
   return (preset?.fields ?? [])
@@ -490,6 +496,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const googleSelections = new PendingGoogleAnalyticsSelections()
   const googleDiscoveries = new PendingGoogleAnalyticsDiscoveries()
   const airtableSelections = new PendingAirtableSelections()
+  const metricaSelections = new PendingYandexMetricaSelections()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
 
@@ -635,7 +642,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
                 entity: 'opportunity',
                 currency: 'USD',
               }
-            : { ...placeholders, ...vals }
+            : provider === METRICA_PROVIDER
+              ? { counterId: '1', currency: 'RUB' }
+              : { ...placeholders, ...vals }
       const compiled = (() => {
         try {
           return compileOAuthPreset(preset, compileValues)
@@ -972,6 +981,213 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     }
   })
 
+  // A single consent can authorize several already-discovered Airtable tables. Each table
+  // remains a distinct source with its own sync, dedup index and explicit entity mapping.
+  app.post('/sources/oauth/airtable/select-batch', async (c) => {
+    const userId = await deps.requireUser(c)
+    if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    const selectionId = bodyString(body, 'selectionId', 128)
+    const raw = body['tables']
+    if (!selectionId || !Array.isArray(raw) || raw.length < 1 || raw.length > 20)
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
+
+    const selected = raw.map(
+      (value): { baseId: string; tableId: string; entity: string } | null => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+        const table = value as Record<string, unknown>
+        if (
+          typeof table['baseId'] !== 'string' ||
+          !AIRTABLE_BASE_ID.test(table['baseId']) ||
+          typeof table['tableId'] !== 'string' ||
+          !AIRTABLE_TABLE_ID.test(table['tableId']) ||
+          typeof table['entity'] !== 'string' ||
+          !['opportunity', 'order', 'lead', 'customer'].includes(table['entity'])
+        )
+          return null
+        return { baseId: table['baseId'], tableId: table['tableId'], entity: table['entity'] }
+      },
+    )
+    if (selected.some((item) => item === null))
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
+    const entries = selected.filter((item): item is NonNullable<typeof item> => item !== null)
+    const pending = airtableSelections.peek(selectionId, userId, deps.now())
+    if (!pending) throw invalidSelection()
+    const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
+    // Renewals must target a single existing dataset. Batch activation never mutates that source.
+    if (pending.reconnectId) throw invalidSelection()
+    const grant = airtableSelections.reserveBatch(selectionId, userId, entries, deps.now())
+    if (!grant) throw invalidSelection()
+
+    const results: Array<{
+      baseId: string
+      tableId: string
+      status: 'connected' | 'already_connected' | 'failed'
+      sourceId?: string
+      code?: string
+    }> = []
+    let firstSourceId: string | null = null
+    try {
+      for (const { baseId, tableId, entity } of entries) {
+        try {
+          // The durable PostgreSQL unique index prevents races; this read also makes
+          // the result truthful in memory/test stores and before probing a duplicate.
+          const resourcePath = `/${baseId}/${tableId}`
+          const alreadyConnected = (await repo.listConnections()).some((connection) => {
+            if (connection.health.status === 'disconnected') return false
+            const config = connection.config
+            return (
+              config?.['template'] === AIRTABLE_PROVIDER &&
+              Array.isArray(config['resources']) &&
+              config['resources'].some(
+                (resource) =>
+                  resource !== null &&
+                  typeof resource === 'object' &&
+                  !Array.isArray(resource) &&
+                  (resource as { path?: unknown }).path === resourcePath,
+              )
+            )
+          })
+          if (alreadyConnected) {
+            results.push({
+              baseId,
+              tableId,
+              status: 'already_connected',
+              code: 'SOURCE_ALREADY_CONNECTED',
+            })
+            continue
+          }
+          const activated = await activateGenericPreset(
+            repo,
+            deps,
+            AIRTABLE_PROVIDER,
+            grant.credentials,
+            { baseId, tableId, entity, currency: 'USD' },
+            userId,
+            {},
+            {
+              displayName:
+                'Airtable · ' +
+                (grant.bases.find((base) => base.id === baseId)?.name ?? 'Base') +
+                ' / ' +
+                (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
+              grantedScopes: grant.grantedScopes,
+            },
+          )
+          firstSourceId ??= activated.connection.id
+          results.push({ baseId, tableId, status: 'connected', sourceId: activated.connection.id })
+        } catch (error) {
+          const code = error instanceof HttpError ? error.code : 'SOURCE_CONNECT_FAILED'
+          results.push({
+            baseId,
+            tableId,
+            status: code === 'SOURCE_ALREADY_CONNECTED' ? 'already_connected' : 'failed',
+            code: ['SOURCE_ALREADY_CONNECTED', 'ENTITLEMENT_EXCEEDED'].includes(code)
+              ? code
+              : 'SOURCE_CONNECT_FAILED',
+          })
+        }
+      }
+      if (firstSourceId) {
+        if (grant.attemptId)
+          await repo.transitionConnectAttempt(grant.attemptId, {
+            state: 'COMPLETED_AUTHORIZED',
+            at: deps.now().toISOString(),
+            connectionId: firstSourceId,
+          })
+        if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
+      } else {
+        // No source was created: let the owner retry with the same unexpired grant.
+        airtableSelections.release(selectionId, userId)
+      }
+      return c.json(
+        {
+          workspaceId: grant.workspaceId,
+          results,
+          connected: results.filter((r) => r.status === 'connected').length,
+        },
+        results.some((r) => r.status !== 'connected') ? 207 : 201,
+      )
+    } catch (error) {
+      airtableSelections.release(selectionId, userId)
+      throw error
+    }
+  })
+
+  app.get('/sources/oauth/yandex_metrica/discovery/:selectionId', async (c) => {
+    const userId = await deps.requireUser(c)
+    const id = c.req.param('selectionId')
+    const pending = metricaSelections.peek(id, userId, deps.now())
+    if (!pending) throw invalidSelection()
+    await authorizedWorkspace(deps, userId, pending.workspaceId)
+    return c.json({
+      workspaceId: pending.workspaceId,
+      selectionId: id,
+      expiresAt: new Date(pending.expiresAt).toISOString(),
+      counters: pending.counters,
+    })
+  })
+
+  app.post('/sources/oauth/yandex_metrica/select', async (c) => {
+    const userId = await deps.requireUser(c)
+    if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    const selectionId = bodyString(body, 'selectionId', 128)
+    const counterId = bodyString(body, 'counterId', 24)
+    if (!selectionId || !counterId || !/^[1-9][0-9]{0,19}$/.test(counterId))
+      throw invalidSelection()
+    const pending = metricaSelections.peek(selectionId, userId, deps.now())
+    if (!pending) throw invalidSelection()
+    const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
+    const grant = metricaSelections.reserve(selectionId, userId, counterId, deps.now())
+    if (!grant) throw invalidSelection()
+    try {
+      const values = { counterId, currency: 'RUB' }
+      const activate = async () =>
+        grant.reconnectId
+          ? await reconnectGenericPreset(
+              repo,
+              deps,
+              METRICA_PROVIDER,
+              grant.reconnectId,
+              grant.credentials,
+              values,
+              userId,
+              {},
+              grant.grantedScopes,
+            )
+          : await activateGenericPreset(
+              repo,
+              deps,
+              METRICA_PROVIDER,
+              grant.credentials,
+              values,
+              userId,
+              {},
+              {
+                displayName:
+                  'Яндекс Метрика · ' +
+                  (grant.counters.find((counter) => counter.id === counterId)?.name ?? 'Счётчик') +
+                  ' · ' +
+                  counterId,
+                grantedScopes: grant.grantedScopes,
+              },
+            )
+      const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate)
+      if (!metricaSelections.commit(selectionId, userId)) throw invalidSelection()
+      return c.json(
+        {
+          workspaceId: grant.workspaceId,
+          source: { ...activated.connection, jobId: activated.jobId, jobState: activated.jobState },
+        },
+        201,
+      )
+    } catch (error) {
+      metricaSelections.release(selectionId, userId)
+      throw error
+    }
+  })
+
   app.post('/sources/oauth/:provider/complete', async (c) => {
     const userId = await deps.requireUser(c)
     if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
@@ -1062,6 +1278,55 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             })
             .catch(() => undefined)
         }
+        throw error
+      }
+    }
+
+    // Metrica needs a counter id to read statistics. Discover named counters only after
+    // Yandex consent, never ask for a raw id or OAuth token on the first screen.
+    if (provider === METRICA_PROVIDER) {
+      try {
+        const exchange = await exchangeGenericTokens(
+          deps,
+          client,
+          code,
+          preset?.oauth,
+          {},
+          state.scope,
+          state.pkce ? oauthPkceVerifier(stateToken, deps.oauth.stateSecret) : undefined,
+        )
+        const token = exchange.tokens.accessToken
+        const counters = await listYandexMetricaCounters({
+          accessToken: token,
+          policy: deps.restEgress,
+          ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+        }).catch(() => {
+          throw new HttpError(502, 'METRICA_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
+        })
+        if (!counters.length) throw new HttpError(422, 'METRICA_NO_COUNTERS', 'errors.validation')
+        const selection = metricaSelections.create(
+          {
+            workspaceId: state.w,
+            userId,
+            ...(state.c ? { reconnectId: state.c } : {}),
+            ...(state.a ? { attemptId: state.a } : {}),
+            credentials: oauthCredentials(exchange.tokens),
+            grantedScopes: exchange.grantedScopes,
+            counters,
+          },
+          deps.now(),
+        )
+        return c.json({ workspaceId: state.w, ...selection, counters }, 200)
+      } catch (error) {
+        if (state.a)
+          await repo
+            .transitionConnectAttempt(state.a, {
+              state: 'FAILED',
+              at: deps.now().toISOString(),
+              failureCode:
+                error instanceof HttpError ? error.code.slice(0, 64) : 'OAUTH_EXCHANGE_FAILED',
+            })
+            .catch(() => undefined)
         throw error
       }
     }
