@@ -77,6 +77,23 @@ export type StoredStaleDealPolicy = {
   updatedAt: string
 }
 
+/** Same active Airtable base/table cannot be represented by two source IDs. */
+export class ActiveSourceIdentityConflictError extends Error {
+  constructor() {
+    super('A source for this dataset is already connected')
+    this.name = 'ActiveSourceIdentityConflictError'
+  }
+}
+
+/** Airtable dataset identity is its selected base/table, not its display name or OAuth token. */
+function activeAirtableDatasetPath(connection: Connection): string | null {
+  if (connection.config?.['template'] !== 'airtable') return null
+  const resources = connection.config['resources']
+  if (!Array.isArray(resources) || resources.length !== 1) return null
+  const path = resources[0]?.path
+  return typeof path === 'string' && /^\\/app[A-Za-z0-9]{14}\\/tbl[A-Za-z0-9]{14}$/.test(path) ? path : null
+}
+
 export const PENDING_SYNC_STATES = ['queued', 'running', 'rate_limited'] as const
 
 export const isPendingSyncState = (state: SyncJobState): boolean =>
@@ -711,6 +728,15 @@ export class MemoryTenantStore implements TenantStore {
           if (connection.providerKey !== credential.providerKey)
             throw new Error('Credential providerKey does not match the connection')
           if (d.connections.has(connection.id)) throw new Error('Connection already exists')
+          const airtablePath = activeAirtableDatasetPath(connection)
+          if (
+            airtablePath &&
+            [...d.connections.values()].some(
+              (existing) =>
+                existing.health.status !== 'disconnected' &&
+                activeAirtableDatasetPath(existing) === airtablePath,
+            )
+          ) throw new ActiveSourceIdentityConflictError()
           if (connection.id !== credential.connectionId)
             throw new Error('Credential does not belong to the connection')
           assertBundleExtras(workspaceId, connection, mapping, linkRules)
