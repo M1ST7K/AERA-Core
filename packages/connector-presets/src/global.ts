@@ -1561,6 +1561,8 @@ const airtable: ApiPreset = {
           { value: 'order', label: L('Заказы', 'Orders') },
           { value: 'lead', label: L('Обращения', 'Leads') },
           { value: 'customer', label: L('Клиенты', 'Customers') },
+          { value: 'booking', label: L('Записи и встречи', 'Bookings and meetings') },
+          { value: 'product_or_service', label: L('Товары и услуги', 'Products and services') },
         ],
       },
     ),
