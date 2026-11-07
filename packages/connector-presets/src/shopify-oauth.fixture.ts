@@ -29,17 +29,33 @@ function transport(request: SafeRequest): JsonResponse | null {
   if (request.url.hostname !== SHOP) return null
   if (request.url.pathname === '/admin/oauth/access_token') {
     if (request.method !== 'POST') return response(405, { error: 'invalid_request' })
-    const payload = JSON.parse(request.body ?? '{}') as Record<string, unknown>
+    const payload = new URLSearchParams(request.body)
     if (
-      payload['client_id'] !== CLIENT_ID ||
-      payload['client_secret'] !== CLIENT_SECRET ||
-      payload['code'] !== 'fixture-code' && payload['code'] !== 'narrow-code' ||
-      payload['grant_type'] !== undefined ||
-      payload['redirect_uri'] !== undefined
+      payload.get('client_id') !== CLIENT_ID ||
+      payload.get('client_secret') !== CLIENT_SECRET ||
+      payload.has('redirect_uri')
     ) return response(401, { error: 'invalid_client' })
+    if (payload.get('grant_type') === 'refresh_token') {
+      if (payload.get('refresh_token') !== 'shopify-fixture-refresh-1')
+        return response(401, { error: 'invalid_grant' })
+      return response(200, {
+        access_token: 'shopify-fixture-renewed-token',
+        refresh_token: 'shopify-fixture-refresh-2',
+        expires_in: 3600,
+        scope: 'read_orders,read_customers',
+      })
+    }
+    if (
+      !['fixture-code', 'narrow-code'].includes(payload.get('code') ?? '') ||
+      payload.get('expiring') !== '1' ||
+      payload.has('grant_type')
+    ) return response(401, { error: 'invalid_grant' })
     return response(200, {
       access_token: ACCESS_TOKEN,
-      scope: payload['code'] === 'narrow-code' ? 'read_orders' : 'read_orders,read_customers',
+      scope: payload.get('code') === 'narrow-code' ? 'read_orders' : 'read_orders,read_customers',
+      expires_in: 3600,
+      refresh_token: 'shopify-fixture-refresh-1',
+      refresh_token_expires_in: 7_776_000,
     })
   }
   if (request.url.pathname === '/admin/api/2025-07/graphql.json') {
@@ -61,7 +77,7 @@ export const MERCHANT_OAUTH_TEST_CASE = {
     clientId: CLIENT_ID,
     clientSecret: CLIENT_SECRET,
     redirectUri: 'https://aera-platform.ru/api/connect/callback/shopify',
-    tokenRequest: 'json' as const,
+    tokenRequest: 'form' as const,
     allowTokenUrl: SHOPIFY_OAUTH_APPLICATION.provider.allowTokenUrl,
   },
   shop: SHOP,
