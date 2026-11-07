@@ -2,7 +2,7 @@ import { startRestFixture, type RestFixture } from '@aera/connector-testkit/rest
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { parseRestConfig, parseRestSecrets, resourceUrl } from './config'
 import type { RestTransport } from './connector'
-import { createRestClient, createRestConnector, restCapabilities } from './connector'
+import { createRestClient, createRestConnector, restCapabilities, yandexDirectHttpError } from './connector'
 import { diffMappings, requiredFieldsFor, validateMapping } from './mapping'
 import { parseFieldMaps, parseStatusMaps } from './mapping-input'
 import { currencyExponent, toMinorUnits } from './money'
@@ -15,6 +15,30 @@ const resource = (overrides: Record<string, unknown> = {}) => ({
   path: '/orders',
   idPath: 'id',
   ...overrides,
+})
+
+describe('Yandex Direct safe provider failure classifications', () => {
+  const from = (body: unknown, status = 400) =>
+    yandexDirectHttpError({ body, status, headers: {}, bytes: 0, durationMs: 1 })
+
+  it('distinguishes developer API approval from ordinary invalid parameters, no raw messages', () => {
+    const error = from(JSON.stringify({
+      error: { error_code: 58, error_string: 'sensitive provider message', request_id: 'x' },
+    }))
+    expect(error.code).toBe('PROVIDER_APP_APPROVAL_REQUIRED')
+    expect(error.message).not.toContain('sensitive')
+    expect(from({ error: { error_code: 8000 } }).code).toBe('VALIDATION_FAILED')
+  })
+  it('distinguishes OAuth grant failure and Direct account access', () => {
+    expect(from({ error: { error_code: 53 } }).code).toBe('AUTH_INVALID')
+    for (const code of [54, 513, 3000])
+      expect(from({ error: { error_code: code } }).code).toBe('AUTH_SCOPE_MISSING')
+  })
+  it('never parses unbounded or malformed provider responses', () => {
+    expect(from('x'.repeat(16_385)).code).toBe('VALIDATION_FAILED')
+    expect(from('{bad-json').code).toBe('VALIDATION_FAILED')
+    expect(from({ error: 'bad-shape' }).code).toBe('VALIDATION_FAILED')
+  })
 })
 
 describe('configuration validation', () => {
