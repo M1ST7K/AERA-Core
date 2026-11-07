@@ -401,6 +401,26 @@ export const connections = pgTable(
     uniqueIndex('connections_active_airtable_table_uq')
       .on(t.workspaceId, sql`(${t.config} -> 'resources' -> 0 ->> 'path')`)
       .where(sql`(${t.config} ->> 'template') = 'airtable' AND ${t.status} <> 'disconnected'`),
+    // Account or dataset IDs are embedded in the path for these provider presets.
+    uniqueIndex('connections_active_rest_scoped_resource_uq')
+      .on(
+        t.workspaceId,
+        sql`(${t.config} ->> 'template')`,
+        sql`(${t.config} -> 'resources' -> 0 ->> 'path')`,
+      )
+      .where(sql`${t.status} <> 'disconnected'
+        AND (${t.config} ->> 'template') IN ('airtable', 'google-analytics', 'google-ads', 'meta-ads')
+        AND (${t.config} -> 'resources' -> 0 ->> 'path') IS NOT NULL`),
+    // These tenants have a distinct canonical hostname, not a shared API endpoint.
+    uniqueIndex('connections_active_rest_scoped_origin_uq')
+      .on(
+        t.workspaceId,
+        sql`(${t.config} ->> 'template')`,
+        sql`lower(split_part(split_part(${t.config} ->> 'baseUrl', '://', 2), '/', 1))`,
+      )
+      .where(sql`${t.status} <> 'disconnected'
+        AND (${t.config} ->> 'template') IN ('shopify', 'pipedrive', 'bitrix24')
+        AND (${t.config} ->> 'baseUrl') LIKE 'https://%'`),
   ],
 )
 
