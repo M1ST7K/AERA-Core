@@ -24,6 +24,7 @@ PROVIDERS = {
     # Yandex ID client formats are treated as opaque ASCII tokens. Restrict to shell/env-safe
     # characters while allowing provider-side changes in the exact identifier length.
     'yandex_metrica': (r'[A-Za-z0-9_-]{12,128}', r'[A-Za-z0-9_-]{16,256}'),
+    'yandex_direct': (r'[A-Za-z0-9_-]{12,128}', r'[A-Za-z0-9_-]{16,256}'),
 }
 
 
@@ -57,7 +58,9 @@ def provision(
     secret = read_secret(f'{provider} OAuth Client Secret (hidden): ')
     if re.fullmatch(secret_pattern, secret) is None:
         raise ValueError('Client Secret format is invalid; no changes made')
-    callback = f'https://aera-platform.ru/api/connect/callback/{provider}'
+    # The Direct provider's public Website callback uses a hyphen, while env keys and CLI use underscores.
+    callback_provider = 'yandex-direct' if provider == 'yandex_direct' else provider
+    callback = f'https://aera-platform.ru/api/connect/callback/{callback_provider}'
     kept = [line for line in raw.splitlines() if line.partition('=')[0] not in keys]
     content = '\n'.join([*kept, f'{keys[0]}={client_id}', f'{keys[1]}={secret}', f'{keys[2]}={callback}']) + '\n'
     fd, candidate = tempfile.mkstemp(prefix='.aera-oauth-', dir=path.parent)
