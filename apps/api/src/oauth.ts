@@ -596,7 +596,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       const hasTokenEndpoint = preset?.oauth?.tokenEndpoint
         ? Boolean(client.tokenUrl || client.tokenUrls?.length)
         : Boolean(client.tokenUrl)
-      if (!preset || !(spec.authorizeUrl || spec.resolveAccount) || !(hasTokenEndpoint || spec.resolveAccount))
+      if (
+        !preset ||
+        !(spec.authorizeUrl || spec.resolveAccount) ||
+        !(hasTokenEndpoint || spec.resolveAccount)
+      )
         throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
       vals = startValues(provider, body['values'])
       if (spec.resolveAccount) {
@@ -863,16 +867,17 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams))
         throw invalidState()
       const params = rawParams as Readonly<Record<string, unknown>>
-      if (Object.values(params).some((value) => typeof value !== 'string'))
-        throw invalidState()
-      if (!spec.verifyCallback({
-        code,
-        state: stateToken,
-        params: params as Readonly<Record<string, string>>,
-        values: state.vals ?? {},
-        clientSecret: client.clientSecret,
-        now: deps.now(),
-      }))
+      if (Object.values(params).some((value) => typeof value !== 'string')) throw invalidState()
+      if (
+        !spec.verifyCallback({
+          code,
+          state: stateToken,
+          params: params as Readonly<Record<string, string>>,
+          values: state.vals ?? {},
+          clientSecret: client.clientSecret,
+          now: deps.now(),
+        })
+      )
         throw invalidState()
     }
     await consumeState(repo, state, deps.now())
@@ -1240,7 +1245,9 @@ async function completeGeneric(
   )
   const credentials = {
     ...oauthCredentials(exchange.tokens),
-    ...(preset.oauth?.tokenEndpoint || resolved ? { [OAUTH_FIELDS.tokenUrl]: exchange.tokenUrl } : {}),
+    ...(preset.oauth?.tokenEndpoint || resolved
+      ? { [OAUTH_FIELDS.tokenUrl]: exchange.tokenUrl }
+      : {}),
   }
   const context = { ...callbackValues, ...exchange.values }
   return state.c !== undefined
