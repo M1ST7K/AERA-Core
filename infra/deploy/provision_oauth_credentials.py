@@ -21,6 +21,9 @@ RUNTIME_ENV = Path('/home/aera-deploy/.config/aera/runtime.env')
 PROVIDERS = {
     'airtable': (r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', r'[0-9a-fA-F]{64}'),
     'shopify': (r'[0-9a-fA-F]{32}', r'shpss_[0-9a-fA-F]{32}'),
+    # Yandex ID client formats are treated as opaque ASCII tokens. Restrict to shell/env-safe
+    # characters while allowing provider-side changes in the exact identifier length.
+    'yandex_metrica': (r'[A-Za-z0-9_-]{12,128}', r'[A-Za-z0-9_-]{16,256}'),
 }
 
 
