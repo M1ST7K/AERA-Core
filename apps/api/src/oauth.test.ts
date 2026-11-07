@@ -613,7 +613,7 @@ describe('api: oauth connect', () => {
       false,
       false,
       true,
-      false,
+      true, // Metrica configured for consent-first counter discovery
       false,
       true,
       true,
@@ -1143,9 +1143,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
       },
       {
         id: 'yandex_metrica',
-        configured: false,
+        configured: true,
         needsPortal: false,
-        fields: ['counterId', 'currency'],
+        fields: [],
       },
       { id: 'hubspot', configured: false, needsPortal: false, fields: ['currency'] },
       { id: 'pipedrive', configured: true, needsPortal: false, fields: ['company'] },
@@ -1570,7 +1570,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
         code: 'metrica-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce,
       },
     )
-    expect(returned.status).toBe(200)
+    expect(returned.status, returned.text).toBe(200)
     expect(returned.body.counters).toEqual([
       { id: '123456', name: 'Primary site', site: 'site.example' },
       { id: '654321', name: 'Second site', site: 'other.example' },
