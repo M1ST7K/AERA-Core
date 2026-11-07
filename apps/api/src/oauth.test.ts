@@ -166,8 +166,7 @@ function ads(request: SafeRequest): JsonResponse | null {
         refresh_token: 'air-refresh-1',
         token_type: 'Bearer',
         expires_in: 3600,
-        scope:
-          'data.records:read schema.bases:read',
+        scope: 'data.records:read schema.bases:read',
       })
     }
     if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'air-refresh-1')
@@ -1606,11 +1605,11 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(url.searchParams.get('redirect_uri')).toBe(
       'https://aera-platform.ru/api/connect/callback/airtable',
     )
-    expect(url.searchParams.get('scope')).toBe(
-      'data.records:read schema.bases:read',
-    )
+    expect(url.searchParams.get('scope')).toBe('data.records:read schema.bases:read')
     expect(url.searchParams.get('scope')).not.toMatch(/write|manage/)
-    expect(url.searchParams.get('scope')).not.toMatch(/workspacesAndBases|recordComments|user\.email/)
+    expect(url.searchParams.get('scope')).not.toMatch(
+      /workspacesAndBases|recordComments|user\.email/,
+    )
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
     const challenge = url.searchParams.get('code_challenge')
     expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/)
