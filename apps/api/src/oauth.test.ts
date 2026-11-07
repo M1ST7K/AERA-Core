@@ -185,6 +185,10 @@ function ads(request: SafeRequest): JsonResponse | null {
       request.headers['authorization'] !== 'Bearer air-access-2'
     )
       return reply(401, { error: 'unauthorized' })
+    if (request.url.pathname === '/v0/meta/bases')
+      return reply(200, { bases: [{ id: 'app12345678901234', name: 'Sales workspace' }] })
+    if (request.url.pathname === '/v0/meta/bases/app12345678901234/tables')
+      return reply(200, { tables: [{ id: 'tbl12345678901234', name: 'Orders' }] })
     return reply(200, { records: [] })
   }
   if (host === 'oauth.pipedrive.com') {
@@ -1130,7 +1134,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
         id: 'airtable',
         configured: true,
         needsPortal: false,
-        fields: ['baseId', 'tableId', 'entity', 'amountField', 'statusField', 'currency'],
+        fields: [],
       },
       {
         id: MERCHANT_OAUTH_TEST_CASE.id,
@@ -1550,7 +1554,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
       owner,
       'POST',
       `/workspaces/${workspaceId}/sources/oauth/airtable/start`,
-      { values },
+      {},
     )
     expect(start.status).toBe(200)
     const url = new URL(start.body.authorizeUrl)
@@ -1565,13 +1569,41 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
     const challenge = url.searchParams.get('code_challenge')
     expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/)
-    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/airtable/complete', {
+    const granted = await call<{
+      selectionId: string
+      bases: Array<{ id: string; name: string }>
+    }>(owner, 'POST', '/sources/oauth/airtable/complete', {
       code: 'air-code',
       state: stateOf(start.body.authorizeUrl),
       nonce: start.body.nonce,
     })
+    expect(granted.status).toBe(200)
+    expect(granted.body.bases).toEqual([{ id: values.baseId, name: 'Sales workspace' }])
+    expect(granted.text).not.toMatch(/air-access|air-refresh|air-test-only/)
+    const selectionId = granted.body.selectionId
+    const available = await call<{
+      bases: Array<{ id: string; name: string }>
+    }>(owner, 'GET', `/sources/oauth/airtable/discovery/${selectionId}`)
+    expect(available.status).toBe(200)
+    const tables = await call<{ tables: Array<{ id: string; name: string }> }>(
+      owner, 'GET', `/sources/oauth/airtable/discovery/${selectionId}/tables/${values.baseId}`,
+    )
+    expect(tables.body.tables).toEqual([{ id: values.tableId, name: 'Orders' }])
+    const invalidTable = await call<ApiErrorDto>(
+      owner, 'POST', '/sources/oauth/airtable/select', {
+        selectionId, baseId: values.baseId, tableId: 'tbl99999999999999', entity: values.entity,
+      },
+    )
+    expect(invalidTable.status).toBe(400)
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/airtable/select', {
+      selectionId, baseId: values.baseId, tableId: values.tableId, entity: values.entity,
+    })
     expect(done.status).toBe(201)
     expect(done.text).not.toMatch(/air-access|air-refresh|air-test-only/)
+    const reused = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/select', {
+      selectionId, baseId: values.baseId, tableId: values.tableId, entity: values.entity,
+    })
+    expect(reused.status).toBe(400)
     const exchange = adsRequests.find(
       (request) =>
         request.url.host === 'airtable.com' && request.url.pathname === '/oauth2/v1/token',
