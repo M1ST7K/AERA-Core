@@ -66,10 +66,10 @@ class OAuthProvisionTests(unittest.TestCase):
     def test_yandex_direct_rejects_invalid_secret_and_duplicate_key(self):
         original = self.path.read_bytes()
         with self.assertRaisesRegex(ValueError, 'Client Secret format'):
-            module.provision('yandex_direct', 'DirectClientID0123456789012345678', self.path, lambda _: 'invalid\\nBAD=value')
+            module.provision('yandex_direct', 'DirectClientID0123456789012345678', self.path, lambda _: 'invalid\nBAD=value')
         self.assertEqual(self.path.read_bytes(), original)
         with self.path.open('a') as output:
-            output.write('YANDEX_DIRECT_CLIENT_ID=a\\nYANDEX_DIRECT_CLIENT_ID=b\\n')
+            output.write('YANDEX_DIRECT_CLIENT_ID=a\nYANDEX_DIRECT_CLIENT_ID=b\n')
         original = self.path.read_bytes()
         with self.assertRaisesRegex(ValueError, 'Duplicate environment key'):
             module.provision('yandex_direct', 'DirectClientID0123456789012345678', self.path, lambda _: 'DirectSecret01234567890123456')
