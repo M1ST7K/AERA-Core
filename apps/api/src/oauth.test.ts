@@ -1205,7 +1205,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(url.origin).toBe('https://oauth.yandex.ru')
     // Yandex defaults to the scopes granted to this registered OAuth client.
     const done = await call<OAuthCompletedDto>(
-      owner, 'POST', '/sources/oauth/yandex-direct/complete',
+      owner,
+      'POST',
+      '/sources/oauth/yandex-direct/complete',
       { code: 'ya-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
     )
     expect(done.status, done.text).toBe(201)
