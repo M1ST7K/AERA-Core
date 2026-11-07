@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./airtable-oauth": "./src/airtable-oauth.ts",
-    "./shopify-oauth": "./src/shopify-oauth.ts"
+    "./shopify-oauth": "./src/shopify-oauth.ts",
+    "./merchant-oauth-fixture": "./src/shopify-oauth.fixture.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
