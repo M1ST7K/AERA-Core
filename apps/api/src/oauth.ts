@@ -1017,36 +1017,53 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     // Airtable consent precedes choosing a base/table. Do not guess an authorized dataset
     // or activate a source until the same user selects it from the server-fetched metadata.
     if (provider === AIRTABLE_PROVIDER) {
-      const exchange = await exchangeGenericTokens(
-        deps,
-        client,
-        code,
-        preset?.oauth,
-        {},
-        state.scope,
-        state.pkce ? oauthPkceVerifier(stateToken, deps.oauth.stateSecret) : undefined,
-      )
-      const bases = await listAirtableBases({
-        accessToken: exchange.tokens.accessToken,
-        policy: deps.restEgress,
-        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
-      }).catch(() => {
-        throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
-      })
-      if (!bases.length) throw new HttpError(422, 'AIRTABLE_NO_BASES', 'errors.validation')
-      const selection = airtableSelections.create(
-        {
-          workspaceId: state.w,
-          userId,
-          ...(state.c ? { reconnectId: state.c } : {}),
-          ...(state.a ? { attemptId: state.a } : {}),
-          credentials: oauthCredentials(exchange.tokens),
-          grantedScopes: exchange.grantedScopes,
-          bases,
-        },
-        deps.now(),
-      )
-      return c.json({ workspaceId: state.w, ...selection, bases }, 200)
+      try {
+        const exchange = await exchangeGenericTokens(
+          deps,
+          client,
+          code,
+          preset?.oauth,
+          {},
+          state.scope,
+          state.pkce ? oauthPkceVerifier(stateToken, deps.oauth.stateSecret) : undefined,
+        )
+        const bases = await listAirtableBases({
+          accessToken: exchange.tokens.accessToken,
+          policy: deps.restEgress,
+          ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+        }).catch(() => {
+          throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
+        })
+        if (!bases.length) throw new HttpError(422, 'AIRTABLE_NO_BASES', 'errors.validation')
+        const selection = airtableSelections.create(
+          {
+            workspaceId: state.w,
+            userId,
+            ...(state.c ? { reconnectId: state.c } : {}),
+            ...(state.a ? { attemptId: state.a } : {}),
+            credentials: oauthCredentials(exchange.tokens),
+            grantedScopes: exchange.grantedScopes,
+            bases,
+          },
+          deps.now(),
+        )
+        return c.json({ workspaceId: state.w, ...selection, bases }, 200)
+      } catch (error) {
+        // A consumed OAuth state must never leave an owned Smart Connect attempt
+        // misleadingly WAITING_PROVIDER_AUTH after token exchange/metadata failure.
+        // Only the signed, actor-bound attempt supplied on /start may be updated.
+        if (state.a) {
+          await repo
+            .transitionConnectAttempt(state.a, {
+              state: 'FAILED',
+              at: deps.now().toISOString(),
+              failureCode:
+                error instanceof HttpError ? error.code.slice(0, 64) : 'OAUTH_EXCHANGE_FAILED',
+            })
+            .catch(() => undefined)
+        }
+        throw error
+      }
     }
 
     const stateSecret = deps.oauth.stateSecret
