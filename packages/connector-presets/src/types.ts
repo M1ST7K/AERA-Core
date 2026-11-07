@@ -91,6 +91,8 @@ export type NativePreset = PresetBase & {
 export type OAuthPresetConfig = {
   client: string
   paramName?: string
+  /** Access token in this dedicated provider header, without a Bearer prefix. */
+  headerName?: string
   scheme?: 'OAuth'
   /** Consent-request differences whose values may depend on validated non-secret preset fields. */
   authorize?: {
@@ -99,6 +101,8 @@ export type OAuthPresetConfig = {
      * Placeholders are resolved only from the preset values already validated before consent.
      */
     scopeTemplate?: string
+    /** Reject token grants omitting required request scopes; otherwise only record granted set. */
+    requireGrantedScopes?: boolean
   }
   /** Values returned by the browser callback. They are server context, never customer input. */
   callback?: {
@@ -116,6 +120,8 @@ export type OAuthPresetConfig = {
     grantTypeParam?: string | false
     /** `false` omits the field; otherwise defaults to `redirect_uri`. */
     redirectUriParam?: string | false
+    /** New public Shopify apps must request expiring offline tokens with a refresh grant. */
+    expiringOffline?: true
   }
   /**
    * Provider token endpoint selected from trusted callback context (for multi-DC OAuth). The

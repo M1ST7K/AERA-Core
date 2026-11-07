@@ -37,6 +37,8 @@ import {
   type LlmUsage,
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
+import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
+import { moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 import { requireProductAccess } from './product-access'
 import {
@@ -66,6 +68,8 @@ export type EffectiveEntitlementRouteDeps = {
   cloudRu?: CloudRuFoundationModelsConfig
   /** Persisted Ask AERA turns. The model only sees turns from the caller's current login session. */
   askHistory?: AskAeraHistoryStore
+  /** Owner-only, grant-bound metadata; absent when archive is disabled. */
+  moyskladScopeReader?: AskMoyskladScopeReader
   /** Authoritative Revenue Control checkout projection or server-owned per-workspace resolver. */
   checkout?: RevenueControlCheckoutSource
   /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
@@ -198,7 +202,7 @@ export function registerEffectiveEntitlementRoutes(
     const workspace = await repo.getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    return { repo, workspace, userId, sessionId }
+    return { repo, workspace, userId, sessionId, actorRole: membership.role }
   }
 
   app.get('/workspaces/:workspaceId/entitlements', async (c) => {
@@ -285,7 +289,7 @@ export function registerEffectiveEntitlementRoutes(
   })
 
   app.post('/workspaces/:workspaceId/ask-aera', async (c) => {
-    const { repo, workspace, userId, sessionId } = await requireWorkspaceRead(c)
+    const { repo, workspace, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
     await requireProductAccess(workspace.id, 'write', {
       ...(deps.billing ? { billing: deps.billing } : {}),
       now,
@@ -310,6 +314,8 @@ export function registerEffectiveEntitlementRoutes(
       at: now(),
       aiRequests: deps.aiRequests,
       actorId: userId,
+      actorRole,
+      ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
       ...(Object.keys(askContext).length > 0 ? { context: askContext } : {}),
     })
     if (result.state === 'meter-unavailable')
@@ -329,6 +335,31 @@ export function registerEffectiveEntitlementRoutes(
         result.code,
         result.code === 'BRIEF_NOT_FOUND' ? 'errors.briefNotFound' : 'errors.insightNotFound',
       )
+
+    // The owner can inspect an archive grant in AERA without consenting to
+    // disclose that inventory to a third-party language model.
+    const isArchiveScopeAnswer =
+      moyskladScopeQuestion(message) !== null && result.response.kind === 'open'
+    const archiveAnswerFromHistory =
+      /Владелец AERA разрешил архивное чтение|Сохранённые строки \/ число, сообщённое API|Страницы прочитаны до конца для \d+ из \d+|Owner approved archive reads|Stored rows \/ API-reported totals/iu
+    const modelSafeHistory = (turns: ReadonlyArray<{
+      role: 'user' | 'assistant'; text: string; kind: string | null
+    }>) => {
+      let suppressFollowingAssistant = false
+      return turns.filter((turn) => {
+        if (turn.role === 'user') {
+          suppressFollowingAssistant = moyskladScopeQuestion(turn.text) !== null
+          return !suppressFollowingAssistant
+        }
+        if (suppressFollowingAssistant) {
+          suppressFollowingAssistant = false
+          return false
+        }
+        return turn.kind !== 'sources' &&
+          !archiveAnswerFromHistory.test(turn.text) &&
+          moyskladScopeQuestion(turn.text) === null
+      })
+    }
 
     const remember = async (response: AskAeraResponseDto): Promise<AskAeraResponseDto> => {
       if (!deps.askHistory) return response
@@ -352,7 +383,9 @@ export function registerEffectiveEntitlementRoutes(
             sessionId,
             role: 'assistant',
             text: response.answer,
-            kind: response.kind,
+            // Keep the first-party history visible but explicitly mark grant
+            // replies as source metadata so model-bound history excludes them.
+            kind: isArchiveScopeAnswer ? 'sources' : response.kind,
             createdAt: new Date(at.getTime() + 1).toISOString(),
           },
         ])
@@ -368,6 +401,20 @@ export function registerEffectiveEntitlementRoutes(
     // Security response is server-authoritative. No LLM is allowed to rewrite,
     // weaken or imply execution of an unconfirmed external CRM operation.
     if (result.response.kind === 'confirmation_required')
+      return c.json<AskAeraResponseDto>(await remember(result.response))
+
+    // A scope/grant response must not be rewritten by a model or delivered after role loss.
+    if (moyskladScopeQuestion(message) && result.response.kind === 'open') {
+      const fresh = await requireWorkspaceRead(c)
+      if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
+          fresh.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      return c.json<AskAeraResponseDto>(await remember(result.response))
+    }
+
+    // The coverage verdict must remain deterministic: asking a model to improvise
+    // a ranking from generic revenue/deal counts would reintroduce the iPhone bug.
+    if (isProductSalesRankingQuestion(message) && result.response.kind === 'open')
       return c.json<AskAeraResponseDto>(await remember(result.response))
 
     if (asksAboutAssistantOrigin(message))
@@ -403,7 +450,9 @@ export function registerEffectiveEntitlementRoutes(
         const answer = await answerOpenWithCloudRu({
           question: message,
           facts: open.facts,
-          history: history.map((turn) => ({ role: turn.role, text: turn.text })),
+          history: modelSafeHistory(history).map((turn) => ({
+            role: turn.role, text: turn.text,
+          })),
           locale,
           config: cloudRu,
           onUsage: recordAskSpend(workspace.id, at),

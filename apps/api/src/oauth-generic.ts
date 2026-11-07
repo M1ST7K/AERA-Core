@@ -90,7 +90,10 @@ export function oauthGrantedScopes(body: unknown, requestedScope?: string): stri
   if (raw === undefined) return []
   if (!raw.trim() || raw.length > MAX_SCOPE || UNSAFE_CONTEXT.test(raw))
     throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth token response scope is invalid')
-  const scopes = raw.trim().split(/\s+/)
+  const scopes = raw
+    .trim()
+    .split(/[\s,]+/)
+    .filter(Boolean)
   if (
     scopes.length > 100 ||
     scopes.some((scope) => scope.length > 512 || UNSAFE_CONTEXT.test(scope))
@@ -187,6 +190,7 @@ export function buildAuthorizationCodeRequest(
   const spec = oauth?.tokenRequest
   const params: Record<string, string> = { [spec?.codeParam ?? 'code']: code }
   if (pkceVerifier) params['code_verifier'] = pkceVerifier
+  if (spec?.expiringOffline) params['expiring'] = '1'
   if (spec?.grantTypeParam !== false)
     params[spec?.grantTypeParam ?? 'grant_type'] = 'authorization_code'
   if (spec?.redirectUriParam !== false)

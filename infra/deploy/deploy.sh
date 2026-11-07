@@ -36,11 +36,11 @@ prepare_runtime_env() {
   local api_keys=(CLOUDRU_API_KEY AERA_LLM_FAST_MODEL AERA_LLM_QUALITY_MODEL)
   local max_keys=(AERA_MAX_BOT_TOKEN AERA_MAX_BOT_USERNAME AERA_MAX_WEBHOOK_SECRET AERA_MAX_PUBLIC_BASE_URL)
   local payment_keys=(AERA_TBANK_CHECKOUT_ENABLED AERA_TBANK_TERMINAL_KEY AERA_TBANK_PASSWORD AERA_TBANK_NOTIFICATION_URL AERA_TBANK_SUCCESS_URL AERA_TBANK_FAIL_URL AERA_TBANK_RECEIPTS_ENABLED AERA_TBANK_RECEIPT_TAXATION AERA_TBANK_RECEIPT_VAT AERA_CLOUDPAYMENTS_CHECKOUT_ENABLED AERA_CLOUDPAYMENTS_PUBLIC_ID AERA_CLOUDPAYMENTS_API_SECRET AERA_CLOUDPAYMENTS_SUCCESS_URL AERA_CLOUDPAYMENTS_FAIL_URL)
-  local oauth_prefixes=(AMOCRM KOMMO BITRIX24 YANDEX_DIRECT YANDEX_METRICA VK_ADS GOOGLE_ADS HUBSPOT PIPEDRIVE ZENDESK_SELL KEAP ECWID META_ADS)
+  local oauth_prefixes=(AMOCRM KOMMO BITRIX24 YANDEX_DIRECT YANDEX_METRICA VK_ADS GOOGLE_ADS HUBSPOT PIPEDRIVE ZENDESK_SELL KEAP ECWID META_ADS AIRTABLE SHOPIFY)
   local woocommerce_keys=(WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL)
   local mcp_oauth_keys=(AERA_MCP_OAUTH_ISSUER AERA_MCP_OAUTH_CONSENT_URL)
   # Owner-approved feature flags (CRM actions #348, MoySklad archive #368). Off unless set to true.
-  local flag_keys=(AERA_CRM_WRITES_ENABLED AERA_MOYSKLAD_ARCHIVE_ENABLED AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED)
+  local flag_keys=(AERA_CRM_WRITES_ENABLED AERA_MOYSKLAD_ARCHIVE_ENABLED AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED AERA_ASK_VOICE_STT_ENABLED)
   local ai_spend_keys=(AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_STT_PER_MINUTE_KOPECKS AERA_OPERATOR_USER_IDS)
   local oauth_keys=() oauth_names=() prefix suffix present woocommerce_count=0 mcp_oauth_count=0
   local key count cloudru_count model_count payment_count=0 max_count=0 ai_spend_count=0
@@ -85,9 +85,21 @@ prepare_runtime_env() {
     grep -q "^${key}=true$" "$RUNTIME_ENV_FILE" && flags_on+=("$key")
   done
   printf 'deploy: feature flags on: %s\n' "${flags_on[*]:-none}"
+  local voice_workspaces voice_count
+  voice_count="$(grep -c '^AERA_ASK_VOICE_STT_WORKSPACE_IDS=' "$RUNTIME_ENV_FILE" || true)"
+  [[ "$voice_count" -le 1 ]] || fail "duplicate voice STT workspace allowlist"
+  voice_workspaces="$(grep '^AERA_ASK_VOICE_STT_WORKSPACE_IDS=' "$RUNTIME_ENV_FILE" || true)"
+  if [[ -n "$voice_workspaces" ]]; then
+    [[ "$voice_workspaces" =~ ^AERA_ASK_VOICE_STT_WORKSPACE_IDS=ws_[a-zA-Z0-9_-]+(,ws_[a-zA-Z0-9_-]+)*$ ]] || fail "invalid voice STT workspace allowlist"
+  fi
+  if grep -q '^AERA_ASK_VOICE_STT_ENABLED=true$' "$RUNTIME_ENV_FILE"; then
+    [[ -n "$voice_workspaces" ]] || fail "voice STT requires a workspace allowlist"
+    [[ "$cloudru_count" == "1" ]] || fail "voice STT requires Cloud.ru API key"
+  fi
   if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 ]]; then
     RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"; chmod 600 "$RUNTIME_API_ENV_FILE"
     if [[ "$cloudru_count" == "1" ]]; then for key in "${api_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done; fi
+    if [[ -n "$voice_workspaces" ]]; then printf '%s\n' "$voice_workspaces" >> "$RUNTIME_API_ENV_FILE"; fi
     if [[ "$max_count" == "4" ]]; then for key in "${max_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
     for key in "${payment_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
     if [[ "$woocommerce_count" == "2" ]]; then for key in "${woocommerce_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi

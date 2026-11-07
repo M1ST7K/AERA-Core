@@ -1,4 +1,5 @@
 import { FakeAmo } from '@aera/connector-amocrm/testing'
+import { MERCHANT_OAUTH_TEST_CASE } from '@aera/connector-presets/merchant-oauth-fixture'
 import type { JsonResponse, SafeRequest } from '@aera/connector-rest'
 import type {
   ApiErrorDto,
@@ -93,6 +94,15 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenUrl: 'https://my.ecwid.com/api/oauth/token',
       tokenRequest: 'form',
     },
+    [MERCHANT_OAUTH_TEST_CASE.id]: MERCHANT_OAUTH_TEST_CASE.client,
+    airtable: {
+      clientId: 'air-client',
+      clientSecret: 'air-test-only',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/airtable',
+      tokenUrl: 'https://airtable.com/oauth2/v1/token',
+      tokenRequest: 'form',
+      clientAuth: 'basic',
+    },
     'google-analytics': {
       clientId: 'ga-client',
       clientSecret: 'ga-secret',
@@ -113,6 +123,11 @@ function ads(request: SafeRequest): JsonResponse | null {
     bytes: 0,
     durationMs: 1,
   })
+  const fixtureResult = MERCHANT_OAUTH_TEST_CASE.transport(request)
+  if (fixtureResult) {
+    adsRequests.push(request)
+    return fixtureResult
+  }
   const host = request.url.host
   if (
     ![
@@ -127,10 +142,55 @@ function ads(request: SafeRequest): JsonResponse | null {
       'my.ecwid.com',
       'app.ecwid.com',
       'graph.facebook.com',
+      'airtable.com',
+      'api.airtable.com',
     ].includes(host)
   )
     return null
   adsRequests.push(request)
+  if (host === 'airtable.com') {
+    const form = new URLSearchParams(request.body)
+    const basic = `Basic ${Buffer.from('air-client:air-test-only').toString('base64')}`
+    if (
+      request.url.pathname !== '/oauth2/v1/token' ||
+      request.method !== 'POST' ||
+      request.headers['authorization'] !== basic ||
+      form.has('client_secret') ||
+      form.has('client_id')
+    )
+      return reply(401, { error: 'invalid_client' })
+    if (form.get('grant_type') === 'authorization_code' && form.get('code') === 'air-code') {
+      if (!form.get('code_verifier')) return reply(400, { error: 'invalid_request' })
+      return reply(200, {
+        access_token: 'air-access',
+        refresh_token: 'air-refresh-1',
+        token_type: 'Bearer',
+        expires_in: 3600,
+        scope:
+          'data.records:read data.recordComments:read schema.bases:read user.email:read workspacesAndBases:read',
+      })
+    }
+    if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'air-refresh-1')
+      return reply(200, {
+        access_token: 'air-access-2',
+        refresh_token: 'air-refresh-2',
+        token_type: 'Bearer',
+        expires_in: 3600,
+      })
+    return reply(400, { error: 'invalid_grant' })
+  }
+  if (host === 'api.airtable.com') {
+    if (
+      request.headers['authorization'] !== 'Bearer air-access' &&
+      request.headers['authorization'] !== 'Bearer air-access-2'
+    )
+      return reply(401, { error: 'unauthorized' })
+    if (request.url.pathname === '/v0/meta/bases')
+      return reply(200, { bases: [{ id: 'app12345678901234', name: 'Sales workspace' }] })
+    if (request.url.pathname === '/v0/meta/bases/app12345678901234/tables')
+      return reply(200, { tables: [{ id: 'tbl12345678901234', name: 'Orders' }] })
+    return reply(200, { records: [] })
+  }
   if (host === 'oauth.pipedrive.com') {
     // Pipedrive wants HTTP Basic client authentication; the secret never travels in the body.
     const basic = `Basic ${Buffer.from('pd-client:pd-secret').toString('base64')}`
@@ -498,6 +558,8 @@ describe('api: oauth connect without configuration', () => {
       ['zendesk_sell', false, false],
       ['keap', false, false],
       ['ecwid', false, false],
+      ['airtable', false, false],
+      [MERCHANT_OAUTH_TEST_CASE.id, false, false],
       ['meta-ads', false, false],
       ['woocommerce', false, false],
     ])
@@ -532,6 +594,8 @@ describe('api: oauth connect', () => {
       false,
       true,
       true,
+      true,
+      true,
       false,
     ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
@@ -548,6 +612,15 @@ describe('api: oauth connect', () => {
       action: 'api_key',
       delegatedUnavailable: 'APP_NOT_APPROVED',
     })
+    // Owner-confirmed Airtable and Shopify apps are ready for their first real consent.
+    // This is not proof of a customer grant: API keys remain a fallback in the manifest.
+    for (const provider of ['airtable', 'shopify']) {
+      expect(byId.get(provider)).toMatchObject({
+        action: 'connect',
+        method: 'oauth',
+        writeAccess: false,
+      })
+    }
     expect(res.body.providers.length).toBeGreaterThan(70)
     expect(JSON.stringify(res.body)).not.toMatch(/secret|client_secret/i)
     expect((await api.app.request('/v1/integration-providers')).status).toBe(401)
@@ -973,6 +1046,18 @@ describe('oauth configuration', () => {
         AERA_OAUTH_STATE_SECRET: SECRET,
       }).oauth?.clients['google-analytics'],
     ).toMatchObject({ tokenUrl: 'https://oauth2.googleapis.com/token', tokenRequest: 'form' })
+    expect(
+      loadApiConfig({
+        AIRTABLE_CLIENT_ID: 'air-app',
+        AIRTABLE_CLIENT_SECRET: 'fixture-only',
+        AIRTABLE_REDIRECT_URI: 'https://aera-platform.ru/api/connect/callback/airtable',
+        AERA_OAUTH_STATE_SECRET: SECRET,
+      }).oauth?.clients.airtable,
+    ).toMatchObject({
+      tokenUrl: 'https://airtable.com/oauth2/v1/token',
+      tokenRequest: 'form',
+      clientAuth: 'basic',
+    })
     expect(() =>
       loadApiConfig({
         GOOGLE_ANALYTICS_CLIENT_ID: 'ga',
@@ -1045,6 +1130,18 @@ describe('api: generic oauth providers (ADR-018)', () => {
       { id: 'keap', configured: false, needsPortal: false, fields: ['currency'] },
       // The store id comes back with consent, so only the currency is asked.
       { id: 'ecwid', configured: true, needsPortal: false, fields: ['currency'] },
+      {
+        id: 'airtable',
+        configured: true,
+        needsPortal: false,
+        fields: [],
+      },
+      {
+        id: MERCHANT_OAUTH_TEST_CASE.id,
+        configured: true,
+        needsPortal: false,
+        fields: ['shop'],
+      },
       {
         id: 'meta-ads',
         configured: true,
@@ -1436,6 +1533,248 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(Object.keys(stored)).not.toContain('refreshToken')
     expect(Object.keys(stored)).not.toContain('expiresAt')
     expect(stored['accessToken']).toBe('ec-access')
+  })
+
+  it('connects Airtable via PKCE and only activates a user-selected authorized table', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const invalid = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/airtable/start`,
+      { values: { baseId: 'app12345678901234', token: 'pat-is-not-accepted' } },
+    )
+    expect(invalid.status).toBe(422)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/airtable/start`,
+      {},
+    )
+    expect(start.status).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://airtable.com/oauth2/v1/authorize')
+    expect(url.searchParams.get('redirect_uri')).toBe(
+      'https://aera-platform.ru/api/connect/callback/airtable',
+    )
+    expect(url.searchParams.get('scope')).toBe(
+      'data.records:read data.recordComments:read schema.bases:read user.email:read workspacesAndBases:read',
+    )
+    expect(url.searchParams.get('scope')).not.toMatch(/write|manage/)
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+    const challenge = url.searchParams.get('code_challenge')
+    expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    const done = await call<{ selectionId: string; bases: Array<{ id: string; name: string }> }>(
+      owner,
+      'POST',
+      '/sources/oauth/airtable/complete',
+      {
+        code: 'air-code',
+        state: stateOf(start.body.authorizeUrl),
+        nonce: start.body.nonce,
+      },
+    )
+    expect(done.status).toBe(200)
+    expect(done.body.bases).toEqual([{ id: 'app12345678901234', name: 'Sales workspace' }])
+    expect(done.body.selectionId).toMatch(/^[A-Za-z0-9_-]{32}$/)
+    expect(done.text).not.toMatch(/air-access|air-refresh|air-test-only/)
+    const exchange = adsRequests.find(
+      (request) =>
+        request.url.host === 'airtable.com' && request.url.pathname === '/oauth2/v1/token',
+    )!
+    const form = new URLSearchParams(exchange.body)
+    expect(exchange.method).toBe('POST')
+    expect(exchange.headers['authorization']).toBe(
+      `Basic ${Buffer.from('air-client:air-test-only').toString('base64')}`,
+    )
+    expect(oauthPkceChallenge(form.get('code_verifier')!)).toBe(challenge)
+    expect(form.has('client_secret')).toBe(false)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    expect(await repo.listConnections()).toHaveLength(0)
+    const listing = await call<{ bases: Array<{ id: string; name: string }> }>(
+      owner,
+      'GET',
+      `/sources/oauth/airtable/discovery/${done.body.selectionId}`,
+    )
+    expect(listing.status).toBe(200)
+    expect(listing.body.bases).toEqual(done.body.bases)
+    const tables = await call<{ tables: Array<{ id: string; name: string }> }>(
+      owner,
+      'GET',
+      `/sources/oauth/airtable/discovery/${done.body.selectionId}/tables/app12345678901234`,
+    )
+    expect(tables.status).toBe(200)
+    expect(tables.body.tables).toEqual([{ id: 'tbl12345678901234', name: 'Orders' }])
+    const rejected = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/select', {
+      selectionId: done.body.selectionId,
+      baseId: 'app12345678901234',
+      tableId: 'tbl11111111111111',
+    })
+    expect(rejected.status).toBeGreaterThanOrEqual(400)
+    expect(await repo.listConnections()).toHaveLength(0)
+    const selected = await call<OAuthCompletedDto>(
+      owner,
+      'POST',
+      '/sources/oauth/airtable/select',
+      {
+        selectionId: done.body.selectionId,
+        baseId: 'app12345678901234',
+        tableId: 'tbl12345678901234',
+        entity: 'order',
+      },
+    )
+    expect(selected.status).toBe(201)
+    const connection = await repo.getConnection(selected.body.source.id)
+    expect(connection?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'airtable' })
+    expect(connection?.config?.['baseUrl']).toBe('https://api.airtable.com/v0')
+    const stored = await api.runtime.vault.get(repo, {
+      workspaceId,
+      connectionId: selected.body.source.id,
+    })
+    expect(stored['accessToken']).toBe('air-access')
+    expect(stored['refreshToken']).toBe('air-refresh-1')
+    expect(stored['expiresAt']).toBeTruthy()
+    expect(Object.keys(stored)).not.toContain('clientSecret')
+    expect(adsRequests.some((req) => req.url.host === 'api.airtable.com')).toBe(true)
+    const replay = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/select', {
+      selectionId: done.body.selectionId,
+      baseId: 'app12345678901234',
+      tableId: 'tbl12345678901234',
+    })
+    expect(replay.status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('binds a standalone merchant OAuth callback to the signed shop and stores an offline token', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const id = MERCHANT_OAUTH_TEST_CASE.id
+    const invalid = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/${id}/start`,
+      { values: { shop: 'qa-store.myshopify.com.evil.invalid' } },
+    )
+    expect(invalid.status).toBe(422)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/${id}/start`,
+      { values: { shop: MERCHANT_OAUTH_TEST_CASE.shop } },
+    )
+    expect(start.status).toBe(200)
+    const authorize = new URL(start.body.authorizeUrl)
+    expect(authorize.origin).toBe(`https://${MERCHANT_OAUTH_TEST_CASE.shop}`)
+    expect(authorize.pathname).toBe('/admin/oauth/authorize')
+    expect(authorize.searchParams.get('scope')).toBe(MERCHANT_OAUTH_TEST_CASE.consentScope)
+    expect(authorize.searchParams.get('scope')).not.toMatch(/write_/)
+    expect(authorize.searchParams.get('client_id')).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientId)
+    expect(authorize.searchParams.get('redirect_uri')).toBe(
+      MERCHANT_OAUTH_TEST_CASE.client.redirectUri,
+    )
+    expect(start.text).not.toContain(MERCHANT_OAUTH_TEST_CASE.client.clientSecret)
+
+    const state = stateOf(start.body.authorizeUrl)
+    const cb = MERCHANT_OAUTH_TEST_CASE.callback(state, now())
+    const tokenCalls = () =>
+      adsRequests.filter(
+        (r) =>
+          r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+          r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
+      ).length
+    const before = tokenCalls()
+    const tampered = await call<ApiErrorDto>(owner, 'POST', `/sources/oauth/${id}/complete`, {
+      ...cb,
+      nonce: start.body.nonce,
+      params: { ...cb.params, shop: 'other.myshopify.com' },
+    })
+    expect(tampered.status).toBe(400)
+    expect(tokenCalls()).toBe(before)
+
+    const done = await call<OAuthCompletedDto>(owner, 'POST', `/sources/oauth/${id}/complete`, {
+      ...cb,
+      nonce: start.body.nonce,
+    })
+    expect(tokenCalls(), `Token endpoint should have been called; status: ${done.status}`).toBe(
+      before + 1,
+    )
+    // Assert the request shape before the response to distinguish an unsafe endpoint
+    // refusal from an actual provider token refusal, without logging any credentials.
+    expect(tokenCalls(), 'Shopify token endpoint reached exactly once').toBe(before + 1)
+    const issued = adsRequests.find(
+      (r) =>
+        r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+        r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
+    )
+    expect(issued?.method, 'Shopify token exchange method').toBe('POST')
+    expect(issued?.contentType, 'Shopify token exchange encoding').toBe('form')
+    expect(done.status, done.text).toBe(201)
+    expect(done.text).not.toMatch(/shopify-fixture-token|shopify-fixture-secret-only/)
+    expect(tokenCalls()).toBe(before + 1)
+    const exchange = adsRequests.find(
+      (r) =>
+        r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+        r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
+    )!
+    expect(exchange.method).toBe('POST')
+    expect(exchange.contentType).toBe('form')
+    const params = Object.fromEntries(new URLSearchParams(exchange.body)) as Record<string, string>
+    expect(params['expiring']).toBe('1')
+    expect(params['code']).toBe(cb.code)
+    expect(params['client_id']).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientId)
+    expect(params['client_secret']).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientSecret)
+    expect(params).not.toHaveProperty('grant_type')
+    const apiReq = adsRequests.find(
+      (r) =>
+        r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+        r.url.pathname === MERCHANT_OAUTH_TEST_CASE.graphqlPath,
+    )
+    expect(apiReq?.headers['X-Shopify-Access-Token']).toBe(MERCHANT_OAUTH_TEST_CASE.accessToken)
+    expect(apiReq?.headers['authorization']).toBeUndefined()
+
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(done.body.source.id)
+    expect(connection?.config?.['auth']).toEqual({
+      kind: 'oauth2',
+      client: id,
+      headerName: 'X-Shopify-Access-Token',
+    })
+    const stored = await api.runtime.vault.get(repo, {
+      workspaceId,
+      connectionId: done.body.source.id,
+    })
+    expect(stored['accessToken']).toBe(MERCHANT_OAUTH_TEST_CASE.accessToken)
+    expect(stored['oauthTokenUrl']).toBe(
+      `https://${MERCHANT_OAUTH_TEST_CASE.shop}${MERCHANT_OAUTH_TEST_CASE.tokenPath}`,
+    )
+    expect(stored['oauthLifecycle']).toBeUndefined()
+    expect(stored['refreshToken']).toBe('shopify-fixture-refresh-1')
+    expect(stored['expiresAt']).toBeTruthy()
+    expect(stored['clientSecret']).toBeUndefined()
+  })
+
+  it('rejects a standalone grant missing a required read scope before source activation', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const id = MERCHANT_OAUTH_TEST_CASE.id
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/${id}/start`,
+      { values: { shop: MERCHANT_OAUTH_TEST_CASE.shop } },
+    )
+    expect(start.status).toBe(200)
+    const cb = MERCHANT_OAUTH_TEST_CASE.callback(
+      stateOf(start.body.authorizeUrl),
+      now(),
+      'narrow-code',
+    )
+    const before = (await (await api.runtime.store.forWorkspace(workspaceId)).listConnections())
+      .length
+    const denied = await call<ApiErrorDto>(owner, 'POST', `/sources/oauth/${id}/complete`, {
+      ...cb,
+      nonce: start.body.nonce,
+    })
+    expect(denied.status).toBeGreaterThanOrEqual(400)
+    expect(
+      (await (await api.runtime.store.forWorkspace(workspaceId)).listConnections()).length,
+    ).toBe(before)
   })
 
   it('connects Meta Ads by consent with a long-lived token and no refresh token', async () => {

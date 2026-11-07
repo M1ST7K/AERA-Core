@@ -173,6 +173,32 @@ export class DrizzleMoyskladReadStore {
     })
   }
 
+  /** Current owner consent scope only; never claimed as provider token permission. */
+  async grantSummary(input: MoyskladReadIdentity & { at: string }): Promise<{
+    collections: string[]
+    approvedAt: string
+    expiresAt: string
+  } | null> {
+    if (!Number.isFinite(Date.parse(input.at))) return null
+    const [consent] = await this.db.select({
+      collections: moyskladReadConsents.collections,
+      approvedAt: moyskladReadConsents.approvedAt,
+      expiresAt: moyskladReadConsents.expiresAt,
+      enabled: moyskladReadConsents.enabled,
+      revokedAt: moyskladReadConsents.revokedAt,
+    }).from(moyskladReadConsents).where(and(
+      eq(moyskladReadConsents.workspaceId, input.workspaceId),
+      eq(moyskladReadConsents.connectionId, input.connectionId),
+    )).limit(1)
+    if (!consent?.enabled || consent.revokedAt !== null ||
+        Date.parse(consent.expiresAt) <= Date.parse(input.at)) return null
+    return {
+      collections: [...consent.collections].sort(),
+      approvedAt: new Date(consent.approvedAt).toISOString(),
+      expiresAt: new Date(consent.expiresAt).toISOString(),
+    }
+  }
+
   /** Check consent BEFORE reading a vault secret or sending a provider request. */
   async isAuthorized(input: MoyskladReadIdentity & { collection: string; at: string }): Promise<boolean> {
     if (!Number.isFinite(Date.parse(input.at))) return false
@@ -404,9 +430,15 @@ export class DrizzleMoyskladReadStore {
     const pages: Array<MoyskladReadIdentity & {
       collection: string; nextOffset: number; approvedAt: string
     }> = []
-    // Process tenant grants in keyset order. Rotate categories within each grant, not
-    // tenants: the resume cursor must be monotone and equal the last processed tenant.
+    // Preserve cross-tenant fairness while using the already-bounded four-page
+    // worker budget for a single consent. Otherwise one tenant with hundreds of
+    // document positions progresses at only one page every 30 seconds.
+    const perGrant = consents.length === 1
+      ? max : Math.max(1, Math.floor(max / Math.min(consents.length, max)))
+    let processedGrants = 0
     for (const grant of consents) {
+      processedGrants += 1
+      let slots = Math.min(perGrant, max - pages.length)
       const progress = await this.db.select({
         collection: moyskladReadProgress.collection,
         nextOffset: moyskladReadProgress.nextOffset,
@@ -421,10 +453,9 @@ export class DrizzleMoyskladReadStore {
       // permanently block valid positions from a previously fetched document.
       // Nested keys are durably created with their parent page in commitPage;
       // they can be processed safely while unrelated collections remain partial.
-      let scheduled = false
       const documentTypes = grant.collections.filter((name) =>
         POSITION_DOCUMENT_COLLECTIONS.has(name))
-      if (documentTypes.length) {
+      if (documentTypes.length && slots > 0) {
         // Filter by CURRENT consent before LIMIT so obsolete scopes cannot hide
         // authorized work. Names interpolated into LIKE are from a fixed allowlist.
         const nested = await this.db.select({
@@ -437,18 +468,23 @@ export class DrizzleMoyskladReadStore {
             like(moyskladReadProgress.collection, `positions:${name}:%`))),
           inArray(moyskladReadProgress.state, ['not_started', 'partial']),
         )).orderBy(asc(moyskladReadProgress.collection)).limit(16)
-        const eligible = nested.find((p) =>
+        // Reserve one page for an unfinished primary collection so a backlog of
+        // customer orders cannot indefinitely hide retail sales/returns or product
+        // catalogue pages. Every nested cursor is distinct within this window.
+        const nestedQuota = slots > 1 ? slots - 1 : slots
+        const eligible = nested.filter((p) =>
           grant.collections.includes(moyskladArchiveConsentCollection(p.collection) ?? ''))
-        if (eligible) {
+          .slice(0, nestedQuota)
+        for (const item of eligible) {
           pages.push({
             workspaceId: grant.workspaceId, connectionId: grant.connectionId,
-            collection: eligible.collection, nextOffset: eligible.nextOffset,
+            collection: item.collection, nextOffset: item.nextOffset,
             approvedAt: new Date(grant.approvedAt).toISOString(),
           })
-          scheduled = true
+          slots -= 1
         }
       }
-      if (!scheduled) {
+      if (slots > 0) {
         const byCollection = new Map(progress.map((p) => [p.collection, p]))
         const turn = rotation % grant.collections.length
         const ordered = grant.collections.slice(turn).concat(grant.collections.slice(0, turn))
@@ -462,16 +498,17 @@ export class DrizzleMoyskladReadStore {
             collection, nextOffset: checkpoint?.nextOffset ?? 0,
             approvedAt: new Date(grant.approvedAt).toISOString(),
           })
-          break // one pending collection per consent in this scheduler window
+          slots -= 1
+          if (slots === 0) break
         }
       }
       if (pages.length === max) break
     }
-    // If page capacity was reached midway through the consent window, continue
-    // after the LAST PROCESSED grant. Advancing to the 16th grant here would
-    // repeatedly skip the same later grants on every sweep of large tenants.
-    const windowComplete = pages.length < max && consents.length < LIMIT
-    const last = pages.length === max ? pages.at(-1) : consents.at(-1)
+    // A single grant may fill the entire page budget. Do not set a resume
+    // cursor past that sole grant: it would waste every second scheduler tick.
+    // For more grants, resume exactly after the last processed tenant.
+    const windowComplete = processedGrants === consents.length && consents.length < LIMIT
+    const last = consents[processedGrants - 1]
     return {
       pages,
       nextAfter: windowComplete || !last

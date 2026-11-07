@@ -14,6 +14,8 @@ import {
   MemoryMcpPiiSettingsStore,
   MemoryMcpOAuthStore,
   DrizzleMcpOAuthStore,
+  DrizzleMoyskladReadStore,
+  MoyskladReadCipher,
   type McpOAuthStore,
   MemoryWorkspaceApiKeyStore,
   DrizzleMcpPiiSettingsStore,
@@ -34,6 +36,7 @@ import {
 } from './ai-spend'
 import { registerAmmaAgentRoutes } from './amma-agent-routes'
 import { registerApiKeyRoutes } from './api-key-routes'
+import { registerAskAeraVoiceRoutes } from './ask-aera-voice'
 import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import {
@@ -104,6 +107,7 @@ let passwordResetMailer: PasswordResetMailer | undefined
 let machineKeys: WorkspaceApiKeyService
 let mcpPii: McpPiiSettingsStore
 let mcpOAuthStore: McpOAuthStore
+let machineMoyskladScopeReader: DrizzleMoyskladReadStore | undefined
 let machineAiRequests: AiRequestMeter | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
 let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
@@ -131,6 +135,10 @@ if (config.mode === 'production') {
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   mcpPii = new DrizzleMcpPiiSettingsStore(machineDb.db)
   mcpOAuthStore = new DrizzleMcpOAuthStore(machineDb.db)
+  if (process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true')
+    machineMoyskladScopeReader = new DrizzleMoyskladReadStore(
+      machineDb.db, new MoyskladReadCipher(config.production.credentialsKeyBase64),
+    )
   maxStore = new DrizzleMaxStore(machineDb.db)
   const machineNotifications = new DrizzleNotificationStore(machineDb.db)
   const machineNotificationCenter = new NotificationCenter(
@@ -310,6 +318,17 @@ if (config.mode === 'production') {
 }
 
 registerApiKeyRoutes(app, { auth, store: runtime.store, keys: machineKeys })
+registerAskAeraVoiceRoutes(app, {
+  auth,
+  tenants: runtime.store,
+  enabled: config.mode === 'production' && process.env['AERA_ASK_VOICE_STT_ENABLED'] === 'true',
+  allowedWorkspaceIds: new Set(
+    (process.env['AERA_ASK_VOICE_STT_WORKSPACE_IDS'] ?? '')
+      .split(',').map((value) => value.trim()).filter(Boolean),
+  ),
+  ...(process.env['CLOUDRU_API_KEY']?.trim()
+    ? { apiKey: process.env['CLOUDRU_API_KEY']!.trim() } : {}),
+})
 // The Amma agent needs the public MCP address, which only the OAuth issuer config provides.
 if (mcpOAuthConfig)
   registerAmmaAgentRoutes(app, {
@@ -331,6 +350,7 @@ registerMcpRoutes(app, {
   store: runtime.store,
   keys: machineKeys,
   pii: mcpPii,
+  ...(machineMoyskladScopeReader ? { moyskladScopeReader: machineMoyskladScopeReader } : {}),
   ...(mcpOAuth && mcpOAuthConfig
     ? {
         oauth: {

@@ -1,4 +1,5 @@
 import { AuthError, type AuthService } from '@aera/auth'
+import { parseRestConfig } from '@aera/connector-rest'
 import {
   MVP_ENTITLEMENTS,
   type AiRequestMeter,
@@ -7,6 +8,8 @@ import {
   type OnboardingReader,
   type SubscriptionAccessState,
   type Workspace,
+  type WorkspaceRole,
+  type Connection,
 } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -14,6 +17,8 @@ import { MemoryAskAeraHistoryStore } from '@aera/db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
+import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
+import { askArchiveScopeHistoryFixture } from '../../../packages/connector-rest/src/ask-scope-history.fixture'
 
 const NOW = new Date('2026-10-18T09:00:00.000Z')
 const USER_ID = 'user_ask_aera'
@@ -105,6 +110,8 @@ async function setup(
     cloudRu?: boolean
     session?: { id: string }
     askHistory?: MemoryAskAeraHistoryStore
+    moyskladScopeReader?: AskMoyskladScopeReader
+    role?: WorkspaceRole
   } = {},
 ) {
   const store = new MemoryTenantStore()
@@ -113,7 +120,7 @@ async function setup(
   await store.addMembership({
     workspaceId: id,
     userId: USER_ID,
-    role: 'member',
+    role: input.role ?? 'member',
     status: 'active',
     joinedAt: NOW.toISOString(),
   })
@@ -137,6 +144,7 @@ async function setup(
       ? { cloudRu: { apiKey: 'test-key', fastModel: 'fast', qualityModel: 'quality' } }
       : {}),
     ...(input.askHistory ? { askHistory: input.askHistory } : {}),
+    ...(input.moyskladScopeReader ? { moyskladScopeReader: input.moyskladScopeReader } : {}),
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
@@ -197,8 +205,8 @@ describe('Ask Aera HTTP route', () => {
       aiRequests: unknown
     }
     expect(proposed.kind).toBe('confirmation_required')
-    expect(proposed.answer).toContain('Подтверждаете')
-    expect(proposed.answer).toContain('данные не изменены')
+    expect(proposed.answer).toContain('пока не подготовлено')
+    expect(proposed.answer).toContain('Данные не изменены')
     expect(proposed.aiRequests).toBeNull()
     expect(meter.consumeCalls).toBe(0)
 
@@ -242,6 +250,113 @@ describe('Ask Aera HTTP route', () => {
     expect(sources.status).toBe(200)
     expect(sourcesBody).toMatchObject({ recognized: true, kind: 'sources', sources: [] })
     expect(meter.consumeCalls).toBe(0)
+  })
+
+  it('reproduces iPhone best-selling products and never invents a deal-count answer', async () => {
+    const { app, meter, workspaceId } = await setup({ cloudRu: true })
+    const model = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('model must not receive a product ranking question')
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Какие товары продаются лучше всего?', locale: 'ru',
+      })
+      const body = (await response.json()) as { kind: string; answer: string; recognized: boolean }
+      expect(response.status).toBe(200)
+      expect(body).toMatchObject({ kind: 'open', recognized: true })
+      expect(body.answer).toContain('нет подтверждённых товарных позиций')
+      expect(body.answer).not.toMatch(/клиентов по выручке|сделок за 30 дней|ТОП-5 клиентов/)
+      expect(meter.consumeCalls).toBe(0)
+      expect(model).not.toHaveBeenCalled()
+    } finally { model.mockRestore() }
+  })
+
+  it('identifies connected MoySklad for an authorized owner without disclosing raw records', async () => {
+    const { app, meter, workspaceId, store } = await setup({ role: 'owner', cloudRu: true })
+    const config = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad', auth: { kind: 'bearer' },
+      resources: [{ key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' }],
+    })
+    if (!config.ok) throw new Error('fixture invalid')
+    const connection = {
+      id: 'conn_moysklad', workspaceId, providerKey: 'rest-api',
+      displayName: 'MoySklad',
+      health: { status: 'healthy' }, config: config.value,
+    } as unknown as Connection
+    const originalForWorkspace = store.forWorkspace.bind(store)
+    const repoSpy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const workspaceRepo = await originalForWorkspace(id)
+      vi.spyOn(workspaceRepo, 'listConnections').mockResolvedValue([connection])
+      return workspaceRepo
+    })
+    const model = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('no model call allowed')
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Какие товары продаются лучше всего?', locale: 'ru',
+      })
+      const body = (await response.json()) as { kind: string; answer: string; sources: Array<{ id: string }> }
+      expect(response.status).toBe(200)
+      expect(body.kind).toBe('open')
+      expect(body.answer).toContain('МойСклад уже подключён')
+      expect(body.answer).toContain('Переподключать МойСклад не нужно')
+      expect(body.sources[0]?.id).toBe('conn_moysklad')
+      expect(meter.consumeCalls).toBe(0)
+      expect(model).not.toHaveBeenCalled()
+    } finally { repoSpy.mockRestore(); model.mockRestore() }
+  })
+
+  it('shows actual owner MoySklad grant inside Website ASK without model rewrite or AI quota', async () => {
+    const archive = {
+      grantSummary: vi.fn(async () => ({
+        collections: ['customerorder', 'product', 'retaildemand', 'retailsalesreturn'],
+        approvedAt: '2026-10-01T10:00:00.000Z',
+        expiresAt: '2026-12-01T10:00:00.000Z',
+      })),
+      coverage: vi.fn(async () => {
+        throw new Error('permission summary does not fetch record counts')
+      }),
+    } as unknown as AskMoyskladScopeReader
+    const { app, meter, workspaceId, store } = await setup({
+      role: 'owner', cloudRu: true, moyskladScopeReader: archive,
+    })
+    const config = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad', auth: { kind: 'bearer' },
+      resources: [{ key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' }],
+    })
+    if (!config.ok) throw new Error('fixture invalid')
+    const connection = {
+      id: 'conn_moysklad', workspaceId, providerKey: 'rest-api',
+      displayName: 'MoySklad', health: { status: 'healthy' }, config: config.value,
+    } as unknown as Connection
+    const original = store.forWorkspace.bind(store)
+    const repoSpy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([connection])
+      return repo
+    })
+    const model = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('Cloud model must not see archive grant')
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Какие разрешения я дал МойСклад?', locale: 'ru',
+      })
+      const payload = await response.json() as {
+        kind: string; answer: string; aiRequests: unknown; sources: Array<{ id: string }>
+      }
+      expect(response.status).toBe(200)
+      expect(payload.kind).toBe('open')
+      expect(payload.answer).toContain('4 категорий')
+      expect(payload.answer).toContain('не доказательство всех прав токена')
+      expect(payload.sources[0]?.id).toBe('conn_moysklad')
+      expect(payload.aiRequests).toBeNull()
+      expect(meter.consumeCalls).toBe(0)
+      expect(model).not.toHaveBeenCalled()
+    } finally { repoSpy.mockRestore(); model.mockRestore() }
   })
 
   it('returns 429 with current usage when a recognized business question exhausts quota', async () => {
@@ -360,6 +475,74 @@ describe('Ask Aera open questions and history', () => {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
   }
+
+  it('keeps owner source-grant inventory out of later Cloud.ru prompts, including old stored answers', async () => {
+    const fixture = askArchiveScopeHistoryFixture()
+    const calls = stubModel('Новый ответ без архивной сводки.')
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const reader = {
+      grantSummary: vi.fn(async () => ({
+        collections: fixture.categories,
+        approvedAt: '2026-10-01T10:00:00.000Z',
+        expiresAt: '2026-12-01T10:00:00.000Z',
+      })),
+      coverage: vi.fn(async () => {
+        throw new Error('permissions-only question must not read rows')
+      }),
+    } as unknown as AskMoyskladScopeReader
+    const { app, workspaceId, store, meter } = await setup({
+      role: 'owner', cloudRu: true, askHistory, moyskladScopeReader: reader,
+    })
+    const config = parseRestConfig(fixture.restConfig)
+    if (!config.ok) throw new Error('fixture invalid')
+    const connection = {
+      id: 'conn_grant', workspaceId, providerKey: 'rest-api',
+      displayName: fixture.displayName, health: { status: 'healthy' }, config: config.value,
+    } as unknown as Connection
+    const original = store.forWorkspace.bind(store)
+    let injectSource = true
+    const sourceSpy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      if (injectSource) vi.spyOn(repo, 'listConnections').mockResolvedValue([connection])
+      return repo
+    })
+    try {
+      // Simulate an older source-grant answer stored before the history privacy fix.
+      await askHistory.append([
+        { id: 'scope-old-user', workspaceId, userId: USER_ID,
+          sessionId: 'session_ask_aera', role: 'user', kind: null,
+          text: fixture.previousQuestion,
+          createdAt: '2026-10-18T08:00:00.000Z' },
+        { id: 'scope-old-answer', workspaceId, userId: USER_ID,
+          sessionId: 'session_ask_aera', role: 'assistant', kind: 'open',
+          text: fixture.previousAnswer,
+          createdAt: '2026-10-18T08:00:01.000Z' },
+      ])
+      const permitted = await ask(app, workspaceId, {
+        message: fixture.question, locale: 'ru',
+      })
+      expect(permitted.status).toBe(200)
+      const scope = await permitted.json() as { answer: string; kind: string }
+      expect(scope.kind).toBe('open')
+      expect(scope.answer).toContain(fixture.sensitiveCategory)
+      expect(calls).toHaveLength(0)
+      expect(meter.consumeCalls).toBe(0)
+
+      injectSource = false
+      const following = await ask(app, workspaceId, {
+        message: 'Расскажи что-нибудь полезное на сегодня', locale: 'ru',
+      })
+      expect(following.status).toBe(200)
+      expect(calls).toHaveLength(1)
+      const disclosure = JSON.stringify(calls[0])
+      expect(disclosure).not.toContain(fixture.sensitiveToken)
+      expect(disclosure).not.toContain(fixture.sensitiveCategory)
+      expect(disclosure).not.toContain('архивное чтение')
+      const saved = await askHistory.listSession(workspaceId, USER_ID, 'session_ask_aera', 30)
+      expect(saved.some((turn) => turn.text.includes(fixture.sensitiveCategory) &&
+        turn.role === 'assistant' && turn.kind === 'sources')).toBe(true)
+    } finally { sourceSpy.mockRestore() }
+  })
 
   it('answers a free-form question from Core facts and spends one request after the model answers', async () => {
     const calls = stubModel('Данных о складе нет, но выручка за 30 дней — 0 ₽.')

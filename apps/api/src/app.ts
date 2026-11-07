@@ -95,6 +95,7 @@ import {
   sourceRowDto,
   workspaceSummary,
 } from './present'
+import { ASK_VOICE_MAX_BYTES } from './ask-aera-voice'
 import { RateLimiter } from './rate-limit'
 import { registerAmoRoutes } from './amocrm'
 import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
@@ -427,7 +428,8 @@ export function createApp(options: ApiOptions) {
   app.use('*', async (c, next) => {
     if (c.req.method === 'POST' && /\/(imports|attachments)$/.test(c.req.path)) return next()
     return bodyLimit({
-      maxSize: 256 * 1024,
+      maxSize: c.req.method === 'POST' && /\/ask-aera\/voice\/transcribe$/.test(c.req.path)
+        ? ASK_VOICE_MAX_BYTES : 256 * 1024,
       onError: () => {
         throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge')
       },
@@ -448,6 +450,7 @@ export function createApp(options: ApiOptions) {
         'authorization',
         'content-type',
         'x-aera-client',
+        'x-aera-voice-consent',
         'idempotency-key',
         'x-aera-record-origin',
         'x-aera-record-confirmed',

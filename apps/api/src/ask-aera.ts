@@ -6,7 +6,7 @@ import type {
   AskAeraSourceDto,
   RevenueInvestigationDto,
 } from '@aera/contracts/ask-aera'
-import type { AiRequestMeter, AiRequestUsage } from '@aera/domain'
+import { workspaceRoleHasPermission, type WorkspaceRole, type AiRequestMeter, type AiRequestUsage } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { isMetricKey, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, insightFingerprint, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -26,6 +26,8 @@ import {
   workspaceFrozen,
 } from './telegram-text'
 import { businessDetails } from './ask-aera-details'
+import { isProductSalesRankingQuestion, isConnectedMoysklad, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
+import { answerMoyskladScope, moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import { investigateRevenue, investigationText } from './revenue-investigation'
 import { recordValueEvent } from './value-events'
 import {
@@ -160,6 +162,8 @@ export async function answerWorkspaceQuestion(input: {
   aiRequests?: AiRequestMeter
   frozen?: boolean
   actorId?: string
+  actorRole?: WorkspaceRole
+  scopeReader?: AskMoyskladScopeReader
   context?: AskAeraQuestionContext
 }): Promise<WorkspaceQuestionResult> {
   const bind = input.context ?? {}
@@ -184,6 +188,74 @@ export async function answerWorkspaceQuestion(input: {
       },
     }
   }
+  // Answer owner grant and actual import-coverage questions from Core metadata, never an LLM.
+  const scopeMode = !hasStructuredBind(bind) ? moyskladScopeQuestion(input.message) : null
+  if (scopeMode) {
+    if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+    const permitted = input.actorRole === 'owner' &&
+      workspaceRoleHasPermission(input.actorRole, 'integrations.manage') &&
+      workspaceRoleHasPermission(input.actorRole, 'integrations.read')
+    const value = permitted
+      ? await answerMoyskladScope({
+          repo: input.repo, mode: scopeMode, locale: input.locale, at: input.at,
+          ...(input.scopeReader ? { reader: input.scopeReader } : {}),
+        })
+      : {
+          answer: input.locale === 'ru'
+            ? 'Проверить разрешения МойСклад может только владелец этого рабочего пространства.'
+            : 'Only the workspace owner may inspect MoySklad archive permissions.',
+          source: null,
+        }
+    if (input.actorId) {
+      await recordValueEvent(input.repo, {
+        actorId: input.actorId, kind: 'ASK_AERA', targetType: 'ask_aera',
+        targetId: input.repo.workspaceId, at: input.at,
+        details: { recognized: true, askKind: 'open',
+          readTool: scopeMode === 'permissions' ? 'moysklad.archive_grant' : 'moysklad.archive_coverage' },
+      })
+    }
+    return {
+      state: 'answered', telegramHtml: value.answer,
+      response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'open',
+        answer: value.answer, periodDays: null,
+        sources: value.source ? sourceDtos([value.source]) : [],
+        aiRequests: null, context: emptyContext(),
+      },
+    }
+  }
+
+  // A product ranking is not a generic deal-count/revenue question. Never route a
+  // coverage gap to a model supplied only with totals and named customer records.
+  if (isProductSalesRankingQuestion(input.message) && !hasStructuredBind(bind)) {
+    if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+    const permitted = input.actorRole !== undefined &&
+      workspaceRoleHasPermission(input.actorRole, 'analytics.read') &&
+      workspaceRoleHasPermission(input.actorRole, 'integrations.read')
+    // No source/provider identities are disclosed without the caller's intersection of grants.
+    const connections = permitted ? await input.repo.listConnections() : []
+    const moysklad = connections.filter(isConnectedMoysklad)
+    const answer = unverifiedProductSalesMessage(moysklad.length > 0, input.locale)
+    if (input.actorId) {
+      await recordValueEvent(input.repo, {
+        actorId: input.actorId, kind: 'ASK_AERA', targetType: 'ask_aera',
+        targetId: input.repo.workspaceId, at: input.at,
+        details: { recognized: true, askKind: 'open', readTool: 'products.sales_coverage',
+          verified: false },
+      })
+    }
+    return {
+      state: 'answered',
+      telegramHtml: answer,
+      response: {
+        workspaceId: input.repo.workspaceId,
+        recognized: true, kind: 'open', answer,
+        periodDays: null, sources: sourceDtos(moysklad),
+        aiRequests: null, context: emptyContext(),
+      },
+    }
+  }
+
   const intent = interpretQuestion(input.message.slice(0, 500))
   const structured = hasStructuredBind(bind)
 

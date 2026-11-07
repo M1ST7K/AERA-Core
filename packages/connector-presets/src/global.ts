@@ -840,6 +840,14 @@ const shopify: ApiPreset = {
       ),
     ),
   ],
+  // Standalone server-side OAuth: only the scopes used by this read-only data model.
+  // Existing store-issued Admin API token remains supported without changing its path.
+  oauth: {
+    client: 'shopify',
+    headerName: 'X-Shopify-Access-Token',
+    authorize: { requireGrantedScopes: true },
+    tokenRequest: { grantTypeParam: false, redirectUriParam: false, expiringOffline: true },
+  },
   build: (v) => {
     const graphql = (key: string, entityType: string, query: string, root: string, q: boolean) => ({
       key,
@@ -871,7 +879,7 @@ const shopify: ApiPreset = {
       currency: { path: 'totalPriceSet.shopMoney.currencyCode' },
     }
     return {
-      baseUrl: `https://${hostOf(v['shop'], 'myshopify.com')}/admin/api/2025-07`,
+      baseUrl: `https://${hostOf(v['shop'], 'myshopify.com')}/admin/api/2026-10`,
       auth: { kind: 'api_key_header', headerName: 'X-Shopify-Access-Token' },
       resources: [
         graphql('orders', 'order', SHOPIFY_ORDERS, 'orders', true),
@@ -1573,6 +1581,9 @@ const airtable: ApiPreset = {
     ),
     currencyField('USD'),
   ],
+  // Keep personal-access-token connections working; new customers can grant a read-only
+  // Airtable OAuth token through the existing server-side source flow instead of pasting a PAT.
+  oauth: { client: 'airtable' },
   build: (v) => {
     const entity = v['entity']!
     const money = entity === 'opportunity' || entity === 'order'
