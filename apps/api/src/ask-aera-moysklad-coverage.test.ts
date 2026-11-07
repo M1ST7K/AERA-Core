@@ -1,0 +1,77 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { WorkspaceRepository } from '@aera/ingestion'
+import type { MoyskladGrantCoverage } from '@aera/db'
+import { answerWorkspaceQuestion } from './ask-aera'
+import { isMoyskladCoverageQuestion, renderMoyskladCoverage } from './ask-aera-moysklad-coverage'
+
+const sample: MoyskladGrantCoverage = {
+  connectionId: 'conn_a', approvedAt: '2026-11-07T10:00:00Z',
+  expiresAt: '2026-11-08T10:00:00Z', complete: false,
+  storedRows: 300, positionRows: 30, positionDocuments: 12,
+  collections: [
+    { key: 'product', storedCount: 100, state: 'page_exhausted_unverified',
+      reportedTotal: 100, checkedAt: '2026-11-07T10:00:00Z', complete: false },
+    { key: 'customerorder', storedCount: 170, state: 'partial',
+      reportedTotal: 350, checkedAt: '2026-11-07T10:00:00Z', complete: false },
+  ],
+}
+const source = {
+  id: 'conn_a', providerKey: 'rest-api', displayName: 'MoySklad',
+  health: { status: 'healthy' },
+  config: {
+    template: 'moysklad', baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+    auth: { kind: 'bearer' },
+    resources: [{ key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' }],
+  },
+}
+const fakeRepo = {
+  workspaceId: 'ws_a', listConnections: vi.fn(async () => [source]),
+} as unknown as WorkspaceRepository
+
+describe('Ask owner-consented MoySklad archive visibility', () => {
+  it('matches explicit coverage questions but not product-ranking or ordinary revenue queries', () => {
+    expect(isMoyskladCoverageQuestion('Какие разрешения МойСклад ты видишь?')).toBe(true)
+    expect(isMoyskladCoverageQuestion('Почему ты не видишь все данные МойСклад?')).toBe(true)
+    expect(isMoyskladCoverageQuestion('Show MoySklad permissions and coverage')).toBe(true)
+    expect(isMoyskladCoverageQuestion('Какие товары продаются лучше всего?')).toBe(false)
+    expect(isMoyskladCoverageQuestion('Какая выручка по сделкам?')).toBe(false)
+  })
+  it('never confuses a page-exhausted grant with verified full data', () => {
+    const text = renderMoyskladCoverage({
+      locale: 'ru', permitted: true, connected: true, reports: [sample],
+    })
+    expect(text).toContain('2 категорий')
+    expect(text).toContain('300 записей')
+    expect(text).toContain('НЕ проверенные итоги')
+    expect(text).toContain('product: 100 [page_exhausted_unverified]')
+    expect(text).not.toContain('полностью импортировано')
+  })
+  it('does not send raw records or consume Ask quota for owner access inventory', async () => {
+    const reader = vi.fn(async () => sample)
+    const result = await answerWorkspaceQuestion({
+      repo: fakeRepo, message: 'Какие разрешения МойСклад ты видишь?',
+      locale: 'ru', at: new Date('2026-11-07T11:00:00Z'),
+      actorRole: 'owner', readMoyskladCoverage: reader,
+    })
+    expect(result.state).toBe('answered')
+    if (result.state !== 'answered') return
+    expect(result.response.kind).toBe('sources')
+    expect(result.response.aiRequests).toBeNull()
+    expect(result.response.answer).toContain('300 записей')
+    expect(reader).toHaveBeenCalledExactlyOnceWith('conn_a')
+  })
+  it('fails closed to non-owner, no-grant or ambiguous multiple connections', () => {
+    const denied = renderMoyskladCoverage({
+      locale: 'ru', permitted: false, connected: true, reports: [sample],
+    })
+    expect(denied).not.toContain('300')
+    const absent = renderMoyskladCoverage({
+      locale: 'ru', permitted: true, connected: true, reports: [null],
+    })
+    expect(absent).not.toContain('300')
+    const ambiguous = renderMoyskladCoverage({
+      locale: 'ru', permitted: true, connected: true, reports: [sample, sample],
+    })
+    expect(ambiguous).not.toContain('300')
+  })
+})

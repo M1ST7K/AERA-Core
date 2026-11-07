@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { McpPiiSettingsStore } from '@aera/db'
+import type { DrizzleMoyskladReadStore, McpPiiSettingsStore } from '@aera/db'
 import {
   applyMcpPii,
   DEFAULT_MCP_PII_POLICY,
@@ -52,6 +52,7 @@ export type McpDeps = {
   store: TenantStore
   keys: WorkspaceApiKeyService
   aiRequests?: AiRequestMeter
+  moyskladArchive?: Pick<DrizzleMoyskladReadStore, 'grantedCoverage'>
   isFrozen?: (workspaceId: string) => Promise<boolean>
   /** Ask AERA consumes quota, so it follows the product write-access authority. */
   requireWriteAccess?: (workspaceId: string) => Promise<void>
@@ -500,6 +501,12 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           aiRequests: deps.aiRequests,
           actorId: actorOf(key),
           ...(membership ? { actorRole: membership.role } : {}),
+          ...(membership?.role === 'owner' && deps.moyskladArchive
+            ? { readMoyskladCoverage: (connectionId: string) =>
+                deps.moyskladArchive!.grantedCoverage({
+                  workspaceId: key.workspaceId, connectionId, at: now().toISOString(),
+                }) }
+            : {}),
         })
         const answered = result.state === 'answered'
         await audit(repo, key, name, scope, answered ? 'ok' : 'error', policy)

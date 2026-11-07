@@ -4,6 +4,27 @@ import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadPro
 import type { AeraDatabase } from './store'
 
 export type MoyskladReadIdentity = { workspaceId: string; connectionId: string }
+
+/** Owner-granted archival coverage: metadata/counts only, never raw source values or token rights. */
+export type MoyskladGrantCoverage = {
+  connectionId: string
+  approvedAt: string
+  expiresAt: string
+  collections: Array<{
+    key: string
+    state: string
+    storedCount: number
+    reportedTotal: number | null
+    checkedAt: string | null
+    complete: false
+  }>
+  /** Nested document positions are included in the encrypted-row count, not in source totals. */
+  positionDocuments: number
+  positionRows: number
+  storedRows: number
+  complete: false
+}
+
 export type MoyskladEncryptedIdentity = MoyskladReadIdentity & {
   collection: string
   providerId: string
@@ -125,6 +146,84 @@ function validPage(page: MoyskladReadPage): boolean {
  */
 export class DrizzleMoyskladReadStore {
   constructor(private readonly db: AeraDatabase, private readonly cipher: MoyskladReadCipher) {}
+
+  /**
+   * Bounded consent-aware read-only inventory for ASK. This never decrypts a document,
+   * exports PII, or mistakes an exhausted scan for verified completeness.
+   * Caller MUST independently authenticate the owner and verify workspace permissions.
+   */
+  async grantedCoverage(input: MoyskladReadIdentity & { at: string }): Promise<MoyskladGrantCoverage | null> {
+    if (!Number.isFinite(Date.parse(input.at))) throw new Error('Invalid archive coverage time')
+    const condition = and(
+      eq(moyskladReadConsents.workspaceId, input.workspaceId),
+      eq(moyskladReadConsents.connectionId, input.connectionId),
+      eq(moyskladReadConsents.enabled, true),
+      isNull(moyskladReadConsents.revokedAt),
+      gt(moyskladReadConsents.expiresAt, input.at),
+    )
+    const [consent] = await this.db.select().from(moyskladReadConsents)
+      .where(condition).limit(1)
+    if (!consent) return null
+    const [progress, stored] = await Promise.all([
+      this.db.select({
+        collection: moyskladReadProgress.collection,
+        state: moyskladReadProgress.state,
+        reportedTotal: moyskladReadProgress.reportedTotal,
+        checkedAt: moyskladReadProgress.checkedAt,
+      }).from(moyskladReadProgress).where(and(
+        eq(moyskladReadProgress.workspaceId, input.workspaceId),
+        eq(moyskladReadProgress.connectionId, input.connectionId),
+      )),
+      this.db.select({
+        collection: moyskladReadObjects.collection,
+        rows: count(),
+      }).from(moyskladReadObjects).where(and(
+        eq(moyskladReadObjects.workspaceId, input.workspaceId),
+        eq(moyskladReadObjects.connectionId, input.connectionId),
+        isNull(moyskladReadObjects.deletedAt),
+      )).groupBy(moyskladReadObjects.collection),
+    ])
+    // Recheck after both queries: a concurrently revoked or renewed grant must not
+    // disclose even its counts, and a stale list cannot survive re-consent.
+    const [stillCurrent] = await this.db.select({
+      approvedAt: moyskladReadConsents.approvedAt,
+      collections: moyskladReadConsents.collections,
+    }).from(moyskladReadConsents).where(condition).limit(1)
+    if (!stillCurrent || stillCurrent.approvedAt !== consent.approvedAt ||
+        JSON.stringify(stillCurrent.collections) !== JSON.stringify(consent.collections)) return null
+    const allowed = new Set(consent.collections)
+    const checkpoints = new Map(progress.map((p) => [p.collection, p]))
+    const counts = new Map(stored.map((r) => [r.collection, r.rows]))
+    let positionDocuments = 0
+    let positionRows = 0
+    let storedRows = 0
+    for (const [key, rows] of counts) {
+      if (allowed.has(moyskladArchiveConsentCollection(key) ?? '')) {
+        storedRows += rows
+        if (key.startsWith('positions:')) positionRows += rows
+      }
+    }
+    for (const page of progress) {
+      if (page.collection.startsWith('positions:') &&
+          allowed.has(moyskladArchiveConsentCollection(page.collection) ?? ''))
+        positionDocuments += 1
+    }
+    return {
+      connectionId: input.connectionId,
+      approvedAt: consent.approvedAt,
+      expiresAt: consent.expiresAt,
+      collections: consent.collections.map((key) => ({
+        key,
+        state: checkpoints.get(key)?.state ?? 'not_started',
+        storedCount: counts.get(key) ?? 0,
+        reportedTotal: checkpoints.get(key)?.reportedTotal ?? null,
+        checkedAt: checkpoints.get(key)?.checkedAt ?? null,
+        complete: false as const,
+      })),
+      positionDocuments, positionRows, storedRows,
+      complete: false as const,
+    }
+  }
 
   /** Only the server should call this after separate, authenticated owner consent. */
   async grant(input: MoyskladReadIdentity & {

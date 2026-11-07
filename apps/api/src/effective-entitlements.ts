@@ -1,4 +1,5 @@
 import type { AuthService } from '@aera/auth'
+import type { DrizzleMoyskladReadStore } from '@aera/db'
 import type { AskAeraHistoryDto, AskAeraLocale, AskAeraResponseDto } from '@aera/contracts/ask-aera'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
@@ -59,6 +60,8 @@ export type EffectiveEntitlementRouteDeps = {
   /** Historical compatibility only; TrialGrant no longer participates in access decisions. */
   onboarding?: OnboardingReader
   aiRequests?: AiRequestMeter
+  /** Consent-aware metadata only, never decrypted provider records or a model upload. */
+  moyskladArchive?: Pick<DrizzleMoyskladReadStore, 'grantedCoverage'>
   /** Volume of model work (tokens) per workspace; never prompts or answers. */
   aiSpend?: AiSpendLedger
   freeAccess?: FreeAccessLifecycle
@@ -312,6 +315,12 @@ export function registerEffectiveEntitlementRoutes(
       aiRequests: deps.aiRequests,
       actorId: userId,
       actorRole,
+      ...(deps.moyskladArchive && actorRole === 'owner'
+        ? { readMoyskladCoverage: (connectionId: string) =>
+            deps.moyskladArchive!.grantedCoverage({
+              workspaceId: workspace.id, connectionId, at: now().toISOString(),
+            }) }
+        : {}),
       ...(Object.keys(askContext).length > 0 ? { context: askContext } : {}),
     })
     if (result.state === 'meter-unavailable')
