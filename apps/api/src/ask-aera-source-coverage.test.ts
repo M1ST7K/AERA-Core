@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { WorkspaceRepository } from '@aera/ingestion'
-import type { MoyskladGrantCoverage } from '@aera/db'
+import type { ConsentedArchiveCoverage } from '@aera/db'
 import { answerWorkspaceQuestion } from './ask-aera'
-import { isMoyskladCoverageQuestion, renderMoyskladCoverage } from './ask-aera-moysklad-coverage'
+import { isSourceArchiveCoverageQuestion, renderSourceArchiveCoverage } from './ask-aera-source-coverage'
 
-const sample: MoyskladGrantCoverage = {
+const sample: ConsentedArchiveCoverage = {
   connectionId: 'conn_a', approvedAt: '2026-11-07T10:00:00Z',
   expiresAt: '2026-11-08T10:00:00Z', complete: false,
   storedRows: 300, positionRows: 30, positionDocuments: 12,
@@ -30,19 +30,19 @@ const fakeRepo = {
 
 describe('Ask owner-consented MoySklad archive visibility', () => {
   it('matches explicit coverage questions but not product-ranking or ordinary revenue queries', () => {
-    expect(isMoyskladCoverageQuestion('Какие разрешения МойСклад ты видишь?')).toBe(true)
-    expect(isMoyskladCoverageQuestion('Почему ты не видишь все данные МойСклад?')).toBe(true)
-    expect(isMoyskladCoverageQuestion('Show MoySklad permissions and coverage')).toBe(true)
-    expect(isMoyskladCoverageQuestion('Какие товары продаются лучше всего?')).toBe(false)
-    expect(isMoyskladCoverageQuestion('Какая выручка по сделкам?')).toBe(false)
+    expect(isSourceArchiveCoverageQuestion('Какие разрешения МойСклад ты видишь?')).toBe(true)
+    expect(isSourceArchiveCoverageQuestion('Почему ты не видишь все данные МойСклад?')).toBe(true)
+    expect(isSourceArchiveCoverageQuestion('Show MoySklad permissions and coverage')).toBe(true)
+    expect(isSourceArchiveCoverageQuestion('Какие товары продаются лучше всего?')).toBe(false)
+    expect(isSourceArchiveCoverageQuestion('Какая выручка по сделкам?')).toBe(false)
   })
   it('never confuses a page-exhausted grant with verified full data', () => {
-    const text = renderMoyskladCoverage({
+    const text = renderSourceArchiveCoverage({
       locale: 'ru', permitted: true, connected: true, reports: [sample],
     })
     expect(text).toContain('2 категорий')
-    expect(text).toContain('300 записей')
-    expect(text).toContain('НЕ проверенные итоги')
+    expect(text).toContain('300 зашифрованных записей')
+    expect(text).toContain('НЕ сверенные итоги')
     expect(text).toContain('product: 100 [page_exhausted_unverified]')
     expect(text).not.toContain('полностью импортировано')
   })
@@ -51,13 +51,13 @@ describe('Ask owner-consented MoySklad archive visibility', () => {
     const result = await answerWorkspaceQuestion({
       repo: fakeRepo, message: 'Какие разрешения МойСклад ты видишь?',
       locale: 'ru', at: new Date('2026-11-07T11:00:00Z'),
-      actorRole: 'owner', readMoyskladCoverage: reader,
+      actorRole: 'owner', readSourceCoverage: reader,
     })
     expect(result.state).toBe('answered')
     if (result.state !== 'answered') return
     expect(result.response.kind).toBe('sources')
     expect(result.response.aiRequests).toBeNull()
-    expect(result.response.answer).toContain('300 записей')
+    expect(result.response.answer).toContain('300 зашифрованных записей')
     expect(reader).toHaveBeenCalledExactlyOnceWith('conn_a')
   })
   it('never reads archive grants for non-owner even when the request asks about rights', async () => {
@@ -69,11 +69,11 @@ describe('Ask owner-consented MoySklad archive visibility', () => {
     const result = await answerWorkspaceQuestion({
       repo, message: 'Что мне доступно в МойСклад?',
       locale: 'ru', at: new Date('2026-11-07T11:00:00Z'),
-      actorRole: 'member', readMoyskladCoverage: reader,
+      actorRole: 'member', readSourceCoverage: reader,
     })
     expect(result.state).toBe('answered')
     if (result.state !== 'answered') return
-    expect(result.response.answer).toContain('Без активной роли владельца')
+    expect(result.response.answer).toContain('Для просмотра разрешений архивов источников')
     expect(result.response.sources).toEqual([])
     expect(reader).not.toHaveBeenCalled()
     expect(repo.listConnections).not.toHaveBeenCalled()
@@ -84,24 +84,24 @@ describe('Ask owner-consented MoySklad archive visibility', () => {
     const result = await answerWorkspaceQuestion({
       repo: fakeRepo, message: 'Какие разрешения МойСклад ты видишь?',
       locale: 'ru', at: new Date('2026-11-07T11:00:00Z'),
-      actorRole: 'owner', readMoyskladCoverage: reader,
+      actorRole: 'owner', readSourceCoverage: reader,
     })
     expect(result.state).toBe('answered')
     if (result.state !== 'answered') return
-    expect(result.response.answer).toContain('не означает, что МойСклад отказал')
+    expect(result.response.answer).toContain('не означает, что подключённая система отказала')
     expect(result.response.aiRequests).toBeNull()
   })
 
   it('fails closed to non-owner, no-grant or ambiguous multiple connections', () => {
-    const denied = renderMoyskladCoverage({
+    const denied = renderSourceArchiveCoverage({
       locale: 'ru', permitted: false, connected: true, reports: [sample],
     })
     expect(denied).not.toContain('300')
-    const absent = renderMoyskladCoverage({
-      locale: 'ru', permitted: true, connected: true, reports: [null],
+    const absent = renderSourceArchiveCoverage({
+      locale: 'ru', permitted: true, connected: true, reports: [],
     })
     expect(absent).not.toContain('300')
-    const ambiguous = renderMoyskladCoverage({
+    const ambiguous = renderSourceArchiveCoverage({
       locale: 'ru', permitted: true, connected: true, reports: [sample, sample],
     })
     expect(ambiguous).not.toContain('300')

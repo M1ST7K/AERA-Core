@@ -39,6 +39,7 @@ import {
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
+import { isSourceArchiveCoverageQuestion } from './ask-aera-source-coverage'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 import { requireProductAccess } from './product-access'
 import {
@@ -316,7 +317,7 @@ export function registerEffectiveEntitlementRoutes(
       actorId: userId,
       actorRole,
       ...(deps.moyskladArchive && actorRole === 'owner'
-        ? { readMoyskladCoverage: (connectionId: string) =>
+        ? { readSourceCoverage: (connectionId: string) =>
             deps.moyskladArchive!.grantedCoverage({
               workspaceId: workspace.id, connectionId, at: now().toISOString(),
             }) }
@@ -342,7 +343,8 @@ export function registerEffectiveEntitlementRoutes(
       )
 
     const remember = async (response: AskAeraResponseDto): Promise<AskAeraResponseDto> => {
-      if (!deps.askHistory) return response
+      // Archive permission inventory is not cleared for model disclosure.
+      if (!deps.askHistory || isSourceArchiveCoverageQuestion(message)) return response
       const at = now()
       try {
         await deps.askHistory.append([
@@ -419,7 +421,10 @@ export function registerEffectiveEntitlementRoutes(
         const answer = await answerOpenWithCloudRu({
           question: message,
           facts: open.facts,
-          history: history.map((turn) => ({ role: turn.role, text: turn.text })),
+          // Defense in depth for older sources/permission turns in session history.
+          history: history.filter((turn) =>
+            turn.kind !== 'sources' && !isSourceArchiveCoverageQuestion(turn.text))
+            .map((turn) => ({ role: turn.role, text: turn.text })),
           locale,
           config: cloudRu,
           onUsage: recordAskSpend(workspace.id, at),

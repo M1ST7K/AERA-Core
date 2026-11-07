@@ -1,4 +1,4 @@
-import type { MoyskladGrantCoverage } from '@aera/db'
+import type { ConsentedArchiveCoverage } from '@aera/db'
 import type {
   AskAeraBoundContextDto,
   AskAeraBoundEvidenceDto,
@@ -28,7 +28,7 @@ import {
 } from './telegram-text'
 import { businessDetails } from './ask-aera-details'
 import { isProductSalesRankingQuestion, isConnectedMoysklad, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
-import { isMoyskladCoverageQuestion, renderMoyskladCoverage } from './ask-aera-moysklad-coverage'
+import { isSourceArchiveCoverageQuestion, renderSourceArchiveCoverage } from './ask-aera-source-coverage'
 import { investigateRevenue, investigationText } from './revenue-investigation'
 import { recordValueEvent } from './value-events'
 import {
@@ -166,7 +166,7 @@ export async function answerWorkspaceQuestion(input: {
   actorRole?: WorkspaceRole
   context?: AskAeraQuestionContext
   /** Authenticated owner's bounded source archive inventory; never raw documents. */
-  readMoyskladCoverage?: (connectionId: string) => Promise<MoyskladGrantCoverage | null>
+  readSourceCoverage?: (connectionId: string) => Promise<ConsentedArchiveCoverage | null>
 }): Promise<WorkspaceQuestionResult> {
   const bind = input.context ?? {}
   // The same fail-closed answer is used by Website/Telegram/MAX/MCP through this service.
@@ -190,38 +190,42 @@ export async function answerWorkspaceQuestion(input: {
       },
     }
   }
-  // Do not route permission/coverage questions through the generic KPI/LLM path.
-  // Explicit archive consent is independent of provider rights and model disclosure.
-  if (isMoyskladCoverageQuestion(input.message) && !hasStructuredBind(bind)) {
+  // An archive grant is a per-source capability, not evidence of provider-token
+  // permissions or consent to share underlying records with an AI model.
+  if (isSourceArchiveCoverageQuestion(input.message) && !hasStructuredBind(bind)) {
     if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
     const permitted = input.actorRole === 'owner' &&
       workspaceRoleHasPermission(input.actorRole, 'analytics.read') &&
       workspaceRoleHasPermission(input.actorRole, 'integrations.read')
-    const connections = permitted ? (await input.repo.listConnections()).filter(isConnectedMoysklad) : []
-    const reports = []
-    for (const connection of connections.slice(0, 3)) {
-      reports.push(input.readMoyskladCoverage
-        ? await input.readMoyskladCoverage(connection.id) : null)
+    const connections = permitted
+      ? (await input.repo.listConnections()).filter((c) => c.health.status !== 'disconnected')
+      : []
+    const granted: Array<{
+      connection: (typeof connections)[number]
+      report: ConsentedArchiveCoverage
+    }> = []
+    for (const connection of connections.slice(0, 24)) {
+      const report = input.readSourceCoverage
+        ? await input.readSourceCoverage(connection.id) : null
+      if (report) granted.push({ connection, report })
     }
-    const answer = renderMoyskladCoverage({
+    const answer = renderSourceArchiveCoverage({
       locale: input.locale, permitted, connected: connections.length > 0,
-      reports,
+      reports: granted.map(({ report }) => report),
     })
     if (input.actorId) {
       await recordValueEvent(input.repo, {
         actorId: input.actorId, kind: 'ASK_AERA', targetType: 'ask_aera',
         targetId: input.repo.workspaceId, at: input.at,
         details: { recognized: true, askKind: 'sources',
-          readTool: 'moysklad.archive_coverage', verified: false },
+          readTool: 'source.archive_coverage', verified: false },
       })
     }
     return {
-      state: 'answered',
-      telegramHtml: answer,
+      state: 'answered', telegramHtml: answer,
       response: {
-        workspaceId: input.repo.workspaceId,
-        recognized: true, kind: 'sources', answer,
-        periodDays: null, sources: sourceDtos(connections),
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources', answer,
+        periodDays: null, sources: sourceDtos(granted.map(({ connection }) => connection)),
         aiRequests: null, context: emptyContext(),
       },
     }

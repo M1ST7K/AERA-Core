@@ -9,8 +9,6 @@ import {
   DrizzleMaxStore,
   DrizzleTelegramStore,
   DrizzleNotificationStore,
-  DrizzleMoyskladReadStore,
-  MoyskladReadCipher,
   DrizzleOnboardingReader,
   MemoryMaxStore,
   MemoryMcpPiiSettingsStore,
@@ -108,7 +106,6 @@ let machineKeys: WorkspaceApiKeyService
 let mcpPii: McpPiiSettingsStore
 let mcpOAuthStore: McpOAuthStore
 let machineAiRequests: AiRequestMeter | undefined
-let machineMoyskladArchive: DrizzleMoyskladReadStore | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
 let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
 let maxStore: MaxStore
@@ -132,10 +129,6 @@ if (config.mode === 'production') {
   close = ctx.close
   const machineDb = createPostgresDb(config.production.databaseUrl)
   closeMachineDb = machineDb.close
-  if (process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true')
-    machineMoyskladArchive = new DrizzleMoyskladReadStore(
-      machineDb.db, new MoyskladReadCipher(config.production.credentialsKeyBase64),
-    )
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   mcpPii = new DrizzleMcpPiiSettingsStore(machineDb.db)
   mcpOAuthStore = new DrizzleMcpOAuthStore(machineDb.db)
@@ -359,7 +352,6 @@ registerMcpRoutes(app, {
       }
     : {}),
   ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
-  ...(machineMoyskladArchive ? { moyskladArchive: machineMoyskladArchive } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
   ...(machineRequireWriteAccess ? { requireWriteAccess: machineRequireWriteAccess } : {}),
 })

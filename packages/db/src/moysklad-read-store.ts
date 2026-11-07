@@ -6,7 +6,7 @@ import type { AeraDatabase } from './store'
 export type MoyskladReadIdentity = { workspaceId: string; connectionId: string }
 
 /** Owner-granted archival coverage: metadata/counts only, never raw source values or token rights. */
-export type MoyskladGrantCoverage = {
+export type ConsentedArchiveCoverage = {
   connectionId: string
   approvedAt: string
   expiresAt: string
@@ -152,7 +152,7 @@ export class DrizzleMoyskladReadStore {
    * exports PII, or mistakes an exhausted scan for verified completeness.
    * Caller MUST independently authenticate the owner and verify workspace permissions.
    */
-  async grantedCoverage(input: MoyskladReadIdentity & { at: string }): Promise<MoyskladGrantCoverage | null> {
+  async grantedCoverage(input: MoyskladReadIdentity & { at: string }): Promise<ConsentedArchiveCoverage | null> {
     if (!Number.isFinite(Date.parse(input.at))) throw new Error('Invalid archive coverage time')
     const condition = and(
       eq(moyskladReadConsents.workspaceId, input.workspaceId),
