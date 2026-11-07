@@ -26,9 +26,21 @@ describe('Airtable OAuth post-consent selection', () => {
     const pending = new PendingAirtableSelections()
     const { selectionId } = pending.create(grant(), at)
     expect(pending.peek(selectionId, 'other', at)).toBeNull()
-    expect(pending.rememberTables(selectionId, 'other', BASE, [{ id: TABLE, name: 'Purchases' }], at)).toBe(false)
-    expect(pending.rememberTables(selectionId, 'owner', 'app99999999999999', [{ id: TABLE, name: 'Purchases' }], at)).toBe(false)
-    expect(pending.rememberTables(selectionId, 'owner', BASE, [{ id: TABLE, name: 'Purchases' }], at)).toBe(true)
+    expect(
+      pending.rememberTables(selectionId, 'other', BASE, [{ id: TABLE, name: 'Purchases' }], at),
+    ).toBe(false)
+    expect(
+      pending.rememberTables(
+        selectionId,
+        'owner',
+        'app99999999999999',
+        [{ id: TABLE, name: 'Purchases' }],
+        at,
+      ),
+    ).toBe(false)
+    expect(
+      pending.rememberTables(selectionId, 'owner', BASE, [{ id: TABLE, name: 'Purchases' }], at),
+    ).toBe(true)
     expect(pending.reserve(selectionId, 'owner', BASE, 'tbl99999999999999', at)).toBeNull()
     expect(pending.reserve(selectionId, 'other', BASE, TABLE, at)).toBeNull()
     expect(pending.reserve(selectionId, 'owner', BASE, TABLE, at)?.workspaceId).toBe('ws_owner')
@@ -42,7 +54,9 @@ describe('Airtable OAuth post-consent selection', () => {
   it('expires pending grants even when a user still owns a selection id', () => {
     const pending = new PendingAirtableSelections()
     const { selectionId } = pending.create(grant(), at)
-    expect(pending.peek(selectionId, 'owner', new Date(at.getTime() + AIRTABLE_SELECTION_TTL_MS))).toBeNull()
+    expect(
+      pending.peek(selectionId, 'owner', new Date(at.getTime() + AIRTABLE_SELECTION_TTL_MS)),
+    ).toBeNull()
   })
 
   it('reads allowlisted paginated metadata with the token only in headers', async () => {
@@ -51,20 +65,27 @@ describe('Airtable OAuth post-consent selection', () => {
       requests.push(req)
       if (req.url.pathname === '/v0/meta/bases') {
         return {
-          status: 200, headers: {}, bytes: 0, durationMs: 1,
+          status: 200,
+          headers: {},
+          bytes: 0,
+          durationMs: 1,
           body: req.url.searchParams.has('offset')
             ? { bases: [{ id: 'app11111111111111', name: 'Operations' }] }
             : { bases: [{ id: BASE, name: 'Sales' }], offset: 'next' },
         }
       }
       return {
-        status: 200, headers: {}, bytes: 0, durationMs: 1,
+        status: 200,
+        headers: {},
+        bytes: 0,
+        durationMs: 1,
         body: { tables: [{ id: TABLE, name: 'Orders' }] },
       }
     }
     const common = { accessToken: 'SYNTHETIC_SECRET', policy: {} as never, transport }
     expect(await listAirtableBases(common)).toEqual([
-      { id: BASE, name: 'Sales' }, { id: 'app11111111111111', name: 'Operations' },
+      { id: BASE, name: 'Sales' },
+      { id: 'app11111111111111', name: 'Operations' },
     ])
     expect(await listAirtableTables(common, BASE)).toEqual([{ id: TABLE, name: 'Orders' }])
     expect(requests).toHaveLength(3)
@@ -73,15 +94,21 @@ describe('Airtable OAuth post-consent selection', () => {
       expect(req.headers?.authorization).toBe('Bearer SYNTHETIC_SECRET')
       expect(req.url.href).not.toContain('SYNTHETIC_SECRET')
     }
-    await expect(listAirtableTables(common, 'https://evil.example/')).rejects.toThrow('AIRTABLE_BASE_INVALID')
+    await expect(listAirtableTables(common, 'https://evil.example/')).rejects.toThrow(
+      'AIRTABLE_BASE_INVALID',
+    )
   })
 
   it('rejects an invalid metadata response rather than guessing a base/table', async () => {
     const transport = async (_req: SafeRequest) => ({
-      status: 200, headers: {}, bytes: 0, durationMs: 1,
+      status: 200,
+      headers: {},
+      bytes: 0,
+      durationMs: 1,
       body: { bases: [{ id: 'wrong', name: 'Unexpected' }] },
     })
-    await expect(listAirtableBases({ accessToken: 'a', policy: {} as never, transport }))
-      .rejects.toThrow('AIRTABLE_METADATA_INVALID')
+    await expect(
+      listAirtableBases({ accessToken: 'a', policy: {} as never, transport }),
+    ).rejects.toThrow('AIRTABLE_METADATA_INVALID')
   })
 })
