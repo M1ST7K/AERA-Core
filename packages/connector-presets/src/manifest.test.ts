@@ -32,6 +32,27 @@ describe('Smart Connect provider manifest', () => {
     })
   })
 
+  it('offers Airtable and Shopify delegated consent only with server-side clients', () => {
+    for (const provider of ['airtable', 'shopify']) {
+      const reviewed = manifest(provider)
+      expect(reviewed.registration).toBe('PRODUCTION_READY')
+      expect(reviewed.writeAccess).toBe(false)
+      const ready = planConnection(reviewed, { delegatedConfigured: true })
+      expect(ready).toMatchObject({
+        action: 'connect',
+        method: 'oauth',
+        writeAccess: false,
+        alternatives: [{ action: 'api_key', method: 'api_key' }],
+      })
+      expect(ready.delegatedUnavailable).toBeUndefined()
+      expect(planConnection(reviewed, { delegatedConfigured: false })).toMatchObject({
+        action: 'api_key',
+        method: 'api_key',
+        delegatedUnavailable: 'APP_NOT_CONFIGURED',
+      })
+    }
+  })
+
   it('sends Bitrix24 to the webhook key until the Market app is approved, even if configured', () => {
     const plan = planConnection(manifest('bitrix24'), { delegatedConfigured: true })
     expect(plan.action).toBe('api_key')
