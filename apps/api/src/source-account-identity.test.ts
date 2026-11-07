@@ -86,7 +86,7 @@ describe('authenticated account verification', () => {
   })
   it('deduplicates Zendesk Sell by authenticated account rather than employee ID', async () => {
     const c = config('zendesk_sell','https://api.getbase.com/v2','/deals')
-    const transport = vi.fn(async () => ({
+    const transport = vi.fn(async (_request: {url: URL}) => ({
       status: 200, body: {data:{id:424242,name:'Account'}},
       headers: {}, bytes: 0, durationMs: 0,
     }))
