@@ -547,6 +547,7 @@ describe('api: oauth connect without configuration', () => {
       ['zendesk_sell', false, false],
       ['keap', false, false],
       ['ecwid', false, false],
+      ['airtable', false, false],
       ['meta-ads', false, false],
       ['woocommerce', false, false],
     ])
@@ -579,6 +580,7 @@ describe('api: oauth connect', () => {
       true,
       false,
       false,
+      true,
       true,
       true,
       false,
@@ -1095,18 +1097,18 @@ describe('api: generic oauth providers (ADR-018)', () => {
       // The store id comes back with consent, so only the currency is asked.
       { id: 'ecwid', configured: true, needsPortal: false, fields: ['currency'] },
       {
+        id: 'airtable',
+        configured: true,
+        needsPortal: false,
+        fields: ['baseId', 'tableId', 'entity', 'amountField', 'statusField', 'currency'],
+      },
+      {
         id: 'meta-ads',
         configured: true,
         needsPortal: false,
         fields: ['adAccountId', 'utmCampaign', 'utmSource', 'utmMedium'],
       },
       // No application: the store issues the key, so only its address is asked.
-      {
-        id: 'airtable',
-        configured: true,
-        needsPortal: false,
-        fields: ['baseId', 'tableId', 'entity', 'amountField', 'statusField', 'currency'],
-      },
       { id: 'woocommerce', configured: false, needsPortal: false, fields: ['siteUrl'] },
     ])
     for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
