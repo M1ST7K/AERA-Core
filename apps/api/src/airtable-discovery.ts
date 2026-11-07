@@ -22,13 +22,13 @@ function object(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function parseItems<T extends AirtableBase>(
+function parseItems(
   raw: unknown,
   idPattern: RegExp,
   max: number,
-): T[] | null {
+): AirtableBase[] | null {
   if (!Array.isArray(raw) || raw.length > max) return null
-  const result: T[] = []
+  const result: AirtableBase[] = []
   const seen = new Set<string>()
   for (const item of raw) {
     const entry = object(item)
@@ -36,7 +36,7 @@ function parseItems<T extends AirtableBase>(
       typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 180) return null
     if (seen.has(entry.id)) return null
     seen.add(entry.id)
-    result.push({ id: entry.id, name: entry.name } as T)
+    result.push({ id: entry.id, name: entry.name })
   }
   return result
 }
@@ -62,7 +62,7 @@ export async function listAirtableBases(context: MetadataContext): Promise<Airta
     })
     if (response.status !== 200) throw new Error('AIRTABLE_METADATA_UNAVAILABLE')
     const payload = object(response.body)
-    const page = parseItems<AirtableBase>(payload?.bases, AIRTABLE_BASE_ID, MAX_BASES)
+    const page = parseItems(payload?.bases, AIRTABLE_BASE_ID, MAX_BASES)
     if (!page) throw new Error('AIRTABLE_METADATA_INVALID')
     for (const base of page) {
       if (seen.has(base.id)) throw new Error('AIRTABLE_METADATA_INVALID')
@@ -95,7 +95,7 @@ export async function listAirtableTables(
     timeoutMs: 15_000,
   })
   if (response.status !== 200) throw new Error('AIRTABLE_METADATA_UNAVAILABLE')
-  const tables = parseItems<AirtableTable>(object(response.body)?.tables, AIRTABLE_TABLE_ID, MAX_TABLES)
+  const tables = parseItems(object(response.body)?.tables, AIRTABLE_TABLE_ID, MAX_TABLES)
   if (!tables) throw new Error('AIRTABLE_METADATA_INVALID')
   return tables
 }
