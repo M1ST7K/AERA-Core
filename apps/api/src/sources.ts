@@ -67,6 +67,11 @@ import {
   moyskladPositionsPath,
 } from './moysklad-read'
 import { projectMoyskladReadPermissions } from './moysklad-permissions'
+import {
+  AccountIdentityVerificationError,
+  catalogDatasetIdentity,
+  verifiedRemoteAccountIdentity,
+} from './source-account-identity'
 
 export type SourceRouteDeps = {
   runtime: IntegrationRuntime
@@ -445,6 +450,23 @@ export async function activateRestSource(
     connection = existing
     deps.runtime.bindConnector(connection.id, connector)
   } else {
+    // The identity is derived from the validated catalog dataset or from an authenticated
+    // provider WHOAMI call. Never use common API hosts, display labels or token fingerprints.
+    let verifiedIdentity: string | undefined
+    try {
+      const credentials = input.credentials ?? secretsForVault(input.secrets)
+      verifiedIdentity =
+        (await verifiedRemoteAccountIdentity(
+          draft.config,
+          credentials,
+          deps.restEgress,
+          deps.restTransport,
+        )) ?? catalogDatasetIdentity(draft.config)
+    } catch (error) {
+      if (error instanceof AccountIdentityVerificationError)
+        throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+      throw error
+    }
     try {
       connection = await deps.runtime.addConnection(repo, {
         connector,
@@ -453,6 +475,7 @@ export async function activateRestSource(
         displayName: input.displayName,
         accountDescriptor,
         category,
+        ...(verifiedIdentity ? { sourceIdentity: verifiedIdentity } : {}),
         credentials: input.credentials ?? secretsForVault(input.secrets),
         actorId: input.actorId,
         auditDetails: grantedScopeAuditDetails(input.grantedScopes),
