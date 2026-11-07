@@ -222,9 +222,9 @@ export type OAuthProviderSpec = {
    * Server-owned account resolver for OAuth systems where the token and consent endpoints
    * are on the customer's verified account host (never accept arbitrary callback URLs).
    */
-  resolveAccount?: (values: Readonly<Record<string, string>>) =>
-    | { values: Record<string, string>; authorizeUrl: string; tokenUrl: string }
-    | null
+  resolveAccount?: (
+    values: Readonly<Record<string, string>>,
+  ) => { values: Record<string, string>; authorizeUrl: string; tokenUrl: string } | null
   /** Provider-owned authentication proof for a signed callback. */
   verifyCallback?: (input: {
     code: string
