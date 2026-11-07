@@ -53,6 +53,25 @@ describe('Smart Connect provider manifest', () => {
     }
   })
 
+  it('offers provisioned Yandex Metrica and Direct OAuth consent and discloses Direct write scope', () => {
+    for (const [id, writes] of [
+      ['yandex_metrica', false],
+      ['yandex-direct', true],
+    ] as const) {
+      const reviewed = manifest(id)
+      expect(reviewed.registration).toBe('PRODUCTION_READY')
+      expect(planConnection(reviewed, { delegatedConfigured: true })).toMatchObject({
+        action: 'connect',
+        method: 'oauth',
+        writeAccess: writes,
+      })
+      expect(planConnection(reviewed, { delegatedConfigured: false })).toMatchObject({
+        action: 'api_key',
+        delegatedUnavailable: 'APP_NOT_CONFIGURED',
+      })
+    }
+  })
+
   it('sends Bitrix24 to the webhook key until the Market app is approved, even if configured', () => {
     const plan = planConnection(manifest('bitrix24'), { delegatedConfigured: true })
     expect(plan.action).toBe('api_key')
