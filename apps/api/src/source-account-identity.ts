@@ -43,8 +43,6 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
     ? first.body as Record<string, unknown> : {}
   const v = data['variables'] && typeof data['variables'] === 'object'
     ? data['variables'] as Record<string, unknown> : {}
-  const bodyParams = data['params'] && typeof data['params'] === 'object'
-    ? data['params'] as Record<string, unknown> : {}
   const query = first.query as Readonly<Record<string, string>>
   const header = (name: string) =>
     Object.entries(config.staticHeaders).find(([key]) => key.toLowerCase() === name)?.[1]
@@ -128,6 +126,26 @@ export async function verifiedRemoteAccountIdentity(
       url: 'https://api.stripe.com/v1/account',
       key: 'id', check: /^acct_[A-Za-z0-9]{8,50}$/,
     },
+    square: {
+      url: 'https://connect.squareup.com/v2/merchants/me',
+      key: 'merchant.id', check: /^[A-Z0-9]{8,40}$/,
+    },
+    wildberries: {
+      url: 'https://common-api.wildberries.ru/api/v1/seller-info',
+      key: 'sid', check: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    },
+    calendly: {
+      url: 'https://api.calendly.com/users/me',
+      key: 'resource.current_organization',
+      check: /^https:\/\/api\.calendly\.com\/organizations\/[A-Za-z0-9-]{8,80}$/,
+    },
+  }
+  // Stable account IDs used in Basic Auth are not passwords or fingerprints.
+  // The upstream sample has already been validated with these credentials.
+  if ((provider === 'yookassa' || provider === 'cloudpayments') && config.auth.kind === 'basic') {
+    const shop = credentials['username']
+    if (!shop || !/^[a-zA-Z0-9_-]{4,100}$/.test(shop)) throw new AccountIdentityVerificationError()
+    return `account:${provider}:${shop.toLowerCase()}`
   }
   const probe = provider ? probes[provider] : undefined
   if (!probe) return undefined
@@ -136,13 +154,20 @@ export async function verifiedRemoteAccountIdentity(
     hubspot: 'https://api.hubapi.com',
     moysklad: 'https://api.moysklad.ru/api/remap/1.2',
     stripe: 'https://api.stripe.com/v1',
+    square: 'https://connect.squareup.com/v2',
+    wildberries: 'https://marketplace-api.wildberries.ru',
+    calendly: 'https://api.calendly.com',
   }
   if (!provider || config.baseUrl !== expected[provider]) throw new AccountIdentityVerificationError()
   const token = credentials['accessToken']
   const headers = authHeaders(config.auth, credentials, config.auth.kind === 'oauth2' ? token : undefined)
   if (config.auth.kind === 'oauth2' && !token) throw new AccountIdentityVerificationError()
-  if (config.auth.kind !== 'bearer' && config.auth.kind !== 'basic' && config.auth.kind !== 'oauth2')
-    throw new AccountIdentityVerificationError()
+  if (
+    config.auth.kind !== 'bearer' &&
+    config.auth.kind !== 'basic' &&
+    config.auth.kind !== 'oauth2' &&
+    !(provider === 'wildberries' && config.auth.kind === 'header_template')
+  ) throw new AccountIdentityVerificationError()
   let response: Awaited<ReturnType<RestTransport>>
   try {
     response = await transport({
@@ -156,10 +181,17 @@ export async function verifiedRemoteAccountIdentity(
   }
   if (response.status !== 200 || !response.body || typeof response.body !== 'object' || Array.isArray(response.body))
     throw new AccountIdentityVerificationError()
-  const value = (response.body as Record<string, unknown>)[probe.key]
+  const value = probe.key.split('.').reduce<unknown>(
+    (current, field) =>
+      current && typeof current === 'object' && !Array.isArray(current)
+        ? (current as Record<string, unknown>)[field] : undefined,
+    response.body,
+  )
   const canonical = typeof value === 'number' && Number.isSafeInteger(value)
     ? String(value)
     : typeof value === 'string' ? value : ''
   if (!probe.check.test(canonical)) throw new AccountIdentityVerificationError()
+  if (provider === 'calendly' && config.resources[0]?.query['organization'] !== canonical)
+    throw new AccountIdentityVerificationError()
   return `account:${provider}:${canonical.toLowerCase()}`
 }

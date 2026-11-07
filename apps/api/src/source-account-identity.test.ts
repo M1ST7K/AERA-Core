@@ -52,6 +52,27 @@ describe('authenticated account verification', () => {
     const mock = opts({portalId:2519445})
     expect(await verifiedRemoteAccountIdentity(c,{accessToken:'synthetic'},policy,mock)).toBe('account:hubspot:2519445')
   })
+
+  it('identifies Square merchant and Wildberries seller through fixed read-only endpoints', async () => {
+    const square = config('square','https://connect.squareup.com/v2','/payments')
+    expect(await verifiedRemoteAccountIdentity(square,{token:'synthetic'},policy,opts({merchant:{id:'DM7VKY8Q63GNP'}}))).toBe('account:square:dm7vky8q63gnp')
+    const wb = config('wildberries','https://marketplace-api.wildberries.ru','/api/v3/orders',{
+      auth:{kind:'header_template',headerName:'Authorization',template:'{{secret:token}}'},
+    })
+    const mocked = opts({sid:'a1b2c3d4-0000-0000-0000-000000000000'})
+    expect(await verifiedRemoteAccountIdentity(wb,{token:'synthetic'},policy,mocked)).toBe('account:wildberries:a1b2c3d4-0000-0000-0000-000000000000')
+    expect((mocked as ReturnType<typeof vi.fn>).mock.calls[0]![0].url.hostname).toBe('common-api.wildberries.ru')
+  })
+  it('validates the authorized Calendly organization and merchant Basic account IDs', async () => {
+    const org='https://api.calendly.com/organizations/AAAAAAAAAAAAAAAA'
+    const c = config('calendly','https://api.calendly.com','/scheduled_events',{resources:[{path:'/scheduled_events',query:{organization:org}}]})
+    expect(await verifiedRemoteAccountIdentity(c,{token:'synthetic'},policy,opts({resource:{current_organization:org}}))).toBe('account:calendly:'+org.toLowerCase())
+    const other = config('calendly','https://api.calendly.com','/scheduled_events',{resources:[{path:'/scheduled_events',query:{organization:org+'OTHER'}}]})
+    await expect(verifiedRemoteAccountIdentity(other,{token:'synthetic'},policy,opts({resource:{current_organization:org}}))).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+    const payment = config('yookassa','https://api.yookassa.ru/v3','/payments',{auth:{kind:'basic'}})
+    expect(await verifiedRemoteAccountIdentity(payment,{username:'SHOP_123',password:'synthetic'},policy)).toBe('account:yookassa:shop_123')
+  })
+
   it('fails closed on authorization failure or missing account ID', async () => {
     const c=config('moysklad','https://api.moysklad.ru/api/remap/1.2','/entity/customerorder')
     await expect(verifiedRemoteAccountIdentity(c,{token:'synthetic'},policy,opts({},403))).rejects.toBeInstanceOf(AccountIdentityVerificationError)
