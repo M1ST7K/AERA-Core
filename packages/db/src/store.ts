@@ -617,23 +617,38 @@ export class DrizzleTenantStore implements TenantStore {
             throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection disappeared')
         })
       },
-      async saveConnectionWithCredential(connection, credential) {
+      async saveConnectionWithCredential(connection, seal) {
         rejectCrossWorkspace(workspaceId, connection.workspaceId)
-        rejectCrossWorkspace(workspaceId, credential.workspaceId)
-        if (credential.connectionId !== connection.id ||
-            credential.providerKey !== connection.providerKey)
-          throw new Error('Credential does not belong to the connection')
         await db.transaction(async (tx) => {
+          // Share the worker's OAuth refresh lock, within THIS transaction. Do not
+          // nest two pool transactions: a single-connection pool could deadlock.
+          const lockKey = `connector_credentials:${workspaceId}:${connection.id}`
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
           const [row] = await tx.select().from(s.connections)
             .where(and(W(s.connections), eq(s.connections.id, connection.id)))
             .limit(1).for('update')
           if (!row) throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection not found')
           assertConnectionUpdateAllowed(toConnection(row), connection)
-          const [previous] = await tx.select({ connectionId: s.connectorCredentials.connectionId })
-            .from(s.connectorCredentials)
+          const [previous] = await tx.select().from(s.connectorCredentials)
             .where(and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connection.id)))
             .limit(1).for('update')
           if (!previous) throw new Error('Existing credential required')
+          const credential = seal({
+            connectionId: previous.connectionId,
+            workspaceId: previous.workspaceId,
+            providerKey: previous.providerKey,
+            iv: previous.iv,
+            tag: previous.authTag,
+            ciphertext: previous.ciphertext,
+            keyVersion: previous.keyVersion,
+            createdAt: iso(previous.createdAt),
+            rotatedAt: isoOrNull(previous.rotatedAt),
+            expiresAt: isoOrNull(previous.expiresAt),
+          })
+          rejectCrossWorkspace(workspaceId, credential.workspaceId)
+          if (credential.connectionId !== connection.id ||
+              credential.providerKey !== connection.providerKey)
+            throw new Error('Credential does not belong to the connection')
           const values = connectionRow(connection)
           const {
             id: _id, workspaceId: _workspaceId, kind: _kind,

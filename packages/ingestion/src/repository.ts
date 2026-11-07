@@ -288,7 +288,10 @@ export interface WorkspaceRepository extends PlatformRepository {
    * Atomically update an existing connection's configuration and its already-encrypted
    * credential. Both writes succeed together or neither becomes visible.
    */
-  saveConnectionWithCredential(connection: Connection, credential: StoredConnectorCredential): Promise<void>
+  saveConnectionWithCredential(
+    connection: Connection,
+    seal: (previous: StoredConnectorCredential) => StoredConnectorCredential,
+  ): Promise<void>
   removeConnection(connectionId: string): Promise<void>
   /**
    * Inserts a new connection, its already-encrypted credential, and the creation audit
@@ -712,21 +715,23 @@ export class MemoryTenantStore implements TenantStore {
           }),
         )
       },
-      saveConnectionWithCredential: (connection, credential) => slotQueue.enqueue(async () => {
-        if (connection.workspaceId !== workspaceId || credential.workspaceId !== workspaceId)
-          throw new Error('Cross-workspace write rejected')
-        const existing = d.connections.get(connection.id)
-        const previousCredential = d.credentials.get(connection.id)
-        if (!existing || !previousCredential) throw new Error('Existing connection and credential required')
-        if (credential.connectionId !== existing.id ||
-            credential.providerKey !== existing.providerKey)
-          throw new Error('Credential does not belong to the connection')
-        assertConnectionUpdateAllowed(existing, connection)
-        // No state changes until all preconditions pass; the memory adapter mirrors the
-        // all-or-nothing PostgreSQL transaction.
-        d.connections.set(existing.id, clone(connection))
-        d.credentials.set(credential.connectionId, clone(credential))
-      }),
+      saveConnectionWithCredential: (connection, seal) =>
+        memoryCredentialLock(`${workspaceId}:${connection.id}`, () => slotQueue.enqueue(async () => {
+          if (connection.workspaceId !== workspaceId)
+            throw new Error('Cross-workspace write rejected')
+          const existing = d.connections.get(connection.id)
+          const previous = d.credentials.get(connection.id)
+          if (!existing || !previous) throw new Error('Existing connection and credential required')
+          assertConnectionUpdateAllowed(existing, connection)
+          const credential = seal(clone(previous))
+          if (credential.workspaceId !== workspaceId ||
+              credential.connectionId !== existing.id ||
+              credential.providerKey !== existing.providerKey)
+            throw new Error('Credential does not belong to the connection')
+          // No writes before all validation and in-memory encryption complete.
+          d.connections.set(existing.id, clone(connection))
+          d.credentials.set(credential.connectionId, clone(credential))
+        })),
       createConnectionBundle: ({ connection, credential, audit, mapping, linkRules = [] }) => {
         const write = async () => {
           if (connection.workspaceId !== workspaceId)

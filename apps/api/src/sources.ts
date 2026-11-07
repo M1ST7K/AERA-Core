@@ -1140,16 +1140,13 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     if (body['secrets'] !== undefined) {
       // Connection and encrypted credentials must commit atomically. If the database
       // rejects credential rotation, the old config remains intact as well.
-      await repo.withCredentialLock(connection.id, async () => {
-        const previous = await repo.getCredential(connection.id)
-        if (!previous) throw new Error('Existing credential required')
-        const encrypted = runtime.vault.seal({
+      await repo.saveConnectionWithCredential(updated, (previous) =>
+        runtime.vault.seal({
           workspaceId: repo.workspaceId,
           connectionId: connection.id,
           providerKey: connection.providerKey,
-        }, effectiveCredentials, at, previous)
-        await repo.saveConnectionWithCredential(updated, encrypted)
-      })
+        }, effectiveCredentials, at, previous),
+      )
     } else {
       await repo.saveConnection(updated)
     }

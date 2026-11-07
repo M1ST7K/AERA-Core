@@ -70,18 +70,18 @@ describe.each(['memory', 'pglite'] as const)('atomic config and credential edits
       const newEncrypted = vault.seal({
         workspaceId: repo.workspaceId, connectionId: created.id, providerKey: created.providerKey,
       }, { token: 'new' }, '2026-11-08T12:01:00Z', previous)
-      await expect(repo.saveConnectionWithCredential(changed, { ...newEncrypted, connectionId: 'incorrect_id' }))
+      await expect(repo.saveConnectionWithCredential(changed, () => ({ ...newEncrypted, connectionId: 'incorrect_id' })))
         .rejects.toThrow('Credential does not belong to the connection')
       expect((await repo.getConnection(created.id))?.displayName).toBe('Original')
       expect(await vault.get(repo, { workspaceId: repo.workspaceId, connectionId: created.id }))
         .toMatchObject({ token: 'old' })
       if (kind === 'pglite') {
-        await expect(repo.saveConnectionWithCredential(changed, {
+        await expect(repo.saveConnectionWithCredential(changed, () => ({
           ...newEncrypted, ciphertext: null as unknown as string,
-        })).rejects.toThrow()
+        }))).rejects.toThrow()
         expect((await repo.getConnection(created.id))?.displayName).toBe('Original')
       }
-      await repo.saveConnectionWithCredential(changed, newEncrypted)
+      await repo.saveConnectionWithCredential(changed, () => newEncrypted)
       expect((await repo.getConnection(created.id))?.displayName).toBe('Updated')
       expect(await vault.get(repo, { workspaceId: repo.workspaceId, connectionId: created.id }))
         .toMatchObject({ token: 'new' })
