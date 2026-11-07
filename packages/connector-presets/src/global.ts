@@ -879,7 +879,7 @@ const shopify: ApiPreset = {
       currency: { path: 'totalPriceSet.shopMoney.currencyCode' },
     }
     return {
-      baseUrl: `https://${hostOf(v['shop'], 'myshopify.com')}/admin/api/2025-07`,
+      baseUrl: `https://${hostOf(v['shop'], 'myshopify.com')}/admin/api/2026-10`,
       auth: { kind: 'api_key_header', headerName: 'X-Shopify-Access-Token' },
       resources: [
         graphql('orders', 'order', SHOPIFY_ORDERS, 'orders', true),
