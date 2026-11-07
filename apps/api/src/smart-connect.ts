@@ -211,6 +211,14 @@ export function registerSmartConnectRoutes(app: Hono<Env>, deps: SmartConnectDep
     )
   })
 
+  // Only the authenticated actor's own recent attempts; no tokens or provider payloads.
+  // The Website can show expired Airtable consent as unfinished, never as connected.
+  app.get(`${base}/attempts`, async (c) => {
+    const { repo } = await deps.access(c, 'integrations.read')
+    const attempts = await repo.listConnectAttempts(c.get('userId'))
+    return c.json({ attempts: attempts.map((attempt) => attemptDto(attempt, deps.now())) })
+  })
+
   app.get(`${base}/attempts/:attemptId`, async (c) => {
     const { repo } = await deps.access(c, 'integrations.read')
     const attempt = await attemptIn(repo, c.req.param('attemptId'))
