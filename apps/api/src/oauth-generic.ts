@@ -90,7 +90,10 @@ export function oauthGrantedScopes(body: unknown, requestedScope?: string): stri
   if (raw === undefined) return []
   if (!raw.trim() || raw.length > MAX_SCOPE || UNSAFE_CONTEXT.test(raw))
     throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth token response scope is invalid')
-  const scopes = raw.trim().split(/[\s,]+/).filter(Boolean)
+  const scopes = raw
+    .trim()
+    .split(/[\s,]+/)
+    .filter(Boolean)
   if (
     scopes.length > 100 ||
     scopes.some((scope) => scope.length > 512 || UNSAFE_CONTEXT.test(scope))
