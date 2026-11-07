@@ -187,7 +187,7 @@ function ads(request: SafeRequest): JsonResponse | null {
     if (request.url.pathname === '/v0/meta/bases')
       return reply(200, { bases: [{ id: 'app12345678901234', name: 'Sales workspace' }] })
     if (request.url.pathname === '/v0/meta/bases/app12345678901234/tables')
-      return reply(200, { tables: [{ id: 'tbl12345678901234', name: 'Orders' }] })
+      return reply(200, { tables: [{ id: 'tbl12345678901234', name: 'Orders' }, { id: 'tbl98765432109876', name: 'Contacts' }] })
     return reply(200, { records: [] })
   }
   if (host === 'oauth.pipedrive.com') {
@@ -1603,7 +1603,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
       `/sources/oauth/airtable/discovery/${done.body.selectionId}/tables/app12345678901234`,
     )
     expect(tables.status).toBe(200)
-    expect(tables.body.tables).toEqual([{ id: 'tbl12345678901234', name: 'Orders' }])
+    expect(tables.body.tables).toEqual([{ id: 'tbl12345678901234', name: 'Orders' }, { id: 'tbl98765432109876', name: 'Contacts' }])
     const rejected = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/select', {
       selectionId: done.body.selectionId,
       baseId: 'app12345678901234',
@@ -1641,6 +1641,61 @@ describe('api: generic oauth providers (ADR-018)', () => {
       tableId: 'tbl12345678901234',
     })
     expect(replay.status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('selects all discovered Airtable tables in one grant, prevents foreign entries and replay', async () => {
+    const { api, call, owner, workspaceId, user } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner, 'POST', `/workspaces/${workspaceId}/sources/oauth/airtable/start`, {},
+    )
+    const consent = await call<{ selectionId: string }>(
+      owner, 'POST', '/sources/oauth/airtable/complete',
+      { code: 'air-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(consent.status).toBe(200)
+    const id = consent.body.selectionId
+    const baseId = 'app12345678901234'
+    const discovery = `/sources/oauth/airtable/discovery/${id}/tables/${baseId}`
+    expect((await call(owner, 'GET', discovery)).status).toBe(200)
+    const foreign = await user(`foreign-${Math.random()}@oauth.example`)
+    expect((await call(foreign, 'GET', discovery)).status).toBeGreaterThanOrEqual(400)
+    const tables = [
+      { baseId, tableId: 'tbl12345678901234', entity: 'order' },
+      { baseId, tableId: 'tbl98765432109876', entity: 'customer' },
+    ]
+    expect((await call(owner, 'POST', '/sources/oauth/airtable/select-batch', {
+      selectionId: id, tables: [...tables, tables[0]],
+    })).status).toBeGreaterThanOrEqual(400)
+    expect((await call(owner, 'POST', '/sources/oauth/airtable/select-batch', {
+      selectionId: id, tables: [{ baseId, tableId: 'tbl11111111111111', entity: 'order' }],
+    })).status).toBeGreaterThanOrEqual(400)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    expect(await repo.listConnections()).toHaveLength(0)
+    const result = await call<{ results: Array<{ status: string; sourceId?: string }> }>(
+      owner, 'POST', '/sources/oauth/airtable/select-batch', { selectionId: id, tables },
+    )
+    expect(result.status).toBe(201)
+    expect(result.body.results.map((entry) => entry.status)).toEqual(['connected', 'connected'])
+    expect(result.body.results.map((entry) => entry.sourceId)).toHaveLength(2)
+    expect(new Set(result.body.results.map((entry) => entry.sourceId)).size).toBe(2)
+    expect(await repo.listConnections()).toHaveLength(2)
+    const replay = await call(owner, 'POST', '/sources/oauth/airtable/select-batch', { selectionId: id, tables })
+    expect(replay.status).toBeGreaterThanOrEqual(400)
+    // A separately granted token cannot make an already-active table duplicate.
+    const start2 = await call<OAuthStartDto>(
+      owner, 'POST', `/workspaces/${workspaceId}/sources/oauth/airtable/start`, {},
+    )
+    const consent2 = await call<{ selectionId: string }>(
+      owner, 'POST', '/sources/oauth/airtable/complete',
+      { code: 'air-code', state: stateOf(start2.body.authorizeUrl), nonce: start2.body.nonce },
+    )
+    await call(owner, 'GET', `/sources/oauth/airtable/discovery/${consent2.body.selectionId}/tables/${baseId}`)
+    const duplicate = await call<{ results: Array<{ status: string }> }>(
+      owner, 'POST', '/sources/oauth/airtable/select-batch',
+      { selectionId: consent2.body.selectionId, tables: [tables[0]] },
+    )
+    expect(duplicate.body.results[0]?.status).toBe('already_connected')
+    expect(await repo.listConnections()).toHaveLength(2)
   })
 
   it('marks the owned Airtable attempt FAILED when a consumed callback cannot exchange tokens', async () => {
