@@ -1647,6 +1647,15 @@ describe('api: generic oauth providers (ADR-018)', () => {
       nonce: start.body.nonce,
     })
     expect(tokenCalls(), `Token endpoint should have been called; status: ${done.status}`).toBe(before + 1)
+    // Assert the request shape before the response to distinguish an unsafe endpoint
+    // refusal from an actual provider token refusal, without logging any credentials.
+    expect(tokenCalls(), 'Shopify token endpoint reached exactly once').toBe(before + 1)
+    const issued = adsRequests.find((r) =>
+      r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+      r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
+    )
+    expect(issued?.method, 'Shopify token exchange method').toBe('POST')
+    expect(issued?.contentType, 'Shopify token exchange encoding').toBe('form')
     expect(done.status, done.text).toBe(201)
     expect(done.text).not.toMatch(/shopify-fixture-token|shopify-fixture-secret-only/)
     expect(tokenCalls()).toBe(before + 1)
