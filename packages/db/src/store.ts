@@ -33,6 +33,7 @@ import {
 } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
+  ActiveSourceIdentityConflictError,
   assertBundleExtras,
   assertConnectionUpdateAllowed,
   claimedSyncJob,
@@ -335,6 +336,14 @@ function pgErrorCode(error: unknown): string | undefined {
   for (let e: unknown = error; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause) {
     const code = (e as { code?: unknown }).code
     if (typeof code === 'string') return code
+  }
+  return undefined
+}
+
+function pgErrorConstraint(error: unknown): string | undefined {
+  for (let e: unknown = error; e && typeof e === 'object'; e = (e as { cause?: unknown }).cause) {
+    const constraint = (e as { constraint?: unknown }).constraint
+    if (typeof constraint === 'string') return constraint
   }
   return undefined
 }
@@ -677,8 +686,11 @@ export class DrizzleTenantStore implements TenantStore {
             return committed
           })
         } catch (error) {
-          if (pgErrorCode(error) === UNIQUE_VIOLATION)
+          if (pgErrorCode(error) === UNIQUE_VIOLATION) {
+            if (pgErrorConstraint(error) === 'connections_airtable_active_dataset_uq')
+              throw new ActiveSourceIdentityConflictError()
             throw new Error('Connection already exists', { cause: error })
+          }
           throw error
         }
       },
