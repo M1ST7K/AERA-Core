@@ -621,6 +621,18 @@ describe('api: oauth connect', () => {
         writeAccess: false,
       })
     }
+    // Owner-provisioned Yandex Direct OAuth has broad write-capable consent.
+    expect(byId.get('yandex-direct')).toMatchObject({
+      action: 'connect',
+      method: 'oauth',
+      writeAccess: true,
+    })
+    // No Metrica client in the shared fixture: fallback remains truthful.
+    expect(byId.get('yandex_metrica')).toMatchObject({
+      action: 'api_key',
+      delegatedUnavailable: 'APP_NOT_CONFIGURED',
+      writeAccess: false,
+    })
     expect(res.body.providers.length).toBeGreaterThan(70)
     expect(JSON.stringify(res.body)).not.toMatch(/secret|client_secret/i)
     expect((await api.app.request('/v1/integration-providers')).status).toBe(401)
@@ -1154,6 +1166,44 @@ describe('api: generic oauth providers (ADR-018)', () => {
     for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
   })
 
+  it('offers Yandex Metrica with owner-provisioned client and exact read scope/redirect', async () => {
+    const cfg: OAuthRuntimeConfig = {
+      ...OAUTH,
+      clients: {
+        ...OAUTH.clients,
+        yandex_metrica: {
+          clientId: 'ym-test-client',
+          clientSecret: 'ym-test-only-secret',
+          redirectUri: 'https://aera-platform.ru/api/connect/callback/yandex_metrica',
+          tokenUrl: 'https://oauth.yandex.ru/token',
+          tokenRequest: 'form',
+        },
+      },
+    }
+    const { call, owner, workspaceId } = await setup(cfg)
+    const plans = await call<IntegrationProvidersDto>(owner, 'GET', '/integration-providers')
+    expect(plans.body.providers.find((p) => p.id === 'yandex_metrica')).toMatchObject({
+      action: 'connect',
+      method: 'oauth',
+      writeAccess: false,
+    })
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/yandex_metrica/start`,
+      { values: { counterId: '113697362', currency: 'RUB' } },
+    )
+    expect(start.status).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://oauth.yandex.ru/authorize')
+    expect(url.searchParams.get('client_id')).toBe('ym-test-client')
+    expect(url.searchParams.get('scope')).toBe('metrika:read')
+    expect(url.searchParams.get('redirect_uri')).toBe(
+      'https://aera-platform.ru/api/connect/callback/yandex_metrica',
+    )
+    expect(start.text).not.toContain('ym-test-only-secret')
+  })
+
   it('connects Yandex Direct by consent as an auxiliary source with tokens in the vault', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH)
     const start = await call<OAuthStartDto>(
@@ -1641,6 +1691,61 @@ describe('api: generic oauth providers (ADR-018)', () => {
       tableId: 'tbl12345678901234',
     })
     expect(replay.status).toBeGreaterThanOrEqual(400)
+  })
+
+  it('marks the owned Airtable attempt FAILED when a consumed callback cannot exchange tokens', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const ws = `/workspaces/${workspaceId}`
+    const opened = await call<SmartConnectAttemptCreatedDto>(
+      owner,
+      'POST',
+      `${ws}/smart-connect/attempts`,
+      { providerId: 'airtable', idempotencyKey: 'airtable-bad-token-once' },
+    )
+    expect(opened.status).toBe(201)
+    expect(opened.body.attempt.state).toBe('WAITING_PROVIDER_AUTH')
+    const started = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `${ws}/sources/oauth/airtable/start`,
+      { attemptId: opened.body.attempt.id },
+    )
+    expect(started.status).toBe(200)
+    const failed = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      '/sources/oauth/airtable/complete',
+      {
+        code: 'invalid-grant-code',
+        state: stateOf(started.body.authorizeUrl),
+        nonce: started.body.nonce,
+      },
+    )
+    expect(failed.status).toBe(502)
+    expect(failed.body.error.code).toBe('OAUTH_EXCHANGE_FAILED')
+    const progress = await call<{ attempt: { state: string; failureCode: string } }>(
+      owner,
+      'GET',
+      `${ws}/smart-connect/attempts/${opened.body.attempt.id}`,
+    )
+    expect(progress.status).toBe(200)
+    expect(progress.body.attempt).toMatchObject({
+      state: 'FAILED',
+      failureCode: 'OAUTH_EXCHANGE_FAILED',
+    })
+    expect((await (await api.runtime.store.forWorkspace(workspaceId)).listConnections())).toHaveLength(0)
+    const replay = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      '/sources/oauth/airtable/complete',
+      {
+        code: 'air-code',
+        state: stateOf(started.body.authorizeUrl),
+        nonce: started.body.nonce,
+      },
+    )
+    expect(replay.status).toBeGreaterThanOrEqual(400)
+    expect((await (await api.runtime.store.forWorkspace(workspaceId)).listConnections())).toHaveLength(0)
   })
 
   it('binds a standalone merchant OAuth callback to the signed shop and stores an offline token', async () => {
