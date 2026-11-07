@@ -362,6 +362,8 @@ export interface WorkspaceRepository extends PlatformRepository {
     attempt: ConnectAttempt,
   ): Promise<{ attempt: ConnectAttempt; created: boolean }>
   getConnectAttempt(id: string): Promise<ConnectAttempt | undefined>
+  /** At most ten newest attempts created by this actor in the current workspace. */
+  listConnectAttempts(actorId: string): Promise<ConnectAttempt[]>
   /**
    * Moves a non-terminal attempt to `state` when the transition is allowed; returns the updated
    * attempt, or undefined when it was already terminal or the move is not allowed.
@@ -901,6 +903,12 @@ export class MemoryTenantStore implements TenantStore {
       },
       getConnectAttempt: async (id) =>
         d.connectAttempts.has(id) ? clone(d.connectAttempts.get(id)!) : undefined,
+      listConnectAttempts: async (actorId) =>
+        [...d.connectAttempts.values()]
+          .filter((attempt) => attempt.workspaceId === workspaceId && attempt.actorId === actorId)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          .slice(0, 10)
+          .map(clone),
       transitionConnectAttempt: async (id, change) => {
         const current = d.connectAttempts.get(id)
         if (!current || !canTransitionAttempt(current.state, change.state)) return undefined
