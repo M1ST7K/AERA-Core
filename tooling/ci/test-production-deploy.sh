@@ -272,21 +272,7 @@ private="$(AERA_DEPLOY_TMP_DIR="$PRIVATE_RUNTIME_DIR" run_runtime_deploy 2>&1)" 
   printf '%s\n' "$private" >&2
   fail "owner-private runtime directory was rejected"
 }
-grep -q '^YANDEX_METRICA_CLIENT_SECRET=ym-private-secret
-  fail "private runtime directory did not pass the OAuth client to the API"
-[[ -z "$(ls -A "$PRIVATE_RUNTIME_DIR")" ]] ||
-  fail "owner-private runtime files were not removed"
-chmod 755 "$PRIVATE_RUNTIME_DIR"
-set +e
-unsafe="$(AERA_DEPLOY_TMP_DIR="$PRIVATE_RUNTIME_DIR" run_runtime_deploy 2>&1)"
-unsafe_code=$?
-set -e
-[[ "$unsafe_code" -ne 0 && "$unsafe" == *"must be owned by the deploy user with mode 700"* ]] ||
-  fail "insecure private runtime directory was not rejected"
-chmod 700 "$PRIVATE_RUNTIME_DIR"
-
-printf 'test:production-deploy ok\n'
- "$CAPTURE" ||
+grep -q '^YANDEX_METRICA_CLIENT_SECRET=ym-private-secret$' "$CAPTURE" ||
   fail "private runtime directory did not pass the OAuth client to the API"
 [[ -z "$(ls -A "$PRIVATE_RUNTIME_DIR")" ]] ||
   fail "owner-private runtime files were not removed"
