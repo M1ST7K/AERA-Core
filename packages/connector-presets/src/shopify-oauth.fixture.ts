@@ -60,7 +60,7 @@ function transport(request: SafeRequest): JsonResponse | null {
       refresh_token_expires_in: 7_776_000,
     })
   }
-  if (request.url.pathname === '/admin/api/2025-07/graphql.json') {
+  if (request.url.pathname === '/admin/api/2026-10/graphql.json') {
     if (request.headers['X-Shopify-Access-Token'] !== ACCESS_TOKEN)
       return response(401, { errors: ['unauthorized'] })
     return response(200, {
@@ -88,5 +88,5 @@ export const MERCHANT_OAUTH_TEST_CASE = {
   callback,
   transport,
   tokenPath: '/admin/oauth/access_token',
-  graphqlPath: '/admin/api/2025-07/graphql.json',
+  graphqlPath: '/admin/api/2026-10/graphql.json',
 } as const
