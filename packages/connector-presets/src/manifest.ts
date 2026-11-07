@@ -100,6 +100,12 @@ export const PROVIDER_REGISTRATION: Readonly<
     checkedAt: '2026-11-05',
     blocker: 'Pipedrive developer sign-in fails (bad_request)',
   },
+  shopify: {
+    phase: 'APP_DRAFT_CREATED',
+    checkedAt: '2026-11-07',
+    blocker:
+      'Dev Dashboard app registered; public store distribution and verified OAuth credentials pending',
+  },
   airtable: {
     phase: 'APP_DRAFT_CREATED',
     checkedAt: '2026-11-07',

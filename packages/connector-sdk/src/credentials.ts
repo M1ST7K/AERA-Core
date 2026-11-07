@@ -67,6 +67,8 @@ export type OAuthClientConfig = {
    * A per-connection endpoint is usable only when it is present here or equals `tokenUrl`.
    */
   tokenUrls?: readonly string[]
+  /** Exact server-owned allow predicate for authenticated per-account token endpoints. */
+  allowTokenUrl?: (url: string) => boolean
   /** How a refresh request is sent: query string of a GET, a JSON POST body or a form POST. */
   tokenRequest?: 'query' | 'json' | 'form'
   /** Token endpoint client authentication: body parameters (default) or an HTTP Basic header. */
@@ -90,7 +92,7 @@ export function allowedOAuthTokenUrl(client: OAuthClientConfig, candidate?: stri
   const allowed = new Set(
     [client.tokenUrl, ...(client.tokenUrls ?? [])].filter((value): value is string => !!value),
   )
-  if (!allowed.has(selected)) return null
+  if (!allowed.has(selected) && !client.allowTokenUrl?.(selected)) return null
   try {
     const url = new URL(selected)
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)

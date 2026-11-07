@@ -169,9 +169,7 @@ export function compilePreset(preset: Preset, raw: unknown): CompiledApiPreset {
               ...resource,
               query: {
                 ...(resource.query ?? {}),
-                ...Object.fromEntries(
-                  selected.map((field, index) => [`select[${index}]`, field]),
-                ),
+                ...Object.fromEntries(selected.map((field, index) => [`select[${index}]`, field])),
               },
             }
           }),
@@ -200,7 +198,7 @@ export function compilePreset(preset: Preset, raw: unknown): CompiledApiPreset {
 export function compileOAuthPreset(preset: Preset, raw: unknown): CompiledApiPreset {
   if (preset.method !== 'api' || !preset.oauth)
     throw new PresetError({ preset: 'OAUTH_NOT_SUPPORTED' })
-  const { client, paramName, scheme } = preset.oauth
+  const { client, paramName, scheme, headerName } = preset.oauth
   const plain: Preset = { ...preset, fields: preset.fields.filter((f) => !f.secret) }
   const compiled = compilePreset(
     {
@@ -213,6 +211,7 @@ export function compileOAuthPreset(preset: Preset, raw: unknown): CompiledApiPre
           client,
           ...(paramName ? { paramName } : {}),
           ...(scheme ? { scheme } : {}),
+          ...(headerName ? { headerName } : {}),
         },
       }),
     } as Preset,

@@ -214,7 +214,10 @@ export function verifyOAuthState(token: string, secret: string, now: Date): OAut
       (typeof state.scope !== 'string' ||
         !state.scope.trim() ||
         state.scope.length > 2_048 ||
-        /[\u0000-\u001f\u007f]/.test(state.scope))) ||
+        Array.from(state.scope).some((character) => {
+          const code = character.charCodeAt(0)
+          return code < 32 || code === 127
+        }))) ||
     (state.vals !== undefined &&
       (typeof state.vals !== 'object' ||
         state.vals === null ||
@@ -593,9 +596,20 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       const hasTokenEndpoint = preset?.oauth?.tokenEndpoint
         ? Boolean(client.tokenUrl || client.tokenUrls?.length)
         : Boolean(client.tokenUrl)
-      if (!preset || !spec.authorizeUrl || !hasTokenEndpoint)
+      if (
+        !preset ||
+        !(spec.authorizeUrl || spec.resolveAccount) ||
+        !(hasTokenEndpoint || spec.resolveAccount)
+      )
         throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
       vals = startValues(provider, body['values'])
+      if (spec.resolveAccount) {
+        // The connector owns the exact account-host rule. Never build an OAuth destination
+        // from an unverified user URL or permit an arbitrary token server.
+        const account = spec.resolveAccount(vals)
+        if (!account) throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
+        vals = account.values
+      }
       // GA4 property is discovered after Google consent, and values the provider returns with
       // consent are not known yet; placeholders validate the remaining preset values and keep
       // the business-slot calculation before consent.
@@ -662,6 +676,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
               state,
               authorizeScope,
               spec.pkce ? oauthPkceVerifier(state, deps.oauth.stateSecret) : undefined,
+              vals,
             )
     return c.json<OAuthStartDto>({ authorizeUrl, nonce })
   })
@@ -846,6 +861,25 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (state.p !== provider || !safeEqual(state.u, userId) || !safeEqual(state.n, nonce))
       throw invalidState()
     const repo = await authorizedWorkspace(deps, userId, state.w)
+    const spec = oauthProviderSpec(provider)
+    if (spec.verifyCallback) {
+      const rawParams = body['params']
+      if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams))
+        throw invalidState()
+      const params = rawParams as Readonly<Record<string, unknown>>
+      if (Object.values(params).some((value) => typeof value !== 'string')) throw invalidState()
+      if (
+        !spec.verifyCallback({
+          code,
+          state: stateToken,
+          params: params as Readonly<Record<string, string>>,
+          values: state.vals ?? {},
+          clientSecret: client.clientSecret,
+          now: deps.now(),
+        })
+      )
+        throw invalidState()
+    }
     await consumeState(repo, state, deps.now())
 
     const stateSecret = deps.oauth.stateSecret
@@ -971,9 +1005,12 @@ function genericAuthorizeUrl(
   state: string,
   scope?: string,
   pkceVerifier?: string,
+  values: Readonly<Record<string, string>> = {},
 ): string {
   const spec = oauthProviderSpec(provider)
-  const url = new URL(spec.authorizeUrl!)
+  const resolved = spec.resolveAccount?.(values)
+  if (spec.resolveAccount && !resolved) throw invalidState()
+  const url = new URL(resolved?.authorizeUrl ?? spec.authorizeUrl!)
   url.searchParams.set('response_type', 'code')
   url.searchParams.set('client_id', client.clientId)
   url.searchParams.set('redirect_uri', client.redirectUri)
@@ -1031,6 +1068,11 @@ async function exchangeGenericTokens(
     })
     if (response.status !== 200) throw exchangeFailed()
     const grantedScopes = oauthGrantedScopes(response.body, requestedScope)
+    if (oauth?.authorize?.requireGrantedScopes) {
+      const required = (requestedScope ?? '').split(/[\s,]+/).filter(Boolean)
+      if (!required.length || required.some((scope) => !grantedScopes.includes(scope)))
+        throw exchangeFailed()
+    }
     let tokens = oauthTokensFromPresetResponse(oauth, response.body, deps.now())
     const upgrade = oauth?.tokenUpgrade
     if (upgrade) {
@@ -1190,18 +1232,22 @@ async function completeGeneric(
   } catch {
     throw invalidState()
   }
+  const resolved = oauthProviderSpec(provider).resolveAccount?.(state.vals ?? {})
+  if (oauthProviderSpec(provider).resolveAccount && !resolved) throw invalidState()
   const exchange = await exchangeGenericTokens(
     deps,
-    client,
+    resolved ? { ...client, tokenUrl: resolved.tokenUrl } : client,
     code,
     preset.oauth,
-    callbackValues,
+    { ...(state.vals ?? {}), ...callbackValues },
     state.scope,
     pkceVerifier,
   )
   const credentials = {
     ...oauthCredentials(exchange.tokens),
-    ...(preset.oauth?.tokenEndpoint ? { [OAUTH_FIELDS.tokenUrl]: exchange.tokenUrl } : {}),
+    ...(preset.oauth?.tokenEndpoint || resolved
+      ? { [OAUTH_FIELDS.tokenUrl]: exchange.tokenUrl }
+      : {}),
   }
   const context = { ...callbackValues, ...exchange.values }
   return state.c !== undefined
@@ -1283,7 +1329,7 @@ async function completeBitrix(
   url.searchParams.set('client_secret', client.clientSecret)
   url.searchParams.set('code', code)
   let tokens: OAuthTokens
-  let grantedScopes: string[] = []
+  let grantedScopes: string[]
   try {
     const response = await (deps.restTransport ?? safeGetJson)({
       url,

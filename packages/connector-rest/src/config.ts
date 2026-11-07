@@ -68,7 +68,13 @@ export type RestAuth =
    * Bearer` (or `Authorization: OAuth` with `scheme: 'OAuth'`, as Yandex Metrica expects), or
    * into the query parameter `paramName` when set.
    */
-  | { kind: 'oauth2'; client: string; paramName?: string; scheme?: 'Bearer' | 'OAuth' }
+  | {
+      kind: 'oauth2'
+      client: string
+      paramName?: string
+      scheme?: 'Bearer' | 'OAuth'
+      headerName?: string
+    }
 
 export type RestSecrets = Partial<Record<SecretField, string>>
 
@@ -375,8 +381,27 @@ function parseAuth(raw: unknown, errors: ConfigErrors): RestAuth | undefined {
         errors['auth.scheme'] = 'INVALID'
         return undefined
       }
+      const headerName = raw['headerName'] === undefined ? undefined : str(raw['headerName'], 64)
+      if (raw['headerName'] !== undefined) {
+        // A signed-in provider may require an X-* API-token header instead of Authorization.
+        // Other critical request headers remain forbidden, and no query param can be combined.
+        if (
+          !headerName ||
+          !/^X-[A-Za-z0-9-]{1,62}$/i.test(headerName) ||
+          raw['paramName'] !== undefined ||
+          scheme !== undefined
+        ) {
+          errors['auth.headerName'] = 'HEADER_NOT_ALLOWED'
+          return undefined
+        }
+      }
       if (raw['paramName'] === undefined)
-        return { kind: 'oauth2', client, ...(scheme === 'OAuth' ? { scheme } : {}) }
+        return {
+          kind: 'oauth2',
+          client,
+          ...(scheme === 'OAuth' ? { scheme } : {}),
+          ...(headerName ? { headerName } : {}),
+        }
       const paramName = str(raw['paramName'], 64)
       if (!paramName || !PARAM.test(paramName)) {
         errors['auth.paramName'] = 'INVALID'
@@ -736,8 +761,7 @@ export function parseResource(
     else errorEnvelope = { path: flagPath, values: flagValues as string[], statusPath }
   }
   const onDenied = raw['onDenied']
-  if (onDenied !== undefined && onDenied !== 'skip')
-    errors[`${prefix}.onDenied`] = 'UNSUPPORTED'
+  if (onDenied !== undefined && onDenied !== 'skip') errors[`${prefix}.onDenied`] = 'UNSUPPORTED'
   const statusFormat = raw['statusFormat']
   if (statusFormat !== undefined && statusFormat !== 'pipeline_prefix')
     errors[`${prefix}.statusFormat`] = 'UNSUPPORTED'
@@ -963,7 +987,9 @@ export function authHeaders(
         : {}
     case 'oauth2':
       return accessToken && !auth.paramName
-        ? { authorization: `${auth.scheme ?? 'Bearer'} ${accessToken}` }
+        ? auth.headerName
+          ? { [auth.headerName]: accessToken }
+          : { authorization: `${auth.scheme ?? 'Bearer'} ${accessToken}` }
         : {}
     case 'query_param':
     case 'path_secret':

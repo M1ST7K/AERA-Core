@@ -1,4 +1,5 @@
 import { FakeAmo } from '@aera/connector-amocrm/testing'
+import { MERCHANT_OAUTH_TEST_CASE } from '@aera/connector-presets/merchant-oauth-fixture'
 import type { JsonResponse, SafeRequest } from '@aera/connector-rest'
 import type {
   ApiErrorDto,
@@ -93,6 +94,7 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenUrl: 'https://my.ecwid.com/api/oauth/token',
       tokenRequest: 'form',
     },
+    [MERCHANT_OAUTH_TEST_CASE.id]: MERCHANT_OAUTH_TEST_CASE.client,
     airtable: {
       clientId: 'air-client',
       clientSecret: 'air-test-only',
@@ -121,6 +123,11 @@ function ads(request: SafeRequest): JsonResponse | null {
     bytes: 0,
     durationMs: 1,
   })
+  const fixtureResult = MERCHANT_OAUTH_TEST_CASE.transport(request)
+  if (fixtureResult) {
+    adsRequests.push(request)
+    return fixtureResult
+  }
   const host = request.url.host
   if (
     ![
@@ -548,6 +555,7 @@ describe('api: oauth connect without configuration', () => {
       ['keap', false, false],
       ['ecwid', false, false],
       ['airtable', false, false],
+      [MERCHANT_OAUTH_TEST_CASE.id, false, false],
       ['meta-ads', false, false],
       ['woocommerce', false, false],
     ])
@@ -580,6 +588,7 @@ describe('api: oauth connect', () => {
       true,
       false,
       false,
+      true,
       true,
       true,
       true,
@@ -1122,6 +1131,12 @@ describe('api: generic oauth providers (ADR-018)', () => {
         fields: ['baseId', 'tableId', 'entity', 'amountField', 'statusField', 'currency'],
       },
       {
+        id: MERCHANT_OAUTH_TEST_CASE.id,
+        configured: true,
+        needsPortal: false,
+        fields: ['shop'],
+      },
+      {
         id: 'meta-ads',
         configured: true,
         needsPortal: false,
@@ -1584,6 +1599,140 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect((await repo.listConnections()).some((conn) => conn.id === done.body.source.id)).toBe(
       true,
     )
+  })
+
+  it('binds a standalone merchant OAuth callback to the signed shop and stores an offline token', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const id = MERCHANT_OAUTH_TEST_CASE.id
+    const invalid = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/${id}/start`,
+      { values: { shop: 'qa-store.myshopify.com.evil.invalid' } },
+    )
+    expect(invalid.status).toBe(422)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/${id}/start`,
+      { values: { shop: MERCHANT_OAUTH_TEST_CASE.shop } },
+    )
+    expect(start.status).toBe(200)
+    const authorize = new URL(start.body.authorizeUrl)
+    expect(authorize.origin).toBe(`https://${MERCHANT_OAUTH_TEST_CASE.shop}`)
+    expect(authorize.pathname).toBe('/admin/oauth/authorize')
+    expect(authorize.searchParams.get('scope')).toBe(MERCHANT_OAUTH_TEST_CASE.consentScope)
+    expect(authorize.searchParams.get('scope')).not.toMatch(/write_/)
+    expect(authorize.searchParams.get('client_id')).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientId)
+    expect(authorize.searchParams.get('redirect_uri')).toBe(
+      MERCHANT_OAUTH_TEST_CASE.client.redirectUri,
+    )
+    expect(start.text).not.toContain(MERCHANT_OAUTH_TEST_CASE.client.clientSecret)
+
+    const state = stateOf(start.body.authorizeUrl)
+    const cb = MERCHANT_OAUTH_TEST_CASE.callback(state, now())
+    const tokenCalls = () =>
+      adsRequests.filter(
+        (r) =>
+          r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+          r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
+      ).length
+    const before = tokenCalls()
+    const tampered = await call<ApiErrorDto>(owner, 'POST', `/sources/oauth/${id}/complete`, {
+      ...cb,
+      nonce: start.body.nonce,
+      params: { ...cb.params, shop: 'other.myshopify.com' },
+    })
+    expect(tampered.status).toBe(400)
+    expect(tokenCalls()).toBe(before)
+
+    const done = await call<OAuthCompletedDto>(owner, 'POST', `/sources/oauth/${id}/complete`, {
+      ...cb,
+      nonce: start.body.nonce,
+    })
+    expect(tokenCalls(), `Token endpoint should have been called; status: ${done.status}`).toBe(
+      before + 1,
+    )
+    // Assert the request shape before the response to distinguish an unsafe endpoint
+    // refusal from an actual provider token refusal, without logging any credentials.
+    expect(tokenCalls(), 'Shopify token endpoint reached exactly once').toBe(before + 1)
+    const issued = adsRequests.find(
+      (r) =>
+        r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+        r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
+    )
+    expect(issued?.method, 'Shopify token exchange method').toBe('POST')
+    expect(issued?.contentType, 'Shopify token exchange encoding').toBe('form')
+    expect(done.status, done.text).toBe(201)
+    expect(done.text).not.toMatch(/shopify-fixture-token|shopify-fixture-secret-only/)
+    expect(tokenCalls()).toBe(before + 1)
+    const exchange = adsRequests.find(
+      (r) =>
+        r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+        r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
+    )!
+    expect(exchange.method).toBe('POST')
+    expect(exchange.contentType).toBe('form')
+    const params = Object.fromEntries(new URLSearchParams(exchange.body)) as Record<string, string>
+    expect(params['expiring']).toBe('1')
+    expect(params['code']).toBe(cb.code)
+    expect(params['client_id']).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientId)
+    expect(params['client_secret']).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientSecret)
+    expect(params).not.toHaveProperty('grant_type')
+    const apiReq = adsRequests.find(
+      (r) =>
+        r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+        r.url.pathname === MERCHANT_OAUTH_TEST_CASE.graphqlPath,
+    )
+    expect(apiReq?.headers['X-Shopify-Access-Token']).toBe(MERCHANT_OAUTH_TEST_CASE.accessToken)
+    expect(apiReq?.headers['authorization']).toBeUndefined()
+
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(done.body.source.id)
+    expect(connection?.config?.['auth']).toEqual({
+      kind: 'oauth2',
+      client: id,
+      headerName: 'X-Shopify-Access-Token',
+    })
+    const stored = await api.runtime.vault.get(repo, {
+      workspaceId,
+      connectionId: done.body.source.id,
+    })
+    expect(stored['accessToken']).toBe(MERCHANT_OAUTH_TEST_CASE.accessToken)
+    expect(stored['oauthTokenUrl']).toBe(
+      `https://${MERCHANT_OAUTH_TEST_CASE.shop}${MERCHANT_OAUTH_TEST_CASE.tokenPath}`,
+    )
+    expect(stored['oauthLifecycle']).toBeUndefined()
+    expect(stored['refreshToken']).toBe('shopify-fixture-refresh-1')
+    expect(stored['expiresAt']).toBeTruthy()
+    expect(stored['clientSecret']).toBeUndefined()
+  })
+
+  it('rejects a standalone grant missing a required read scope before source activation', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const id = MERCHANT_OAUTH_TEST_CASE.id
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/${id}/start`,
+      { values: { shop: MERCHANT_OAUTH_TEST_CASE.shop } },
+    )
+    expect(start.status).toBe(200)
+    const cb = MERCHANT_OAUTH_TEST_CASE.callback(
+      stateOf(start.body.authorizeUrl),
+      now(),
+      'narrow-code',
+    )
+    const before = (await (await api.runtime.store.forWorkspace(workspaceId)).listConnections())
+      .length
+    const denied = await call<ApiErrorDto>(owner, 'POST', `/sources/oauth/${id}/complete`, {
+      ...cb,
+      nonce: start.body.nonce,
+    })
+    expect(denied.status).toBeGreaterThanOrEqual(400)
+    expect(
+      (await (await api.runtime.store.forWorkspace(workspaceId)).listConnections()).length,
+    ).toBe(before)
   })
 
   it('connects Meta Ads by consent with a long-lived token and no refresh token', async () => {

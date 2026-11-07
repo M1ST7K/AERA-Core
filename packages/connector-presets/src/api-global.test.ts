@@ -596,7 +596,7 @@ const GLOBAL_FIXTURES: Record<string, Fixture> = {
       { resource: 'customers', id: 'gid://shopify/Customer/9', type: 'customer' },
     ],
     auth: (r) => {
-      expect(r.url.toString()).toBe('https://acme.myshopify.com/admin/api/2025-07/graphql.json')
+      expect(r.url.toString()).toBe('https://acme.myshopify.com/admin/api/2026-10/graphql.json')
       expect(r.headers['X-Shopify-Access-Token']).toBe('shpat_abc')
       expect(r.body).toMatchObject({ variables: { first: 1, q: `updated_at:>=${HISTORY_FROM}` } })
     },
