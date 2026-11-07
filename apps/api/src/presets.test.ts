@@ -361,6 +361,21 @@ describe('api: connector presets', () => {
     expect(another.status).toBe(201)
   })
 
+  it('serializes simultaneous integrator preset activation to one live source', async () => {
+    const path = `/workspaces/${workspaceId}/sources/presets/xero`
+    const replies = await Promise.all([
+      call<ActivatedPresetSourceDto | ApiErrorDto>('POST', path, { displayName: 'Xero A' }),
+      call<ActivatedPresetSourceDto | ApiErrorDto>('POST', path, { displayName: 'Xero B' }),
+    ])
+    expect(replies.map((response) => response.status).sort()).toEqual([201, 409])
+    const blocked = replies.find((response) => response.status === 409)!
+    expect((blocked.body as ApiErrorDto).error.code).toBe('SOURCE_ALREADY_CONNECTED')
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    expect(
+      (await repo.listConnections()).filter((row) => row.config?.['template'] === 'xero'),
+    ).toHaveLength(1)
+  })
+
   it('declares only selected capabilities for the native generic webhook', async () => {
     const res = await call<ActivatedPresetSourceDto>(
       'POST',
