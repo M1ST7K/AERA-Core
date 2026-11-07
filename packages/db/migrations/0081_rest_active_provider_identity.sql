@@ -13,7 +13,7 @@ WHERE "status" <> 'disconnected'
   AND ("config" ->> 'template') IN
     ('airtable', 'google-analytics', 'google-ads', 'meta-ads')
   AND ("config" -> 'resources' -> 0 ->> 'path') IS NOT NULL;
-
+--> statement-breakpoint
 CREATE UNIQUE INDEX IF NOT EXISTS "connections_active_rest_scoped_origin_uq"
 ON "connections" (
   "workspace_id",
