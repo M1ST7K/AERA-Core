@@ -72,7 +72,10 @@ import {
   PendingAirtableSelections,
 } from './airtable-discovery'
 import { listGoogleAnalyticsProperties } from './google-analytics'
-import { listYandexMetricaCounters, PendingYandexMetricaSelections } from './yandex-metrica-discovery'
+import {
+  listYandexMetricaCounters,
+  PendingYandexMetricaSelections,
+} from './yandex-metrica-discovery'
 import { HttpError, jsonObject, type Env } from './http'
 import {
   buildAuthorizationCodeRequest,
@@ -150,7 +153,8 @@ function oauthContextKeys(preset: ApiPreset | undefined): Set<string> {
 
 /** Non-secret preset inputs the site sends as `values` to /start (generic providers only). */
 function oauthFields(provider: OAuthProviderId): string[] {
-  if (SPECIAL.has(provider) || provider === AIRTABLE_PROVIDER || provider === METRICA_PROVIDER) return []
+  if (SPECIAL.has(provider) || provider === AIRTABLE_PROVIDER || provider === METRICA_PROVIDER)
+    return []
   const preset = oauthPreset(provider)
   const fromProvider = oauthContextKeys(preset)
   return (preset?.fields ?? [])
@@ -988,18 +992,22 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (!selectionId || !Array.isArray(raw) || raw.length < 1 || raw.length > 20)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
 
-    const selected = raw.map((value): { baseId: string; tableId: string; entity: string } | null => {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-      const table = value as Record<string, unknown>
-      if (
-        typeof table['baseId'] !== 'string' || !AIRTABLE_BASE_ID.test(table['baseId']) ||
-        typeof table['tableId'] !== 'string' || !AIRTABLE_TABLE_ID.test(table['tableId']) ||
-        typeof table['entity'] !== 'string' ||
-        !['opportunity', 'order', 'lead', 'customer'].includes(table['entity'])
-      )
-        return null
-      return { baseId: table['baseId'], tableId: table['tableId'], entity: table['entity'] }
-    })
+    const selected = raw.map(
+      (value): { baseId: string; tableId: string; entity: string } | null => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+        const table = value as Record<string, unknown>
+        if (
+          typeof table['baseId'] !== 'string' ||
+          !AIRTABLE_BASE_ID.test(table['baseId']) ||
+          typeof table['tableId'] !== 'string' ||
+          !AIRTABLE_TABLE_ID.test(table['tableId']) ||
+          typeof table['entity'] !== 'string' ||
+          !['opportunity', 'order', 'lead', 'customer'].includes(table['entity'])
+        )
+          return null
+        return { baseId: table['baseId'], tableId: table['tableId'], entity: table['entity'] }
+      },
+    )
     if (selected.some((item) => item === null))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
     const entries = selected.filter((item): item is NonNullable<typeof item> => item !== null)
@@ -1028,15 +1036,25 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           const alreadyConnected = (await repo.listConnections()).some((connection) => {
             if (connection.health.status === 'disconnected') return false
             const config = connection.config
-            return config?.['template'] === AIRTABLE_PROVIDER &&
+            return (
+              config?.['template'] === AIRTABLE_PROVIDER &&
               Array.isArray(config['resources']) &&
-              config['resources'].some((resource) =>
-                resource !== null && typeof resource === 'object' &&
-                !Array.isArray(resource) && (resource as { path?: unknown }).path === resourcePath,
+              config['resources'].some(
+                (resource) =>
+                  resource !== null &&
+                  typeof resource === 'object' &&
+                  !Array.isArray(resource) &&
+                  (resource as { path?: unknown }).path === resourcePath,
               )
+            )
           })
           if (alreadyConnected) {
-            results.push({ baseId, tableId, status: 'already_connected', code: 'SOURCE_ALREADY_CONNECTED' })
+            results.push({
+              baseId,
+              tableId,
+              status: 'already_connected',
+              code: 'SOURCE_ALREADY_CONNECTED',
+            })
             continue
           }
           const activated = await activateGenericPreset(
@@ -1083,7 +1101,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         airtableSelections.release(selectionId, userId)
       }
       return c.json(
-        { workspaceId: grant.workspaceId, results, connected: results.filter((r) => r.status === 'connected').length },
+        {
+          workspaceId: grant.workspaceId,
+          results,
+          connected: results.filter((r) => r.status === 'connected').length,
+        },
         results.some((r) => r.status !== 'connected') ? 207 : 201,
       )
     } catch (error) {
@@ -1121,26 +1143,45 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (!grant) throw invalidSelection()
     try {
       const values = { counterId, currency: 'RUB' }
-      const activate = async () => grant.reconnectId
-        ? await reconnectGenericPreset(
-            repo, deps, METRICA_PROVIDER, grant.reconnectId, grant.credentials, values,
-            userId, {}, grant.grantedScopes,
-          )
-        : await activateGenericPreset(
-            repo, deps, METRICA_PROVIDER, grant.credentials, values, userId, {},
-            {
-              displayName: 'Яндекс Метрика · ' +
-                (grant.counters.find((counter) => counter.id === counterId)?.name ?? 'Счётчик') +
-                ' · ' + counterId,
-              grantedScopes: grant.grantedScopes,
-            },
-          )
+      const activate = async () =>
+        grant.reconnectId
+          ? await reconnectGenericPreset(
+              repo,
+              deps,
+              METRICA_PROVIDER,
+              grant.reconnectId,
+              grant.credentials,
+              values,
+              userId,
+              {},
+              grant.grantedScopes,
+            )
+          : await activateGenericPreset(
+              repo,
+              deps,
+              METRICA_PROVIDER,
+              grant.credentials,
+              values,
+              userId,
+              {},
+              {
+                displayName:
+                  'Яндекс Метрика · ' +
+                  (grant.counters.find((counter) => counter.id === counterId)?.name ?? 'Счётчик') +
+                  ' · ' +
+                  counterId,
+                grantedScopes: grant.grantedScopes,
+              },
+            )
       const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate)
       if (!metricaSelections.commit(selectionId, userId)) throw invalidSelection()
-      return c.json({
-        workspaceId: grant.workspaceId,
-        source: { ...activated.connection, jobId: activated.jobId, jobState: activated.jobState },
-      }, 201)
+      return c.json(
+        {
+          workspaceId: grant.workspaceId,
+          source: { ...activated.connection, jobId: activated.jobId, jobState: activated.jobState },
+        },
+        201,
+      )
     } catch (error) {
       metricaSelections.release(selectionId, userId)
       throw error
@@ -1263,23 +1304,29 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           throw new HttpError(502, 'METRICA_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
         })
         if (!counters.length) throw new HttpError(422, 'METRICA_NO_COUNTERS', 'errors.validation')
-        const selection = metricaSelections.create({
-          workspaceId: state.w,
-          userId,
-          ...(state.c ? { reconnectId: state.c } : {}),
-          ...(state.a ? { attemptId: state.a } : {}),
-          credentials: oauthCredentials(exchange.tokens),
-          grantedScopes: exchange.grantedScopes,
-          counters,
-        }, deps.now())
+        const selection = metricaSelections.create(
+          {
+            workspaceId: state.w,
+            userId,
+            ...(state.c ? { reconnectId: state.c } : {}),
+            ...(state.a ? { attemptId: state.a } : {}),
+            credentials: oauthCredentials(exchange.tokens),
+            grantedScopes: exchange.grantedScopes,
+            counters,
+          },
+          deps.now(),
+        )
         return c.json({ workspaceId: state.w, ...selection, counters }, 200)
       } catch (error) {
         if (state.a)
-          await repo.transitionConnectAttempt(state.a, {
-            state: 'FAILED',
-            at: deps.now().toISOString(),
-            failureCode: error instanceof HttpError ? error.code.slice(0, 64) : 'OAUTH_EXCHANGE_FAILED',
-          }).catch(() => undefined)
+          await repo
+            .transitionConnectAttempt(state.a, {
+              state: 'FAILED',
+              at: deps.now().toISOString(),
+              failureCode:
+                error instanceof HttpError ? error.code.slice(0, 64) : 'OAUTH_EXCHANGE_FAILED',
+            })
+            .catch(() => undefined)
         throw error
       }
     }
