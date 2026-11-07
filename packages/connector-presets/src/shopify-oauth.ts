@@ -77,6 +77,8 @@ export function verifyShopifyOAuthCallback(input: ShopifyCallbackProof): boolean
   )
     return false
 
+  // The website sends the code/state in dedicated fields. Never let the extras shadow them.
+  if ('code' in input.params || 'state' in input.params) return false
   const fields = { code: input.code, state: input.state, ...input.params }
   delete (fields as Record<string, string>)['hmac']
   if (Object.values(fields).some((v) => typeof v !== 'string' || v.length > 4096)) return false
