@@ -782,6 +782,7 @@ export type OAuthProviderIdDto =
   | 'amocrm'
   | 'kommo'
   | 'bitrix24'
+  | 'drchrono'
   | 'yandex-direct'
   | 'vk-ads'
   | 'google-ads'
