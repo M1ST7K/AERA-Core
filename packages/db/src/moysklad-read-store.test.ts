@@ -72,6 +72,54 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
     } finally { await pg.close() }
   })
 
+  it('reveals only active owner-consented archive counts, including nested positions, never records', async () => {
+    const { pg, store } = await initialized()
+    const documentId = 'b18b7b90-4493-4e53-a721-c0e44b0b9e05'
+    const positionId = '51c380cf-97ef-469f-b650-b441ea7c4186'
+    try {
+      expect(await store.grantedCoverage({ ...identity, at })).toBeNull()
+      await store.grant({ ...identity, approvedBy: 'owner', approvedAt: at,
+        expiresAt: '2026-11-30T10:00:00.000Z',
+        collections: ['product', 'customerorder'] })
+      expect(await store.commitPage({
+        ...identity, collection: 'product', expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: 'p1', value: { id: 'p1', name: 'PRIVATE_NAME_DO_NOT_EXPOSE' } }],
+      })).toBe(true)
+      expect(await store.commitPage({
+        ...identity, collection: 'customerorder', expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: documentId, value: { id: documentId, name: 'SECRET_CUSTOMER' } }],
+      })).toBe(true)
+      expect(await store.commitPage({
+        ...identity, collection: 'positions:customerorder:' + documentId,
+        expectedOffset: 0, nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: positionId, value: { id: positionId, price: 1200 } }],
+      })).toBe(true)
+      const summary = await store.grantedCoverage({
+        ...identity, at: '2026-11-07T10:00:00.000Z',
+      })
+      expect(summary).toMatchObject({
+        complete: false, storedRows: 3, positionDocuments: 1, positionRows: 1,
+        collections: [
+          { key: 'product', state: 'page_exhausted_unverified', storedCount: 1, complete: false },
+          { key: 'customerorder', state: 'page_exhausted_unverified', storedCount: 1, complete: false },
+        ],
+      })
+      expect(JSON.stringify(summary)).not.toMatch(/PRIVATE_NAME_DO_NOT_EXPOSE|SECRET_CUSTOMER|1200/)
+      expect(await store.grantedCoverage({
+        workspaceId: 'ws_other', connectionId: identity.connectionId, at,
+      })).toBeNull()
+      expect(await store.grantedCoverage({
+        ...identity, at: '2026-12-01T00:00:00.000Z',
+      })).toBeNull()
+      await store.revoke({ ...identity, at: '2026-11-07T11:00:00.000Z' })
+      expect(await store.grantedCoverage({
+        ...identity, at: '2026-11-07T12:00:00.000Z',
+      })).toBeNull()
+    } finally { await pg.close() }
+  })
+
   it('atomically queues nested document positions and schedules them after consented parent pages', async () => {
     const { pg, store } = await initialized()
     const documentId = 'b18b7b90-4493-4e53-a721-c0e44b0b9e05'
