@@ -88,6 +88,7 @@ export function registerAskAeraVoiceRoutes(
     auth: AuthService
     tenants: TenantStore
     enabled: boolean
+    allowedWorkspaceIds?: ReadonlySet<string>
     apiKey?: string
     fetcher?: typeof fetch
     now?: () => Date
@@ -96,6 +97,9 @@ export function registerAskAeraVoiceRoutes(
   const now = deps.now ?? (() => new Date())
   const shortLimit = new RateLimiter(now, 5, 10 * 60_000)
   const dailyLimit = new RateLimiter(now, 40, 24 * 60 * 60_000)
+  // Global flag is never sufficient: allow only explicitly opted-in workspaces.
+  const voiceEnabledFor = (workspaceId: string) =>
+    deps.enabled && Boolean(deps.apiKey) && deps.allowedWorkspaceIds?.has(workspaceId) === true
 
   const access = async (c: Context<Env>) => {
     const token = bearer(c.req.header('authorization'))
@@ -116,9 +120,9 @@ export function registerAskAeraVoiceRoutes(
   }
 
   app.get('/workspaces/:workspaceId/ask-aera/voice/capabilities', async (c) => {
-    await access(c)
+    const actor = await access(c)
     return c.json({
-      enabled: deps.enabled && Boolean(deps.apiKey),
+      enabled: voiceEnabledFor(actor.workspaceId),
       maxBytes: ASK_VOICE_MAX_BYTES,
       maxDurationSeconds: ASK_VOICE_MAX_SECONDS,
       transcriptRequiresReview: true,
@@ -128,7 +132,7 @@ export function registerAskAeraVoiceRoutes(
 
   app.post('/workspaces/:workspaceId/ask-aera/voice/transcribe', async (c) => {
     const actor = await access(c)
-    if (!deps.enabled || !deps.apiKey)
+    if (!voiceEnabledFor(actor.workspaceId) || !deps.apiKey)
       throw new HttpError(503, 'VOICE_STT_DISABLED', 'errors.internal')
     if (c.req.header('x-aera-voice-consent') !== 'true')
       throw new HttpError(403, 'VOICE_CONSENT_REQUIRED', 'errors.forbidden')
