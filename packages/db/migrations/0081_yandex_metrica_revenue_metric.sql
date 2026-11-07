@@ -16,3 +16,20 @@ WHERE status <> 'disconnected'
   AND config #>> '{resources,0,query,metrics}' = 'ym:s:ecommerceRevenue'
   AND config #>> '{resources,0,key}' = 'purchases'
   AND config #>> '{resources,0,query,ids}' ~ '^[0-9]{1,20}$';
+
+-- Persist the same 365-day cap for already connected Metrica sources, including the
+-- active counter. Without this a workspace with a very large history entitlement
+-- sends an invalid negative-year date1 and Metrica rejects every sync. No credentials
+-- or cursors change; other preset versions and disconnected rows are untouched.
+UPDATE connections
+SET config = jsonb_set(
+  config,
+  '{resources,0,maxLookbackDays}',
+  '365'::jsonb,
+  true
+)
+WHERE status <> 'disconnected'
+  AND config ->> 'template' = 'yandex_metrica'
+  AND config #>> '{resources,0,key}' = 'purchases'
+  AND config #>> '{resources,0,query,ids}' ~ '^[0-9]{1,20}$'
+  AND config #> '{resources,0,maxLookbackDays}' IS NULL;
