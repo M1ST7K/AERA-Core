@@ -1704,23 +1704,15 @@ describe('api: generic oauth providers (ADR-018)', () => {
     )
     expect(opened.status).toBe(201)
     expect(opened.body.attempt.state).toBe('WAITING_PROVIDER_AUTH')
-    const started = await call<OAuthStartDto>(
-      owner,
-      'POST',
-      `${ws}/sources/oauth/airtable/start`,
-      { attemptId: opened.body.attempt.id },
-    )
+    const started = await call<OAuthStartDto>(owner, 'POST', `${ws}/sources/oauth/airtable/start`, {
+      attemptId: opened.body.attempt.id,
+    })
     expect(started.status).toBe(200)
-    const failed = await call<ApiErrorDto>(
-      owner,
-      'POST',
-      '/sources/oauth/airtable/complete',
-      {
-        code: 'invalid-grant-code',
-        state: stateOf(started.body.authorizeUrl),
-        nonce: started.body.nonce,
-      },
-    )
+    const failed = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/complete', {
+      code: 'invalid-grant-code',
+      state: stateOf(started.body.authorizeUrl),
+      nonce: started.body.nonce,
+    })
     expect(failed.status).toBe(502)
     expect(failed.body.error.code).toBe('OAUTH_EXCHANGE_FAILED')
     const progress = await call<{ attempt: { state: string; failureCode: string } }>(
@@ -1733,19 +1725,18 @@ describe('api: generic oauth providers (ADR-018)', () => {
       state: 'FAILED',
       failureCode: 'OAUTH_EXCHANGE_FAILED',
     })
-    expect((await (await api.runtime.store.forWorkspace(workspaceId)).listConnections())).toHaveLength(0)
-    const replay = await call<ApiErrorDto>(
-      owner,
-      'POST',
-      '/sources/oauth/airtable/complete',
-      {
-        code: 'air-code',
-        state: stateOf(started.body.authorizeUrl),
-        nonce: started.body.nonce,
-      },
-    )
+    expect(
+      await (await api.runtime.store.forWorkspace(workspaceId)).listConnections(),
+    ).toHaveLength(0)
+    const replay = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/complete', {
+      code: 'air-code',
+      state: stateOf(started.body.authorizeUrl),
+      nonce: started.body.nonce,
+    })
     expect(replay.status).toBeGreaterThanOrEqual(400)
-    expect((await (await api.runtime.store.forWorkspace(workspaceId)).listConnections())).toHaveLength(0)
+    expect(
+      await (await api.runtime.store.forWorkspace(workspaceId)).listConnections(),
+    ).toHaveLength(0)
   })
 
   it('binds a standalone merchant OAuth callback to the signed shop and stores an offline token', async () => {
