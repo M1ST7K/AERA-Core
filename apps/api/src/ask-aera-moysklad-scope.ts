@@ -14,7 +14,7 @@ export function moyskladScopeQuestion(message: string): AskMoyskladScopeMode | n
   if (message.length > 500 ||
       !/(?:мой\s*склад|мое?го\s*склад|мо[её]м\s*склад|moysklad)/iu.test(message))
     return null
-  if (/(?:синхронизац|загруз|импорт|покрыти|полнот|progress|sync|import|stored)/iu.test(message))
+  if (/(?:синхронизац|загруз|загруж|импорт|покрыти|полнот|progress|sync|import|stored)/iu.test(message))
     return 'coverage'
   if (/(?:разрешени|доступ|прав[ао]|согласи|grant|permissions?|access|что\s+(?:вид|мож)|какие\s+данные)/iu.test(message))
     return 'permissions'
