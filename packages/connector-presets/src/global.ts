@@ -840,6 +840,15 @@ const shopify: ApiPreset = {
       ),
     ),
   ],
+  // Standalone server-side OAuth: only the scopes used by this read-only data model.
+  // Existing store-issued Admin API token remains supported without changing its path.
+  oauth: {
+    client: 'shopify',
+    headerName: 'X-Shopify-Access-Token',
+    authorize: { requireGrantedScopes: true },
+    tokenRequest: { grantTypeParam: false, redirectUriParam: false },
+    tokenResponse: { optionalOfflineExpiry: true },
+  },
   build: (v) => {
     const graphql = (key: string, entityType: string, query: string, root: string, q: boolean) => ({
       key,
