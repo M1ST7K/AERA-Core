@@ -608,13 +608,16 @@ describe('api: oauth connect', () => {
       action: 'api_key',
       delegatedUnavailable: 'APP_NOT_APPROVED',
     })
-    // Airtable's Builder Hub app is development-only: credentials alone must never turn on
-    // an unapproved multi-customer OAuth button in Smart Connect.
-    expect(byId.get('airtable')).toMatchObject({
-      action: 'api_key',
-      delegatedUnavailable: 'APP_NOT_APPROVED',
-      writeAccess: false,
-    })
+    // Owner-approved Airtable and Shopify clients with protected production credentials
+    // can begin real OAuth consent. Acceptance of a customer grant is tested separately.
+    for (const providerId of ['airtable', 'shopify']) {
+      expect(byId.get(providerId)).toMatchObject({
+        action: 'connect',
+        method: 'oauth',
+        writeAccess: false,
+        alternatives: [{ action: 'api_key', method: 'api_key' }],
+      })
+    }
     expect(res.body.providers.length).toBeGreaterThan(70)
     expect(JSON.stringify(res.body)).not.toMatch(/secret|client_secret/i)
     expect((await api.app.request('/v1/integration-providers')).status).toBe(401)
