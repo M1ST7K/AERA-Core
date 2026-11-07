@@ -1022,6 +1022,23 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     try {
       for (const { baseId, tableId, entity } of entries) {
         try {
+          // The durable PostgreSQL unique index prevents races; this read also makes
+          // the result truthful in memory/test stores and before probing a duplicate.
+          const resourcePath = `/${baseId}/${tableId}`
+          const alreadyConnected = (await repo.listConnections()).some((connection) => {
+            if (connection.health.status === 'disconnected') return false
+            const config = connection.config
+            return config?.['template'] === AIRTABLE_PROVIDER &&
+              Array.isArray(config['resources']) &&
+              config['resources'].some((resource) =>
+                resource !== null && typeof resource === 'object' &&
+                !Array.isArray(resource) && (resource as { path?: unknown }).path === resourcePath,
+              )
+          })
+          if (alreadyConnected) {
+            results.push({ baseId, tableId, status: 'already_connected', code: 'SOURCE_ALREADY_CONNECTED' })
+            continue
+          }
           const activated = await activateGenericPreset(
             repo,
             deps,
