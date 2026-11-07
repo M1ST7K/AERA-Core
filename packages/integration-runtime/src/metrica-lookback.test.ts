@@ -7,15 +7,26 @@ const ancient = '0001-01-01T00:00:00.000Z'
 
 const config = (template: string, baseUrl = 'https://api-metrika.yandex.net/stat/v1') => {
   const parsed = parseRestConfig({
-    baseUrl, template,
+    baseUrl,
+    template,
     auth: { kind: 'oauth2', client: 'yandex_metrica', scheme: 'OAuth' },
-    resources: [{
-      key: 'purchases', entityType: 'order', path: '/data',
-      query: { ids: '113697362', metrics: 'ym:s:ecommerceRevenue', dimensions: 'ym:s:purchaseID,ym:s:date' },
-      updatedSinceParam: 'date1', dateFormat: 'date', idPath: 'dimensions[0].name',
-      pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit', firstOffset: 1 },
-      pageSize: 200,
-    }],
+    resources: [
+      {
+        key: 'purchases',
+        entityType: 'order',
+        path: '/data',
+        query: {
+          ids: '113697362',
+          metrics: 'ym:s:ecommerceRevenue',
+          dimensions: 'ym:s:purchaseID,ym:s:date',
+        },
+        updatedSinceParam: 'date1',
+        dateFormat: 'date',
+        idPath: 'dimensions[0].name',
+        pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit', firstOffset: 1 },
+        pageSize: 200,
+      },
+    ],
   })
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
   return parsed.value
@@ -27,8 +38,9 @@ describe('Yandex Metrica legacy source compatibility', () => {
     const patched = capLegacyMetricaLookback(before)
     expect(before.resources[0]?.maxLookbackDays).toBeUndefined()
     expect(patched.resources[0]?.maxLookbackDays).toBe(365)
-    expect(syncWindow(patched.resources[0]!, ancient, now).since)
-      .toBe(new Date(now.getTime() - 365 * 86_400_000).toISOString())
+    expect(syncWindow(patched.resources[0]!, ancient, now).since).toBe(
+      new Date(now.getTime() - 365 * 86_400_000).toISOString(),
+    )
     expect(patched.auth).toEqual(before.auth)
     expect(patched.resources[0]?.query).toEqual(before.resources[0]?.query)
   })
