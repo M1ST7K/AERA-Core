@@ -22,18 +22,21 @@ function object(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function parseItems(
-  raw: unknown,
-  idPattern: RegExp,
-  max: number,
-): AirtableBase[] | null {
+function parseItems(raw: unknown, idPattern: RegExp, max: number): AirtableBase[] | null {
   if (!Array.isArray(raw) || raw.length > max) return null
   const result: AirtableBase[] = []
   const seen = new Set<string>()
   for (const item of raw) {
     const entry = object(item)
-    if (!entry || typeof entry.id !== 'string' || !idPattern.test(entry.id) ||
-      typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 180) return null
+    if (
+      !entry ||
+      typeof entry.id !== 'string' ||
+      !idPattern.test(entry.id) ||
+      typeof entry.name !== 'string' ||
+      !entry.name.trim() ||
+      entry.name.length > 180
+    )
+      return null
     if (seen.has(entry.id)) return null
     seen.add(entry.id)
     result.push({ id: entry.id, name: entry.name })
@@ -128,10 +131,7 @@ export class PendingAirtableSelections {
       if (item.expiresAt <= now.getTime()) this.items.delete(key)
   }
 
-  create(
-    grant: Omit<PendingAirtableGrant, 'tables' | 'expiresAt' | 'reservedBy'>,
-    now: Date,
-  ) {
+  create(grant: Omit<PendingAirtableGrant, 'tables' | 'expiresAt' | 'reservedBy'>, now: Date) {
     this.prune(now)
     if (this.items.size >= MAX_SELECTIONS) throw new Error('AIRTABLE_SELECTION_CAPACITY')
     const selectionId = randomBytes(24).toString('base64url')
@@ -155,9 +155,13 @@ export class PendingAirtableSelections {
 
   reserve(id: string, userId: string, baseId: string, tableId: string, now: Date) {
     const item = this.peek(id, userId, now)
-    if (!item || item.reservedBy ||
+    if (
+      !item ||
+      item.reservedBy ||
       !item.bases.some((base) => base.id === baseId) ||
-      !item.tables[baseId]?.some((table) => table.id === tableId)) return null
+      !item.tables[baseId]?.some((table) => table.id === tableId)
+    )
+      return null
     item.reservedBy = userId
     return item
   }
