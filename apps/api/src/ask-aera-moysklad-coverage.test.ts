@@ -60,6 +60,38 @@ describe('Ask owner-consented MoySklad archive visibility', () => {
     expect(result.response.answer).toContain('300 записей')
     expect(reader).toHaveBeenCalledExactlyOnceWith('conn_a')
   })
+  it('never reads archive grants for non-owner even when the request asks about rights', async () => {
+    const reader = vi.fn(async () => sample)
+    const repo = {
+      workspaceId: 'ws_a',
+      listConnections: vi.fn(async () => [source]),
+    } as unknown as WorkspaceRepository
+    const result = await answerWorkspaceQuestion({
+      repo, message: 'Что мне доступно в МойСклад?',
+      locale: 'ru', at: new Date('2026-11-07T11:00:00Z'),
+      actorRole: 'member', readMoyskladCoverage: reader,
+    })
+    expect(result.state).toBe('answered')
+    if (result.state !== 'answered') return
+    expect(result.response.answer).toContain('Без активной роли владельца')
+    expect(result.response.sources).toEqual([])
+    expect(reader).not.toHaveBeenCalled()
+    expect(repo.listConnections).not.toHaveBeenCalled()
+  })
+
+  it('does not interpret missing consent as provider permission denial', async () => {
+    const reader = vi.fn(async () => null)
+    const result = await answerWorkspaceQuestion({
+      repo: fakeRepo, message: 'Какие разрешения МойСклад ты видишь?',
+      locale: 'ru', at: new Date('2026-11-07T11:00:00Z'),
+      actorRole: 'owner', readMoyskladCoverage: reader,
+    })
+    expect(result.state).toBe('answered')
+    if (result.state !== 'answered') return
+    expect(result.response.answer).toContain('не означает, что МойСклад отказал')
+    expect(result.response.aiRequests).toBeNull()
+  })
+
   it('fails closed to non-owner, no-grant or ambiguous multiple connections', () => {
     const denied = renderMoyskladCoverage({
       locale: 'ru', permitted: false, connected: true, reports: [sample],
