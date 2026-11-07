@@ -1,0 +1,165 @@
+import {
+  authHeaders,
+  safeGetJson,
+  type EgressPolicy,
+  type RestConfig,
+  type RestTransport,
+} from '@aera/connector-rest'
+
+/**
+ * Non-secret account/dataset scope from a validated catalog REST configuration.
+ * The common API domain and a user's display name must NEVER identify an account.
+ * Identifiers selected in official provider APIs are scoped to that exact dataset.
+ * Absence is deliberate: shared-host accounts need a separate authenticated probe.
+ */
+export function catalogDatasetIdentity(config: RestConfig): string | undefined {
+  const template = config.template
+  if (!template) return undefined
+  const first = config.resources[0]
+  if (!first) return undefined
+  let origin: URL
+  try {
+    origin = new URL(config.baseUrl)
+    if (origin.protocol !== 'https:' || origin.username || origin.password) return undefined
+  } catch {
+    return undefined
+  }
+  const host = origin.hostname.toLowerCase()
+  const path = first.path
+  const capture = (pattern: RegExp, input = path) => input.match(pattern)?.[1]
+  const segment = (text: unknown) =>
+    typeof text === 'string' && text.length > 0 && text.length <= 180 &&
+    /^[a-zA-Z0-9_.:@/-]+$/.test(text)
+      ? text.toLowerCase()
+      : undefined
+  const id = (value: unknown) => {
+    const safe = segment(value)
+    return safe ? \`catalog:\${template}:\${safe}\` : undefined
+  }
+  const originWithPath = () => id(host + origin.pathname.replace(/\/+$/, ''))
+  const fromHost = (domain: RegExp) => domain.test(host) ? id(host) : undefined
+  const fromPath = (regex: RegExp) => id(capture(regex))
+  const data = first.body && typeof first.body === 'object' && !Array.isArray(first.body)
+    ? first.body as Record<string, unknown> : {}
+  const v = data['variables'] && typeof data['variables'] === 'object'
+    ? data['variables'] as Record<string, unknown> : {}
+  const bodyParams = data['params'] && typeof data['params'] === 'object'
+    ? data['params'] as Record<string, unknown> : {}
+  const query = first.query as Readonly<Record<string, string>>
+  const header = (name: string) =>
+    Object.entries(config.staticHeaders).find(([key]) => key.toLowerCase() === name)?.[1]
+
+  switch (template) {
+    case 'airtable': return id(capture(/^\/(app[A-Za-z0-9]+\/tbl[A-Za-z0-9]+)$/))
+    case 'google-analytics': return fromPath(/^\/properties\/([1-9]\d*):runReport$/)
+    case 'google-ads': return fromPath(/^\/customers\/(\d{10})\/googleAds:search$/)
+    case 'meta-ads': return fromPath(/^\/act_(\d+)\/insights$/)
+    case 'shopify': return fromHost(/^[a-z0-9-]+\.myshopify\.com$/)
+    case 'pipedrive': return fromHost(/^[a-z0-9-]+\.pipedrive\.com$/)
+    case 'bitrix24': return fromHost(/^[a-z0-9-]+\.bitrix24\.(ru|com|by|kz)$/)
+    case 'kommo': return fromHost(/^[a-z0-9-]+\.kommo\.com$/)
+    case 'freshsales': return fromHost(/^[a-z0-9-]+\.myfreshworks\.com$/)
+    case 'retailcrm': return fromHost(/^[a-z0-9-]+\.retailcrm\.ru$/)
+    case 'planfix': return fromHost(/^[a-z0-9-]+\.planfix\.ru$/)
+    case 'insales': return fromHost(/^[a-z0-9-]+\.myinsales\.ru$/)
+    case 'activecampaign': return fromHost(/^[a-z0-9-]+\.api-[a-z0-9]+\.com$/)
+    case 'woocommerce':
+    case 'onec_odata':
+      return originWithPath()
+    case 'odoo':
+      // A single Odoo origin can expose more than one database; its config body is
+      // provider-specific, so don't collapse two independently authorised databases.
+      return undefined
+    case 'bigcommerce':
+      return id(capture(/^\/stores\/([a-z0-9]+)(?:\/|$)/i, origin.pathname))
+    case 'ecwid':
+      return id(capture(/^\/api\/v3\/(\d+)(?:\/|$)/, origin.pathname))
+    case 'yclients':
+      return fromPath(/^\/records\/(\d+)$/)
+    case 'mailchimp':
+      return /^[a-z0-9]+\.api\.mailchimp\.com$/.test(host)
+        ? id(host + ':' + (capture(/^\/lists\/([a-z0-9]+)\/members$/) ?? ''))
+        : undefined
+    case 'monday_crm':
+      return id(Array.isArray(v['board']) && v['board'].length === 1 ? String(v['board'][0]) : undefined)
+    case 'ozon': return id(header('client-id'))
+    case 'tbank': return id(query['accountNumber'])
+    case 'iiko': return id(Array.isArray(data['organizationIds']) && data['organizationIds'].length === 1 ? data['organizationIds'][0] : undefined)
+    case 'roistat': return id(query['project'])
+    case 'calltouch': return fromPath(/^\/(\d+)\/calls-diary\/calls$/)
+    case 'yandex_metrica': return id(query['ids'])
+    case 'yandex_market': return fromPath(/^\/v1\/businesses\/(\d+)\/orders$/)
+    case 'yandex-direct': return id(header('client-login'))
+    case 'calendly': return id(capture(/^https:\/\/api\.calendly\.com\/organizations\/([a-z0-9-]+)$/i, query['organization'] ?? ''))
+    default: return undefined
+  }
+}
+
+/** A failed/malformed who-am-I response must never silently make a duplicate source. */
+export class AccountIdentityVerificationError extends Error {
+  readonly code = 'SOURCE_IDENTITY_UNVERIFIED'
+  constructor() {
+    super('Provider account identity could not be verified')
+  }
+}
+
+/**
+ * Authenticated canonical account discovery, using the same validated REST auth and
+ * hardened egress transport as connector probes. No credentials/response bodies logged
+ * or persisted, and the URL is fixed per official provider.
+ */
+export async function verifiedRemoteAccountIdentity(
+  config: RestConfig,
+  credentials: Readonly<Record<string, string>>,
+  policy: EgressPolicy,
+  transport: RestTransport = safeGetJson,
+): Promise<string | undefined> {
+  const provider = config.template
+  const probes: Record<string, { url: string; key: string; check: RegExp }> = {
+    hubspot: {
+      url: 'https://api.hubapi.com/integrations/v1/me',
+      key: 'portalId', check: /^[1-9]\d{0,19}$/,
+    },
+    moysklad: {
+      url: 'https://api.moysklad.ru/api/remap/1.2/context/employee',
+      key: 'accountId', check: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    },
+    stripe: {
+      url: 'https://api.stripe.com/v1/account',
+      key: 'id', check: /^acct_[A-Za-z0-9]{8,50}$/,
+    },
+  }
+  const probe = provider ? probes[provider] : undefined
+  if (!probe) return undefined
+  // Verify the real compiled preset endpoint, not an arbitrary caller-supplied hostname.
+  const expected: Record<string, string> = {
+    hubspot: 'https://api.hubapi.com',
+    moysklad: 'https://api.moysklad.ru/api/remap/1.2',
+    stripe: 'https://api.stripe.com/v1',
+  }
+  if (!provider || config.baseUrl !== expected[provider]) throw new AccountIdentityVerificationError()
+  const token = credentials['accessToken']
+  const headers = authHeaders(config.auth, credentials, config.auth.kind === 'oauth2' ? token : undefined)
+  if (config.auth.kind === 'oauth2' && !token) throw new AccountIdentityVerificationError()
+  if (config.auth.kind !== 'bearer' && config.auth.kind !== 'basic' && config.auth.kind !== 'oauth2')
+    throw new AccountIdentityVerificationError()
+  let response: Awaited<ReturnType<RestTransport>>
+  try {
+    response = await transport({
+      url: new URL(probe.url),
+      headers: { accept: 'application/json', ...headers },
+      timeoutMs: 8_000,
+      policy,
+    })
+  } catch {
+    throw new AccountIdentityVerificationError()
+  }
+  if (response.status !== 200 || !response.body || typeof response.body !== 'object' || Array.isArray(response.body))
+    throw new AccountIdentityVerificationError()
+  const value = (response.body as Record<string, unknown>)[probe.key]
+  const canonical = typeof value === 'number' && Number.isSafeInteger(value)
+    ? String(value)
+    : typeof value === 'string' ? value : ''
+  if (!probe.check.test(canonical)) throw new AccountIdentityVerificationError()
+  return \`account:\${provider}:\${canonical.toLowerCase()}\`
+}
