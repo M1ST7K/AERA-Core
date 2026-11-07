@@ -454,9 +454,12 @@ describe('Ask Aera open questions and history', () => {
       displayName: 'Test connector', health: { status: 'healthy' }, config: conf.value,
     } as unknown as Connection
     const originalForWorkspace = store.forWorkspace.bind(store)
+    let returnGrantedSource = true
     const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
       const repo = await originalForWorkspace(id)
-      vi.spyOn(repo, 'listConnections').mockResolvedValue([connection])
+      // Give only the first archive-inventory request a mock connection; other
+      // questions use the normal canonical store and its complete invariants.
+      if (returnGrantedSource) vi.spyOn(repo, 'listConnections').mockResolvedValue([connection])
       return repo
     })
     try {
@@ -478,6 +481,7 @@ describe('Ask Aera open questions and history', () => {
       expect(answer.answer).toContain('81942')
       expect(calls).toHaveLength(0)
       expect(meter.consumeCalls).toBe(0)
+      returnGrantedSource = false
 
       const followUp = await ask(app, workspaceId, {
         message: 'Расскажи что-нибудь полезное на сегодня', locale: 'ru',
