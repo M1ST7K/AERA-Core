@@ -1010,6 +1010,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsedConfig.errors)
     if (!sameResourceIdentity(currentConfig, parsedConfig.value))
       throw new HttpError(422, 'RESOURCE_IDENTITY_IMMUTABLE', 'errors.resourceIdentityImmutable')
+    // A validated account/dataset identity must remain immutable even on the generic
+    // REST configuration editor; changing path/tenant requires a fresh source.
+    if (connection.sourceIdentity || catalogDatasetIdentity(currentConfig))
+      assertSameSource(currentConfig, parsedConfig.value)
     const displayName = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
     if (!displayName || displayName.length > 80)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
@@ -1047,6 +1051,31 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         ),
       )
     const at = now().toISOString()
+    if (body['secrets'] !== undefined) {
+      // The config editor must not bypass OAuth/manual reconnect account checks.
+      try {
+        if (!(await reconnectMatchesAccount(
+          currentConfig,
+          connection.sourceIdentity,
+          storedCredentials,
+          secretsForVault(parsedSecrets.value),
+          policy,
+          deps.restTransport,
+        ))) throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+      } catch (error) {
+        if (error instanceof AccountIdentityVerificationError)
+          throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+        throw error
+      }
+    }
+    const updated: Connection = {
+      ...connection,
+      displayName,
+      accountDescriptor: new URL(draft.config.baseUrl).host,
+      config: draft.config as unknown as Record<string, unknown>,
+      capabilities: draft.capabilities,
+    }
+    await repo.saveConnection(updated)
     if (body['secrets'] !== undefined)
       await runtime.vault.put(
         repo,
@@ -1058,14 +1087,6 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         secretsForVault(parsedSecrets.value),
         at,
       )
-    const updated: Connection = {
-      ...connection,
-      displayName,
-      accountDescriptor: new URL(draft.config.baseUrl).host,
-      config: draft.config as unknown as Record<string, unknown>,
-      capabilities: draft.capabilities,
-    }
-    await repo.saveConnection(updated)
     runtime.bindConnector(
       updated.id,
       createRestConnector({ config: draft.config, capabilities: draft.capabilities, policy }),
