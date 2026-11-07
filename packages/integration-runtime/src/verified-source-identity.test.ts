@@ -33,6 +33,9 @@ describe.each(['memory', 'pglite'] as const)('verified source identity: %s', (ki
       expect((await a.listConnections()).filter((c) => c.health.status !== 'disconnected')).toHaveLength(1)
       expect((await a.listAudit()).filter((v) => v.action === 'connection_created')).toHaveLength(1)
       await add(a, 'verified_other_dataset', 'account:123/dataset:B')
+      // Duplicate semantics win over a potentially exhausted business-slot entitlement.
+      await expect(add(a, 'verified_repeat', 'account:123/dataset:B'))
+        .rejects.toThrow('Connection already exists')
       await add(b, 'verified_other_workspace', 'account:123/dataset:A')
       const original = (await a.listConnections()).find((c) => c.sourceIdentity?.includes('dataset:A'))!
       const key = original.sourceIdentity

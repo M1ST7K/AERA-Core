@@ -109,11 +109,20 @@ export class IntegrationRuntime {
     const workspace = await repo.getWorkspace()
     const existing = await repo.listConnections()
     const kind = input.kind ?? 'business'
-    if (kind === 'business') assertCanAddBusinessConnection(workspace, existing)
-    const at = this.now().toISOString()
     const verifiedIdentity = input.sourceIdentity?.trim()
     if (input.sourceIdentity !== undefined && (!verifiedIdentity || verifiedIdentity.length > 200 || /[\x00-\x1f]/.test(verifiedIdentity)))
       throw new Error('Invalid verified source identity')
+    // Report duplicates before the business-slot entitlement. This is a UX precheck:
+    // the partial UNIQUE index in persistence remains the atomic race authority.
+    if (
+      verifiedIdentity &&
+      existing.some((connection) =>
+        connection.health.status !== 'disconnected' &&
+        connection.sourceIdentity === `${input.connector.key}:${verifiedIdentity}`,
+      )
+    ) throw new Error('Connection already exists')
+    if (kind === 'business') assertCanAddBusinessConnection(workspace, existing)
+    const at = this.now().toISOString()
     const connection: Connection = {
       id: input.id ?? `conn_${randomUUID()}`,
       workspaceId: repo.workspaceId,
