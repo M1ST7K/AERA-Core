@@ -64,6 +64,13 @@ import {
 import type { Context, Hono } from 'hono'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { createAmoSource, type AmoRouteDeps } from './amocrm'
+import {
+  AIRTABLE_BASE_ID,
+  AIRTABLE_TABLE_ID,
+  listAirtableBases,
+  listAirtableTables,
+  PendingAirtableSelections,
+} from './airtable-discovery'
 import { listGoogleAnalyticsProperties } from './google-analytics'
 import { HttpError, jsonObject, type Env } from './http'
 import {
@@ -114,6 +121,7 @@ type StateProvider = OAuthProviderId | typeof WOOCOMMERCE_PROVIDER
 export const OAUTH_STATE_TTL_MS = 10 * 60_000
 export const GOOGLE_ANALYTICS_SELECTION_TTL_MS = 10 * 60_000
 const GOOGLE_ANALYTICS_PROVIDER = 'google-analytics' as const
+const AIRTABLE_PROVIDER = 'airtable' as const
 const MAX_PENDING_GOOGLE_ANALYTICS_SELECTIONS = 1_000
 const MAX_PENDING_GOOGLE_ANALYTICS_DISCOVERIES = 1_000
 /** The catalog preset whose template an OAuth-connected Bitrix24 portal runs on. */
@@ -140,7 +148,7 @@ function oauthContextKeys(preset: ApiPreset | undefined): Set<string> {
 
 /** Non-secret preset inputs the site sends as `values` to /start (generic providers only). */
 function oauthFields(provider: OAuthProviderId): string[] {
-  if (SPECIAL.has(provider)) return []
+  if (SPECIAL.has(provider) || provider === AIRTABLE_PROVIDER) return []
   const preset = oauthPreset(provider)
   const fromProvider = oauthContextKeys(preset)
   return (preset?.fields ?? [])
@@ -481,6 +489,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
   const googleSelections = new PendingGoogleAnalyticsSelections()
   const googleDiscoveries = new PendingGoogleAnalyticsDiscoveries()
+  const airtableSelections = new PendingAirtableSelections()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
 
@@ -619,7 +628,14 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       const compileValues =
         provider === GOOGLE_ANALYTICS_PROVIDER
           ? { ...vals, propertyId: '1' }
-          : { ...placeholders, ...vals }
+          : provider === AIRTABLE_PROVIDER
+            ? {
+                baseId: 'app00000000000000',
+                tableId: 'tbl00000000000000',
+                entity: 'opportunity',
+                currency: 'USD',
+              }
+            : { ...placeholders, ...vals }
       const compiled = (() => {
         try {
           return compileOAuthPreset(preset, compileValues)
@@ -840,6 +856,122 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     }
   })
 
+  app.get('/sources/oauth/airtable/discovery/:selectionId', async (c) => {
+    const userId = await deps.requireUser(c)
+    const id = c.req.param('selectionId')
+    const pending = airtableSelections.peek(id, userId, deps.now())
+    if (!pending) throw invalidSelection()
+    await authorizedWorkspace(deps, userId, pending.workspaceId)
+    return c.json({
+      workspaceId: pending.workspaceId,
+      selectionId: id,
+      expiresAt: new Date(pending.expiresAt).toISOString(),
+      bases: pending.bases,
+    })
+  })
+
+  app.get('/sources/oauth/airtable/discovery/:selectionId/tables/:baseId', async (c) => {
+    const userId = await deps.requireUser(c)
+    if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const id = c.req.param('selectionId')
+    const baseId = c.req.param('baseId')
+    const pending = airtableSelections.peek(id, userId, deps.now())
+    if (
+      !pending ||
+      !AIRTABLE_BASE_ID.test(baseId) ||
+      !pending.bases.some((base) => base.id === baseId)
+    )
+      throw invalidSelection()
+    await authorizedWorkspace(deps, userId, pending.workspaceId)
+    let tables = pending.tables[baseId]
+    if (!tables) {
+      const token = pending.credentials[OAUTH_FIELDS.accessToken]
+      if (!token) throw invalidSelection()
+      tables = await listAirtableTables(
+        {
+          accessToken: token,
+          policy: deps.restEgress,
+          ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+        },
+        baseId,
+      ).catch(() => {
+        throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
+      })
+      if (!airtableSelections.rememberTables(id, userId, baseId, tables, deps.now()))
+        throw invalidSelection()
+    }
+    return c.json({ selectionId: id, baseId, tables })
+  })
+
+  app.post('/sources/oauth/airtable/select', async (c) => {
+    const userId = await deps.requireUser(c)
+    if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    const selectionId = bodyString(body, 'selectionId', 128)
+    const baseId = bodyString(body, 'baseId', 64)
+    const tableId = bodyString(body, 'tableId', 64)
+    const entity = bodyString(body, 'entity', 32) ?? 'opportunity'
+    if (
+      !selectionId ||
+      !baseId ||
+      !tableId ||
+      !AIRTABLE_BASE_ID.test(baseId) ||
+      !AIRTABLE_TABLE_ID.test(tableId) ||
+      !['opportunity', 'order', 'lead', 'customer'].includes(entity)
+    )
+      throw invalidSelection()
+    const pending = airtableSelections.peek(selectionId, userId, deps.now())
+    if (!pending) throw invalidSelection()
+    const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
+    const grant = airtableSelections.reserve(selectionId, userId, baseId, tableId, deps.now())
+    if (!grant) throw invalidSelection()
+    try {
+      const values = { baseId, tableId, entity, currency: 'USD' }
+      const activate = async () =>
+        grant.reconnectId
+          ? await reconnectGenericPreset(
+              repo,
+              deps,
+              AIRTABLE_PROVIDER,
+              grant.reconnectId,
+              grant.credentials,
+              values,
+              userId,
+              {},
+              grant.grantedScopes,
+            )
+          : await activateGenericPreset(
+              repo,
+              deps,
+              AIRTABLE_PROVIDER,
+              grant.credentials,
+              values,
+              userId,
+              {},
+              {
+                displayName:
+                  'Airtable · ' +
+                  (grant.bases.find((base) => base.id === baseId)?.name ?? 'Base') +
+                  ' / ' +
+                  (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
+                grantedScopes: grant.grantedScopes,
+              },
+            )
+      const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate)
+      if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
+      return c.json(
+        {
+          workspaceId: grant.workspaceId,
+          source: { ...activated.connection, jobId: activated.jobId, jobState: activated.jobState },
+        },
+        201,
+      )
+    } catch (error) {
+      airtableSelections.release(selectionId, userId)
+      throw error
+    }
+  })
+
   app.post('/sources/oauth/:provider/complete', async (c) => {
     const userId = await deps.requireUser(c)
     if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
@@ -881,6 +1013,41 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         throw invalidState()
     }
     await consumeState(repo, state, deps.now())
+
+    // Airtable consent precedes choosing a base/table. Do not guess an authorized dataset
+    // or activate a source until the same user selects it from the server-fetched metadata.
+    if (provider === AIRTABLE_PROVIDER) {
+      const exchange = await exchangeGenericTokens(
+        deps,
+        client,
+        code,
+        preset?.oauth,
+        {},
+        state.scope,
+        state.pkce ? oauthPkceVerifier(stateToken, deps.oauth.stateSecret) : undefined,
+      )
+      const bases = await listAirtableBases({
+        accessToken: exchange.tokens.accessToken,
+        policy: deps.restEgress,
+        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+      }).catch(() => {
+        throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
+      })
+      if (!bases.length) throw new HttpError(422, 'AIRTABLE_NO_BASES', 'errors.validation')
+      const selection = airtableSelections.create(
+        {
+          workspaceId: state.w,
+          userId,
+          ...(state.c ? { reconnectId: state.c } : {}),
+          ...(state.a ? { attemptId: state.a } : {}),
+          credentials: oauthCredentials(exchange.tokens),
+          grantedScopes: exchange.grantedScopes,
+          bases,
+        },
+        deps.now(),
+      )
+      return c.json({ workspaceId: state.w, ...selection, bases }, 200)
+    }
 
     const stateSecret = deps.oauth.stateSecret
     const activate = async () =>
