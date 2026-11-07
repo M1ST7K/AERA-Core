@@ -679,6 +679,24 @@ export class DrizzleTenantStore implements TenantStore {
         try {
           return await db.transaction(async (tx) => {
             let committed = connection
+            // Distinct named webhook streams have distinct identity keys, so an
+            // index alone cannot enforce the per-preset resource cap. Lock the
+            // preset namespace and count under the same committing transaction.
+            const flowPreset = connection.config?.['template']
+            if (connection.providerKey === 'generic-webhook' && typeof flowPreset === 'string') {
+              const lockKey = `aera:webhook-flow:${workspaceId}:${flowPreset}`
+              await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+              const [active] = await tx.select({ total: sql<number>`count(*)` })
+                .from(s.connections)
+                .where(and(
+                  W(s.connections),
+                  eq(s.connections.providerKey, 'generic-webhook'),
+                  sql`${s.connections.status} <> 'disconnected'`,
+                  sql`${s.connections.config} ->> 'template' = ${flowPreset}`,
+                ))
+              if (Number(active?.total ?? 0) >= 10)
+                throw new Error('Webhook flow limit reached')
+            }
             if (connection.kind === 'business') {
               const lockKey = `aera:business-source-slots:${workspaceId}`
               await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
