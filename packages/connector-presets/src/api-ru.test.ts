@@ -1330,9 +1330,7 @@ it('Yandex Metrica by consent: oauth2 with the `OAuth` scheme Metrica expects, n
   expect(compiled.secrets).toEqual({})
   expect(compiled.config.resources[0]?.query?.['metrics']).toBe('ym:s:ecommerceRevenue')
   expect(compiled.config.resources[0]?.maxLookbackDays).toBe(365)
-  expect(compiled.config.resources[0]?.query?.['dimensions']).toBe(
-    'ym:s:purchaseID,ym:s:date',
-  )
+  expect(compiled.config.resources[0]?.query?.['dimensions']).toBe('ym:s:purchaseID,ym:s:date')
   expect(
     compileOAuthPreset(preset, { counterId: '12345', currency: 'USD' }).config.resources[0]
       ?.query?.['metrics'],
