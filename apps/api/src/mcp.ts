@@ -12,7 +12,7 @@ import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, crmFunnelWorkspace } from '@aera/semantic-layer'
 import type { Hono } from 'hono'
 import { answerWorkspaceQuestion } from './ask-aera'
-import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
+import { moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import type { WorkspaceApiKeyService } from './api-keys'
 import type { McpOAuthPrincipal } from './mcp-oauth'
 import { HttpError, type Env } from './http'
@@ -495,9 +495,10 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
               (item) => item.workspaceId === key.workspaceId && item.status === 'active',
             )
           : undefined
+        const askMessage = String(args['message']).trim()
         const result = await answerWorkspaceQuestion({
           repo,
-          message: String(args['message']).trim(),
+          message: askMessage,
           locale: args['locale'] === 'en' ? 'en' : 'ru',
           at: now(),
           aiRequests: deps.aiRequests,
@@ -506,6 +507,17 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           ...(key.kind === 'oauth' && deps.moyskladScopeReader
             ? { scopeReader: deps.moyskladScopeReader } : {}),
         })
+        // A consent read can outlive the user's owner membership. Never disclose
+        // grant metadata to an OAuth actor whose live role changed mid-request.
+        if (key.kind === 'oauth' && moyskladScopeQuestion(askMessage)) {
+          const fresh = (await deps.store.listMemberships(key.userId)).find(
+            (item) => item.workspaceId === key.workspaceId && item.status === 'active',
+          )
+          if (!fresh || fresh.role !== membership?.role || fresh.role !== 'owner') {
+            await audit(repo, key, name, scope, 'error', policy)
+            return c.json(textResult(id, { state: 'access-denied', code: 'PERMISSION_DENIED' }, true, legacy))
+          }
+        }
         const answered = result.state === 'answered'
         await audit(repo, key, name, scope, answered ? 'ok' : 'error', policy)
         return c.json(textResult(id, applyMcpPii(result, policy), !answered, legacy))
