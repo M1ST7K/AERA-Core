@@ -104,7 +104,8 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
     case 'calltouch': return fromPath(/^\/(\d+)\/calls-diary\/calls$/)
     case 'yandex_metrica': return id(query['ids'])
     case 'yandex_market': return fromPath(/^\/v1\/businesses\/(\d+)\/orders$/)
-    case 'yandex-direct': return id(header('client-login'))
+    // The login is a representative, not the advertiser ID; authenticate Clients.get.
+    case 'yandex-direct': return undefined
     case 'calendly': return id(capture(/^https:\/\/api\.calendly\.com\/organizations\/([a-z0-9-]+)$/i, query['organization'] ?? ''))
     default: return undefined
   }
@@ -168,6 +169,51 @@ export async function verifiedRemoteAccountIdentity(
     if (config.baseUrl !== basicOrigins[provider] || !shop || !/^[a-zA-Z0-9_-]{4,100}$/.test(shop))
       throw new AccountIdentityVerificationError()
     return `account:${provider}:${shop}`
+  }
+  if (provider === 'yandex-direct') {
+    if (
+      config.baseUrl !== 'https://api.direct.yandex.com/json/v501' ||
+      (config.auth.kind !== 'bearer' && config.auth.kind !== 'oauth2')
+    ) throw new AccountIdentityVerificationError()
+    const token = config.auth.kind === 'oauth2' ? credentials['accessToken'] : credentials['token']
+    if (!token) throw new AccountIdentityVerificationError()
+    const login = Object.entries(config.staticHeaders)
+      .find(([name]) => name.toLowerCase() === 'client-login')?.[1]
+    if (login && !/^[A-Za-z0-9._-]{1,64}$/.test(login))
+      throw new AccountIdentityVerificationError()
+    // The canonical advertiser ClientId is shared across different representatives;
+    // Client-Login scopes agency tokens to the selected advertiser.
+    let response: Awaited<ReturnType<RestTransport>>
+    try {
+      response = await transport({
+        url: new URL('https://api.direct.yandex.com/json/v501/clients'),
+        method: 'POST',
+        body: JSON.stringify({ method: 'get', params: { FieldNames: ['ClientId'] } }),
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/json',
+          ...authHeaders(config.auth, credentials, config.auth.kind === 'oauth2' ? token : undefined),
+          ...(login ? { 'Client-Login': login } : {}),
+        },
+        timeoutMs: 8_000,
+        policy,
+      })
+    } catch {
+      throw new AccountIdentityVerificationError()
+    }
+    const body = response.body
+    const result = body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)['result'] : undefined
+    const clients = result && typeof result === 'object' && !Array.isArray(result)
+      ? (result as Record<string, unknown>)['Clients'] : undefined
+    const only = Array.isArray(clients) && clients.length === 1 ? clients[0] : undefined
+    const raw = only && typeof only === 'object' && !Array.isArray(only)
+      ? (only as Record<string, unknown>)['ClientId'] : undefined
+    const accountId = typeof raw === 'number' && Number.isSafeInteger(raw)
+      ? String(raw) : typeof raw === 'string' ? raw : ''
+    if (response.status !== 200 || !/^[1-9]\d{0,19}$/.test(accountId))
+      throw new AccountIdentityVerificationError()
+    return `account:yandex-direct:${accountId}`
   }
   const probe = provider ? probes[provider] : undefined
   if (!probe) return undefined

@@ -47,6 +47,33 @@ describe('catalog dataset identities', () => {
 })
 
 describe('authenticated account verification', () => {
+  it('verifies the Direct advertiser ID for owner and agency tokens, not OAuth user/login', async () => {
+    const policy = {} as never
+    const requested: Array<{ method?: string; url: URL; headers: Readonly<Record<string, string>>; body?: string }> = []
+    const transport: RestTransport = async (request) => {
+      requested.push(request)
+      return { status: 200, body: { result: { Clients: [{ ClientId: 219876543 }] } }, headers: {}, bytes: 0, durationMs: 0 }
+    }
+    const direct = config('yandex-direct', 'https://api.direct.yandex.com/json/v501', '/reports')
+    expect(catalogDatasetIdentity(direct)).toBeUndefined()
+    expect(await verifiedRemoteAccountIdentity(direct, { token: 'synthetic' }, policy, transport)).toBe('account:yandex-direct:219876543')
+    const agency = config('yandex-direct', 'https://api.direct.yandex.com/json/v501', '/reports', {
+      auth: { kind: 'oauth2', client: 'yandex-direct' },
+      staticHeaders: { 'Client-Login': 'agency-client' },
+    })
+    expect(await verifiedRemoteAccountIdentity(agency, { accessToken: 'synthetic' }, policy, transport)).toBe('account:yandex-direct:219876543')
+    expect(requested).toHaveLength(2)
+    expect(requested[1]!.method).toBe('POST')
+    expect(requested[1]!.url.pathname).toBe('/json/v501/clients')
+    expect(requested[1]!.headers['Client-Login']).toBe('agency-client')
+    expect(JSON.parse(requested[1]!.body!)).toEqual({ method: 'get', params: { FieldNames: ['ClientId'] } })
+    await expect(verifiedRemoteAccountIdentity(
+      direct, { token: 'synthetic' }, policy,
+      async () => ({ status: 200, body: { result: { Clients: [] } }, headers: {}, bytes: 0, durationMs: 0 }),
+    )).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+  })
+
+
   const policy = {} as never
   const opts = (body: unknown, status=200): RestTransport =>
     vi.fn(async () => ({ status, body, headers: {}, bytes: 0, durationMs: 0 }))
