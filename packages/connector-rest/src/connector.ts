@@ -165,6 +165,30 @@ export function httpStatusError(response: JsonResponse): ConnectorError {
   return new ConnectorError('VALIDATION_FAILED', `Provider HTTP ${status} for the resource path`)
 }
 
+/**
+ * Yandex Direct's Reports API returns error_code inside a bounded JSON error body,
+ * even when the successful response is TSV. Do not expose provider text or tokens.
+ * App-registration code 58 requires action by AERA's developer (not a user OAuth retry).
+ */
+export function yandexDirectHttpError(response: JsonResponse): ConnectorError {
+  let data: unknown = response.body
+  if (typeof data === 'string') {
+    if (data.length > 16_384) return httpStatusError(response)
+    try { data = JSON.parse(data) as unknown } catch { return httpStatusError(response) }
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return httpStatusError(response)
+  const error = (data as Record<string, unknown>)['error']
+  if (!error || typeof error !== 'object' || Array.isArray(error)) return httpStatusError(response)
+  const code = (error as Record<string, unknown>)['error_code']
+  if (code === 58) return new ConnectorError(
+    'PROVIDER_APP_APPROVAL_REQUIRED', 'Yandex Direct app is not approved for API access',
+  )
+  if (code === 53) return new ConnectorError('AUTH_INVALID', 'Yandex Direct rejected the OAuth grant')
+  if (code === 54 || code === 513 || code === 3000)
+    return new ConnectorError('AUTH_SCOPE_MISSING', 'Yandex Direct account has no API access')
+  return httpStatusError(response)
+}
+
 export function connectorErrorFromHttp(error: unknown): ConnectorError {
   if (error instanceof ConnectorError) return error
   if (error instanceof RestHttpError) {
@@ -536,7 +560,8 @@ export function createRestClient(options: RestConnectorOptions) {
       (auth.kind === 'token_exchange' || (auth.kind === 'oauth2' && oauth?.store))
     )
       response = await attempt(true)
-    if (response.status < 200 || response.status >= 300) throw httpStatusError(response)
+    if (response.status < 200 || response.status >= 300)
+      throw (config.template === 'yandex-direct' ? yandexDirectHttpError(response) : httpStatusError(response))
     const envelope = resource.errorEnvelope
     if (envelope) {
       const flag = scalarString(readPath(response.body, envelope.path))
