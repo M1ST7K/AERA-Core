@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./airtable-oauth": "./src/airtable-oauth.ts",
     "./shopify-oauth": "./src/shopify-oauth.ts",
+    "./oauth-applications": "./src/oauth-applications.ts",
     "./merchant-oauth-fixture": "./src/shopify-oauth.fixture.ts"
   },
   "scripts": {
