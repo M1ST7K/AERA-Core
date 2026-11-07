@@ -432,18 +432,21 @@ async function executeLeasedSync(
     // Never mark its source healthy while its statuses remain unmapped.
     const airtableMappingRequired =
       connection.config?.['template'] === 'airtable' && stats.unmappedStatuses > 0
-    await updateHealth(repo, connection, now, (h) => ({
-      ...h,
-      status: airtableMappingRequired ? 'action_required' : 'healthy',
-      ...(connection.config?.['template'] === 'airtable'
-        ? { lastErrorCode: airtableMappingRequired ? 'MAPPING_REQUIRED' : undefined }
-        : {}),
-      lastApiSuccessAt: now().toISOString(),
-      ...(kind === 'reconciliation'
-        ? { lastReconciliationAt: now().toISOString() }
-        : { lastIncrementalSyncAt: now().toISOString() }),
-      errorCount: 0,
-    }))
+    await updateHealth(repo, connection, now, (h) => {
+      const corrected = { ...h }
+      // Clearing an optional error removes its property instead of assigning undefined.
+      if (connection.config?.['template'] === 'airtable') delete corrected.lastErrorCode
+      return {
+        ...corrected,
+        status: airtableMappingRequired ? 'action_required' : 'healthy',
+        ...(airtableMappingRequired ? { lastErrorCode: 'MAPPING_REQUIRED' } : {}),
+        lastApiSuccessAt: now().toISOString(),
+        ...(kind === 'reconciliation'
+          ? { lastReconciliationAt: now().toISOString() }
+          : { lastIncrementalSyncAt: now().toISOString() }),
+        errorCount: 0,
+      }
+    })
     await repo.clearDataQualityIssues(
       (i) => i.connectionId === connectionId && i.section === 'connection_health',
     )
