@@ -103,7 +103,8 @@ export const PROVIDER_REGISTRATION: Readonly<
   airtable: {
     phase: 'APP_DRAFT_CREATED',
     checkedAt: '2026-11-07',
-    blocker: 'Builder Hub app is development-only; public consent, client ID and secure server provisioning not yet accepted',
+    blocker:
+      'Builder Hub app is development-only; public consent, client ID and secure server provisioning not yet accepted',
   },
   yandex_market: { phase: 'UNSUPPORTED', checkedAt: '2026-11-05' },
 }
