@@ -468,14 +468,9 @@ export async function activateRestSource(
     } catch (error) {
       if (error instanceof EntitlementError)
         throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
-      // An independent Airtable OAuth consent is not permission to duplicate the same table.
-      // PostgreSQL's partial unique index is the final race-safe authority: no token or
-      // other source detail is returned with this conflict.
-      if (
-        draft.config.template === 'airtable' &&
-        error instanceof Error &&
-        error.message === 'Connection already exists'
-      )
+      // A provider-scoped active source collision is always secret-free HTTP 409.
+      // The DB constraint, not the UI preflight, decides the concurrent race.
+      if (error instanceof Error && error.message === 'Connection already exists')
         throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
       throw error
     }
