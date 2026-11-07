@@ -495,6 +495,11 @@ export async function activateRestSource(
         throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
       throw error
     }
+    // An unverified shared-host REST account has no safe uniqueness key. Never
+    // persist a NULL identity: a second token for the same tenant would bypass
+    // the database's active-source constraint.
+    if (!verifiedIdentity)
+      throw new HttpError(422, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
     // Pre-migration rows have NULL source_identity. The partial UNIQUE index cannot
     // compare them; verify their provider account/dataset before any vault write.
     if (verifiedIdentity) {
