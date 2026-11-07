@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./airtable-oauth": "./src/airtable-oauth.ts"
+    "./airtable-oauth": "./src/airtable-oauth.ts",
+    "./shopify-oauth": "./src/shopify-oauth.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
