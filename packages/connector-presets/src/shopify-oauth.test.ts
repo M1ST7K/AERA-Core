@@ -38,10 +38,17 @@ describe('Shopify connector-owned OAuth contract', () => {
     expect(canonicalShopifyShop('demo')).toBe('demo.myshopify.com')
     expect(canonicalShopifyShop('DEMO.MYSHOPIFY.COM')).toBe('demo.myshopify.com')
     for (const invalid of [
-      '', 'demo.myshopify.com.evil.invalid', 'https://demo.myshopify.com', 
-      'demo.myshopify.com:443', 'demo.myshopify.com/path', 'foo.bar.myshopify.com',
-      '127.0.0.1', 'demo..myshopify.com', 'demo@myshopify.com',
-    ]) expect(canonicalShopifyShop(invalid)).toBeNull()
+      '',
+      'demo.myshopify.com.evil.invalid',
+      'https://demo.myshopify.com',
+      'demo.myshopify.com:443',
+      'demo.myshopify.com/path',
+      'foo.bar.myshopify.com',
+      '127.0.0.1',
+      'demo..myshopify.com',
+      'demo@myshopify.com',
+    ])
+      expect(canonicalShopifyShop(invalid)).toBeNull()
     expect(shopifyOAuthAccount({ shop: 'demo' })).toMatchObject({
       authorizeUrl: 'https://demo.myshopify.com/admin/oauth/authorize',
       tokenUrl: 'https://demo.myshopify.com/admin/oauth/access_token',
@@ -59,7 +66,8 @@ describe('Shopify connector-owned OAuth contract', () => {
       'https://demo.myshopify.com/admin/oauth/access_token?redirect=https://evil.invalid',
       'https://demo.myshopify.com:8080/admin/oauth/access_token',
       'https://127.0.0.1/admin/oauth/access_token',
-    ]) expect(allowShopifyTokenUrl(invalid)).toBe(false)
+    ])
+      expect(allowShopifyTokenUrl(invalid)).toBe(false)
   })
 
   it('verifies merchant HMAC, shop, timestamp and code before exchange', () => {
@@ -71,19 +79,36 @@ describe('Shopify connector-owned OAuth contract', () => {
     expect(verifyShopifyOAuthCallback(good)).toBe(true)
     expect(verifyShopifyOAuthCallback({ ...good, code: 'attacker-code' })).toBe(false)
     expect(verifyShopifyOAuthCallback({ ...good, state: 'swapped-state' })).toBe(false)
-    expect(verifyShopifyOAuthCallback({ ...good, values: { shop: 'other.myshopify.com' } })).toBe(false)
-    expect(verifyShopifyOAuthCallback({ ...good, params: { ...good.params, shop: 'evil.myshopify.com' } })).toBe(false)
+    expect(verifyShopifyOAuthCallback({ ...good, values: { shop: 'other.myshopify.com' } })).toBe(
+      false,
+    )
+    expect(
+      verifyShopifyOAuthCallback({
+        ...good,
+        params: { ...good.params, shop: 'evil.myshopify.com' },
+      }),
+    ).toBe(false)
     expect(verifyShopifyOAuthCallback({ ...good, clientSecret: 'incorrect-secret' })).toBe(false)
-    expect(verifyShopifyOAuthCallback({ ...good, now: new Date(NOW.getTime() + 700_000) })).toBe(false)
-    expect(verifyShopifyOAuthCallback({ ...good, params: { ...good.params, hmac: 'a'.repeat(64) } })).toBe(false)
-    expect(verifyShopifyOAuthCallback({ ...good, params: { ...good.params, code: 'other-code' } })).toBe(false)
-    expect(verifyShopifyOAuthCallback({ ...good, params: { ...good.params, timestamp: '0' } })).toBe(false)
+    expect(verifyShopifyOAuthCallback({ ...good, now: new Date(NOW.getTime() + 700_000) })).toBe(
+      false,
+    )
+    expect(
+      verifyShopifyOAuthCallback({ ...good, params: { ...good.params, hmac: 'a'.repeat(64) } }),
+    ).toBe(false)
+    expect(
+      verifyShopifyOAuthCallback({ ...good, params: { ...good.params, code: 'other-code' } }),
+    ).toBe(false)
+    expect(
+      verifyShopifyOAuthCallback({ ...good, params: { ...good.params, timestamp: '0' } }),
+    ).toBe(false)
   })
 
   it('configures read-only offline grants and a dedicated access-token header', () => {
     expect(SHOPIFY_OAUTH_APPLICATION.provider.scope).toBe('read_orders,read_customers')
     expect(SHOPIFY_OAUTH_APPLICATION.provider.scope).not.toMatch(/write_/)
-    const preset = GLOBAL_PRESETS.find((candidate) => candidate.id === SHOPIFY_OAUTH_APPLICATION.id)!
+    const preset = GLOBAL_PRESETS.find(
+      (candidate) => candidate.id === SHOPIFY_OAUTH_APPLICATION.id,
+    )!
     expect(preset.method).toBe('api')
     if (preset.method !== 'api') throw new Error('not API')
     const compiled = compileOAuthPreset(preset, VALUES)
