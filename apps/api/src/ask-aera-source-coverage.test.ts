@@ -35,10 +35,11 @@ describe('Ask owner-consented MoySklad archive visibility', () => {
     expect(isSourceArchiveCoverageQuestion('Show MoySklad permissions and coverage')).toBe(true)
     expect(isSourceArchiveCoverageQuestion('Какие товары продаются лучше всего?')).toBe(false)
     expect(isSourceArchiveCoverageQuestion('Какая выручка по сделкам?')).toBe(false)
+    expect(isSourceArchiveCoverageQuestion('Какие категории товаров продаются лучше всего?')).toBe(false)
   })
   it('never confuses a page-exhausted grant with verified full data', () => {
     const text = renderSourceArchiveCoverage({
-      locale: 'ru', permitted: true, connected: true, reports: [sample],
+      locale: 'ru', permitted: true, connected: true, readerAvailable: true, reports: [sample],
     })
     expect(text).toContain('2 категорий')
     expect(text).toContain('300 зашифрованных записей')
@@ -92,17 +93,26 @@ describe('Ask owner-consented MoySklad archive visibility', () => {
     expect(result.response.aiRequests).toBeNull()
   })
 
+  it('distinguishes unavailable external reader from a missing consent grant', () => {
+    const text = renderSourceArchiveCoverage({
+      locale: 'ru', permitted: true, connected: true,
+      readerAvailable: false, reports: [],
+    })
+    expect(text).toContain('только в авторизованном кабинете AERA')
+    expect(text).not.toContain('Действующего согласия')
+  })
+
   it('fails closed to non-owner, no-grant or ambiguous multiple connections', () => {
     const denied = renderSourceArchiveCoverage({
-      locale: 'ru', permitted: false, connected: true, reports: [sample],
+      locale: 'ru', permitted: false, connected: true, readerAvailable: true, reports: [sample],
     })
     expect(denied).not.toContain('300')
     const absent = renderSourceArchiveCoverage({
-      locale: 'ru', permitted: true, connected: true, reports: [],
+      locale: 'ru', permitted: true, connected: true, readerAvailable: true, reports: [],
     })
     expect(absent).not.toContain('300')
     const ambiguous = renderSourceArchiveCoverage({
-      locale: 'ru', permitted: true, connected: true, reports: [sample, sample],
+      locale: 'ru', permitted: true, connected: true, readerAvailable: true, reports: [sample, sample],
     })
     expect(ambiguous).not.toContain('300')
   })
