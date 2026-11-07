@@ -315,6 +315,10 @@ registerAskAeraVoiceRoutes(app, {
   auth,
   tenants: runtime.store,
   enabled: config.mode === 'production' && process.env['AERA_ASK_VOICE_STT_ENABLED'] === 'true',
+  allowedWorkspaceIds: new Set(
+    (process.env['AERA_ASK_VOICE_STT_WORKSPACE_IDS'] ?? '')
+      .split(',').map((value) => value.trim()).filter(Boolean),
+  ),
   ...(process.env['CLOUDRU_API_KEY']?.trim()
     ? { apiKey: process.env['CLOUDRU_API_KEY']!.trim() } : {}),
 })

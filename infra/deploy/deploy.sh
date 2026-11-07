@@ -85,9 +85,21 @@ prepare_runtime_env() {
     grep -q "^${key}=true$" "$RUNTIME_ENV_FILE" && flags_on+=("$key")
   done
   printf 'deploy: feature flags on: %s\n' "${flags_on[*]:-none}"
+  local voice_workspaces voice_count
+  voice_count="$(grep -c '^AERA_ASK_VOICE_STT_WORKSPACE_IDS=' "$RUNTIME_ENV_FILE" || true)"
+  [[ "$voice_count" -le 1 ]] || fail "duplicate voice STT workspace allowlist"
+  voice_workspaces="$(grep '^AERA_ASK_VOICE_STT_WORKSPACE_IDS=' "$RUNTIME_ENV_FILE" || true)"
+  if [[ -n "$voice_workspaces" ]]; then
+    [[ "$voice_workspaces" =~ ^AERA_ASK_VOICE_STT_WORKSPACE_IDS=ws_[a-zA-Z0-9_-]+(,ws_[a-zA-Z0-9_-]+)*$ ]] || fail "invalid voice STT workspace allowlist"
+  fi
+  if grep -q '^AERA_ASK_VOICE_STT_ENABLED=true$' "$RUNTIME_ENV_FILE"; then
+    [[ -n "$voice_workspaces" ]] || fail "voice STT requires a workspace allowlist"
+    [[ "$cloudru_count" == "1" ]] || fail "voice STT requires Cloud.ru API key"
+  fi
   if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 ]]; then
     RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"; chmod 600 "$RUNTIME_API_ENV_FILE"
     if [[ "$cloudru_count" == "1" ]]; then for key in "${api_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done; fi
+    if [[ -n "$voice_workspaces" ]]; then printf '%s\n' "$voice_workspaces" >> "$RUNTIME_API_ENV_FILE"; fi
     if [[ "$max_count" == "4" ]]; then for key in "${max_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
     for key in "${payment_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
     if [[ "$woocommerce_count" == "2" ]]; then for key in "${woocommerce_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi

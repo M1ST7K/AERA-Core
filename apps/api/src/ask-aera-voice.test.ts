@@ -7,7 +7,7 @@ import type { TenantStore } from '@aera/ingestion'
 
 const webm = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d, 0x80])
 
-function mock(enabled = true) {
+function mock(enabled = true, allowedWorkspaceIds: ReadonlySet<string> = new Set(['ws_a'])) {
   const auth = { resolveAccess: vi.fn(async () => ({ userId: 'user_a' })) }
   const repo = {
     getWorkspace: vi.fn(async () => ({ status: 'active' })),
@@ -29,6 +29,7 @@ function mock(enabled = true) {
     auth: auth as unknown as AuthService,
     tenants: tenants as unknown as TenantStore,
     enabled,
+    allowedWorkspaceIds,
     apiKey: 'private-in-test',
     fetcher: fetcher as typeof fetch,
   })
@@ -168,6 +169,27 @@ describe('ASK voice audio guard', () => {
     expect(response.status).toBe(400)
     expect(t.fetcher).not.toHaveBeenCalled()
     expect(t.repo.appendAudit).not.toHaveBeenCalled()
+  })
+
+  it('keeps STT closed without explicit workspace allowlist despite global flag', async () => {
+    const t = mock(true, new Set())
+    const capability = await t.app.request(
+      'http://localhost/v1/workspaces/ws_a/ask-aera/voice/capabilities',
+      { headers: { authorization: 'Bearer valid' } },
+    )
+    expect(capability.status).toBe(200)
+    expect(await capability.json()).toMatchObject({ enabled: false })
+    const response = await t.post()
+    expect(response.status).toBe(503)
+    expect(t.fetcher).not.toHaveBeenCalled()
+    expect(t.repo.appendAudit).not.toHaveBeenCalled()
+  })
+
+  it('does not reach STT in an unlisted workspace', async () => {
+    const t = mock(true, new Set(['ws_other']))
+    const response = await t.post()
+    expect(response.status).toBe(503)
+    expect(t.fetcher).not.toHaveBeenCalled()
   })
 
   it('returns a disabled capability without ever allowing upload when feature is off', async () => {
