@@ -95,7 +95,7 @@ export const SHOPIFY_OAUTH_APPLICATION = {
   id: 'shopify',
   provider: {
     prefix: 'SHOPIFY',
-    tokenRequest: 'json',
+    tokenRequest: 'form',
     scope: 'read_orders,read_customers',
     needsPortal: false,
     resolveAccount: shopifyOAuthAccount,
