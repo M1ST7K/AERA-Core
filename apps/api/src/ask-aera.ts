@@ -211,6 +211,7 @@ export async function answerWorkspaceQuestion(input: {
     }
     const answer = renderSourceArchiveCoverage({
       locale: input.locale, permitted, connected: connections.length > 0,
+      readerAvailable: Boolean(input.readSourceCoverage),
       reports: granted.map(({ report }) => report),
     })
     if (input.actorId) {
