@@ -1,4 +1,5 @@
 import { AIRTABLE_OAUTH_APPLICATION } from '@aera/connector-presets/airtable-oauth'
+import { SHOPIFY_OAUTH_APPLICATION } from '@aera/connector-presets/shopify-oauth'
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import {
   AMOCRM_CONNECTOR_KEY,
@@ -217,6 +218,24 @@ export type OAuthProviderSpec = {
    * (default) or an HTTP Basic header (RFC 6749 §2.3.1), which some providers require.
    */
   clientAuth?: 'body' | 'basic'
+  /**
+   * Server-owned account resolver for OAuth systems where the token and consent endpoints
+   * are on the customer's verified account host (never accept arbitrary callback URLs).
+   */
+  resolveAccount?: (values: Readonly<Record<string, string>>) =>
+    | { values: Record<string, string>; authorizeUrl: string; tokenUrl: string }
+    | null
+  /** Provider-owned authentication proof for a signed callback. */
+  verifyCallback?: (input: {
+    code: string
+    state: string
+    params: Readonly<Record<string, string>>
+    values: Readonly<Record<string, string>>
+    clientSecret: string
+    now: Date
+  }) => boolean
+  /** Exact vendor endpoint rule for per-account refreshes (server declaration only). */
+  allowTokenUrl?: (url: string) => boolean
   /** Consent page for the generic flow; amoCRM and Bitrix24 build their own. */
   authorizeUrl?: string
   scope?: string
@@ -357,6 +376,7 @@ const OAUTH_PROVIDERS = {
   },
   // Provider-specific registration lives in its connector catalog; do not duplicate it here.
   ...{ [AIRTABLE_OAUTH_APPLICATION.id]: AIRTABLE_OAUTH_APPLICATION.provider },
+  ...{ [SHOPIFY_OAUTH_APPLICATION.id]: SHOPIFY_OAUTH_APPLICATION.provider },
   // Meta (Facebook Login, manual flow): GET code exchange at the Graph API; the preset then
   // trades the short-lived token for a ~60-day one (fb_exchange_token). No refresh token.
   'meta-ads': {
@@ -427,6 +447,7 @@ export function oauthClientsFromEnv(
       ...(provider.tokenUrl ? { tokenUrl: provider.tokenUrl } : {}),
       ...(provider.tokenUrls?.length ? { tokenUrls: provider.tokenUrls } : {}),
       ...(provider.tokenRequest ? { tokenRequest: provider.tokenRequest } : {}),
+      ...(provider.allowTokenUrl ? { allowTokenUrl: provider.allowTokenUrl } : {}),
       ...('clientAuth' in provider && provider.clientAuth
         ? { clientAuth: provider.clientAuth }
         : {}),
