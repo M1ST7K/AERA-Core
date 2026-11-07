@@ -354,6 +354,20 @@ const OAUTH_PROVIDERS = {
     scope: 'read_store_profile read_orders read_customers',
     needsPortal: false,
   },
+  // Airtable Builder Hub OAuth integrations (airtable.com/developers/web/api/oauth-reference).
+  // Read-only user/base/record discovery, server-side S256 PKCE, rotating refresh tokens.
+  // Airtable requires HTTP Basic client authentication for the token exchange/refresh.
+  airtable: {
+    prefix: 'AIRTABLE',
+    authorizeUrl: 'https://airtable.com/oauth2/v1/authorize',
+    tokenUrl: 'https://airtable.com/oauth2/v1/token',
+    tokenRequest: 'form',
+    clientAuth: 'basic',
+    pkce: true,
+    scope:
+      'data.records:read data.recordComments:read schema.bases:read user.email:read workspacesAndBases:read',
+    needsPortal: false,
+  },
   // Meta (Facebook Login, manual flow): GET code exchange at the Graph API; the preset then
   // trades the short-lived token for a ~60-day one (fb_exchange_token). No refresh token.
   'meta-ads': {
