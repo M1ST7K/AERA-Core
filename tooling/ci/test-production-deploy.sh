@@ -58,10 +58,10 @@ if [[ "$1" == "compose" ]]; then
   # Keep the env files the runtime override hands to the services; deploy deletes them on exit.
   if [[ -n "${MOCK_ENV_CAPTURE:-}" && "$*" == *"up -d"* ]]; then
     for arg in "$@"; do
-      [[ "$arg" == /tmp/aera-runtime.*.yml ]] || continue
-      grep -o '/tmp/aera-runtime-[a-z]*\.[A-Za-z0-9]*\.env' "$arg" | sort -u | xargs cat >"$MOCK_ENV_CAPTURE"
+      [[ "$arg" == */aera-runtime.*.yml ]] || continue
+      grep -Eo '/[A-Za-z0-9_./-]+/aera-runtime-[a-z]+\.[A-Za-z0-9]+\.env' "$arg" | sort -u | xargs -r cat >"$MOCK_ENV_CAPTURE"
       # The shared file also reaches the worker; API-only keys must never appear in it.
-      grep -o '/tmp/aera-runtime-shared\.[A-Za-z0-9]*\.env' "$arg" | sort -u | xargs cat >"$MOCK_ENV_CAPTURE.shared"
+      grep -Eo '/[A-Za-z0-9_./-]+/aera-runtime-shared\.[A-Za-z0-9]+\.env' "$arg" | sort -u | xargs -r cat >"$MOCK_ENV_CAPTURE.shared"
     done
   fi
   if [[ "$*" == *"ps -q api"* ]]; then printf '%s\n' 'mock-api'; exit 0; fi
@@ -260,5 +260,29 @@ expect_runtime_rejection 'at most one AI_PRICE_STT_PER_MINUTE_KOPECKS' \
 expect_runtime_rejection 'at most one WOOCOMMERCE_RETURN_URL' \
   'WOOCOMMERCE_CALLBACK_URL=https://api.aera.test/v1/sources/oauth/woocommerce/keys' \
   'WOOCOMMERCE_RETURN_URL=https://a.test/cb' 'WOOCOMMERCE_RETURN_URL=https://b.test/cb'
+
+# A private existing 0700 runtime directory bypasses /tmp per-user quota without
+# logging or leaking credentials and is removed of transient secrets after exit.
+PRIVATE_RUNTIME_DIR="$TEMP/private-runtime"
+mkdir -m 700 "$PRIVATE_RUNTIME_DIR"
+write_runtime_env 'YANDEX_METRICA_CLIENT_ID=ym-private-id' 'YANDEX_METRICA_CLIENT_SECRET=ym-private-secret' \
+  'YANDEX_METRICA_REDIRECT_URI=https://aera.test/api/connect/callback/yandex_metrica'
+: >"$CAPTURE"
+private="$(AERA_DEPLOY_TMP_DIR="$PRIVATE_RUNTIME_DIR" run_runtime_deploy 2>&1)" || {
+  printf '%s\n' "$private" >&2
+  fail "owner-private runtime directory was rejected"
+}
+grep -q '^YANDEX_METRICA_CLIENT_SECRET=ym-private-secret "$CAPTURE" ||
+  fail "private runtime directory did not pass the OAuth client to the API"
+[[ -z "$(ls -A "$PRIVATE_RUNTIME_DIR")" ]] ||
+  fail "owner-private runtime files were not removed"
+chmod 755 "$PRIVATE_RUNTIME_DIR"
+set +e
+unsafe="$(AERA_DEPLOY_TMP_DIR="$PRIVATE_RUNTIME_DIR" run_runtime_deploy 2>&1)"
+unsafe_code=$?
+set -e
+[[ "$unsafe_code" -ne 0 && "$unsafe" == *"must be owned by the deploy user with mode 700"* ]] ||
+  fail "insecure private runtime directory was not rejected"
+chmod 700 "$PRIVATE_RUNTIME_DIR"
 
 printf 'test:production-deploy ok\n'
