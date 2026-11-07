@@ -42,6 +42,22 @@ class OAuthProvisionTests(unittest.TestCase):
         self.assertEqual(contents.count('AERA_OAUTH_STATE_SECRET='), 1)
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
 
+    def test_yandex_metrica_provisions_exact_website_callback_without_exposing_secret(self):
+        self.capture('airtable', '15c5b474-a140-4eb0-ba73-dc46e4ac61a5', 'a' * 64)
+        self.capture('yandex_metrica', 'yandexMetricaClientID012345678901', 'YandexSecret012345678901234567890')
+        contents = self.path.read_text()
+        self.assertIn('YANDEX_METRICA_CLIENT_ID=yandexMetricaClientID012345678901', contents)
+        self.assertIn('YANDEX_METRICA_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/yandex_metrica', contents)
+        self.assertIn('AIRTABLE_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/airtable', contents)
+        self.assertEqual(contents.count('YANDEX_METRICA_CLIENT_SECRET='), 1)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+
+    def test_yandex_metrica_rejects_secret_injection_without_writing(self):
+        original = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Client Secret format'):
+            module.provision('yandex_metrica', 'yandexMetricaClientID012345678901', self.path, lambda _: 'abc\\nINJECTED=true')
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_refresh_overwrites_one_provider_and_preserves_others(self):
         aid = '15c5b474-a140-4eb0-ba73-dc46e4ac61a5'
         self.capture('airtable', aid, 'a' * 64)
