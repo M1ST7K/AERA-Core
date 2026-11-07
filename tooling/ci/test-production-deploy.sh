@@ -58,10 +58,10 @@ if [[ "$1" == "compose" ]]; then
   # Keep the env files the runtime override hands to the services; deploy deletes them on exit.
   if [[ -n "${MOCK_ENV_CAPTURE:-}" && "$*" == *"up -d"* ]]; then
     for arg in "$@"; do
-      [[ "$arg" == /tmp/aera-runtime.*.yml ]] || continue
-      grep -o '/tmp/aera-runtime-[a-z]*\.[A-Za-z0-9]*\.env' "$arg" | sort -u | xargs cat >"$MOCK_ENV_CAPTURE"
+      [[ "$arg" == "${AERA_RUNTIME_TMP_DIR:-/tmp}"/aera-runtime.*.yml ]] || continue
+      grep -o "${AERA_RUNTIME_TMP_DIR:-/tmp}/aera-runtime-[a-z]*\\.[A-Za-z0-9]*\\.env" "$arg" | sort -u | xargs cat >"$MOCK_ENV_CAPTURE"
       # The shared file also reaches the worker; API-only keys must never appear in it.
-      grep -o '/tmp/aera-runtime-shared\.[A-Za-z0-9]*\.env' "$arg" | sort -u | xargs cat >"$MOCK_ENV_CAPTURE.shared"
+      grep -o "${AERA_RUNTIME_TMP_DIR:-/tmp}/aera-runtime-shared\\.[A-Za-z0-9]*\\.env" "$arg" | sort -u | xargs cat >"$MOCK_ENV_CAPTURE.shared"
     done
   fi
   if [[ "$*" == *"ps -q api"* ]]; then printf '%s\n' 'mock-api'; exit 0; fi
@@ -154,6 +154,8 @@ set -e
 # Optional OAuth clients from the runtime env reach the services only as whole sets.
 RUNTIME_ENV="$TEMP/runtime.env"
 CAPTURE="$TEMP/captured.env"
+PRIVATE_RUNTIME_TMP="$TEMP/private-runtime"
+mkdir -m 700 "$PRIVATE_RUNTIME_TMP"
 write_runtime_env() {
   {
     printf '%s\n' 'AERA_OAUTH_STATE_SECRET=state-secret-state-secret-state-secret' \
@@ -166,8 +168,18 @@ write_runtime_env() {
 run_runtime_deploy() {
   PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_ENV_CAPTURE="$CAPTURE" \
     AERA_DEPLOY_LOCK_FILE="$LOCK" AERA_DEPLOY_WAIT_SECONDS=1 \
-    AERA_RUNTIME_ENV_FILE="$RUNTIME_ENV" "$DEPLOY"
+    AERA_RUNTIME_ENV_FILE="$RUNTIME_ENV" AERA_RUNTIME_TMP_DIR="$PRIVATE_RUNTIME_TMP" "$DEPLOY"
 }
+
+# Owner-controlled scratch files must be private even when /tmp is quota-restricted.
+chmod 755 "$PRIVATE_RUNTIME_TMP"
+set +e
+bad_private="$(run_runtime_deploy 2>&1)"
+bad_private_code=$?
+set -e
+[[ "$bad_private_code" -ne 0 && "$bad_private" == *"runtime temp directory must be mode 700"* ]] ||
+  fail "permissive private runtime directory was accepted"
+chmod 700 "$PRIVATE_RUNTIME_TMP"
 
 write_runtime_env 'YANDEX_METRICA_CLIENT_ID=ym-id' 'YANDEX_METRICA_CLIENT_SECRET=ym-secret' \
   'YANDEX_METRICA_REDIRECT_URI=https://aera.test/api/connect/callback/yandex_metrica' \
