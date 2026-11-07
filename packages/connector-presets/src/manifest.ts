@@ -12,7 +12,7 @@ import type { Localized, Preset } from './types'
  * path needs both a configured client and a registration phase that allows production use.
  */
 
-export const MANIFEST_VERSION = '2026-11-06.1'
+export const MANIFEST_VERSION = '2026-11-07.2'
 
 /** Official access methods (ТЗ 05.1). Only those AERA implements today are listed. */
 export const AUTH_METHODS = [
@@ -100,18 +100,12 @@ export const PROVIDER_REGISTRATION: Readonly<
     checkedAt: '2026-11-05',
     blocker: 'Pipedrive developer sign-in fails (bad_request)',
   },
-  shopify: {
-    phase: 'APP_DRAFT_CREATED',
-    checkedAt: '2026-11-07',
-    blocker:
-      'Dev Dashboard app registered; public store distribution and verified OAuth credentials pending',
-  },
-  airtable: {
-    phase: 'APP_DRAFT_CREATED',
-    checkedAt: '2026-11-07',
-    blocker:
-      'Builder Hub app is development-only; public consent, client ID and secure server provisioning not yet accepted',
-  },
+  // The owner confirmed that both applications are permitted, and on 07.11 the dedicated
+  // production VPS confirmed all six protected client/secret/redirect values (mode 0600).
+  // PRODUCTION_READY permits the first real OAuth consent; it is NOT PRODUCTION_ACCEPTED.
+  // Merchant/base grants, authorized read, refresh and revoke still need live acceptance.
+  shopify: { phase: 'PRODUCTION_READY', checkedAt: '2026-11-07' },
+  airtable: { phase: 'PRODUCTION_READY', checkedAt: '2026-11-07' },
   yandex_market: { phase: 'UNSUPPORTED', checkedAt: '2026-11-05' },
 }
 
