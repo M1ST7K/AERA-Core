@@ -1167,6 +1167,15 @@ export class DrizzleTenantStore implements TenantStore {
           .limit(1)
         return row ? connectAttemptFromRow(row) : undefined
       },
+      async listConnectAttempts(actorId) {
+        const rows = await db
+          .select()
+          .from(s.connectAttempts)
+          .where(and(W(s.connectAttempts), eq(s.connectAttempts.actorId, actorId)))
+          .orderBy(desc(s.connectAttempts.createdAt))
+          .limit(10)
+        return rows.map(connectAttemptFromRow)
+      },
       async transitionConnectAttempt(id, change) {
         // Compare-and-set on the stored state, so two callbacks cannot both complete it.
         for (let attempt = 0; attempt < 3; attempt += 1) {
