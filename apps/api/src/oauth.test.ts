@@ -1624,15 +1624,19 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(authorize.searchParams.get('scope')).toBe(MERCHANT_OAUTH_TEST_CASE.consentScope)
     expect(authorize.searchParams.get('scope')).not.toMatch(/write_/)
     expect(authorize.searchParams.get('client_id')).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientId)
-    expect(authorize.searchParams.get('redirect_uri')).toBe(MERCHANT_OAUTH_TEST_CASE.client.redirectUri)
+    expect(authorize.searchParams.get('redirect_uri')).toBe(
+      MERCHANT_OAUTH_TEST_CASE.client.redirectUri,
+    )
     expect(start.text).not.toContain(MERCHANT_OAUTH_TEST_CASE.client.clientSecret)
 
     const state = stateOf(start.body.authorizeUrl)
     const cb = MERCHANT_OAUTH_TEST_CASE.callback(state, now())
-    const tokenCalls = () => adsRequests.filter(
-      (r) => r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
-        r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
-    ).length
+    const tokenCalls = () =>
+      adsRequests.filter(
+        (r) =>
+          r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+          r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
+      ).length
     const before = tokenCalls()
     const tampered = await call<ApiErrorDto>(owner, 'POST', `/sources/oauth/${id}/complete`, {
       ...cb,
@@ -1646,13 +1650,16 @@ describe('api: generic oauth providers (ADR-018)', () => {
       ...cb,
       nonce: start.body.nonce,
     })
-    expect(tokenCalls(), `Token endpoint should have been called; status: ${done.status}`).toBe(before + 1)
+    expect(tokenCalls(), `Token endpoint should have been called; status: ${done.status}`).toBe(
+      before + 1,
+    )
     // Assert the request shape before the response to distinguish an unsafe endpoint
     // refusal from an actual provider token refusal, without logging any credentials.
     expect(tokenCalls(), 'Shopify token endpoint reached exactly once').toBe(before + 1)
-    const issued = adsRequests.find((r) =>
-      r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
-      r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
+    const issued = adsRequests.find(
+      (r) =>
+        r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+        r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
     )
     expect(issued?.method, 'Shopify token exchange method').toBe('POST')
     expect(issued?.contentType, 'Shopify token exchange encoding').toBe('form')
@@ -1660,7 +1667,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(done.text).not.toMatch(/shopify-fixture-token|shopify-fixture-secret-only/)
     expect(tokenCalls()).toBe(before + 1)
     const exchange = adsRequests.find(
-      (r) => r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+      (r) =>
+        r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
         r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
     )!
     expect(exchange.method).toBe('POST')
@@ -1672,7 +1680,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(params['client_secret']).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientSecret)
     expect(params).not.toHaveProperty('grant_type')
     const apiReq = adsRequests.find(
-      (r) => r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
+      (r) =>
+        r.url.host === MERCHANT_OAUTH_TEST_CASE.shop &&
         r.url.pathname === MERCHANT_OAUTH_TEST_CASE.graphqlPath,
     )
     expect(apiReq?.headers['X-Shopify-Access-Token']).toBe(MERCHANT_OAUTH_TEST_CASE.accessToken)
@@ -1709,8 +1718,13 @@ describe('api: generic oauth providers (ADR-018)', () => {
       { values: { shop: MERCHANT_OAUTH_TEST_CASE.shop } },
     )
     expect(start.status).toBe(200)
-    const cb = MERCHANT_OAUTH_TEST_CASE.callback(stateOf(start.body.authorizeUrl), now(), 'narrow-code')
-    const before = (await (await api.runtime.store.forWorkspace(workspaceId)).listConnections()).length
+    const cb = MERCHANT_OAUTH_TEST_CASE.callback(
+      stateOf(start.body.authorizeUrl),
+      now(),
+      'narrow-code',
+    )
+    const before = (await (await api.runtime.store.forWorkspace(workspaceId)).listConnections())
+      .length
     const denied = await call<ApiErrorDto>(owner, 'POST', `/sources/oauth/${id}/complete`, {
       ...cb,
       nonce: start.body.nonce,
