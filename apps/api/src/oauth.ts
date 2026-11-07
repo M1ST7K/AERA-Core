@@ -1061,7 +1061,7 @@ async function exchangeGenericTokens(
     if (response.status !== 200) throw exchangeFailed()
     const grantedScopes = oauthGrantedScopes(response.body, requestedScope)
     if (oauth?.authorize?.requireGrantedScopes) {
-      const required = (requestedScope ?? '').split(/[\\s,]+/).filter(Boolean)
+      const required = (requestedScope ?? '').split(/[\s,]+/).filter(Boolean)
       if (!required.length || required.some((scope) => !grantedScopes.includes(scope)))
         throw exchangeFailed()
     }
