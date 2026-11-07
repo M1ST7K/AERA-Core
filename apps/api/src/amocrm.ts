@@ -174,6 +174,8 @@ export async function createAmoSource(
       }),
       displayName,
       accountDescriptor: `${draft.subdomain}.${draft.zone}`,
+      // Manual token and OAuth both authenticate this canonical portal first.
+      sourceIdentity: `portal:${draft.subdomain}.${draft.zone}`,
       category: 'crm',
       credentials: input.credentials,
       actorId,
@@ -190,6 +192,8 @@ export async function createAmoSource(
   } catch (error) {
     if (error instanceof EntitlementError)
       throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+    if (error instanceof Error && error.message === 'Connection already exists')
+      throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
     throw error
   }
   const { job } = await enqueueSyncJob(repo, {

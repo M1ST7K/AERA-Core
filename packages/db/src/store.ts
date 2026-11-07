@@ -171,6 +171,7 @@ function toConnection(row: ConnectionRow): Connection {
     providerVersion: row.providerVersion,
     displayName: row.displayName,
     accountDescriptor: row.accountDescriptor,
+    ...optional('sourceIdentity', row.sourceIdentity),
     category: row.category as Connection['category'],
     capabilities: row.capabilities as Connection['capabilities'],
     ...(Object.keys(row.config as object).length > 0
@@ -200,6 +201,7 @@ function connectionRow(c: Connection): typeof s.connections.$inferInsert {
     providerVersion: c.providerVersion,
     displayName: c.displayName,
     accountDescriptor: c.accountDescriptor,
+    sourceIdentity: c.sourceIdentity ?? null,
     category: c.category,
     capabilities: c.capabilities,
     config: c.config ?? {},
@@ -602,6 +604,7 @@ export class DrizzleTenantStore implements TenantStore {
             workspaceId: _workspaceId,
             kind: _kind,
             providerKey: _providerKey,
+            sourceIdentity: _sourceIdentity,
             createdAt: _createdAt,
             ...update
           } = values

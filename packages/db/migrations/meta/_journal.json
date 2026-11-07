@@ -575,6 +575,13 @@
       "when": 1794020002000,
       "tag": "0081_rest_active_provider_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1794020003000,
+      "tag": "0082_verified_source_identity",
+      "breakpoints": true
     }
   ]
 }

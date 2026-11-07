@@ -223,6 +223,8 @@ export type Connection = {
   displayName: string
   /** Human account descriptor, e.g. "Sales — Branch B". Connections are never keyed by provider. */
   accountDescriptor: string
+  /** Provider-verified immutable secret-free account/dataset identity; absent until verified. */
+  sourceIdentity?: string
   category: ConnectionCategory
   capabilities: ConnectorCapabilities
   health: ConnectionHealth

@@ -378,6 +378,7 @@ export const connections = pgTable(
     providerVersion: text('provider_version').notNull(),
     displayName: text('display_name').notNull(),
     accountDescriptor: text('account_descriptor').notNull(),
+    sourceIdentity: text('source_identity'),
     category: text('category').notNull(),
     capabilities: jsonb('capabilities').notNull(),
     /** Non-secret connector configuration; credentials live in connector_credentials. */
@@ -398,6 +399,9 @@ export const connections = pgTable(
   // A single Airtable base/table path is nevertheless one dataset per active workspace.
   (t) => [
     index('connections_workspace_idx').on(t.workspaceId, t.position),
+    uniqueIndex('connections_active_verified_identity_uq')
+      .on(t.workspaceId, t.sourceIdentity)
+      .where(sql`${t.sourceIdentity} IS NOT NULL AND ${t.status} <> 'disconnected'`),
     uniqueIndex('connections_active_airtable_table_uq')
       .on(t.workspaceId, sql`(${t.config} -> 'resources' -> 0 ->> 'path')`)
       .where(sql`(${t.config} ->> 'template') = 'airtable' AND ${t.status} <> 'disconnected'`),

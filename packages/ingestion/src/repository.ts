@@ -137,8 +137,8 @@ export function assertConnectionUpdateAllowed(existing: Connection, next: Connec
     )
   }
   const immutable: Array<
-    keyof Pick<Connection, 'id' | 'workspaceId' | 'kind' | 'providerKey' | 'createdAt'>
-  > = ['id', 'workspaceId', 'kind', 'providerKey', 'createdAt']
+    keyof Pick<Connection, 'id' | 'workspaceId' | 'kind' | 'providerKey' | 'createdAt' | 'sourceIdentity'>
+  > = ['id', 'workspaceId', 'kind', 'providerKey', 'createdAt', 'sourceIdentity']
   for (const field of immutable) {
     if (existing[field] !== next[field]) {
       throw new ConnectionUpdateError(
@@ -700,6 +700,7 @@ export class MemoryTenantStore implements TenantStore {
             workspaceId: existing.workspaceId,
             kind: existing.kind,
             providerKey: existing.providerKey,
+            sourceIdentity: existing.sourceIdentity,
             createdAt: existing.createdAt,
           }),
         )
@@ -713,6 +714,13 @@ export class MemoryTenantStore implements TenantStore {
           if (connection.providerKey !== credential.providerKey)
             throw new Error('Credential providerKey does not match the connection')
           if (d.connections.has(connection.id)) throw new Error('Connection already exists')
+          if (
+            connection.sourceIdentity &&
+            [...d.connections.values()].some((candidate) =>
+              candidate.sourceIdentity === connection.sourceIdentity &&
+              candidate.health.status !== 'disconnected',
+            )
+          ) throw new Error('Connection already exists')
           if (connection.id !== credential.connectionId)
             throw new Error('Credential does not belong to the connection')
           assertBundleExtras(workspaceId, connection, mapping, linkRules)
@@ -738,7 +746,8 @@ export class MemoryTenantStore implements TenantStore {
           d.audit.push(Object.freeze({ ...clone(audit), workspaceId }))
           return clone(committed)
         }
-        return connection.kind === 'business' ? slotQueue.enqueue(write) : write()
+        // Serialize all identity claims, including auxiliary sources, for PG parity.
+        return slotQueue.enqueue(write)
       },
       removeConnection: async (id) => {
         d.connections.delete(id)

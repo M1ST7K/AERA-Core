@@ -1,0 +1,48 @@
+import { buildDemoDataset, createMockCrmConnector } from '@aera/connector-mock'
+import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
+import { MVP_ENTITLEMENTS } from '@aera/domain'
+import { MemoryTenantStore } from '@aera/ingestion'
+import { describe, expect, it } from 'vitest'
+import { IntegrationRuntime } from './runtime'
+import { CredentialVault } from './vault'
+
+describe.each(['memory', 'pglite'] as const)('verified source identity: %s', (kind) => {
+  it('prevents parallel duplicate grants without blocking different datasets, tenants or disconnected history', async () => {
+    const pg = kind === 'pglite' ? await createPgliteDb() : null
+    try {
+      const store = pg ? new DrizzleTenantStore(pg.db) : new MemoryTenantStore()
+      for (const id of ['ws_verified_a', 'ws_verified_b'])
+        await store.createWorkspace({ id, name: id, baseCurrency: 'RUB', timezone: 'UTC', locale: 'ru', isDemo: false, entitlements: MVP_ENTITLEMENTS })
+      const at = new Date('2026-11-07T12:00:00Z')
+      const runtime = new IntegrationRuntime({
+        store,
+        vault: new CredentialVault({ keyBase64: Buffer.alloc(32, 7).toString('base64') }),
+        now: () => at,
+      })
+      const connector = createMockCrmConnector(buildDemoDataset({ now: at }).crm)
+      const a = await store.forWorkspace('ws_verified_a')
+      const b = await store.forWorkspace('ws_verified_b')
+      const add = (repo: typeof a, id: string, sourceIdentity: string) =>
+        runtime.addConnection(repo, { id, connector, sourceIdentity, displayName: id, credentials: { accessToken: 'synthetic' }, actorId: 'owner' })
+      const attempts = await Promise.allSettled([
+        add(a, 'verified_one', 'account:123/dataset:A'),
+        add(a, 'verified_dup', 'account:123/dataset:A'),
+      ])
+      expect(attempts.filter((v) => v.status === 'fulfilled')).toHaveLength(1)
+      expect(attempts.filter((v) => v.status === 'rejected')).toHaveLength(1)
+      expect((await a.listConnections()).filter((c) => c.health.status !== 'disconnected')).toHaveLength(1)
+      expect((await a.listAudit()).filter((v) => v.action === 'connection_created')).toHaveLength(1)
+      await add(a, 'verified_other_dataset', 'account:123/dataset:B')
+      await add(b, 'verified_other_workspace', 'account:123/dataset:A')
+      const original = (await a.listConnections()).find((c) => c.sourceIdentity?.includes('dataset:A'))!
+      const key = original.sourceIdentity
+      await expect(a.saveConnection({ ...original, sourceIdentity: 'changed' })).rejects.toMatchObject({ code: 'IMMUTABLE_CONNECTION_FIELD' })
+      await runtime.removeConnection(a, original.id, 'owner')
+      await add(a, 'verified_reconnected', 'account:123/dataset:A')
+      expect((await a.listConnections()).filter((c) => c.sourceIdentity === key)).toHaveLength(2)
+      expect((await a.listConnections()).filter((c) => c.health.status !== 'disconnected')).toHaveLength(2)
+    } finally {
+      await pg?.close()
+    }
+  }, 60_000)
+})

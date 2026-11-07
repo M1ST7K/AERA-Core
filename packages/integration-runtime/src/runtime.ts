@@ -91,6 +91,8 @@ export class IntegrationRuntime {
       kind?: ConnectionKind
       displayName: string
       accountDescriptor?: string
+      /** Only use a stable account/dataset ID verified by the provider adapter. */
+      sourceIdentity?: string
       category?: ConnectionCategory
       credentials: Record<string, string>
       actorId: string
@@ -109,6 +111,9 @@ export class IntegrationRuntime {
     const kind = input.kind ?? 'business'
     if (kind === 'business') assertCanAddBusinessConnection(workspace, existing)
     const at = this.now().toISOString()
+    const verifiedIdentity = input.sourceIdentity?.trim()
+    if (input.sourceIdentity !== undefined && (!verifiedIdentity || verifiedIdentity.length > 200 || /[\x00-\x1f]/.test(verifiedIdentity)))
+      throw new Error('Invalid verified source identity')
     const connection: Connection = {
       id: input.id ?? `conn_${randomUUID()}`,
       workspaceId: repo.workspaceId,
@@ -121,6 +126,7 @@ export class IntegrationRuntime {
       providerVersion: input.connector.version,
       displayName: input.displayName,
       accountDescriptor: input.accountDescriptor ?? input.displayName,
+      ...(verifiedIdentity ? { sourceIdentity: `${input.connector.key}:${verifiedIdentity}` } : {}),
       category: input.category ?? input.connector.categories[0] ?? 'other',
       capabilities: input.connector.capabilities,
       health: { status: 'syncing', errorCount: 0 },
