@@ -103,7 +103,8 @@ export const PROVIDER_REGISTRATION: Readonly<
   shopify: {
     phase: 'APP_DRAFT_CREATED',
     checkedAt: '2026-11-07',
-    blocker: 'Dev Dashboard app registered; public store distribution and verified OAuth credentials pending',
+    blocker:
+      'Dev Dashboard app registered; public store distribution and verified OAuth credentials pending',
   },
   airtable: {
     phase: 'APP_DRAFT_CREATED',
