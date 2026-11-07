@@ -3,6 +3,7 @@ import {
   AccountIdentityVerificationError,
   catalogDatasetIdentity,
   verifiedRemoteAccountIdentity,
+  reconnectMatchesAccount,
 } from './source-account-identity'
 import type { RestConfig, RestTransport } from '@aera/connector-rest'
 
@@ -71,6 +72,28 @@ describe('authenticated account verification', () => {
     await expect(verifiedRemoteAccountIdentity(other,{token:'synthetic'},policy,opts({resource:{current_organization:org}}))).rejects.toBeInstanceOf(AccountIdentityVerificationError)
     const payment = config('yookassa','https://api.yookassa.ru/v3','/payments',{auth:{kind:'basic'}})
     expect(await verifiedRemoteAccountIdentity(payment,{username:'SHOP_123',password:'synthetic'},policy)).toBe('account:yookassa:shop_123')
+  })
+
+  it('rejects an OAuth token for a different HubSpot account even on the same API host', async () => {
+    const c=config('hubspot','https://api.hubapi.com','/crm/v3/objects/deals',{auth:{kind:'oauth2',client:'hubspot'}})
+    const mock = vi.fn(async (request: {headers: Record<string,string>}) => ({
+      status:200,
+      body:{portalId:request.headers.authorization?.endsWith('token-A') ? 100 : 200},
+      headers:{},bytes:0,durationMs:0,
+    }))
+    expect(await reconnectMatchesAccount(
+      c,'rest-api:account:hubspot:100',undefined,{accessToken:'token-B'},policy,mock,
+    )).toBe(false)
+    expect(await reconnectMatchesAccount(
+      c,'rest-api:account:hubspot:100',undefined,{accessToken:'token-A'},policy,mock,
+    )).toBe(true)
+    expect(await reconnectMatchesAccount(
+      c,undefined,{accessToken:'token-A'},{accessToken:'token-B'},policy,mock,
+    )).toBe(false)
+  })
+  it('does not interpret a same shared API hostname as a verified identity', async () => {
+    const c=config('some-custom-api','https://api.example.com','/orders')
+    expect(await reconnectMatchesAccount(c,undefined,undefined,{token:'changed'},policy,opts({}))).toBe(true)
   })
 
   it('fails closed on authorization failure or missing account ID', async () => {

@@ -195,3 +195,28 @@ export async function verifiedRemoteAccountIdentity(
     throw new AccountIdentityVerificationError()
   return `account:${provider}:${canonical.toLowerCase()}`
 }
+
+/**
+ * Reconnection cannot switch a source to a different authenticated tenant even
+ * if both tokens target the same shared API URL and the REST resource map agrees.
+ * Legacy rows with NULL source_identity must compare the old and new provider
+ * accounts before rotating the credential; never assume NULL means identical.
+ */
+export async function reconnectMatchesAccount(
+  config: RestConfig,
+  storedIdentity: string | undefined,
+  oldCredentials: Readonly<Record<string, string>> | undefined,
+  nextCredentials: Readonly<Record<string, string>>,
+  policy: EgressPolicy,
+  transport: RestTransport = safeGetJson,
+): Promise<boolean> {
+  const next = await verifiedRemoteAccountIdentity(config, nextCredentials, policy, transport)
+  if (!next) return true
+  const previous = storedIdentity?.startsWith('rest-api:')
+    ? storedIdentity.slice('rest-api:'.length)
+    : storedIdentity ??
+      (oldCredentials
+        ? await verifiedRemoteAccountIdentity(config, oldCredentials, policy, transport)
+        : undefined)
+  return previous === next
+}

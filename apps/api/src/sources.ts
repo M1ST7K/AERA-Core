@@ -71,6 +71,7 @@ import {
   AccountIdentityVerificationError,
   catalogDatasetIdentity,
   verifiedRemoteAccountIdentity,
+  reconnectMatchesAccount,
 } from './source-account-identity'
 
 export type SourceRouteDeps = {
@@ -246,6 +247,29 @@ export async function replaceSourceCredentials(
   // OAuth refresh from it could write the old tokens back over the new ones.
   if ((await repo.listSyncJobs(connection.id)).some((job) => job.state === 'running'))
     throw new HttpError(409, 'SYNC_IN_PROGRESS', 'errors.syncInProgress')
+  // A new OAuth/manual token may belong to another tenant on the same common
+  // hostname. Check the provider account BEFORE replacing anything in the vault.
+  // Legacy NULL identities are compared against the old encrypted credential.
+  try {
+    const oldCredentials = connection.sourceIdentity
+      ? undefined
+      : await deps.runtime.vault.get(repo, {
+          workspaceId: repo.workspaceId,
+          connectionId: connection.id,
+        })
+    if (!(await reconnectMatchesAccount(
+      config,
+      connection.sourceIdentity,
+      oldCredentials,
+      credentials,
+      deps.restEgress,
+      deps.restTransport,
+    ))) throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+  } catch (error) {
+    if (error instanceof AccountIdentityVerificationError)
+      throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+    throw error
+  }
   deps.runtime.bindConnector(
     connection.id,
     createRestConnector({
