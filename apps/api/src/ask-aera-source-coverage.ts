@@ -5,7 +5,7 @@ export function isSourceArchiveCoverageQuestion(message: string): boolean {
   if (message.length > 500) return false
   const text = message.toLocaleLowerCase()
   const source = /источник|интеграц|данн|склад|sklad|архив|категори|коллекци|source|provider|data|warehouse|archive|categor/iu.test(text)
-  const coverage = /разрешени|прав[ао]|доступ|видишь|видно|доступн|категори|охват|синхрониз|загружен|какие.{0,30}данн|что.{0,30}доступ|what.{0,30}(?:access|read|permissions)|coverage|permissions|grants|can.{0,20}see/iu.test(text)
+  const coverage = /разрешени|прав[ао]|доступ|видишь|видно|доступн|охват|синхрониз|загружен|что.{0,30}доступ|what.{0,30}(?:access|read|permissions)|coverage|permissions|grants|can.{0,20}see/iu.test(text)
   return source && coverage
 }
 
@@ -13,12 +13,18 @@ export function renderSourceArchiveCoverage(input: {
   locale: 'ru' | 'en'
   permitted: boolean
   connected: boolean
+  readerAvailable: boolean
   reports: ConsentedArchiveCoverage[]
 }): string {
   const en = input.locale === 'en'
   if (!input.permitted) return en
     ? 'The source archive inventory requires the active owner role and analytics.read + integrations.read.'
     : 'Для просмотра разрешений архивов источников нужны активная роль владельца и права analytics.read + integrations.read.'
+  // An external consumer may authenticate an owner but have no permission to
+  // access archive-grant inventory. That is NOT proof the source consent is absent.
+  if (!input.readerAvailable) return en
+    ? 'Archive-grant details are available only inside the first-party authenticated AERA cabinet. External clients cannot inspect them without separate disclosure approval.'
+    : 'Сведения об архивных разрешениях доступны только в авторизованном кабинете AERA. Внешним клиентам они не раскрываются без отдельного согласия.'
   if (!input.connected) return en
     ? 'No active connected source was found for this workspace.'
     : 'В этом пространстве нет подключённых источников для проверки архива.'
