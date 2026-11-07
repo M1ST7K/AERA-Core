@@ -169,9 +169,7 @@ export function compilePreset(preset: Preset, raw: unknown): CompiledApiPreset {
               ...resource,
               query: {
                 ...(resource.query ?? {}),
-                ...Object.fromEntries(
-                  selected.map((field, index) => [`select[${index}]`, field]),
-                ),
+                ...Object.fromEntries(selected.map((field, index) => [`select[${index}]`, field])),
               },
             }
           }),
