@@ -4,7 +4,7 @@ import type { ConsentedArchiveCoverage } from '@aera/db'
 export function isSourceArchiveCoverageQuestion(message: string): boolean {
   if (message.length > 500) return false
   const text = message.toLocaleLowerCase()
-  const source = /источник|интеграц|данн|склад|архив|категори|коллекци|source|provider|data|warehouse|archive|categor/iu.test(text)
+  const source = /источник|интеграц|данн|склад|sklad|архив|категори|коллекци|source|provider|data|warehouse|archive|categor/iu.test(text)
   const coverage = /разрешени|прав[ао]|доступ|видишь|видно|доступн|категори|охват|синхрониз|загружен|какие.{0,30}данн|что.{0,30}доступ|what.{0,30}(?:access|read|permissions)|coverage|permissions|grants|can.{0,20}see/iu.test(text)
   return source && coverage
 }
