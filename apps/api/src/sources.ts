@@ -491,6 +491,41 @@ export async function activateRestSource(
         throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
       throw error
     }
+    // Legacy active sources predate the verified identity migration and may have a
+    // NULL source_identity. Compare their actual account before writing a new source:
+    // the new partial unique index alone cannot detect collisions with NULL rows.
+    if (verifiedIdentity) {
+      const legacy = (await repo.listConnections()).filter(
+        (candidate) =>
+          candidate.providerKey === REST_CONNECTOR_KEY &&
+          candidate.health.status !== 'disconnected' &&
+          !candidate.sourceIdentity,
+      )
+      for (const old of legacy) {
+        const parsed = parseRestConfig(old.config ?? {})
+        if (!parsed.ok || parsed.value.template !== draft.config.template) continue
+        let oldIdentity = catalogDatasetIdentity(parsed.value)
+        if (!oldIdentity) {
+          let storedCredentials: Record<string, string>
+          try {
+            storedCredentials = await deps.runtime.vault.get(repo, {
+              workspaceId: repo.workspaceId,
+              connectionId: old.id,
+            })
+            oldIdentity = await verifiedRemoteAccountIdentity(
+              parsed.value, storedCredentials, deps.restEgress, deps.restTransport,
+            )
+          } catch {
+            // An unreadable legacy identity must not allow a silent duplicate.
+            throw new HttpError(503, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+          }
+          if (!oldIdentity)
+            throw new HttpError(503, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+        }
+        if (oldIdentity === verifiedIdentity)
+          throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+      }
+    }
     try {
       connection = await deps.runtime.addConnection(repo, {
         connector,
