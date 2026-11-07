@@ -395,7 +395,13 @@ export const connections = pgTable(
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   // Never keyed by provider alone (blueprint §103): same provider may appear several times.
-  (t) => [index('connections_workspace_idx').on(t.workspaceId, t.position)],
+  // A single Airtable base/table path is nevertheless one dataset per active workspace.
+  (t) => [
+    index('connections_workspace_idx').on(t.workspaceId, t.position),
+    uniqueIndex('connections_active_airtable_table_uq')
+      .on(t.workspaceId, sql`(${t.config} -> 'resources' -> 0 ->> 'path')`)
+      .where(sql`(${t.config} ->> 'template') = 'airtable' AND ${t.status} <> 'disconnected'`),
+  ],
 )
 
 /** Ciphertext only. The encryption key is held by KMS/secret manager, never in the DB. */

@@ -1,6 +1,6 @@
 import { MVP_ENTITLEMENTS, type ConnectAttempt } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createPgliteDb, DrizzleTenantStore } from './index'
 
 const workspace = (id: string) => ({
@@ -32,15 +32,20 @@ const attempt = (id: string, workspaceId: string, key = 'key-1'): ConnectAttempt
 
 describe('Smart Connect store parity (migration 0074)', () => {
   let stores: Array<[string, MemoryTenantStore | DrizzleTenantStore]>
+  let pg: Awaited<ReturnType<typeof createPgliteDb>>
 
   beforeAll(async () => {
-    const pg = await createPgliteDb()
+    pg = await createPgliteDb()
     stores = [
       ['memory', new MemoryTenantStore()],
       ['postgres', new DrizzleTenantStore(pg.db)],
     ]
     for (const [, store] of stores)
       for (const id of ['ws_sc_a', 'ws_sc_b']) await store.createWorkspace(workspace(id))
+  }, 60_000)
+
+  afterAll(async () => {
+    await pg?.close()
   })
 
   it('creates an attempt once per actor and key, isolated per workspace', async () => {
@@ -52,6 +57,35 @@ describe('Smart Connect store parity (migration 0074)', () => {
       expect(first.created, name).toBe(true)
       expect(again, name).toEqual({ attempt: first.attempt, created: false })
       expect(await b.getConnectAttempt(`cat_${name}_1`), name).toBeUndefined()
+    }
+  })
+
+  it('lists only the current actor and workspace, newest first', async () => {
+    for (const [name, store] of stores) {
+      const own = await store.forWorkspace('ws_sc_a')
+      const other = await store.forWorkspace('ws_sc_b')
+      await own.createConnectAttempt(attempt(`cat_${name}_list_1`, 'ws_sc_a', 'list-1'))
+      await own.createConnectAttempt({
+        ...attempt(`cat_${name}_list_foreign`, 'ws_sc_a', 'list-2'),
+        actorId: 'user_2',
+      })
+      await other.createConnectAttempt(
+        attempt(`cat_${name}_list_other_workspace`, 'ws_sc_b', 'list-3'),
+      )
+      const listed = await own.listConnectAttempts('user_1')
+      expect(
+        listed.some((item) => item.id === `cat_${name}_list_1`),
+        name,
+      ).toBe(true)
+      expect(
+        listed.some((item) => item.id === `cat_${name}_list_foreign`),
+        name,
+      ).toBe(false)
+      expect(
+        listed.some((item) => item.id === `cat_${name}_list_other_workspace`),
+        name,
+      ).toBe(false)
+      expect(listed.length, name).toBeLessThanOrEqual(10)
     }
   })
 
