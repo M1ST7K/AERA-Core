@@ -1,10 +1,13 @@
 import {
   authHeaders,
+  parseRestConfig,
+  REST_CONNECTOR_KEY,
   safeGetJson,
   type EgressPolicy,
   type RestConfig,
   type RestTransport,
 } from '@aera/connector-rest'
+import type { Connection } from '@aera/domain'
 
 /**
  * Non-secret account/dataset scope from a validated catalog REST configuration.
@@ -217,6 +220,49 @@ export async function verifiedRemoteAccountIdentity(
   const normalized = provider === 'moysklad' || provider === 'wildberries'
     ? canonical.toLowerCase() : canonical
   return `account:${provider}:${normalized}`
+}
+
+/**
+ * Prevent a new verified REST connection from duplicating active pre-migration
+ * sources whose source_identity is NULL. Only same-template sources are inspected:
+ * distinct provider accounts remain independent, and disconnected history stays.
+ *
+ * All reads are tenant-scoped by the caller. A malformed/unverifiable same-template
+ * legacy source blocks activation, rather than silently bypassing the new index.
+ * No mutation or credential value is returned.
+ */
+export async function hasActiveLegacySourceDuplicate(
+  connections: readonly Connection[],
+  newConfig: RestConfig,
+  newIdentity: string,
+  readLegacyCredentials: (connectionId: string) => Promise<Readonly<Record<string, string>>>,
+  policy: EgressPolicy,
+  transport?: RestTransport,
+): Promise<boolean> {
+  for (const existing of connections) {
+    if (
+      existing.providerKey !== REST_CONNECTOR_KEY ||
+      existing.health.status === 'disconnected' ||
+      existing.sourceIdentity ||
+      existing.config?.['template'] !== newConfig.template
+    ) continue
+    const parsed = parseRestConfig(existing.config)
+    if (!parsed.ok) throw new AccountIdentityVerificationError()
+
+    let oldIdentity = catalogDatasetIdentity(parsed.value)
+    if (!oldIdentity) {
+      try {
+        const credentials = await readLegacyCredentials(existing.id)
+        oldIdentity = await verifiedRemoteAccountIdentity(parsed.value, credentials, policy, transport)
+      } catch {
+        // Never expose a provider error or secret from a historical credential.
+        throw new AccountIdentityVerificationError()
+      }
+      if (!oldIdentity) throw new AccountIdentityVerificationError()
+    }
+    if (oldIdentity === newIdentity) return true
+  }
+  return false
 }
 
 /**

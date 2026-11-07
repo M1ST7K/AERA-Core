@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   AccountIdentityVerificationError,
   catalogDatasetIdentity,
+  hasActiveLegacySourceDuplicate,
   verifiedRemoteAccountIdentity,
   reconnectMatchesAccount,
 } from './source-account-identity'
@@ -108,5 +109,87 @@ describe('authenticated account verification', () => {
     await expect(verifiedRemoteAccountIdentity(c,{token:'synthetic'},policy,opts({},403))).rejects.toBeInstanceOf(AccountIdentityVerificationError)
     await expect(verifiedRemoteAccountIdentity(c,{token:'synthetic'},policy,opts({id:'employee'}))).rejects.toBeInstanceOf(AccountIdentityVerificationError)
     await expect(verifiedRemoteAccountIdentity(config('hubspot','https://evil.test','/deals'),{token:'synthetic'},policy,opts({portalId:1}))).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+  })
+})
+
+describe('legacy active connection dedup preflight', () => {
+  const policy = {} as never
+  const old = (
+    id: string,
+    template: string,
+    baseUrl: string,
+    path: string,
+    status: 'connected' | 'disconnected' = 'connected',
+    overrides: Record<string, unknown> = {},
+  ) => ({
+    id,
+    providerKey: 'rest-api',
+    health: { status },
+    config: { ...config(template, baseUrl, path), ...overrides },
+  }) as never
+
+  it('rejects same Airtable table despite different display names while allowing another table', async () => {
+    const a = old('old_table', 'airtable', 'https://api.airtable.com/v0', '/appAbc/tblXyZ')
+    const incoming = config('airtable', 'https://api.airtable.com/v0', '/appAbc/tblXyZ')
+    const vault = vi.fn(async () => ({token: 'must-not-be-read'}))
+    expect(await hasActiveLegacySourceDuplicate(
+      [a], incoming, 'catalog:airtable:appAbc/tblXyZ', vault, policy,
+    )).toBe(true)
+    expect(await hasActiveLegacySourceDuplicate(
+      [a], incoming, 'catalog:airtable:appAbc/tblOther', vault, policy,
+    )).toBe(false)
+    expect(vault).not.toHaveBeenCalled()
+  })
+
+  it('compares different MoySklad users by authenticated company accountId', async () => {
+    const incoming = config('moysklad', 'https://api.moysklad.ru/api/remap/1.2', '/entity/customerorder')
+    const oldAccount = old('old_moysklad', 'moysklad', incoming.baseUrl, '/entity/customerorder')
+    const vault = vi.fn(async () => ({token: 'old-user-credential'}))
+    const transport = vi.fn(async () => ({
+      status: 200, body: {accountId: '59de7a4b-204c-11ec-c0a8-300e00000002'},
+      headers: {}, bytes: 0, durationMs: 0,
+    }))
+    expect(await hasActiveLegacySourceDuplicate(
+      [oldAccount], incoming, 'account:moysklad:59de7a4b-204c-11ec-c0a8-300e00000002',
+      vault, policy, transport,
+    )).toBe(true)
+    expect(await hasActiveLegacySourceDuplicate(
+      [oldAccount], incoming, 'account:moysklad:59de7a4b-204c-11ec-c0a8-300e00000003',
+      vault, policy, transport,
+    )).toBe(false)
+    expect(vault).toHaveBeenCalledWith('old_moysklad')
+  })
+
+  it('never lets malformed same-provider legacy sources bypass dedup', async () => {
+    const incoming = config('airtable', 'https://api.airtable.com/v0', '/appAbc/tblXyZ')
+    const invalid = old('invalid', 'airtable', incoming.baseUrl, '/appAbc/tblXyZ', 'connected', {
+      resources: 'not-a-resource-array',
+    })
+    await expect(hasActiveLegacySourceDuplicate(
+      [invalid], incoming, 'catalog:airtable:appAbc/tblXyZ', vi.fn(), policy,
+    )).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+  })
+
+  it('does not compare disconnected history, foreign providers, or verified new rows', async () => {
+    const incoming = config('airtable', 'https://api.airtable.com/v0', '/appAbc/tblXyZ')
+    const rows = [
+      old('disconnected', 'airtable', incoming.baseUrl, '/appAbc/tblXyZ', 'disconnected'),
+      old('different-template', 'google-analytics', 'https://analyticsdata.googleapis.com/v1beta', '/properties/123:runReport'),
+      {...old('verified', 'airtable', incoming.baseUrl, '/appAbc/tblXyZ'), sourceIdentity: 'rest-api:catalog:airtable:appAbc/tblXyZ'},
+    ]
+    const vault = vi.fn()
+    expect(await hasActiveLegacySourceDuplicate(
+      rows as never, incoming, 'catalog:airtable:appAbc/tblXyZ', vault, policy,
+    )).toBe(false)
+    expect(vault).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when a historical shared-host account cannot be verified', async () => {
+    const incoming = config('hubspot', 'https://api.hubapi.com', '/crm/v3/objects/deals')
+    const oldRecord = old('old_hubspot', 'hubspot', incoming.baseUrl, '/crm/v3/objects/deals')
+    await expect(hasActiveLegacySourceDuplicate(
+      [oldRecord], incoming, 'account:hubspot:123', vi.fn(async()=>({token:'old'})), policy,
+      vi.fn(async()=>({status:403,body:null,headers:{},bytes:0,durationMs:0})),
+    )).rejects.toBeInstanceOf(AccountIdentityVerificationError)
   })
 })
