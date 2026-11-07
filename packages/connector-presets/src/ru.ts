@@ -1882,6 +1882,9 @@ const yandexMetrica: ApiPreset = {
           date2: 'today',
           accuracy: 'full',
         },
+        // Workspace history entitlement may be unlimited (1,000,000 days); avoid
+        // asking Metrica for a negative-year date, which its stats API rejects.
+        maxLookbackDays: 365,
         updatedSinceParam: 'date1',
         dateFormat: 'date',
         // Workspaces can have unlimited history; Metrica must never receive
