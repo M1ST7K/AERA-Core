@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
+import { askArchiveScopeHistoryFixture } from '../../../packages/connector-rest/src/ask-scope-history.fixture'
 
 const NOW = new Date('2026-10-18T09:00:00.000Z')
 const USER_ID = 'user_ask_aera'
@@ -474,6 +475,74 @@ describe('Ask Aera open questions and history', () => {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
   }
+
+  it('keeps owner source-grant inventory out of later Cloud.ru prompts, including old stored answers', async () => {
+    const fixture = askArchiveScopeHistoryFixture()
+    const calls = stubModel('Новый ответ без архивной сводки.')
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const reader = {
+      grantSummary: vi.fn(async () => ({
+        collections: fixture.categories,
+        approvedAt: '2026-10-01T10:00:00.000Z',
+        expiresAt: '2026-12-01T10:00:00.000Z',
+      })),
+      coverage: vi.fn(async () => {
+        throw new Error('permissions-only question must not read rows')
+      }),
+    } as unknown as AskMoyskladScopeReader
+    const { app, workspaceId, store, meter } = await setup({
+      role: 'owner', cloudRu: true, askHistory, moyskladScopeReader: reader,
+    })
+    const config = parseRestConfig(fixture.restConfig)
+    if (!config.ok) throw new Error('fixture invalid')
+    const connection = {
+      id: 'conn_grant', workspaceId, providerKey: 'rest-api',
+      displayName: fixture.displayName, health: { status: 'healthy' }, config: config.value,
+    } as unknown as Connection
+    const original = store.forWorkspace.bind(store)
+    let injectSource = true
+    const sourceSpy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      if (injectSource) vi.spyOn(repo, 'listConnections').mockResolvedValue([connection])
+      return repo
+    })
+    try {
+      // Simulate an older source-grant answer stored before the history privacy fix.
+      await askHistory.append([
+        { id: 'scope-old-user', workspaceId, userId: USER_ID,
+          sessionId: 'session_ask_aera', role: 'user', kind: null,
+          text: fixture.previousQuestion,
+          createdAt: '2026-10-18T08:00:00.000Z' },
+        { id: 'scope-old-answer', workspaceId, userId: USER_ID,
+          sessionId: 'session_ask_aera', role: 'assistant', kind: 'open',
+          text: fixture.previousAnswer,
+          createdAt: '2026-10-18T08:00:01.000Z' },
+      ])
+      const permitted = await ask(app, workspaceId, {
+        message: fixture.question, locale: 'ru',
+      })
+      expect(permitted.status).toBe(200)
+      const scope = await permitted.json() as { answer: string; kind: string }
+      expect(scope.kind).toBe('open')
+      expect(scope.answer).toContain(fixture.sensitiveCategory)
+      expect(calls).toHaveLength(0)
+      expect(meter.consumeCalls).toBe(0)
+
+      injectSource = false
+      const following = await ask(app, workspaceId, {
+        message: 'Расскажи что-нибудь полезное на сегодня', locale: 'ru',
+      })
+      expect(following.status).toBe(200)
+      expect(calls).toHaveLength(1)
+      const disclosure = JSON.stringify(calls[0])
+      expect(disclosure).not.toContain(fixture.sensitiveToken)
+      expect(disclosure).not.toContain(fixture.sensitiveCategory)
+      expect(disclosure).not.toContain('архивное чтение')
+      const saved = await askHistory.listSession(workspaceId, USER_ID, 'session_ask_aera', 30)
+      expect(saved.some((turn) => turn.text.includes(fixture.sensitiveCategory) &&
+        turn.role === 'assistant' && turn.kind === 'sources')).toBe(true)
+    } finally { sourceSpy.mockRestore() }
+  })
 
   it('answers a free-form question from Core facts and spends one request after the model answers', async () => {
     const calls = stubModel('Данных о складе нет, но выручка за 30 дней — 0 ₽.')

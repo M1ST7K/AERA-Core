@@ -336,6 +336,31 @@ export function registerEffectiveEntitlementRoutes(
         result.code === 'BRIEF_NOT_FOUND' ? 'errors.briefNotFound' : 'errors.insightNotFound',
       )
 
+    // The owner can inspect an archive grant in AERA without consenting to
+    // disclose that inventory to a third-party language model.
+    const isArchiveScopeAnswer =
+      moyskladScopeQuestion(message) !== null && result.response.kind === 'open'
+    const archiveAnswerFromHistory =
+      /Владелец AERA разрешил архивное чтение|Сохранённые строки \/ число, сообщённое API|Страницы прочитаны до конца для \d+ из \d+|Owner approved archive reads|Stored rows \/ API-reported totals/iu
+    const modelSafeHistory = (turns: ReadonlyArray<{
+      role: 'user' | 'assistant'; text: string; kind: string | null
+    }>) => {
+      let suppressFollowingAssistant = false
+      return turns.filter((turn) => {
+        if (turn.role === 'user') {
+          suppressFollowingAssistant = moyskladScopeQuestion(turn.text) !== null
+          return !suppressFollowingAssistant
+        }
+        if (suppressFollowingAssistant) {
+          suppressFollowingAssistant = false
+          return false
+        }
+        return turn.kind !== 'sources' &&
+          !archiveAnswerFromHistory.test(turn.text) &&
+          moyskladScopeQuestion(turn.text) === null
+      })
+    }
+
     const remember = async (response: AskAeraResponseDto): Promise<AskAeraResponseDto> => {
       if (!deps.askHistory) return response
       const at = now()
@@ -358,7 +383,9 @@ export function registerEffectiveEntitlementRoutes(
             sessionId,
             role: 'assistant',
             text: response.answer,
-            kind: response.kind,
+            // Keep the first-party history visible but explicitly mark grant
+            // replies as source metadata so model-bound history excludes them.
+            kind: isArchiveScopeAnswer ? 'sources' : response.kind,
             createdAt: new Date(at.getTime() + 1).toISOString(),
           },
         ])
@@ -423,7 +450,9 @@ export function registerEffectiveEntitlementRoutes(
         const answer = await answerOpenWithCloudRu({
           question: message,
           facts: open.facts,
-          history: history.map((turn) => ({ role: turn.role, text: turn.text })),
+          history: modelSafeHistory(history).map((turn) => ({
+            role: turn.role, text: turn.text,
+          })),
           locale,
           config: cloudRu,
           onUsage: recordAskSpend(workspace.id, at),
