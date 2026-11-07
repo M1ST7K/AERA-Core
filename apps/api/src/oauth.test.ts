@@ -1654,8 +1654,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
         r.url.pathname === MERCHANT_OAUTH_TEST_CASE.tokenPath,
     )!
     expect(exchange.method).toBe('POST')
-    expect(exchange.contentType).toBeUndefined()
-    const params = JSON.parse(exchange.body ?? '{}') as Record<string, string>
+    expect(exchange.contentType).toBe('form')
+    const params = Object.fromEntries(new URLSearchParams(exchange.body)) as Record<string, string>
+    expect(params['expiring']).toBe('1')
     expect(params['code']).toBe(cb.code)
     expect(params['client_id']).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientId)
     expect(params['client_secret']).toBe(MERCHANT_OAUTH_TEST_CASE.client.clientSecret)
@@ -1682,8 +1683,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(stored['oauthTokenUrl']).toBe(
       `https://${MERCHANT_OAUTH_TEST_CASE.shop}${MERCHANT_OAUTH_TEST_CASE.tokenPath}`,
     )
-    expect(stored['oauthLifecycle']).toBe('access_only')
-    expect(stored['refreshToken']).toBeUndefined()
+    expect(stored['oauthLifecycle']).toBeUndefined()
+    expect(stored['refreshToken']).toBe('shopify-fixture-refresh-1')
+    expect(stored['expiresAt']).toBeTruthy()
     expect(stored['clientSecret']).toBeUndefined()
   })
 
