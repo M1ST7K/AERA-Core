@@ -118,6 +118,8 @@ export type OAuthPresetConfig = {
     grantTypeParam?: string | false
     /** `false` omits the field; otherwise defaults to `redirect_uri`. */
     redirectUriParam?: string | false
+    /** New public Shopify apps must request expiring offline tokens with a refresh grant. */
+    expiringOffline?: true
   }
   /**
    * Provider token endpoint selected from trusted callback context (for multi-DC OAuth). The
@@ -147,8 +149,6 @@ export type OAuthPresetConfig = {
     refreshTokenPath?: string | false
     /** Defaults to `expires_in`; `false` means the access token has no declared expiry. */
     expiresInPath?: string | false
-    /** Allows either a permanent offline token or an expiring token + rotating refresh pair. */
-    optionalOfflineExpiry?: boolean
     /** Preset value key → token-response path (for example `apiBaseUrl: instance_url`). */
     values?: Readonly<Record<string, string>>
   }
