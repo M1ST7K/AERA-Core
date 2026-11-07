@@ -159,16 +159,26 @@ function ads(request: SafeRequest): JsonResponse | null {
   if (host === 'oauth.yandex.ru' && request.url.pathname === '/token') {
     const form = new URLSearchParams(request.body)
     if (form.get('code') === 'metrica-code') {
-      return reply(200, { access_token: 'metrica-access', refresh_token: 'metrica-refresh', token_type: 'bearer', expires_in: 3600, scope: 'metrika:read' })
+      return reply(200, {
+        access_token: 'metrica-access',
+        refresh_token: 'metrica-refresh',
+        token_type: 'bearer',
+        expires_in: 3600,
+        scope: 'metrika:read',
+      })
     }
   }
   if (host === 'api-metrika.yandex.net') {
     if (request.url.pathname === '/management/v1/counters') {
-      if (request.headers['authorization'] !== 'OAuth metrica-access') return reply(401, { errors: [] })
-      return reply(200, { rows: 2, counters: [
-        { id: 123456, name: 'Primary site', site: 'site.example' },
-        { id: 654321, name: 'Second site', site: 'other.example' },
-      ] })
+      if (request.headers['authorization'] !== 'OAuth metrica-access')
+        return reply(401, { errors: [] })
+      return reply(200, {
+        rows: 2,
+        counters: [
+          { id: 123456, name: 'Primary site', site: 'site.example' },
+          { id: 654321, name: 'Second site', site: 'other.example' },
+        ],
+      })
     }
     return reply(200, { data: [] })
   }
@@ -211,7 +221,12 @@ function ads(request: SafeRequest): JsonResponse | null {
     if (request.url.pathname === '/v0/meta/bases')
       return reply(200, { bases: [{ id: 'app12345678901234', name: 'Sales workspace' }] })
     if (request.url.pathname === '/v0/meta/bases/app12345678901234/tables')
-      return reply(200, { tables: [{ id: 'tbl12345678901234', name: 'Orders' }, { id: 'tbl98765432109876', name: 'Contacts' }] })
+      return reply(200, {
+        tables: [
+          { id: 'tbl12345678901234', name: 'Orders' },
+          { id: 'tbl98765432109876', name: 'Contacts' },
+        ],
+      })
     return reply(200, { records: [] })
   }
   if (host === 'oauth.pipedrive.com') {
@@ -1561,15 +1576,21 @@ describe('api: generic oauth providers (ADR-018)', () => {
   it('connects Metrica without a manual counter id or token and activates only the consented counter', async () => {
     const { api, call, owner, workspaceId, user } = await setup(OAUTH)
     const start = await call<OAuthStartDto>(
-      owner, 'POST', `/workspaces/${workspaceId}/sources/oauth/yandex_metrica/start`, {},
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/yandex_metrica/start`,
+      {},
     )
     expect(start.status).toBe(200)
     expect(new URL(start.body.authorizeUrl).hostname).toBe('oauth.yandex.ru')
-    const returned = await call<{ selectionId: string; counters: Array<{ id: string; name: string }> }>(
-      owner, 'POST', '/sources/oauth/yandex_metrica/complete', {
-        code: 'metrica-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce,
-      },
-    )
+    const returned = await call<{
+      selectionId: string
+      counters: Array<{ id: string; name: string }>
+    }>(owner, 'POST', '/sources/oauth/yandex_metrica/complete', {
+      code: 'metrica-code',
+      state: stateOf(start.body.authorizeUrl),
+      nonce: start.body.nonce,
+    })
     expect(returned.status, returned.text).toBe(200)
     expect(returned.body.counters).toEqual([
       { id: '123456', name: 'Primary site', site: 'site.example' },
@@ -1581,25 +1602,38 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const lookup = `/sources/oauth/yandex_metrica/discovery/${id}`
     expect((await call(foreign, 'GET', lookup)).status).toBeGreaterThanOrEqual(400)
     expect((await call(owner, 'GET', lookup)).status).toBe(200)
-    expect((await call(owner, 'POST', '/sources/oauth/yandex_metrica/select', {
-      selectionId: id, counterId: '999999',
-    })).status).toBeGreaterThanOrEqual(400)
+    expect(
+      (
+        await call(owner, 'POST', '/sources/oauth/yandex_metrica/select', {
+          selectionId: id,
+          counterId: '999999',
+        })
+      ).status,
+    ).toBeGreaterThanOrEqual(400)
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     expect(await repo.listConnections()).toHaveLength(0)
     const selected = await call<OAuthCompletedDto>(
-      owner, 'POST', '/sources/oauth/yandex_metrica/select',
+      owner,
+      'POST',
+      '/sources/oauth/yandex_metrica/select',
       { selectionId: id, counterId: '123456' },
     )
     expect(selected.status).toBe(201)
     const source = await repo.getConnection(selected.body.source.id)
     expect(source?.displayName).toContain('Primary site')
     const creds = await api.runtime.vault.get(repo, {
-      workspaceId, connectionId: selected.body.source.id,
+      workspaceId,
+      connectionId: selected.body.source.id,
     })
     expect(creds['accessToken']).toBe('metrica-access')
-    expect((await call(owner, 'POST', '/sources/oauth/yandex_metrica/select', {
-      selectionId: id, counterId: '123456',
-    })).status).toBeGreaterThanOrEqual(400)
+    expect(
+      (
+        await call(owner, 'POST', '/sources/oauth/yandex_metrica/select', {
+          selectionId: id,
+          counterId: '123456',
+        })
+      ).status,
+    ).toBeGreaterThanOrEqual(400)
   })
 
   it('connects Airtable via PKCE and only activates a user-selected authorized table', async () => {
@@ -1671,7 +1705,10 @@ describe('api: generic oauth providers (ADR-018)', () => {
       `/sources/oauth/airtable/discovery/${done.body.selectionId}/tables/app12345678901234`,
     )
     expect(tables.status).toBe(200)
-    expect(tables.body.tables).toEqual([{ id: 'tbl12345678901234', name: 'Orders' }, { id: 'tbl98765432109876', name: 'Contacts' }])
+    expect(tables.body.tables).toEqual([
+      { id: 'tbl12345678901234', name: 'Orders' },
+      { id: 'tbl98765432109876', name: 'Contacts' },
+    ])
     const rejected = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/select', {
       selectionId: done.body.selectionId,
       baseId: 'app12345678901234',
@@ -1714,10 +1751,15 @@ describe('api: generic oauth providers (ADR-018)', () => {
   it('selects all discovered Airtable tables in one grant, prevents foreign entries and replay', async () => {
     const { api, call, owner, workspaceId, user } = await setup(OAUTH)
     const start = await call<OAuthStartDto>(
-      owner, 'POST', `/workspaces/${workspaceId}/sources/oauth/airtable/start`, {},
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/airtable/start`,
+      {},
     )
     const consent = await call<{ selectionId: string }>(
-      owner, 'POST', '/sources/oauth/airtable/complete',
+      owner,
+      'POST',
+      '/sources/oauth/airtable/complete',
       { code: 'air-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
     )
     expect(consent.status).toBe(200)
@@ -1731,35 +1773,62 @@ describe('api: generic oauth providers (ADR-018)', () => {
       { baseId, tableId: 'tbl12345678901234', entity: 'order' },
       { baseId, tableId: 'tbl98765432109876', entity: 'customer' },
     ]
-    expect((await call(owner, 'POST', '/sources/oauth/airtable/select-batch', {
-      selectionId: id, tables: [...tables, tables[0]],
-    })).status).toBeGreaterThanOrEqual(400)
-    expect((await call(owner, 'POST', '/sources/oauth/airtable/select-batch', {
-      selectionId: id, tables: [{ baseId, tableId: 'tbl11111111111111', entity: 'order' }],
-    })).status).toBeGreaterThanOrEqual(400)
+    expect(
+      (
+        await call(owner, 'POST', '/sources/oauth/airtable/select-batch', {
+          selectionId: id,
+          tables: [...tables, tables[0]],
+        })
+      ).status,
+    ).toBeGreaterThanOrEqual(400)
+    expect(
+      (
+        await call(owner, 'POST', '/sources/oauth/airtable/select-batch', {
+          selectionId: id,
+          tables: [{ baseId, tableId: 'tbl11111111111111', entity: 'order' }],
+        })
+      ).status,
+    ).toBeGreaterThanOrEqual(400)
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     expect(await repo.listConnections()).toHaveLength(0)
     const result = await call<{ results: Array<{ status: string; sourceId?: string }> }>(
-      owner, 'POST', '/sources/oauth/airtable/select-batch', { selectionId: id, tables },
+      owner,
+      'POST',
+      '/sources/oauth/airtable/select-batch',
+      { selectionId: id, tables },
     )
     expect(result.status).toBe(201)
     expect(result.body.results.map((entry) => entry.status)).toEqual(['connected', 'connected'])
     expect(result.body.results.map((entry) => entry.sourceId)).toHaveLength(2)
     expect(new Set(result.body.results.map((entry) => entry.sourceId)).size).toBe(2)
     expect(await repo.listConnections()).toHaveLength(2)
-    const replay = await call(owner, 'POST', '/sources/oauth/airtable/select-batch', { selectionId: id, tables })
+    const replay = await call(owner, 'POST', '/sources/oauth/airtable/select-batch', {
+      selectionId: id,
+      tables,
+    })
     expect(replay.status).toBeGreaterThanOrEqual(400)
     // A separately granted token cannot make an already-active table duplicate.
     const start2 = await call<OAuthStartDto>(
-      owner, 'POST', `/workspaces/${workspaceId}/sources/oauth/airtable/start`, {},
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/airtable/start`,
+      {},
     )
     const consent2 = await call<{ selectionId: string }>(
-      owner, 'POST', '/sources/oauth/airtable/complete',
+      owner,
+      'POST',
+      '/sources/oauth/airtable/complete',
       { code: 'air-code', state: stateOf(start2.body.authorizeUrl), nonce: start2.body.nonce },
     )
-    await call(owner, 'GET', `/sources/oauth/airtable/discovery/${consent2.body.selectionId}/tables/${baseId}`)
+    await call(
+      owner,
+      'GET',
+      `/sources/oauth/airtable/discovery/${consent2.body.selectionId}/tables/${baseId}`,
+    )
     const duplicate = await call<{ results: Array<{ status: string }> }>(
-      owner, 'POST', '/sources/oauth/airtable/select-batch',
+      owner,
+      'POST',
+      '/sources/oauth/airtable/select-batch',
       { selectionId: consent2.body.selectionId, tables: [tables[0]] },
     )
     expect(duplicate.body.results[0]?.status).toBe('already_connected')
