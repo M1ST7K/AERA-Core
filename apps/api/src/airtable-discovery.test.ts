@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest'
+import {
+  AIRTABLE_SELECTION_TTL_MS,
+  listAirtableBases,
+  listAirtableTables,
+  PendingAirtableSelections,
+} from './airtable-discovery'
+import type { SafeRequest } from '@aera/connector-rest'
+
+const at = new Date('2026-11-07T16:40:00.000Z')
+const BASE = 'app00000000000000'
+const TABLE = 'tbl00000000000000'
+
+function grant() {
+  return {
+    workspaceId: 'ws_owner',
+    userId: 'owner',
+    credentials: { accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh' },
+    grantedScopes: ['data.records:read', 'schema.bases:read'],
+    bases: [{ id: BASE, name: 'Orders' }],
+  }
+}
+
+describe('Airtable OAuth post-consent selection', () => {
+  it('binds the grant to the user and accepted base/table, and consumes only on success', () => {
+    const pending = new PendingAirtableSelections()
+    const { selectionId } = pending.create(grant(), at)
+    expect(pending.peek(selectionId, 'other', at)).toBeNull()
+    expect(pending.rememberTables(selectionId, 'other', BASE, [{ id: TABLE, name: 'Purchases' }], at)).toBe(false)
+    expect(pending.rememberTables(selectionId, 'owner', 'app99999999999999', [{ id: TABLE, name: 'Purchases' }], at)).toBe(false)
+    expect(pending.rememberTables(selectionId, 'owner', BASE, [{ id: TABLE, name: 'Purchases' }], at)).toBe(true)
+    expect(pending.reserve(selectionId, 'owner', BASE, 'tbl99999999999999', at)).toBeNull()
+    expect(pending.reserve(selectionId, 'other', BASE, TABLE, at)).toBeNull()
+    expect(pending.reserve(selectionId, 'owner', BASE, TABLE, at)?.workspaceId).toBe('ws_owner')
+    expect(pending.reserve(selectionId, 'owner', BASE, TABLE, at)).toBeNull()
+    expect(pending.release(selectionId, 'owner')).toBe(true)
+    expect(pending.reserve(selectionId, 'owner', BASE, TABLE, at)).not.toBeNull()
+    expect(pending.commit(selectionId, 'owner')).toBe(true)
+    expect(pending.peek(selectionId, 'owner', at)).toBeNull()
+  })
+
+  it('expires pending grants even when a user still owns a selection id', () => {
+    const pending = new PendingAirtableSelections()
+    const { selectionId } = pending.create(grant(), at)
+    expect(pending.peek(selectionId, 'owner', new Date(at.getTime() + AIRTABLE_SELECTION_TTL_MS))).toBeNull()
+  })
+
+  it('reads allowlisted paginated metadata with the token only in headers', async () => {
+    const requests: SafeRequest[] = []
+    const transport = async (req: SafeRequest) => {
+      requests.push(req)
+      if (req.url.pathname === '/v0/meta/bases') {
+        return {
+          status: 200, headers: {}, bytes: 0, durationMs: 1,
+          body: req.url.searchParams.has('offset')
+            ? { bases: [{ id: 'app11111111111111', name: 'Operations' }] }
+            : { bases: [{ id: BASE, name: 'Sales' }], offset: 'next' },
+        }
+      }
+      return {
+        status: 200, headers: {}, bytes: 0, durationMs: 1,
+        body: { tables: [{ id: TABLE, name: 'Orders' }] },
+      }
+    }
+    const common = { accessToken: 'SYNTHETIC_SECRET', policy: {} as never, transport }
+    expect(await listAirtableBases(common)).toEqual([
+      { id: BASE, name: 'Sales' }, { id: 'app11111111111111', name: 'Operations' },
+    ])
+    expect(await listAirtableTables(common, BASE)).toEqual([{ id: TABLE, name: 'Orders' }])
+    expect(requests).toHaveLength(3)
+    for (const req of requests) {
+      expect(req.url.hostname).toBe('api.airtable.com')
+      expect(req.headers?.authorization).toBe('Bearer SYNTHETIC_SECRET')
+      expect(req.url.href).not.toContain('SYNTHETIC_SECRET')
+    }
+    await expect(listAirtableTables(common, 'https://evil.example/')).rejects.toThrow('AIRTABLE_BASE_INVALID')
+  })
+
+  it('rejects an invalid metadata response rather than guessing a base/table', async () => {
+    const transport = async (_req: SafeRequest) => ({
+      status: 200, headers: {}, bytes: 0, durationMs: 1,
+      body: { bases: [{ id: 'wrong', name: 'Unexpected' }] },
+    })
+    await expect(listAirtableBases({ accessToken: 'a', policy: {} as never, transport }))
+      .rejects.toThrow('AIRTABLE_METADATA_INVALID')
+  })
+})
