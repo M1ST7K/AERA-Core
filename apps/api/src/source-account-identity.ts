@@ -34,7 +34,7 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
       : undefined
   const id = (value: unknown) => {
     const safe = segment(value)
-    return safe ? \`catalog:\${template}:\${safe}\` : undefined
+    return safe ? `catalog:${template}:${safe}` : undefined
   }
   const originWithPath = () => id(host + origin.pathname.replace(/\/+$/, ''))
   const fromHost = (domain: RegExp) => domain.test(host) ? id(host) : undefined
@@ -161,5 +161,5 @@ export async function verifiedRemoteAccountIdentity(
     ? String(value)
     : typeof value === 'string' ? value : ''
   if (!probe.check.test(canonical)) throw new AccountIdentityVerificationError()
-  return \`account:\${provider}:\${canonical.toLowerCase()}\`
+  return `account:${provider}:${canonical.toLowerCase()}`
 }
