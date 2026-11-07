@@ -240,6 +240,55 @@ export async function verifiedRemoteAccountIdentity(
       throw new AccountIdentityVerificationError()
     return `account:${provider}:${shop}`
   }
+  if (provider === 'uis') {
+    // UIS Data API get.account returns the stable customer app_id. The shared
+    // endpoint and permanent API token are never source identity substitutes.
+    if (config.baseUrl !== 'https://dataapi.uiscom.ru' || config.auth.kind !== 'body_template')
+      throw new AccountIdentityVerificationError()
+    const token = credentials['token']
+    if (!token) throw new AccountIdentityVerificationError()
+    let response: Awaited<ReturnType<RestTransport>>
+    try {
+      response = await transport({
+        url: new URL('https://dataapi.uiscom.ru/v2.0'),
+        method: 'POST',
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 'aera',
+          method: 'get.account',
+          params: { access_token: token },
+        }),
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        timeoutMs: 8_000,
+        policy,
+      })
+    } catch {
+      throw new AccountIdentityVerificationError()
+    }
+    const body = response.body
+    const result =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as Record<string, unknown>)['result']
+        : undefined
+    const data =
+      result && typeof result === 'object' && !Array.isArray(result)
+        ? (result as Record<string, unknown>)['data']
+        : undefined
+    const entry = Array.isArray(data) && data.length === 1 ? data[0] : undefined
+    const raw =
+      entry && typeof entry === 'object' && !Array.isArray(entry)
+        ? (entry as Record<string, unknown>)['app_id']
+        : undefined
+    const appId =
+      typeof raw === 'number' && Number.isSafeInteger(raw)
+        ? String(raw)
+        : typeof raw === 'string'
+          ? raw
+          : ''
+    if (response.status !== 200 || !/^[1-9]\d{0,19}$/.test(appId))
+      throw new AccountIdentityVerificationError()
+    return 'account:uis:' + appId
+  }
   if (provider === 'yandex-direct') {
     if (
       config.baseUrl !== 'https://api.direct.yandex.com/json/v501' ||
