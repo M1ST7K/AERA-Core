@@ -430,7 +430,8 @@ async function executeLeasedSync(
     if (stats.unmappedStatuses > 0) job.warnings.push('UNMAPPED_STATUSES')
     // Provider access and a successful fetch do not make Airtable data analytics-ready.
     // Never mark its source healthy while its statuses remain unmapped.
-    const airtableMappingRequired = connection.config?.['template'] === 'airtable' && stats.unmappedStatuses > 0
+    const airtableMappingRequired =
+      connection.config?.['template'] === 'airtable' && stats.unmappedStatuses > 0
     await updateHealth(repo, connection, now, (h) => ({
       ...h,
       status: airtableMappingRequired ? 'action_required' : 'healthy',
