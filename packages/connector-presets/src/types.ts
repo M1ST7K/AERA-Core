@@ -89,6 +89,8 @@ export type NativePreset = PresetBase & {
 export type OAuthPresetConfig = {
   client: string
   paramName?: string
+  /** Access token in this dedicated provider header, without a Bearer prefix. */
+  headerName?: string
   scheme?: 'OAuth'
   /** Consent-request differences whose values may depend on validated non-secret preset fields. */
   authorize?: {
@@ -97,6 +99,8 @@ export type OAuthPresetConfig = {
      * Placeholders are resolved only from the preset values already validated before consent.
      */
     scopeTemplate?: string
+    /** Reject token grants omitting required request scopes; otherwise only record granted set. */
+    requireGrantedScopes?: boolean
   }
   /** Values returned by the browser callback. They are server context, never customer input. */
   callback?: {
@@ -143,6 +147,8 @@ export type OAuthPresetConfig = {
     refreshTokenPath?: string | false
     /** Defaults to `expires_in`; `false` means the access token has no declared expiry. */
     expiresInPath?: string | false
+    /** Allows either a permanent offline token or an expiring token + rotating refresh pair. */
+    optionalOfflineExpiry?: boolean
     /** Preset value key → token-response path (for example `apiBaseUrl: instance_url`). */
     values?: Readonly<Record<string, string>>
   }
