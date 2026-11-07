@@ -1,6 +1,6 @@
 import { MVP_ENTITLEMENTS, type ConnectAttempt } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createPgliteDb, DrizzleTenantStore } from './index'
 
 const workspace = (id: string) => ({
@@ -32,16 +32,19 @@ const attempt = (id: string, workspaceId: string, key = 'key-1'): ConnectAttempt
 
 describe('Smart Connect store parity (migration 0074)', () => {
   let stores: Array<[string, MemoryTenantStore | DrizzleTenantStore]>
+  let pg: Awaited<ReturnType<typeof createPgliteDb>>
 
   beforeAll(async () => {
-    const pg = await createPgliteDb()
+    pg = await createPgliteDb()
     stores = [
       ['memory', new MemoryTenantStore()],
       ['postgres', new DrizzleTenantStore(pg.db)],
     ]
     for (const [, store] of stores)
       for (const id of ['ws_sc_a', 'ws_sc_b']) await store.createWorkspace(workspace(id))
-  })
+  }, 60_000)
+
+  afterAll(async () => { await pg?.close() })
 
   it('creates an attempt once per actor and key, isolated per workspace', async () => {
     for (const [name, store] of stores) {
