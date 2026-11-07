@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   AccountIdentityVerificationError,
   catalogDatasetIdentity,
+  sameCatalogDatasetScopes,
   hasActiveLegacySourceDuplicate,
   verifiedRemoteAccountIdentity,
   reconnectMatchesAccount,
@@ -144,6 +145,60 @@ describe('catalog dataset identities', () => {
     expect(catalogDatasetIdentity(odooWithDatabase('companyA'))).not.toBe(
       catalogDatasetIdentity(odooWithDatabase('companyB')),
     )
+  })
+})
+
+describe('all-resource catalog scope identity', () => {
+  it('detects secondary catalog datasets changing while allowing ordinary filters', () => {
+    const first = config('airtable', 'https://api.airtable.com/v0', '/appAAAA/tblAAAA')
+    const before: RestConfig = {
+      ...first,
+      resources: [
+        { ...first.resources[0]!, key: 'first' },
+        { ...first.resources[0]!, key: 'second', path: '/appAAAA/tblBBBB' },
+      ],
+    }
+    const filtered: RestConfig = {
+      ...before,
+      resources: before.resources.map((resource) => ({
+        ...resource, query: { ...resource.query, limit: '10' },
+      })),
+    }
+    const mixed: RestConfig = {
+      ...before,
+      resources: before.resources.map((resource) =>
+        resource.key === 'second'
+          ? { ...resource, path: '/appAAAA/tblCCCC' }
+          : resource,
+      ),
+    }
+    expect(sameCatalogDatasetScopes(before, filtered)).toBe(true)
+    expect(sameCatalogDatasetScopes(before, mixed)).toBe(false)
+  })
+
+  it('rejects a changed Yandex Metrica counter in a secondary report, but not metric filters', () => {
+    const first = config('yandex_metrica', 'https://api-metrika.yandex.net', '/stat/v1/data')
+    const original: RestConfig = {
+      ...first,
+      resources: [
+        { ...first.resources[0]!, key: 'visits', query: { ids: '123' } },
+        { ...first.resources[0]!, key: 'revenue', query: { ids: '123', metrics: 'ym:s:visits' } },
+      ],
+    }
+    const different: RestConfig = {
+      ...original,
+      resources: original.resources.map((resource) => resource.key === 'revenue'
+        ? { ...resource, query: { ids: '456', metrics: 'ym:s:visits' } }
+        : resource),
+    }
+    const filtered: RestConfig = {
+      ...original,
+      resources: original.resources.map((resource) => resource.key === 'revenue'
+        ? { ...resource, query: { ids: '123', metrics: 'ym:s:pageviews' } }
+        : resource),
+    }
+    expect(sameCatalogDatasetScopes(original, different)).toBe(false)
+    expect(sameCatalogDatasetScopes(original, filtered)).toBe(true)
   })
 })
 
