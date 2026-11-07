@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { compileOAuthPreset } from './compile'
 import { GLOBAL_PRESETS } from './global'
+import { CONNECTOR_OAUTH_APPLICATIONS } from './oauth-applications'
 import {
   allowShopifyTokenUrl,
   canonicalShopifyShop,
@@ -104,6 +105,8 @@ describe('Shopify connector-owned OAuth contract', () => {
   })
 
   it('configures read-only offline grants and a dedicated access-token header', () => {
+    expect(CONNECTOR_OAUTH_APPLICATIONS.shopify).toBe(SHOPIFY_OAUTH_APPLICATION.provider)
+    expect(CONNECTOR_OAUTH_APPLICATIONS.airtable).toBeTruthy()
     expect(SHOPIFY_OAUTH_APPLICATION.provider.scope).toBe('read_orders,read_customers')
     expect(SHOPIFY_OAUTH_APPLICATION.provider.scope).not.toMatch(/write_/)
     const preset = GLOBAL_PRESETS.find(
