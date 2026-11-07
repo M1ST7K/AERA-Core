@@ -1107,7 +1107,11 @@ export type CrmActionPreviewDto = {
   provider: string
   connectionId: string
   action: CrmActionIntentDto
-  changes: Array<{ field: string; before: string | number | boolean | null; after: string | number | boolean | null }>
+  changes: Array<{
+    field: string
+    before: string | number | boolean | null
+    after: string | number | boolean | null
+  }>
   /** Message key of the consequence text. */
   consequence: string
   presentedAt: string
