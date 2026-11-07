@@ -52,6 +52,29 @@ class OAuthProvisionTests(unittest.TestCase):
         self.assertEqual(contents.count('YANDEX_METRICA_CLIENT_SECRET='), 1)
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
 
+    def test_yandex_direct_provisions_hyphenated_callback_and_keeps_metrica(self):
+        self.capture('yandex_metrica', 'MetricaClientID012345678901234567', 'MetricaSecret0123456789012345')
+        self.capture('yandex_direct', 'DirectClientID0123456789012345678', 'DirectSecret01234567890123456')
+        contents = self.path.read_text()
+        self.assertIn('YANDEX_DIRECT_CLIENT_ID=DirectClientID0123456789012345678', contents)
+        self.assertIn('YANDEX_DIRECT_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/yandex-direct', contents)
+        self.assertIn('YANDEX_METRICA_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/yandex_metrica', contents)
+        self.assertEqual(contents.count('YANDEX_DIRECT_CLIENT_SECRET='), 1)
+        self.assertEqual(contents.count('YANDEX_METRICA_CLIENT_SECRET='), 1)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+
+    def test_yandex_direct_rejects_invalid_secret_and_duplicate_key(self):
+        original = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Client Secret format'):
+            module.provision('yandex_direct', 'DirectClientID0123456789012345678', self.path, lambda _: 'invalid\\nBAD=value')
+        self.assertEqual(self.path.read_bytes(), original)
+        with self.path.open('a') as output:
+            output.write('YANDEX_DIRECT_CLIENT_ID=a\\nYANDEX_DIRECT_CLIENT_ID=b\\n')
+        original = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'Duplicate environment key'):
+            module.provision('yandex_direct', 'DirectClientID0123456789012345678', self.path, lambda _: 'DirectSecret01234567890123456')
+        self.assertEqual(self.path.read_bytes(), original)
+
     def test_yandex_metrica_rejects_secret_injection_without_writing(self):
         original = self.path.read_bytes()
         with self.assertRaisesRegex(ValueError, 'Client Secret format'):
