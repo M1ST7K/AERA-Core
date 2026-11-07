@@ -1,5 +1,4 @@
-import { AIRTABLE_OAUTH_APPLICATION } from '@aera/connector-presets/airtable-oauth'
-import { SHOPIFY_OAUTH_APPLICATION } from '@aera/connector-presets/shopify-oauth'
+import { CONNECTOR_OAUTH_APPLICATIONS } from '@aera/connector-presets/oauth-applications'
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import {
   AMOCRM_CONNECTOR_KEY,
@@ -375,8 +374,7 @@ const OAUTH_PROVIDERS = {
     needsPortal: false,
   },
   // Provider-specific registration lives in its connector catalog; do not duplicate it here.
-  ...{ [AIRTABLE_OAUTH_APPLICATION.id]: AIRTABLE_OAUTH_APPLICATION.provider },
-  ...{ [SHOPIFY_OAUTH_APPLICATION.id]: SHOPIFY_OAUTH_APPLICATION.provider },
+  ...CONNECTOR_OAUTH_APPLICATIONS,
   // Meta (Facebook Login, manual flow): GET code exchange at the Graph API; the preset then
   // trades the short-lived token for a ~60-day one (fb_exchange_token). No refresh token.
   'meta-ads': {
