@@ -84,6 +84,16 @@ describe('authenticated account verification', () => {
     expect(mock).toHaveBeenCalledOnce()
     expect((mock as ReturnType<typeof vi.fn>).mock.calls[0]![0].url.pathname).toBe('/api/remap/1.2/context/employee')
   })
+  it('deduplicates Zendesk Sell by authenticated account rather than employee ID', async () => {
+    const c = config('zendesk_sell','https://api.getbase.com/v2','/deals')
+    const transport = vi.fn(async () => ({
+      status: 200, body: {data:{id:424242,name:'Account'}},
+      headers: {}, bytes: 0, durationMs: 0,
+    }))
+    expect(await verifiedRemoteAccountIdentity(c,{token:'synthetic'},{} as never,transport)).toBe('account:zendesk_sell:424242')
+    expect(transport).toHaveBeenCalledOnce()
+    expect(transport.mock.calls[0]![0].url.pathname).toBe('/v2/accounts/self')
+  })
   it('discovers HubSpot portalId rather than a shared API domain', async () => {
     const c = config('hubspot','https://api.hubapi.com','/crm/v3/objects/deals',{auth:{kind:'oauth2',client:'hubspot'}})
     const mock = opts({portalId:2519445})

@@ -157,6 +157,11 @@ export async function verifiedRemoteAccountIdentity(
       key: 'resource.current_organization',
       check: /^https:\/\/api\.calendly\.com\/organizations\/[A-Za-z0-9-]{8,80}$/,
     },
+    zendesk_sell: {
+      // The account ID, not the authenticating agent's user ID, is stable.
+      url: 'https://api.getbase.com/v2/accounts/self',
+      key: 'data.id', check: /^[1-9]\d{0,19}$/,
+    },
   }
   // Stable account IDs used in Basic Auth are not passwords or fingerprints.
   // The upstream sample has already been validated with these credentials.
@@ -225,6 +230,7 @@ export async function verifiedRemoteAccountIdentity(
     square: 'https://connect.squareup.com/v2',
     wildberries: 'https://marketplace-api.wildberries.ru',
     calendly: 'https://api.calendly.com',
+    zendesk_sell: 'https://api.getbase.com/v2',
   }
   if (!provider || config.baseUrl !== expected[provider]) throw new AccountIdentityVerificationError()
   const token = credentials['accessToken']
