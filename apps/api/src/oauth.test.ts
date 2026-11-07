@@ -159,7 +159,7 @@ function ads(request: SafeRequest): JsonResponse | null {
   if (host === 'oauth.yandex.ru' && request.url.pathname === '/token') {
     const form = new URLSearchParams(request.body)
     if (form.get('code') === 'metrica-code') {
-      return reply(200, { access_token: 'metrica-access', token_type: 'bearer', expires_in: 3600, scope: 'metrika:read' })
+      return reply(200, { access_token: 'metrica-access', refresh_token: 'metrica-refresh', token_type: 'bearer', expires_in: 3600, scope: 'metrika:read' })
     }
   }
   if (host === 'api-metrika.yandex.net') {
