@@ -846,8 +846,7 @@ const shopify: ApiPreset = {
     client: 'shopify',
     headerName: 'X-Shopify-Access-Token',
     authorize: { requireGrantedScopes: true },
-    tokenRequest: { grantTypeParam: false, redirectUriParam: false },
-    tokenResponse: { optionalOfflineExpiry: true },
+    tokenRequest: { grantTypeParam: false, redirectUriParam: false, expiringOffline: true },
   },
   build: (v) => {
     const graphql = (key: string, entityType: string, query: string, root: string, q: boolean) => ({
