@@ -119,7 +119,13 @@ export const PROVIDER_REGISTRATION: Readonly<
  * chose (05.11.2026) to request write access in the connect consent where the provider offers
  * it; the consent summary must say so, and AERA's own write actions stay behind their review.
  */
-const WRITE_CAPABLE_GRANTS: ReadonlySet<string> = new Set(['amocrm', 'kommo', 'bitrix24', 'keap', 'yandex-direct'])
+const WRITE_CAPABLE_GRANTS: ReadonlySet<string> = new Set([
+  'amocrm',
+  'kommo',
+  'bitrix24',
+  'keap',
+  'yandex-direct',
+])
 
 /** Systems handled through the store's own install/approval screen instead of a central app. */
 const PROVIDER_INSTALL: ReadonlySet<string> = new Set(['woocommerce'])
