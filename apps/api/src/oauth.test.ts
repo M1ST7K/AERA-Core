@@ -1192,6 +1192,20 @@ describe('api: generic oauth providers (ADR-018)', () => {
     for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
   })
 
+  it('starts Yandex Direct without asking for optional UTM or currency fields', async () => {
+    const { call, owner, workspaceId } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/yandex-direct/start`,
+      { values: {} },
+    )
+    expect(start.status, start.text).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin).toBe('https://oauth.yandex.ru')
+    expect(url.searchParams.has('scope')).toBe(true)
+  })
+
   it('connects Yandex Direct by consent as an auxiliary source with tokens in the vault', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH)
     const start = await call<OAuthStartDto>(
