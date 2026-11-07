@@ -128,6 +128,22 @@ describe('catalog dataset identities', () => {
     expect(
       catalogDatasetIdentity(config('odoo', 'https://demo.odoo.com', '/jsonrpc')),
     ).toBeUndefined()
+    const odooWithDatabase = (name: string) =>
+      config('odoo', 'https://demo.odoo.com', '/jsonrpc', {
+        resources: [{
+          key: 'sales', path: '/jsonrpc', query: {},
+          body: { params: { args: [name, 7, '{{secret:apiKey}}'] } },
+        }],
+      })
+    expect(catalogDatasetIdentity(odooWithDatabase('companyA'))).toBe(
+      'catalog:odoo:demo.odoo.com:companyA',
+    )
+    expect(catalogDatasetIdentity(odooWithDatabase('companyB'))).toBe(
+      'catalog:odoo:demo.odoo.com:companyB',
+    )
+    expect(catalogDatasetIdentity(odooWithDatabase('companyA'))).not.toBe(
+      catalogDatasetIdentity(odooWithDatabase('companyB')),
+    )
   })
 })
 
@@ -210,6 +226,41 @@ describe('authenticated account verification', () => {
     expect(transport).toHaveBeenCalledOnce()
     expect(transport.mock.calls[0]![0].url.pathname).toBe('/v2/accounts/self')
   })
+  it('detects Close organization shared by separate API keys, never the employee id', async () => {
+    const c = config('close', 'https://api.close.com/api/v1', '/opportunity/', {
+      auth: { kind: 'basic', passwordOptional: true },
+    })
+    const response = opts({
+      id: 'user_Different',
+      organizations: [{ id: 'orga_RbREgmiiwcr1w2b4cOnCMQaQPSIFxMqAD2Dh243uxcH' }],
+    })
+    const first = await verifiedRemoteAccountIdentity(c, { username: 'key-one' }, policy, response)
+    const second = await verifiedRemoteAccountIdentity(c, { username: 'key-two' }, policy, response)
+    expect(first).toBe('account:close:orga_RbREgmiiwcr1w2b4cOnCMQaQPSIFxMqAD2Dh243uxcH')
+    expect(second).toBe(first)
+    const ambiguous = opts({ id: 'user_1', organizations: [{ id: 'orga_AAAAAAAAAAAAAA' }, { id: 'orga_BBBBBBBBBBBBBB' }] })
+    await expect(verifiedRemoteAccountIdentity(c, { username: 'key-one' }, policy, ambiguous))
+      .rejects.toBeInstanceOf(AccountIdentityVerificationError)
+  })
+  it('identifies Copper by its authenticated Account id, not API key holder email', async () => {
+    const c = config('copper', 'https://api.copper.com/developer_api/v1', '/opportunities/search', {
+      auth: { kind: 'api_key_header', headerName: 'X-PW-AccessToken' },
+      staticHeaders: { 'X-PW-Application': 'developer_api', 'X-PW-UserEmail': 'owner@example.com' },
+    })
+    const mock = opts({ id: 123, name: 'Company Name' })
+    expect(await verifiedRemoteAccountIdentity(c, { apiKey: 'synthetic' }, policy, mock))
+      .toBe('account:copper:123')
+    expect((mock as ReturnType<typeof vi.fn>).mock.calls[0]![0].headers['X-PW-UserEmail'])
+      .toBe('owner@example.com')
+    expect((mock as ReturnType<typeof vi.fn>).mock.calls[0]![0].url.pathname)
+      .toBe('/developer_api/v1/account')
+    const missing = config('copper', 'https://api.copper.com/developer_api/v1', '/opportunities/search', {
+      auth: { kind: 'api_key_header', headerName: 'X-PW-AccessToken' },
+    })
+    await expect(verifiedRemoteAccountIdentity(missing, { apiKey: 'synthetic' }, policy, mock))
+      .rejects.toBeInstanceOf(AccountIdentityVerificationError)
+  })
+
   it('discovers HubSpot portalId rather than a shared API domain', async () => {
     const c = config('hubspot', 'https://api.hubapi.com', '/crm/v3/objects/deals', {
       auth: { kind: 'oauth2', client: 'hubspot' },

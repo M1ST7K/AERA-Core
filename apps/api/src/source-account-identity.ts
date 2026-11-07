@@ -98,10 +98,19 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
     case 'woocommerce':
     case 'onec_odata':
       return originWithPath()
-    case 'odoo':
-      // A single Odoo origin can expose more than one database; its config body is
-      // provider-specific, so don't collapse two independently authorised databases.
-      return undefined
+    case 'odoo': {
+      // Odoo JSON-RPC execute_kw uses args[0] for the database. Multiple DBs can
+      // share one server; never key just on the hostname, user ID or API key.
+      const params = data['params']
+      const args =
+        params && typeof params === 'object' && !Array.isArray(params)
+          ? (params as Record<string, unknown>)['args']
+          : undefined
+      const database = Array.isArray(args) ? args[0] : undefined
+      return typeof database === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(database)
+        ? id(host + origin.pathname.replace(/\/+$/, '') + ':' + database)
+        : undefined
+    }
     case 'bigcommerce':
       return id(capture(/^\/stores\/([a-z0-9]+)(?:\/|$)/i, origin.pathname))
     case 'ecwid':
@@ -175,6 +184,16 @@ export async function verifiedRemoteAccountIdentity(
     hubspot: {
       url: 'https://api.hubapi.com/integrations/v1/me',
       key: 'portalId',
+      check: /^[1-9]\d{0,19}$/,
+    },
+    close: {
+      url: 'https://api.close.com/api/v1/me/',
+      key: 'organization_id',
+      check: /^orga_[A-Za-z0-9]{12,80}$/,
+    },
+    copper: {
+      url: 'https://api.copper.com/developer_api/v1/account',
+      key: 'id',
       check: /^[1-9]\d{0,19}$/,
     },
     moysklad: {
@@ -286,6 +305,8 @@ export async function verifiedRemoteAccountIdentity(
   // Verify the real compiled preset endpoint, not an arbitrary caller-supplied hostname.
   const expected: Record<string, string> = {
     hubspot: 'https://api.hubapi.com',
+    close: 'https://api.close.com/api/v1',
+    copper: 'https://api.copper.com/developer_api/v1',
     moysklad: 'https://api.moysklad.ru/api/remap/1.2',
     stripe: 'https://api.stripe.com/v1',
     square: 'https://connect.squareup.com/v2',
@@ -302,18 +323,30 @@ export async function verifiedRemoteAccountIdentity(
     config.auth.kind === 'oauth2' ? token : undefined,
   )
   if (config.auth.kind === 'oauth2' && !token) throw new AccountIdentityVerificationError()
+  const copperApiKey =
+    provider === 'copper' &&
+    config.auth.kind === 'api_key_header' &&
+    config.auth.headerName.toLowerCase() === 'x-pw-accesstoken'
   if (
     config.auth.kind !== 'bearer' &&
     config.auth.kind !== 'basic' &&
     config.auth.kind !== 'oauth2' &&
+    !copperApiKey &&
     !(provider === 'wildberries' && config.auth.kind === 'header_template')
   )
     throw new AccountIdentityVerificationError()
+  let copperHeaders: Record<string, string> = {}
+  if (provider === 'copper') {
+    const email = config.staticHeaders['X-PW-UserEmail']
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !copperApiKey)
+      throw new AccountIdentityVerificationError()
+    copperHeaders = { 'X-PW-Application': 'developer_api', 'X-PW-UserEmail': email }
+  }
   let response: Awaited<ReturnType<RestTransport>>
   try {
     response = await transport({
       url: new URL(probe.url),
-      headers: { accept: 'application/json', ...headers },
+      headers: { accept: 'application/json', ...copperHeaders, ...headers },
       timeoutMs: 8_000,
       policy,
     })
@@ -327,7 +360,20 @@ export async function verifiedRemoteAccountIdentity(
     Array.isArray(response.body)
   )
     throw new AccountIdentityVerificationError()
-  const value = probe.key
+  // Close /me/ may have an organizations list instead of a top-level org id.
+  // Only one organization is unambiguous; never use the employee's user id.
+  const closeOrgs = (response.body as Record<string, unknown>)['organizations']
+  const closeOrg =
+    provider === 'close' && Array.isArray(closeOrgs) && closeOrgs.length === 1
+      ? closeOrgs[0]
+      : undefined
+  const closeId =
+    closeOrg && typeof closeOrg === 'object' && !Array.isArray(closeOrg)
+      ? (closeOrg as Record<string, unknown>)['id']
+      : undefined
+  const value = provider === 'close' && closeId !== undefined
+    ? closeId
+    : probe.key
     .split('.')
     .reduce<unknown>(
       (current, field) =>
