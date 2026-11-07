@@ -13,7 +13,7 @@ import {
 } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
-import { MemoryAskAeraHistoryStore } from '@aera/db'
+import { MemoryAskAeraHistoryStore, type DrizzleMoyskladReadStore } from '@aera/db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
@@ -109,6 +109,7 @@ async function setup(
     session?: { id: string }
     askHistory?: MemoryAskAeraHistoryStore
     role?: WorkspaceRole
+    archive?: Pick<DrizzleMoyskladReadStore, 'grantedCoverage'>
   } = {},
 ) {
   const store = new MemoryTenantStore()
@@ -141,6 +142,7 @@ async function setup(
       ? { cloudRu: { apiKey: 'test-key', fastModel: 'fast', qualityModel: 'quality' } }
       : {}),
     ...(input.askHistory ? { askHistory: input.askHistory } : {}),
+    ...(input.archive ? { moyskladArchive: input.archive } : {}),
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
@@ -420,6 +422,80 @@ describe('Ask Aera open questions and history', () => {
       headers: { authorization: `Bearer ${TOKEN}` },
     })
   }
+
+  it('never carries granted archive categories into the next Cloud.ru request or model history', async () => {
+    const calls = stubModel('Нормальный ответ без архива.')
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const archive = {
+      grantedCoverage: vi.fn(async () => ({
+        connectionId: 'conn_test_granted',
+        approvedAt: '2026-10-01T00:00:00Z',
+        expiresAt: '2026-12-01T00:00:00Z',
+        collections: [
+          { key: 'no_model_category_81942', storedCount: 81942,
+            reportedTotal: null, state: 'page_exhausted_unverified',
+            checkedAt: '2026-10-18T08:00:00Z', complete: false as const },
+        ],
+        positionDocuments: 2, positionRows: 8, storedRows: 81942, complete: false as const,
+      })),
+    } as unknown as Pick<DrizzleMoyskladReadStore, 'grantedCoverage'>
+    const { app, workspaceId, store, meter } = await setup({
+      role: 'owner', cloudRu: true, askHistory, archive,
+    })
+    const conf = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad', auth: { kind: 'bearer' },
+      resources: [{ key: 'orders', entityType: 'order',
+        path: '/entity/customerorder', idPath: 'id' }],
+    })
+    if (!conf.ok) throw new Error('fixture invalid')
+    const connection = {
+      id: 'conn_test_granted', workspaceId, providerKey: 'rest-api',
+      displayName: 'Test connector', health: { status: 'healthy' }, config: conf.value,
+    } as unknown as Connection
+    const originalForWorkspace = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await originalForWorkspace(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([connection])
+      return repo
+    })
+    try {
+      // Simulate an older persisted source reply from before the privacy filter.
+      await askHistory.append([
+        { id: 'old-1', workspaceId, userId: USER_ID, sessionId: 'session_ask_aera',
+          role: 'user', kind: null, text: 'Какие разрешения архива источника доступны?',
+          createdAt: '2026-10-18T08:00:00.000Z' },
+        { id: 'old-2', workspaceId, userId: USER_ID, sessionId: 'session_ask_aera',
+          role: 'assistant', kind: 'sources', text: 'NEVER_SEND_ARCHIVE_88771',
+          createdAt: '2026-10-18T08:00:01.000Z' },
+      ])
+      const inventory = await ask(app, workspaceId, {
+        message: 'Какие разрешения у меня в МойСклад?', locale: 'ru',
+      })
+      expect(inventory.status).toBe(200)
+      const answer = await inventory.json() as { answer: string; kind: string }
+      expect(answer.kind).toBe('sources')
+      expect(answer.answer).toContain('81942')
+      expect(calls).toHaveLength(0)
+      expect(meter.consumeCalls).toBe(0)
+
+      const followUp = await ask(app, workspaceId, {
+        message: 'Расскажи что-нибудь полезное на сегодня', locale: 'ru',
+      })
+      expect(followUp.status).toBe(200)
+      expect(calls).toHaveLength(1)
+      const disclosure = JSON.stringify(calls[0])
+      expect(disclosure).not.toMatch(/81942|no_model_category_81942|NEVER_SEND_ARCHIVE_88771/)
+      const stored = await askHistory.listSession(
+        workspaceId, USER_ID, 'session_ask_aera', 20,
+      )
+      expect(stored.some((turn) => turn.text.includes('81942'))).toBe(false)
+      expect(stored.filter((turn) => turn.role === 'assistant' && turn.kind === 'sources'))
+        .toHaveLength(1) // only the deliberately inserted old session history
+    } finally {
+      spy.mockRestore()
+    }
+  })
 
   it('answers a free-form question from Core facts and spends one request after the model answers', async () => {
     const calls = stubModel('Данных о складе нет, но выручка за 30 дней — 0 ₽.')
