@@ -187,6 +187,7 @@ export function buildAuthorizationCodeRequest(
   const spec = oauth?.tokenRequest
   const params: Record<string, string> = { [spec?.codeParam ?? 'code']: code }
   if (pkceVerifier) params['code_verifier'] = pkceVerifier
+  if (spec?.expiringOffline) params['expiring'] = '1'
   if (spec?.grantTypeParam !== false)
     params[spec?.grantTypeParam ?? 'grant_type'] = 'authorization_code'
   if (spec?.redirectUriParam !== false)
@@ -205,18 +206,6 @@ export function oauthTokensFromPresetResponse(
   now: Date,
 ): OAuthTokens {
   const response = oauth?.tokenResponse
-  if (response?.optionalOfflineExpiry) {
-    const record = body && typeof body === 'object' && !Array.isArray(body)
-      ? (body as Readonly<Record<string, unknown>>)
-      : {}
-    const hasRefresh = typeof record['refresh_token'] === 'string'
-    const hasExpiry = typeof record['expires_in'] === 'number'
-    if (hasRefresh !== hasExpiry)
-      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Incomplete expiring offline token')
-    return tokensFromResponse(body, now, undefined, hasRefresh
-      ? {}
-      : { refreshTokenPath: false, expiresInPath: false })
-  }
   return tokensFromResponse(body, now, undefined, {
     ...(response?.accessTokenPath ? { accessTokenPath: response.accessTokenPath } : {}),
     ...(response?.refreshTokenPath !== undefined
