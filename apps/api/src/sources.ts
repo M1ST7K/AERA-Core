@@ -70,6 +70,7 @@ import { projectMoyskladReadPermissions } from './moysklad-permissions'
 import {
   AccountIdentityVerificationError,
   catalogDatasetIdentity,
+  sameCatalogDatasetScopes,
   hasActiveLegacySourceDuplicate,
   verifiedRemoteAccountIdentity,
   reconnectMatchesAccount,
@@ -1061,7 +1062,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     // Compare immutable catalog scopes instead of serializing every query/header/body.
     if (currentConfig.template !== parsedConfig.value.template ||
         currentConfig.baseUrl !== parsedConfig.value.baseUrl ||
-        catalogDatasetIdentity(currentConfig) !== catalogDatasetIdentity(parsedConfig.value))
+        !sameCatalogDatasetScopes(currentConfig, parsedConfig.value))
       throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
     const displayName = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
     if (!displayName || displayName.length > 80)
