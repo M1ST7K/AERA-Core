@@ -53,6 +53,34 @@ describe('Smart Connect provider manifest', () => {
     }
   })
 
+  it('offers Yandex OAuth consent only when the matching runtime client is configured', () => {
+    for (const [id, writeAccess] of [
+      ['yandex_metrica', false],
+      ['yandex-direct', true],
+    ] as const) {
+      const reviewed = manifest(id)
+      expect(reviewed.registration).toBe('PRODUCTION_READY')
+      const live = planConnection(reviewed, { delegatedConfigured: true })
+      expect(live).toMatchObject({
+        providerId: id,
+        action: 'connect',
+        method: 'oauth',
+        writeAccess,
+      })
+      expect(live.delegatedUnavailable).toBeUndefined()
+      const noClient = planConnection(reviewed, { delegatedConfigured: false })
+      expect(noClient).toMatchObject({
+        providerId: id,
+        action: 'api_key',
+        method: 'api_key',
+        delegatedUnavailable: 'APP_NOT_CONFIGURED',
+      })
+    }
+    expect(manifest('yandex_metrica').registration).not.toBe('PRODUCTION_ACCEPTED')
+    expect(manifest('yandex-direct').registration).not.toBe('PRODUCTION_ACCEPTED')
+    expect(manifest('yandex-direct').registrationBlocker).toContain('Direct API approval')
+  })
+
   it('sends Bitrix24 to the webhook key until the Market app is approved, even if configured', () => {
     const plan = planConnection(manifest('bitrix24'), { delegatedConfigured: true })
     expect(plan.action).toBe('api_key')

@@ -12,7 +12,7 @@ import type { Localized, Preset } from './types'
  * path needs both a configured client and a registration phase that allows production use.
  */
 
-export const MANIFEST_VERSION = '2026-11-07.2'
+export const MANIFEST_VERSION = '2026-11-07.3'
 
 /** Official access methods (ТЗ 05.1). Only those AERA implements today are listed. */
 export const AUTH_METHODS = [
@@ -80,12 +80,16 @@ export const PROVIDER_REGISTRATION: Readonly<
     checkedAt: '2026-11-06',
     blocker: 'Bitrix24 Market (multi-portal) app not registered',
   },
-  yandex_metrica: {
-    phase: 'APP_DRAFT_CREATED',
-    checkedAt: '2026-11-05',
-    blocker: 'Yandex OAuth web form requires an icon; not saved',
+  // Owner-created Yandex OAuth clients were provisioned through protected SSH on 07.11,
+  // and all six config values are present in live Core API + worker. Offering consent
+  // is production-ready; a real grant, Metrica counter read and Direct API approval
+  // remain separate acceptance gates (neither is marked PRODUCTION_ACCEPTED).
+  yandex_metrica: { phase: 'PRODUCTION_READY', checkedAt: '2026-11-07' },
+  'yandex-direct': {
+    phase: 'PRODUCTION_READY',
+    checkedAt: '2026-11-07',
+    blocker: 'Direct API approval and first authenticated report have not been verified',
   },
-  'yandex-direct': { phase: 'APP_REGISTRATION_REQUIRED', checkedAt: '2026-11-05' },
   'google-ads': {
     phase: 'APP_REGISTRATION_REQUIRED',
     checkedAt: '2026-11-05',
@@ -115,7 +119,13 @@ export const PROVIDER_REGISTRATION: Readonly<
  * chose (05.11.2026) to request write access in the connect consent where the provider offers
  * it; the consent summary must say so, and AERA's own write actions stay behind their review.
  */
-const WRITE_CAPABLE_GRANTS: ReadonlySet<string> = new Set(['amocrm', 'kommo', 'bitrix24', 'keap'])
+const WRITE_CAPABLE_GRANTS: ReadonlySet<string> = new Set([
+  'amocrm',
+  'kommo',
+  'bitrix24',
+  'keap',
+  'yandex-direct',
+])
 
 /** Systems handled through the store's own install/approval screen instead of a central app. */
 const PROVIDER_INSTALL: ReadonlySet<string> = new Set(['woocommerce'])

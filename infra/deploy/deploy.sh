@@ -10,11 +10,21 @@ RUNTIME_ENV_FILE="${AERA_RUNTIME_ENV_FILE:-/home/aera-deploy/.config/aera/runtim
 RUNTIME_SHARED_ENV_FILE=""
 RUNTIME_API_ENV_FILE=""
 RUNTIME_COMPOSE_FILE=""
+RUNTIME_TEMP_DIR="${AERA_DEPLOY_TMP_DIR:-/tmp}"
 
 fail() { printf 'deploy: ERROR: %s\n' "$*" >&2; exit 1; }
 cleanup_runtime_files() { [[ -z "$RUNTIME_SHARED_ENV_FILE" ]] || rm -f "$RUNTIME_SHARED_ENV_FILE"; [[ -z "$RUNTIME_API_ENV_FILE" ]] || rm -f "$RUNTIME_API_ENV_FILE"; [[ -z "$RUNTIME_COMPOSE_FILE" ]] || rm -f "$RUNTIME_COMPOSE_FILE"; }
 trap cleanup_runtime_files EXIT
 for command_name in git docker curl node flock grep mktemp stat; do command -v "$command_name" >/dev/null 2>&1 || fail "$command_name is required"; done
+# /tmp is quota-limited on some VPS hosts; a private owner-managed directory is allowed.
+# Override must be an existing, non-symlink absolute path owned by this user with mode 0700.
+if [[ "$RUNTIME_TEMP_DIR" != "/tmp" ]]; then
+  [[ "$RUNTIME_TEMP_DIR" =~ ^/[A-Za-z0-9_./-]+$ && -d "$RUNTIME_TEMP_DIR" && ! -L "$RUNTIME_TEMP_DIR" ]] ||
+    fail "AERA_DEPLOY_TMP_DIR must be an existing safe absolute directory"
+  [[ "$(stat -c %a "$RUNTIME_TEMP_DIR")" == "700" &&
+     "$(stat -c %u "$RUNTIME_TEMP_DIR")" == "$(id -u)" ]] ||
+    fail "AERA_DEPLOY_TMP_DIR must be owned by the deploy user with mode 700"
+fi
 exec 9>"$LOCK_FILE" || fail "cannot open deployment lock: $LOCK_FILE"
 flock -n 9 || fail "another production deployment is already running"
 cd "$ROOT"
@@ -74,7 +84,7 @@ prepare_runtime_env() {
   model_count="$(( $(grep -c '^AERA_LLM_FAST_MODEL=' "$RUNTIME_ENV_FILE" || true) + $(grep -c '^AERA_LLM_QUALITY_MODEL=' "$RUNTIME_ENV_FILE" || true) ))"
   if [[ "$model_count" -gt 0 && "$cloudru_count" != "1" ]]; then fail "runtime model overrides require CLOUDRU_API_KEY"; fi
 
-  RUNTIME_SHARED_ENV_FILE="$(mktemp /tmp/aera-runtime-shared.XXXXXX.env)"; chmod 600 "$RUNTIME_SHARED_ENV_FILE"
+  RUNTIME_SHARED_ENV_FILE="$(mktemp "$RUNTIME_TEMP_DIR/aera-runtime-shared.XXXXXX.env")"; chmod 600 "$RUNTIME_SHARED_ENV_FILE"
   for key in "${shared_keys[@]}" "${oauth_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"; done
   local flags_on=()
   for key in "${flag_keys[@]}"; do
@@ -97,7 +107,7 @@ prepare_runtime_env() {
     [[ "$cloudru_count" == "1" ]] || fail "voice STT requires Cloud.ru API key"
   fi
   if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 ]]; then
-    RUNTIME_API_ENV_FILE="$(mktemp /tmp/aera-runtime-api.XXXXXX.env)"; chmod 600 "$RUNTIME_API_ENV_FILE"
+    RUNTIME_API_ENV_FILE="$(mktemp "$RUNTIME_TEMP_DIR/aera-runtime-api.XXXXXX.env")"; chmod 600 "$RUNTIME_API_ENV_FILE"
     if [[ "$cloudru_count" == "1" ]]; then for key in "${api_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done; fi
     if [[ -n "$voice_workspaces" ]]; then printf '%s\n' "$voice_workspaces" >> "$RUNTIME_API_ENV_FILE"; fi
     if [[ "$max_count" == "4" ]]; then for key in "${max_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
@@ -109,7 +119,7 @@ prepare_runtime_env() {
     for key in "${ai_spend_keys[@]}"; do grep "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
   fi
 
-  RUNTIME_COMPOSE_FILE="$(mktemp /tmp/aera-runtime.XXXXXX.yml)"; chmod 600 "$RUNTIME_COMPOSE_FILE"
+  RUNTIME_COMPOSE_FILE="$(mktemp "$RUNTIME_TEMP_DIR/aera-runtime.XXXXXX.yml")"; chmod 600 "$RUNTIME_COMPOSE_FILE"
   { printf 'services:\n'; printf '  api:\n'; printf '    env_file:\n'; printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"; [[ -z "$RUNTIME_API_ENV_FILE" ]] || printf '      - %s\n' "$RUNTIME_API_ENV_FILE"; printf '  worker:\n'; printf '    env_file:\n'; printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"; } > "$RUNTIME_COMPOSE_FILE"
   printf 'deploy: MCP sign-in through AERA: %s\n' "$([[ "$mcp_oauth_count" == "2" ]] && printf enabled || printf disabled)"
   printf 'deploy: AI spend settings: %s\n' "$([[ "$ai_spend_count" -gt 0 ]] && printf "$ai_spend_count" || printf none)"

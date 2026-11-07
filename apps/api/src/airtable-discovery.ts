@@ -166,6 +166,33 @@ export class PendingAirtableSelections {
     return item
   }
 
+  /**
+   * Atomically reserve a bounded set of tables already fetched under this user's OAuth grant.
+   * A stale, foreign, unlisted or repeated table invalidates the whole selection.
+   */
+  reserveBatch(
+    id: string,
+    userId: string,
+    tables: readonly { baseId: string; tableId: string }[],
+    now: Date,
+  ) {
+    const item = this.peek(id, userId, now)
+    if (!item || item.reservedBy || tables.length < 1 || tables.length > 20) return null
+    const seen = new Set<string>()
+    for (const { baseId, tableId } of tables) {
+      const key = `${baseId}:${tableId}`
+      if (
+        seen.has(key) ||
+        !item.bases.some((base) => base.id === baseId) ||
+        !item.tables[baseId]?.some((table) => table.id === tableId)
+      )
+        return null
+      seen.add(key)
+    }
+    item.reservedBy = userId
+    return item
+  }
+
   commit(id: string, userId: string) {
     const item = this.items.get(id)
     if (!item?.reservedBy || !sameUser(item.reservedBy, userId)) return false
