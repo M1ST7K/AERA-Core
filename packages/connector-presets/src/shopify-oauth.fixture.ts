@@ -34,7 +34,8 @@ function transport(request: SafeRequest): JsonResponse | null {
       payload.get('client_id') !== CLIENT_ID ||
       payload.get('client_secret') !== CLIENT_SECRET ||
       payload.has('redirect_uri')
-    ) return response(401, { error: 'invalid_client' })
+    )
+      return response(401, { error: 'invalid_client' })
     if (payload.get('grant_type') === 'refresh_token') {
       if (payload.get('refresh_token') !== 'shopify-fixture-refresh-1')
         return response(401, { error: 'invalid_grant' })
@@ -49,7 +50,8 @@ function transport(request: SafeRequest): JsonResponse | null {
       !['fixture-code', 'narrow-code'].includes(payload.get('code') ?? '') ||
       payload.get('expiring') !== '1' ||
       payload.has('grant_type')
-    ) return response(401, { error: 'invalid_grant' })
+    )
+      return response(401, { error: 'invalid_grant' })
     return response(200, {
       access_token: ACCESS_TOKEN,
       scope: payload.get('code') === 'narrow-code' ? 'read_orders' : 'read_orders,read_customers',
