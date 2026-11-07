@@ -17,6 +17,7 @@ import { MemoryAskAeraHistoryStore } from '@aera/db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
+import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 
 const NOW = new Date('2026-10-18T09:00:00.000Z')
 const USER_ID = 'user_ask_aera'
@@ -108,6 +109,7 @@ async function setup(
     cloudRu?: boolean
     session?: { id: string }
     askHistory?: MemoryAskAeraHistoryStore
+    moyskladScopeReader?: AskMoyskladScopeReader
     role?: WorkspaceRole
   } = {},
 ) {
@@ -141,6 +143,7 @@ async function setup(
       ? { cloudRu: { apiKey: 'test-key', fastModel: 'fast', qualityModel: 'quality' } }
       : {}),
     ...(input.askHistory ? { askHistory: input.askHistory } : {}),
+    ...(input.moyskladScopeReader ? { moyskladScopeReader: input.moyskladScopeReader } : {}),
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
@@ -299,6 +302,57 @@ describe('Ask Aera HTTP route', () => {
       expect(body.answer).toContain('МойСклад уже подключён')
       expect(body.answer).toContain('Переподключать МойСклад не нужно')
       expect(body.sources[0]?.id).toBe('conn_moysklad')
+      expect(meter.consumeCalls).toBe(0)
+      expect(model).not.toHaveBeenCalled()
+    } finally { repoSpy.mockRestore(); model.mockRestore() }
+  })
+
+  it('shows actual owner MoySklad grant inside Website ASK without model rewrite or AI quota', async () => {
+    const archive = {
+      grantSummary: vi.fn(async () => ({
+        collections: ['customerorder', 'product', 'retaildemand', 'retailsalesreturn'],
+        approvedAt: '2026-10-01T10:00:00.000Z',
+        expiresAt: '2026-12-01T10:00:00.000Z',
+      })),
+      coverage: vi.fn(async () => {
+        throw new Error('permission summary does not fetch record counts')
+      }),
+    } as unknown as AskMoyskladScopeReader
+    const { app, meter, workspaceId, store } = await setup({
+      role: 'owner', cloudRu: true, moyskladScopeReader: archive,
+    })
+    const config = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad', auth: { kind: 'bearer' },
+      resources: [{ key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' }],
+    })
+    if (!config.ok) throw new Error('fixture invalid')
+    const connection = {
+      id: 'conn_moysklad', workspaceId, providerKey: 'rest-api',
+      displayName: 'MoySklad', health: { status: 'healthy' }, config: config.value,
+    } as unknown as Connection
+    const original = store.forWorkspace.bind(store)
+    const repoSpy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([connection])
+      return repo
+    })
+    const model = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('Cloud model must not see archive grant')
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Какие разрешения я дал МойСклад?', locale: 'ru',
+      })
+      const payload = await response.json() as {
+        kind: string; answer: string; aiRequests: unknown; sources: Array<{ id: string }>
+      }
+      expect(response.status).toBe(200)
+      expect(payload.kind).toBe('open')
+      expect(payload.answer).toContain('4 категорий')
+      expect(payload.answer).toContain('не доказательство всех прав токена')
+      expect(payload.sources[0]?.id).toBe('conn_moysklad')
+      expect(payload.aiRequests).toBeNull()
       expect(meter.consumeCalls).toBe(0)
       expect(model).not.toHaveBeenCalled()
     } finally { repoSpy.mockRestore(); model.mockRestore() }

@@ -623,18 +623,19 @@ export async function bootstrapProductionApi(
   const automationRepo = new DrizzleAutomationRepository(pg.db)
   const serviceDesk = new DrizzleServiceDeskStore(pg.db)
   const callAnalysis = new CallAnalysisStore(pg.db)
+  // The existing encrypted, owner-consented archive supplies metadata only to Ask.
+  const moyskladArchive = process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true'
+    ? new DrizzleMoyskladReadStore(
+        pg.db, new MoyskladReadCipher(config.credentialsKeyBase64),
+      )
+    : undefined
   const app = createApp({
     runtime,
     auth,
     now,
     nativeRecords,
     serviceDesk,
-    // Disabled by default. Requires separate owner consent and exact-SHA acceptance.
-    ...(process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true'
-      ? { moyskladArchive: new DrizzleMoyskladReadStore(
-          pg.db, new MoyskladReadCipher(config.credentialsKeyBase64),
-        ) }
-      : {}),
+    ...(moyskladArchive ? { moyskladArchive } : {}),
     // Core #348 reviewed CRM writes: off until security and legal review (runtime.env flag).
     ...(process.env['AERA_CRM_WRITES_ENABLED'] === 'true'
       ? { crmActions: new DrizzleExternalWriteApprovalStore(pg.db) }
@@ -793,6 +794,7 @@ export async function bootstrapProductionApi(
     insightStates: new DrizzleInsightStateStore(pg.db),
     forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db),
     askHistory: new DrizzleAskAeraHistoryStore(pg.db),
+    ...(moyskladArchive ? { moyskladScopeReader: moyskladArchive } : {}),
     checkout,
     paymentsEnabled: options.yookassa !== undefined,
     now,

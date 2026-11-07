@@ -38,6 +38,7 @@ import {
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
+import { moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 import { requireProductAccess } from './product-access'
 import {
@@ -67,6 +68,8 @@ export type EffectiveEntitlementRouteDeps = {
   cloudRu?: CloudRuFoundationModelsConfig
   /** Persisted Ask AERA turns. The model only sees turns from the caller's current login session. */
   askHistory?: AskAeraHistoryStore
+  /** Owner-only, grant-bound metadata; absent when archive is disabled. */
+  moyskladScopeReader?: AskMoyskladScopeReader
   /** Authoritative Revenue Control checkout projection or server-owned per-workspace resolver. */
   checkout?: RevenueControlCheckoutSource
   /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
@@ -312,6 +315,7 @@ export function registerEffectiveEntitlementRoutes(
       aiRequests: deps.aiRequests,
       actorId: userId,
       actorRole,
+      ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
       ...(Object.keys(askContext).length > 0 ? { context: askContext } : {}),
     })
     if (result.state === 'meter-unavailable')
@@ -371,6 +375,15 @@ export function registerEffectiveEntitlementRoutes(
     // weaken or imply execution of an unconfirmed external CRM operation.
     if (result.response.kind === 'confirmation_required')
       return c.json<AskAeraResponseDto>(await remember(result.response))
+
+    // A scope/grant response must not be rewritten by a model or delivered after role loss.
+    if (moyskladScopeQuestion(message) && result.response.kind === 'open') {
+      const fresh = await requireWorkspaceRead(c)
+      if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
+          fresh.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      return c.json<AskAeraResponseDto>(await remember(result.response))
+    }
 
     // The coverage verdict must remain deterministic: asking a model to improvise
     // a ranking from generic revenue/deal counts would reintroduce the iPhone bug.

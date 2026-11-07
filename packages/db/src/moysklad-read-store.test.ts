@@ -25,6 +25,34 @@ async function initialized() {
   return { pg, store: new DrizzleMoyskladReadStore(pg.db as never, cipher), cipher }
 }
 
+describe('MoySklad owner grant summary for ASK', () => {
+  it('shows only current, scoped archive consent and hides expired/revoked grants', async () => {
+    const { pg, store } = await initialized()
+    try {
+      expect(await store.grantSummary({ ...identity, at })).toBeNull()
+      await store.grant({ ...identity, approvedBy: 'owner_1',
+        approvedAt: at, expiresAt: '2026-11-25T10:00:00.000Z',
+        collections: ['product', 'customerorder'],
+      })
+      const current = await store.grantSummary({
+        ...identity, at: '2026-11-07T10:00:00.000Z',
+      })
+      expect(current).toMatchObject({
+        collections: ['customerorder', 'product'],
+        approvedAt: at,
+      })
+      expect(JSON.stringify(current)).not.toContain('owner_1')
+      expect(await store.grantSummary({
+        ...identity, at: '2026-12-01T10:00:00.000Z',
+      })).toBeNull()
+      await store.revoke({ ...identity, at: '2026-11-08T10:00:00.000Z' })
+      expect(await store.grantSummary({
+        ...identity, at: '2026-11-09T10:00:00.000Z',
+      })).toBeNull()
+    } finally { await pg.close() }
+  })
+})
+
 describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
   it('persists pages + cursor atomically only after scoped consent; keeps plaintext out of DB', async () => {
     const { pg, store, cipher } = await initialized()

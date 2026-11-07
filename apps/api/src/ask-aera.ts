@@ -27,6 +27,7 @@ import {
 } from './telegram-text'
 import { businessDetails } from './ask-aera-details'
 import { isProductSalesRankingQuestion, isConnectedMoysklad, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
+import { answerMoyskladScope, moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import { investigateRevenue, investigationText } from './revenue-investigation'
 import { recordValueEvent } from './value-events'
 import {
@@ -162,6 +163,7 @@ export async function answerWorkspaceQuestion(input: {
   frozen?: boolean
   actorId?: string
   actorRole?: WorkspaceRole
+  scopeReader?: AskMoyskladScopeReader
   context?: AskAeraQuestionContext
 }): Promise<WorkspaceQuestionResult> {
   const bind = input.context ?? {}
@@ -186,6 +188,43 @@ export async function answerWorkspaceQuestion(input: {
       },
     }
   }
+  // Answer owner grant and actual import-coverage questions from Core metadata, never an LLM.
+  const scopeMode = !hasStructuredBind(bind) ? moyskladScopeQuestion(input.message) : null
+  if (scopeMode) {
+    if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+    const permitted = input.actorRole === 'owner' &&
+      workspaceRoleHasPermission(input.actorRole, 'integrations.manage') &&
+      workspaceRoleHasPermission(input.actorRole, 'integrations.read')
+    const value = permitted
+      ? await answerMoyskladScope({
+          repo: input.repo, mode: scopeMode, locale: input.locale, at: input.at,
+          ...(input.scopeReader ? { reader: input.scopeReader } : {}),
+        })
+      : {
+          answer: input.locale === 'ru'
+            ? 'Проверить разрешения МойСклад может только владелец этого рабочего пространства.'
+            : 'Only the workspace owner may inspect MoySklad archive permissions.',
+          source: null,
+        }
+    if (input.actorId) {
+      await recordValueEvent(input.repo, {
+        actorId: input.actorId, kind: 'ASK_AERA', targetType: 'ask_aera',
+        targetId: input.repo.workspaceId, at: input.at,
+        details: { recognized: true, askKind: 'open',
+          readTool: scopeMode === 'permissions' ? 'moysklad.archive_grant' : 'moysklad.archive_coverage' },
+      })
+    }
+    return {
+      state: 'answered', telegramHtml: value.answer,
+      response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'open',
+        answer: value.answer, periodDays: null,
+        sources: value.source ? sourceDtos([value.source]) : [],
+        aiRequests: null, context: emptyContext(),
+      },
+    }
+  }
+
   // A product ranking is not a generic deal-count/revenue question. Never route a
   // coverage gap to a model supplied only with totals and named customer records.
   if (isProductSalesRankingQuestion(input.message) && !hasStructuredBind(bind)) {

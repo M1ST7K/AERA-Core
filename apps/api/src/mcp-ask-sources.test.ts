@@ -7,6 +7,7 @@ import { Hono } from 'hono'
 import { WorkspaceApiKeyService } from './api-keys'
 import type { Env } from './http'
 import { registerMcpRoutes } from './mcp'
+import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 
 const workspace = {
   id: 'ws_mcp_products', name: 'Private Test Workspace', status: 'active' as const,
@@ -25,7 +26,7 @@ const moysklad = {
   displayName: 'MoySklad', config: config.value, health: { status: 'healthy' },
 } as unknown as Connection
 
-function harness() {
+function harness(scopeReader?: AskMoyskladScopeReader) {
   const audits: unknown[] = []
   const memberships = [{
     userId: 'owner', workspaceId: workspace.id, role: 'owner' as const,
@@ -48,6 +49,7 @@ function harness() {
   let quotaConsumed = 0
   registerMcpRoutes(app, {
     store, keys,
+    ...(scopeReader ? { moyskladScopeReader: scopeReader } : {}),
     oauth: {
       authenticate: async (token: string) => token === 'test-oauth-token'
         ? { kind: 'oauth' as const, id: 'grant_id', workspaceId: workspace.id,
@@ -61,7 +63,7 @@ function harness() {
       return { allowed: false, usage: { limit: 0, used: 0, remaining: 0, periodStart: '', periodEnd: '' } }
     } } as never,
   })
-  const call = async (token: string) => {
+  const call = async (token: string, message = 'Какие товары продаются лучше всего?') => {
     const response = await app.request('/v1/mcp', {
       method: 'POST',
       headers: {
@@ -80,7 +82,7 @@ function harness() {
             'io.modelcontextprotocol/clientCapabilities': {},
           },
           name: 'ask_aera',
-          arguments: { message: 'Какие товары продаются лучше всего?', locale: 'ru' },
+          arguments: { message, locale: 'ru' },
         },
       }),
     })
@@ -89,7 +91,7 @@ function harness() {
         response?: { answer: string; sources: Array<{ id: string }> }
       } }
     }
-    return { status: response.status, result: payload.result?.structuredContent?.response }
+    return { status: response.status, result: payload.result?.structuredContent?.response, raw: payload }
   }
   return { call, keys, memberships, audits, quotaConsumed: () => quotaConsumed }
 }
@@ -124,5 +126,56 @@ describe('ASK MCP source visibility follows live actor membership', () => {
     expect(response.status).toBe(200)
     expect(response.result?.answer).not.toContain('МойСклад уже подключён')
     expect(response.result?.sources).toEqual([])
+  })
+})
+
+describe('MCP OAuth owner-only MoySklad grants', () => {
+  const grant = {
+    collections: ['customerorder', 'product'],
+    approvedAt: '2026-11-06T10:00:00.000Z',
+    expiresAt: '2026-12-01T10:00:00.000Z',
+  }
+  it('gives authorized OAuth owner the grant metadata, never a key-only caller', async () => {
+    let reads = 0
+    const reader = {
+      grantSummary: async () => { reads += 1; return grant },
+      coverage: async () => { throw new Error('No coverage requested') },
+    } as unknown as AskMoyskladScopeReader
+    const { call, keys, quotaConsumed } = harness(reader)
+    const oauth = await call('test-oauth-token', 'МойСклад: какие разрешения я дал?')
+    expect(oauth.status).toBe(200)
+    expect(oauth.result?.answer).toContain('2 категорий')
+    expect(oauth.result?.answer).toContain('customerorder, product')
+    expect(reads).toBe(2)
+    expect(quotaConsumed()).toBe(0)
+    const key = await keys.create({
+      workspaceId: workspace.id, name: 'Key', scopes: ['ask.read'], createdBy: 'owner',
+    })
+    const byKey = await call(key.secret, 'МойСклад: какие разрешения я дал?')
+    expect(byKey.status).toBe(200)
+    expect(byKey.result?.answer).toContain('только владелец')
+    expect(byKey.result?.sources).toEqual([])
+    expect(reads).toBe(2)
+  })
+
+  it('does not disclose grant metadata when OAuth owner membership is revoked during read', async () => {
+    const membership = { ...grant }
+    let calls = 0
+    let disableOwner: (() => void) | null = null
+    const reader = {
+      grantSummary: async () => {
+        calls += 1
+        if (calls === 2) disableOwner?.()
+        return membership
+      },
+      coverage: async () => { throw new Error('Unexpected') },
+    } as unknown as AskMoyskladScopeReader
+    const { call, memberships } = harness(reader)
+    disableOwner = () => { memberships[0]!.status = 'inactive' }
+    const response = await call('test-oauth-token', 'МойСклад: какие права я дал?')
+    expect(response.status).toBe(200)
+    expect(JSON.stringify(response.raw)).toContain('access-denied')
+    expect(JSON.stringify(response.raw)).not.toContain('customerorder')
+    expect(response.result).toBeUndefined()
   })
 })
