@@ -93,6 +93,14 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenUrl: 'https://my.ecwid.com/api/oauth/token',
       tokenRequest: 'form',
     },
+    airtable: {
+      clientId: 'air-client',
+      clientSecret: 'air-test-only',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/airtable',
+      tokenUrl: 'https://airtable.com/oauth2/v1/token',
+      tokenRequest: 'form',
+      clientAuth: 'basic',
+    },
     'google-analytics': {
       clientId: 'ga-client',
       clientSecret: 'ga-secret',
@@ -127,10 +135,51 @@ function ads(request: SafeRequest): JsonResponse | null {
       'my.ecwid.com',
       'app.ecwid.com',
       'graph.facebook.com',
+      'airtable.com',
+      'api.airtable.com',
     ].includes(host)
   )
     return null
   adsRequests.push(request)
+  if (host === 'airtable.com') {
+    const form = new URLSearchParams(request.body)
+    const basic = `Basic ${Buffer.from('air-client:air-test-only').toString('base64')}`
+    if (
+      request.url.pathname !== '/oauth2/v1/token' ||
+      request.method !== 'POST' ||
+      request.headers['authorization'] !== basic ||
+      form.has('client_secret') ||
+      form.has('client_id')
+    )
+      return reply(401, { error: 'invalid_client' })
+    if (form.get('grant_type') === 'authorization_code' && form.get('code') === 'air-code') {
+      if (!form.get('code_verifier')) return reply(400, { error: 'invalid_request' })
+      return reply(200, {
+        access_token: 'air-access',
+        refresh_token: 'air-refresh-1',
+        token_type: 'Bearer',
+        expires_in: 3600,
+        scope:
+          'data.records:read data.recordComments:read schema.bases:read user.email:read workspacesAndBases:read',
+      })
+    }
+    if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'air-refresh-1')
+      return reply(200, {
+        access_token: 'air-access-2',
+        refresh_token: 'air-refresh-2',
+        token_type: 'Bearer',
+        expires_in: 3600,
+      })
+    return reply(400, { error: 'invalid_grant' })
+  }
+  if (host === 'api.airtable.com') {
+    if (
+      request.headers['authorization'] !== 'Bearer air-access' &&
+      request.headers['authorization'] !== 'Bearer air-access-2'
+    )
+      return reply(401, { error: 'unauthorized' })
+    return reply(200, { records: [] })
+  }
   if (host === 'oauth.pipedrive.com') {
     // Pipedrive wants HTTP Basic client authentication; the secret never travels in the body.
     const basic = `Basic ${Buffer.from('pd-client:pd-secret').toString('base64')}`
@@ -1052,6 +1101,12 @@ describe('api: generic oauth providers (ADR-018)', () => {
         fields: ['adAccountId', 'utmCampaign', 'utmSource', 'utmMedium'],
       },
       // No application: the store issues the key, so only its address is asked.
+      {
+        id: 'airtable',
+        configured: true,
+        needsPortal: false,
+        fields: ['baseId', 'tableId', 'entity', 'amountField', 'statusField', 'currency'],
+      },
       { id: 'woocommerce', configured: false, needsPortal: false, fields: ['siteUrl'] },
     ])
     for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
@@ -1436,6 +1491,76 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(Object.keys(stored)).not.toContain('refreshToken')
     expect(Object.keys(stored)).not.toContain('expiresAt')
     expect(stored['accessToken']).toBe('ec-access')
+  })
+
+  it('connects Airtable via server-side PKCE, basic token exchange and read-only grants', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const values = {
+      baseId: 'app12345678901234',
+      tableId: 'tbl12345678901234',
+      entity: 'order',
+      currency: 'USD',
+    }
+    const invalid = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/airtable/start`,
+      { values: { ...values, token: 'pat-must-not-be-accepted-in-oauth' } },
+    )
+    expect(invalid.status).toBe(422)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/airtable/start`,
+      { values },
+    )
+    expect(start.status).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin + url.pathname).toBe('https://airtable.com/oauth2/v1/authorize')
+    expect(url.searchParams.get('redirect_uri')).toBe(
+      'https://aera-platform.ru/api/connect/callback/airtable',
+    )
+    expect(url.searchParams.get('scope')).toBe(
+      'data.records:read data.recordComments:read schema.bases:read user.email:read workspacesAndBases:read',
+    )
+    expect(url.searchParams.get('scope')).not.toMatch(/write|manage/)
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256')
+    const challenge = url.searchParams.get('code_challenge')
+    expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    const done = await call<OAuthCompletedDto>(
+      owner,
+      'POST',
+      '/sources/oauth/airtable/complete',
+      { code: 'air-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(done.status).toBe(201)
+    expect(done.text).not.toMatch(/air-access|air-refresh|air-test-only/)
+    const exchange = adsRequests.find(
+      (request) => request.url.host === 'airtable.com' && request.url.pathname === '/oauth2/v1/token',
+    )!
+    const form = new URLSearchParams(exchange.body)
+    expect(exchange.method).toBe('POST')
+    expect(exchange.headers['authorization']).toBe(
+      `Basic ${Buffer.from('air-client:air-test-only').toString('base64')}`,
+    )
+    expect(form.get('code_verifier')).toBeTruthy()
+    expect(oauthPkceChallenge(form.get('code_verifier')!)).toBe(challenge)
+    expect(form.has('client_secret')).toBe(false)
+    expect(exchange.url.searchParams.has('client_secret')).toBe(false)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connection = await repo.getConnection(done.body.source.id)
+    expect(connection?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'airtable' })
+    expect(connection?.config?.['baseUrl']).toBe('https://api.airtable.com/v0')
+    const stored = await api.runtime.vault.get(repo, {
+      workspaceId,
+      connectionId: done.body.source.id,
+    })
+    expect(stored['accessToken']).toBe('air-access')
+    expect(stored['refreshToken']).toBe('air-refresh-1')
+    expect(stored['expiresAt']).toBeTruthy()
+    expect(Object.keys(stored)).not.toContain('clientSecret')
+    expect(adsRequests.some((req) => req.url.host === 'api.airtable.com')).toBe(true)
+    expect((await repo.listConnections()).some((conn) => conn.id === done.body.source.id)).toBe(true)
   })
 
   it('connects Meta Ads by consent with a long-lived token and no refresh token', async () => {
