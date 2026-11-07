@@ -793,6 +793,7 @@ export type OAuthProviderIdDto =
   | 'zendesk_sell'
   | 'keap'
   | 'ecwid'
+  | 'shopify'
   | 'airtable'
   | 'meta-ads'
   | 'woocommerce'
