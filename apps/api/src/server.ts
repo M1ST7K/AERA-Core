@@ -14,6 +14,8 @@ import {
   MemoryMcpPiiSettingsStore,
   MemoryMcpOAuthStore,
   DrizzleMcpOAuthStore,
+  DrizzleMoyskladReadStore,
+  MoyskladReadCipher,
   type McpOAuthStore,
   MemoryWorkspaceApiKeyStore,
   DrizzleMcpPiiSettingsStore,
@@ -105,6 +107,7 @@ let passwordResetMailer: PasswordResetMailer | undefined
 let machineKeys: WorkspaceApiKeyService
 let mcpPii: McpPiiSettingsStore
 let mcpOAuthStore: McpOAuthStore
+let machineMoyskladScopeReader: DrizzleMoyskladReadStore | undefined
 let machineAiRequests: AiRequestMeter | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
 let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
@@ -132,6 +135,10 @@ if (config.mode === 'production') {
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   mcpPii = new DrizzleMcpPiiSettingsStore(machineDb.db)
   mcpOAuthStore = new DrizzleMcpOAuthStore(machineDb.db)
+  if (process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true')
+    machineMoyskladScopeReader = new DrizzleMoyskladReadStore(
+      machineDb.db, new MoyskladReadCipher(config.production.credentialsKeyBase64),
+    )
   maxStore = new DrizzleMaxStore(machineDb.db)
   const machineNotifications = new DrizzleNotificationStore(machineDb.db)
   const machineNotificationCenter = new NotificationCenter(
@@ -343,6 +350,7 @@ registerMcpRoutes(app, {
   store: runtime.store,
   keys: machineKeys,
   pii: mcpPii,
+  ...(machineMoyskladScopeReader ? { moyskladScopeReader: machineMoyskladScopeReader } : {}),
   ...(mcpOAuth && mcpOAuthConfig
     ? {
         oauth: {

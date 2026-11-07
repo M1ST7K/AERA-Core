@@ -12,6 +12,7 @@ import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, crmFunnelWorkspace } from '@aera/semantic-layer'
 import type { Hono } from 'hono'
 import { answerWorkspaceQuestion } from './ask-aera'
+import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import type { WorkspaceApiKeyService } from './api-keys'
 import type { McpOAuthPrincipal } from './mcp-oauth'
 import { HttpError, type Env } from './http'
@@ -52,6 +53,8 @@ export type McpDeps = {
   store: TenantStore
   keys: WorkspaceApiKeyService
   aiRequests?: AiRequestMeter
+  /** Same owner-only archive metadata contract as first-party Website ASK. */
+  moyskladScopeReader?: AskMoyskladScopeReader
   isFrozen?: (workspaceId: string) => Promise<boolean>
   /** Ask AERA consumes quota, so it follows the product write-access authority. */
   requireWriteAccess?: (workspaceId: string) => Promise<void>
@@ -500,6 +503,8 @@ export function registerMcpRoutes(app: Hono<Env>, deps: McpDeps): void {
           aiRequests: deps.aiRequests,
           actorId: actorOf(key),
           ...(membership ? { actorRole: membership.role } : {}),
+          ...(key.kind === 'oauth' && deps.moyskladScopeReader
+            ? { scopeReader: deps.moyskladScopeReader } : {}),
         })
         const answered = result.state === 'answered'
         await audit(repo, key, name, scope, answered ? 'ok' : 'error', policy)

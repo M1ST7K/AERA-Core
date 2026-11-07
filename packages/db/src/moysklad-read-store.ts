@@ -173,6 +173,32 @@ export class DrizzleMoyskladReadStore {
     })
   }
 
+  /** Current owner consent scope only; never claimed as provider token permission. */
+  async grantSummary(input: MoyskladReadIdentity & { at: string }): Promise<{
+    collections: string[]
+    approvedAt: string
+    expiresAt: string
+  } | null> {
+    if (!Number.isFinite(Date.parse(input.at))) return null
+    const [consent] = await this.db.select({
+      collections: moyskladReadConsents.collections,
+      approvedAt: moyskladReadConsents.approvedAt,
+      expiresAt: moyskladReadConsents.expiresAt,
+      enabled: moyskladReadConsents.enabled,
+      revokedAt: moyskladReadConsents.revokedAt,
+    }).from(moyskladReadConsents).where(and(
+      eq(moyskladReadConsents.workspaceId, input.workspaceId),
+      eq(moyskladReadConsents.connectionId, input.connectionId),
+    )).limit(1)
+    if (!consent?.enabled || consent.revokedAt !== null ||
+        Date.parse(consent.expiresAt) <= Date.parse(input.at)) return null
+    return {
+      collections: [...consent.collections].sort(),
+      approvedAt: new Date(consent.approvedAt).toISOString(),
+      expiresAt: new Date(consent.expiresAt).toISOString(),
+    }
+  }
+
   /** Check consent BEFORE reading a vault secret or sending a provider request. */
   async isAuthorized(input: MoyskladReadIdentity & { collection: string; at: string }): Promise<boolean> {
     if (!Number.isFinite(Date.parse(input.at))) return false
