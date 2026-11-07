@@ -748,6 +748,16 @@ export class MemoryTenantStore implements TenantStore {
               candidate.health.status !== 'disconnected',
             )
           ) throw new Error('Connection already exists')
+          // The global source-identity UNIQUE does not cap distinct explicit webhook
+          // flows. Serialize and enforce this resource limit in the same write.
+          const flowPreset = connection.config?.['template']
+          if (connection.providerKey === 'generic-webhook' && typeof flowPreset === 'string' &&
+              [...d.connections.values()].filter((candidate) =>
+                candidate.providerKey === 'generic-webhook' &&
+                candidate.health.status !== 'disconnected' &&
+                candidate.config?.['template'] === flowPreset,
+              ).length >= 10)
+            throw new Error('Webhook flow limit reached')
           if (connection.id !== credential.connectionId)
             throw new Error('Credential does not belong to the connection')
           assertBundleExtras(workspaceId, connection, mapping, linkRules)
