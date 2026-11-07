@@ -25,6 +25,13 @@ describe('catalog dataset identities', () => {
     expect(catalogDatasetIdentity(config('google-ads', 'https://googleads.googleapis.com/v25', '/customers/1234567890/googleAds:search'))).toBe('catalog:google-ads:1234567890')
     expect(catalogDatasetIdentity(config('meta-ads', 'https://graph.facebook.com/v25', '/act_123/insights'))).toBe('catalog:meta-ads:123')
   })
+  it('never folds case-sensitive provider dataset identifiers or malformed Mailchimp list scopes', () => {
+    expect(catalogDatasetIdentity(config('airtable','https://api.airtable.com/v0','/appAbc/tblXYz'))).not.toBe(
+      catalogDatasetIdentity(config('airtable','https://api.airtable.com/v0','/appABC/tblXYZ')),
+    )
+    expect(catalogDatasetIdentity(config('airtable','https://evil.test/v0','/appAbc/tblXYz'))).toBeUndefined()
+    expect(catalogDatasetIdentity(config('mailchimp','https://us6.api.mailchimp.com/3.0','/invalid'))).toBeUndefined()
+  })
   it('scopes merchant tenants and additional providers without trusting shared hosts', () => {
     expect(catalogDatasetIdentity(config('shopify','https://ACME.myshopify.com/admin/api/2026-10','/graphql.json'))).toBe('catalog:shopify:acme.myshopify.com')
     expect(catalogDatasetIdentity(config('retailcrm','https://team.retailcrm.ru/api/v5','/orders'))).toBe('catalog:retailcrm:team.retailcrm.ru')
@@ -56,7 +63,7 @@ describe('authenticated account verification', () => {
 
   it('identifies Square merchant and Wildberries seller through fixed read-only endpoints', async () => {
     const square = config('square','https://connect.squareup.com/v2','/payments')
-    expect(await verifiedRemoteAccountIdentity(square,{token:'synthetic'},policy,opts({merchant:{id:'DM7VKY8Q63GNP'}}))).toBe('account:square:dm7vky8q63gnp')
+    expect(await verifiedRemoteAccountIdentity(square,{token:'synthetic'},policy,opts({merchant:{id:'DM7VKY8Q63GNP'}}))).toBe('account:square:DM7VKY8Q63GNP')
     const wb = config('wildberries','https://marketplace-api.wildberries.ru','/api/v3/orders',{
       auth:{kind:'header_template',headerName:'Authorization',template:'{{secret:token}}'},
     })
@@ -71,7 +78,7 @@ describe('authenticated account verification', () => {
     const other = config('calendly','https://api.calendly.com','/scheduled_events',{resources:[{path:'/scheduled_events',query:{organization:org+'OTHER'}}]})
     await expect(verifiedRemoteAccountIdentity(other,{token:'synthetic'},policy,opts({resource:{current_organization:org}}))).rejects.toBeInstanceOf(AccountIdentityVerificationError)
     const payment = config('yookassa','https://api.yookassa.ru/v3','/payments',{auth:{kind:'basic'}})
-    expect(await verifiedRemoteAccountIdentity(payment,{username:'SHOP_123',password:'synthetic'},policy)).toBe('account:yookassa:shop_123')
+    expect(await verifiedRemoteAccountIdentity(payment,{username:'SHOP_123',password:'synthetic'},policy)).toBe('account:yookassa:SHOP_123')
   })
 
   it('rejects an OAuth token for a different HubSpot account even on the same API host', async () => {

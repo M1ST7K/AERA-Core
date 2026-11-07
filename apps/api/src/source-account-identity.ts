@@ -25,12 +25,24 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
     return undefined
   }
   const host = origin.hostname.toLowerCase()
+  const fixedHosts: Record<string, string> = {
+    airtable: 'api.airtable.com',
+    'google-analytics': 'analyticsdata.googleapis.com',
+    'google-ads': 'googleads.googleapis.com',
+    'meta-ads': 'graph.facebook.com',
+    bigcommerce: 'api.bigcommerce.com',
+    ecwid: 'app.ecwid.com',
+    yclients: 'api.yclients.com',
+    yandex_metrica: 'api-metrika.yandex.net',
+    yandex_market: 'api.partner.market.yandex.ru',
+  }
+  if (fixedHosts[template] && fixedHosts[template] !== host) return undefined
   const path = first.path
   const capture = (pattern: RegExp, input = path) => input.match(pattern)?.[1]
   const segment = (text: unknown) =>
     typeof text === 'string' && text.length > 0 && text.length <= 180 &&
     /^[a-zA-Z0-9_.:@/-]+$/.test(text)
-      ? text.toLowerCase()
+      ? text // provider IDs and Airtable base/table IDs can be case-sensitive
       : undefined
   const id = (value: unknown) => {
     const safe = segment(value)
@@ -74,10 +86,12 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
       return id(capture(/^\/api\/v3\/(\d+)(?:\/|$)/, origin.pathname))
     case 'yclients':
       return fromPath(/^\/records\/(\d+)$/)
-    case 'mailchimp':
-      return /^[a-z0-9]+\.api\.mailchimp\.com$/.test(host)
-        ? id(host + ':' + (capture(/^\/lists\/([a-z0-9]+)\/members$/) ?? ''))
+    case 'mailchimp': {
+      const list = capture(/^\/lists\/([a-z0-9]+)\/members$/i)
+      return list && /^[a-z0-9]+\.api\.mailchimp\.com$/.test(host)
+        ? id(host + ':' + list)
         : undefined
+    }
     case 'monday_crm':
       return id(Array.isArray(v['board']) && v['board'].length === 1 ? String(v['board'][0]) : undefined)
     case 'ozon': return id(header('client-id'))
@@ -144,8 +158,13 @@ export async function verifiedRemoteAccountIdentity(
   // The upstream sample has already been validated with these credentials.
   if ((provider === 'yookassa' || provider === 'cloudpayments') && config.auth.kind === 'basic') {
     const shop = credentials['username']
-    if (!shop || !/^[a-zA-Z0-9_-]{4,100}$/.test(shop)) throw new AccountIdentityVerificationError()
-    return `account:${provider}:${shop.toLowerCase()}`
+    const basicOrigins: Record<string, string> = {
+      yookassa: 'https://api.yookassa.ru/v3',
+      cloudpayments: 'https://api.cloudpayments.ru',
+    }
+    if (config.baseUrl !== basicOrigins[provider] || !shop || !/^[a-zA-Z0-9_-]{4,100}$/.test(shop))
+      throw new AccountIdentityVerificationError()
+    return `account:${provider}:${shop}`
   }
   const probe = provider ? probes[provider] : undefined
   if (!probe) return undefined
@@ -193,7 +212,11 @@ export async function verifiedRemoteAccountIdentity(
   if (!probe.check.test(canonical)) throw new AccountIdentityVerificationError()
   if (provider === 'calendly' && config.resources[0]?.query['organization'] !== canonical)
     throw new AccountIdentityVerificationError()
-  return `account:${provider}:${canonical.toLowerCase()}`
+  // Only UUIDs are canonicalized case-insensitively; merchant and token-derived
+  // account IDs (Stripe/Square/Calendly) may be case-sensitive.
+  const normalized = provider === 'moysklad' || provider === 'wildberries'
+    ? canonical.toLowerCase() : canonical
+  return `account:${provider}:${normalized}`
 }
 
 /**
