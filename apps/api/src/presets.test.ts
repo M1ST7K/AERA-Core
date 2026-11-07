@@ -376,6 +376,24 @@ describe('api: connector presets', () => {
     ).toHaveLength(1)
   })
 
+  it('allows explicit independent webhook streams but rejects reuse of the same stream code', async () => {
+    const path = `/workspaces/${workspaceId}/sources/presets/generic_webhook`
+    const create = (flowKey: string) => call<ActivatedPresetSourceDto | ApiErrorDto>('POST', path, {
+      values: { entityTypes: 'lead', flowKey },
+    })
+    const first = await create('branch_north')
+    const second = await create('branch_south')
+    expect(first.status).toBe(201)
+    expect(second.status).toBe(201)
+    const duplicate = await create('branch_north')
+    expect(duplicate.status).toBe(409)
+    expect((duplicate.body as ApiErrorDto).error.code).toBe('SOURCE_ALREADY_CONNECTED')
+    const repo = await api.store.forWorkspace(workspaceId)
+    const rows = await repo.listConnections()
+    expect(rows.find((v) => v.config?.['flowKey'] === 'branch_north')?.sourceIdentity)
+      .toBe('generic-webhook:webhook-preset:generic_webhook:branch_north')
+  })
+
   it('declares only selected capabilities for the native generic webhook', async () => {
     const res = await call<ActivatedPresetSourceDto>(
       'POST',

@@ -32,6 +32,16 @@ const genericTypesField = text(
   { placeholder: 'lead,booking,payment', pattern: GENERIC_TYPES_PATTERN },
 )
 
+const genericFlowField = text(
+  'flowKey',
+  L('Код независимого потока (необязательно)', 'Independent stream code (optional)'),
+  L(
+    'Указывайте только если создаёте отдельный сценарий. Код должен быть уникальным в рамках этого провайдера, но сам по себе не подтверждает аккаунт отправителя.',
+    'Use only for a separate scenario. This code must be unique for this provider, but does not authenticate the upstream sender.',
+  ),
+  { placeholder: 'branch_west', pattern: /^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/, optional: true },
+)
+
 const statusBearing = new Set(['lead', 'opportunity', 'booking', 'order'])
 
 function canonicalCreated(event: WebhookEventMapping): WebhookEventMapping {
@@ -81,7 +91,7 @@ function hardenPreset(preset: Preset): Preset {
     const native = preset as NativePreset
     return {
       ...native,
-      fields: [genericTypesField],
+      fields: [genericTypesField, genericFlowField],
       notes: L(
         'AERA выдаёт URL и одноразово показывает X-AERA-Token. Выберите только реально отправляемые типы данных; это определяет capabilities и доступность метрик.',
         'AERA issues a URL and shows X-AERA-Token once. Select only the data types actually sent; this determines capabilities and metric availability.',
