@@ -395,6 +395,9 @@ importers:
       '@aera/connector-amocrm':
         specifier: workspace:*
         version: link:../connector-amocrm
+      '@aera/connector-presets':
+        specifier: workspace:*
+        version: link:../connector-presets
       '@aera/connector-generic-webhook':
         specifier: workspace:*
         version: link:../connector-generic-webhook
