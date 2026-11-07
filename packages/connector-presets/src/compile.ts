@@ -13,6 +13,7 @@ import {
 } from '@aera/connector-rest'
 import type { EntityFieldMap, MappingProfile } from '@aera/domain'
 import type {
+  ApiPreset,
   FieldValues,
   Integrator,
   IntegratorPreset,
@@ -49,7 +50,7 @@ export function readPresetValues(
   const secrets: RestSecrets = {}
   for (const field of preset.fields) {
     const given = input[field.key]
-    let value = typeof given === 'string' ? given.trim() : ''
+    let value = typeof given === 'string' ? (field.trim === false ? given : given.trim()) : ''
     if (!value && field.default !== undefined) value = field.default
     if (!value) {
       if (!field.optional) errors[field.key] = 'REQUIRED'
@@ -114,6 +115,17 @@ export async function discoverPresetValues(
     if (input[key] === undefined || input[key] === '') input[key] = value
   }
   return input
+}
+
+/** Account sign-in reuses the provider's mappings/probe/sync without issuing or rotating a token. */
+export function accountLoginPreset(preset: Preset): ApiPreset {
+  if (preset.method !== 'api' || !preset.accountLogin)
+    throw new PresetError({ preset: 'ACCOUNT_LOGIN_UNSUPPORTED' })
+  return {
+    ...preset,
+    fields: [...preset.accountLogin.fields, ...preset.fields.filter((f) => !f.secret)],
+    build: (values) => ({ ...preset.build(values), auth: { kind: 'basic' } }),
+  }
 }
 
 /** An `api` preset that can be connected only through OAuth consent (no key to paste). */
@@ -391,6 +403,18 @@ export function publicPreset(preset: Preset, locale: 'ru' | 'en') {
     notes: preset.notes?.[locale] ?? null,
     ...(preset.keyUrl ? { keyUrl: preset.keyUrl } : {}),
     ...(preset.keySteps ? { keySteps: preset.keySteps[locale] } : {}),
+    ...(preset.method === 'api' && preset.accountLogin
+      ? {
+          accountLogin: {
+            notice: preset.accountLogin.notice[locale],
+            fields: accountLoginPreset(preset).fields.map((f) => ({
+              ...field(f),
+              // The username is encrypted server-side but remains readable while signing in.
+              secret: f.secret !== 'username' && f.secret !== undefined,
+            })),
+          },
+        }
+      : {}),
     fields: preset.fields.map(field),
     integrators:
       preset.method === 'integrator'

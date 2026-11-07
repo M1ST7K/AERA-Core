@@ -584,7 +584,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     if (
       stored.template !== 'moysklad' ||
       stored.baseUrl !== 'https://api.moysklad.ru/api/remap/1.2' ||
-      stored.auth.kind !== 'bearer'
+      (stored.auth.kind !== 'bearer' && stored.auth.kind !== 'basic')
     )
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     const collection = moyskladCollection(c.req.param('collection'))
@@ -600,7 +600,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       : parsePageWindow(c.req.query('limit'), c.req.query('offset'))
     const parsed = parseRestConfig({
       baseUrl: stored.baseUrl,
-      auth: { kind: 'bearer' },
+      auth: stored.auth,
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
       timezone: '+03:00',
       resources: [{
@@ -721,11 +721,11 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const stored = storedConfig(connection)
     if (stored.template !== 'moysklad' ||
         stored.baseUrl !== 'https://api.moysklad.ru/api/remap/1.2' ||
-        stored.auth.kind !== 'bearer')
+        (stored.auth.kind !== 'bearer' && stored.auth.kind !== 'basic'))
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     const parsed = parseRestConfig({
       baseUrl: stored.baseUrl,
-      auth: { kind: 'bearer' },
+      auth: stored.auth,
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
       resources: [{
         key: 'moysklad_context', entityType: 'product_or_service',

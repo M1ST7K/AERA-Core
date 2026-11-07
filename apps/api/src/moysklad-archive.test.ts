@@ -13,9 +13,9 @@ const TOKEN = 'vault-secret-do-not-export'
 const AT = new Date('2026-11-06T12:00:00.000Z')
 const root = '/workspaces/ws_a/connections/conn_a/moysklad/archive'
 
-const connectionFor = (template = 'moysklad') => {
+const connectionFor = (template = 'moysklad', basic = false) => {
   const parsed = parseRestConfig({
-    baseUrl: BASE, template, auth: { kind: 'bearer' },
+    baseUrl: BASE, template, auth: { kind: basic ? 'basic' : 'bearer' },
     resources: [{ key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' }],
   })
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
@@ -35,6 +35,7 @@ const providerResponse = (status: number) => ({
 
 function setup(options: {
   role?: WorkspaceRole
+  basic?: boolean
   template?: string
   access?: boolean
   providerStatus?: number
@@ -48,7 +49,7 @@ function setup(options: {
 } = {}) {
   const permissions: WorkspacePermission[] = []
   const requests: Array<{ method: string | undefined; url: string; authorization: string | undefined }> = []
-  const get = vi.fn(async () => ({ token: TOKEN }))
+  const get = vi.fn(async () => options.basic ? { username: 'user', password: 'password' } : { token: TOKEN })
   const grant = vi.fn(async () => {})
   const revoke = vi.fn(async () => {})
   const isAuthorized = vi.fn(async () => options.collectionAuthorized ?? false)
@@ -75,7 +76,7 @@ function setup(options: {
       : response
   }
   const repo = {
-    workspaceId: 'ws_a', getConnection: async () => connectionFor(options.template),
+    workspaceId: 'ws_a', getConnection: async () => connectionFor(options.template, options.basic),
   } as WorkspaceRepository
   const app = new Hono<Env>()
   app.use('*', async (c, next) => { c.set('userId', 'owner_a'); await next() })
@@ -344,4 +345,15 @@ describe('MoySklad encrypted archive: default-off owner-only manual page boundar
     expect(isAuthorized).toHaveBeenCalledTimes(1)
     expect(get).not.toHaveBeenCalled()
   })
+})
+
+it('account-login archive reads keep explicit owner consent and the stored Basic auth', async () => {
+  const refused = setup({ basic: true })
+  expect((await post(refused.app, root + '/step/product')).status).toBe(403)
+  expect(refused.get).not.toHaveBeenCalled()
+  const allowed = setup({ basic: true, collectionAuthorized: true })
+  const r = await allowed.app.request(root + '/reconcile/product')
+  expect(r.status).toBe(200)
+  expect(allowed.requests[0]?.authorization).toBe(`Basic ${Buffer.from('user:password').toString('base64')}`)
+  expect(await r.text()).not.toContain('password')
 })

@@ -39,6 +39,8 @@ export type PresetField = {
   /** Validation of the trimmed value. */
   pattern?: RegExp
   optional?: boolean
+  /** Passwords must not lose significant leading/trailing spaces. */
+  trim?: boolean
   default?: string
   options?: Array<{ value: string; label: Localized }>
 }
@@ -157,6 +159,8 @@ export type OAuthPresetConfig = {
 export type ApiPreset = PresetBase & {
   method: 'api'
   build: (values: FieldValues) => RestTemplate
+  /** Official account sign-in; the existing REST runtime encrypts these Basic credentials. */
+  accountLogin?: { fields: PresetField[]; notice: Localized }
   /**
    * The same template authenticated by OAuth consent instead of a pasted secret: `client` names
    * the server-configured OAuth application (equal to the preset id for new providers),

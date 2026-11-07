@@ -18,6 +18,7 @@ export const MANIFEST_VERSION = '2026-11-07.2'
 export const AUTH_METHODS = [
   'oauth',
   'provider_install',
+  'account_login',
   'api_key',
   'webhook',
   'integrator',
@@ -163,6 +164,7 @@ function supportedAuthOf(preset: Preset): AuthMethod[] {
     NATIVE_OAUTH.has(preset.id) || (preset.method === 'api' && preset.oauth !== undefined)
   if (PROVIDER_INSTALL.has(preset.id)) methods.push('provider_install')
   else if (delegated) methods.push('oauth')
+  if (preset.method === 'api' && preset.accountLogin) methods.push('account_login')
   if (preset.method === 'integrator') methods.push('integrator')
   else if (preset.method === 'native' && !hasSecretField(preset) && !delegated)
     methods.push('webhook')
@@ -192,7 +194,8 @@ export function providerManifest(preset: Preset): ProviderManifest {
     registration: registrationOf(preset, supportedAuth),
     ...(known?.blocker ? { registrationBlocker: known.blocker } : {}),
     ...(known ? { registrationCheckedAt: known.checkedAt } : {}),
-    writeAccess: WRITE_CAPABLE_GRANTS.has(preset.id),
+    writeAccess:
+      WRITE_CAPABLE_GRANTS.has(preset.id) || (preset.method === 'api' && !!preset.accountLogin),
     dataClass: dataClassOf(preset),
     docsUrl: preset.docsUrl,
     ...(preset.keyUrl ? { keyUrl: preset.keyUrl } : {}),
@@ -208,7 +211,8 @@ export type PlannerRuntime = {
   delegatedConfigured: boolean
 }
 
-export type ConnectAction = 'connect' | 'install' | 'api_key' | 'webhook' | 'integrator' | 'request'
+export type ConnectAction =
+  'connect' | 'install' | 'login' | 'api_key' | 'webhook' | 'integrator' | 'request'
 
 export type ConnectPlan = {
   providerId: string
@@ -227,6 +231,7 @@ export type ConnectPlan = {
 const ACTION: Record<AuthMethod, ConnectAction> = {
   oauth: 'connect',
   provider_install: 'install',
+  account_login: 'login',
   api_key: 'api_key',
   webhook: 'webhook',
   integrator: 'integrator',

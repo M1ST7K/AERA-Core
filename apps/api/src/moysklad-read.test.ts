@@ -13,10 +13,10 @@ const TOKEN = 'private-vault-token'
 const ID = '12345678-1234-1234-1234-123456789abc'
 const base = 'https://api.moysklad.ru/api/remap/1.2'
 
-function sourceFor(template = 'moysklad') {
+function sourceFor(template = 'moysklad', basic = false) {
   const parsed = parseRestConfig({
     baseUrl: base,
-    auth: { kind: 'bearer' },
+    auth: { kind: basic ? 'basic' : 'bearer' },
     template,
     staticHeaders: { Accept: 'application/json;charset=utf-8' },
     resources: [{ key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' }],
@@ -36,7 +36,7 @@ function setup(
   connection = sourceFor(),
 ) {
   const permissions: WorkspacePermission[] = []
-  const vaultGet = vi.fn(async () => ({ token: TOKEN }))
+  const vaultGet = vi.fn(async () => (connection.config?.['auth'] as { kind?: string })?.kind === 'basic' ? { username: 'user', password: 'password' } : { token: TOKEN })
   const requests: Array<{ path: string; authorization: string | undefined }> = []
   const transport: RestTransport = async (request) => {
     requests.push({
@@ -221,4 +221,12 @@ describe('MoySklad on-demand read catalogue', () => {
     expect(response.status).toBe(404)
     expect(unrelated.vaultGet).not.toHaveBeenCalled()
   })
+})
+
+it('reads metadata for automatic account-login sources using their original vault auth', async () => {
+  const f = setup('ok', sourceFor('moysklad', true))
+  const r = await f.app.request('/workspaces/ws_a/connections/conn_moy/moysklad/permissions')
+  expect(r.status).toBe(200)
+  expect(f.requests[0]?.authorization).toBe(`Basic ${Buffer.from('user:password').toString('base64')}`)
+  expect(await r.text()).not.toContain('password')
 })
