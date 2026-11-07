@@ -398,7 +398,9 @@ describe('api: connector presets', () => {
     )
     expect(duplicate.status).toBe(409)
     expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
-    expect((await repo.listConnections()).filter((row) => row.config?.['template'] === 'generic_webhook')).toHaveLength(1)
+    expect(
+      (await repo.listConnections()).filter((row) => row.config?.['template'] === 'generic_webhook'),
+    ).toHaveLength(1)
   })
 
   it('creates the native amoCRM connection through its own onboarding path', async () => {
