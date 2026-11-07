@@ -568,13 +568,6 @@
       "when": 1794020001000,
       "tag": "0080_airtable_unique_active_dataset",
       "breakpoints": true
-    },
-    {
-      "idx": 81,
-      "version": "7",
-      "when": 1794096000000,
-      "tag": "0081_yandex_metrica_revenue_metric",
-      "breakpoints": true
     }
   ]
 }
