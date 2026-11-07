@@ -90,7 +90,7 @@ export function oauthGrantedScopes(body: unknown, requestedScope?: string): stri
   if (raw === undefined) return []
   if (!raw.trim() || raw.length > MAX_SCOPE || UNSAFE_CONTEXT.test(raw))
     throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth token response scope is invalid')
-  const scopes = raw.trim().split(/\s+/)
+  const scopes = raw.trim().split(/[\s,]+/).filter(Boolean)
   if (
     scopes.length > 100 ||
     scopes.some((scope) => scope.length > 512 || UNSAFE_CONTEXT.test(scope))
@@ -205,6 +205,18 @@ export function oauthTokensFromPresetResponse(
   now: Date,
 ): OAuthTokens {
   const response = oauth?.tokenResponse
+  if (response?.optionalOfflineExpiry) {
+    const record = body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Readonly<Record<string, unknown>>)
+      : {}
+    const hasRefresh = typeof record['refresh_token'] === 'string'
+    const hasExpiry = typeof record['expires_in'] === 'number'
+    if (hasRefresh !== hasExpiry)
+      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Incomplete expiring offline token')
+    return tokensFromResponse(body, now, undefined, hasRefresh
+      ? {}
+      : { refreshTokenPath: false, expiresInPath: false })
+  }
   return tokensFromResponse(body, now, undefined, {
     ...(response?.accessTokenPath ? { accessTokenPath: response.accessTokenPath } : {}),
     ...(response?.refreshTokenPath !== undefined
