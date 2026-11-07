@@ -259,7 +259,9 @@ export async function safeGetJson(input: SafeRequest): Promise<JsonResponse> {
               body = { error: { error_code: code } }
           }
         }
-      } catch { /* Preserve HTTP status, no provider text reaches the connector. */ }
+      } catch {
+        /* Preserve HTTP status, no provider text reaches the connector. */
+      }
     }
     return {
       status: response.status,
