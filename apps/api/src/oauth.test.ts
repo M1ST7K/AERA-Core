@@ -57,6 +57,13 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenUrl: 'https://oauth.bitrix24.tech/oauth/token/',
       tokenRequest: 'query',
     },
+    yandex_metrica: {
+      clientId: 'ym-client',
+      clientSecret: 'ym-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/yandex_metrica',
+      tokenUrl: 'https://oauth.yandex.ru/token',
+      tokenRequest: 'form',
+    },
     'yandex-direct': {
       clientId: 'ya-client',
       clientSecret: 'ya-secret',
@@ -132,6 +139,7 @@ function ads(request: SafeRequest): JsonResponse | null {
   if (
     ![
       'oauth.yandex.ru',
+      'api-metrika.yandex.net',
       'api.direct.yandex.com',
       'oauth2.googleapis.com',
       'googleads.googleapis.com',
@@ -148,6 +156,22 @@ function ads(request: SafeRequest): JsonResponse | null {
   )
     return null
   adsRequests.push(request)
+  if (host === 'oauth.yandex.ru' && request.url.pathname === '/token') {
+    const form = new URLSearchParams(request.body)
+    if (form.get('code') === 'metrica-code') {
+      return reply(200, { access_token: 'metrica-access', token_type: 'bearer', expires_in: 3600, scope: 'metrika:read' })
+    }
+  }
+  if (host === 'api-metrika.yandex.net') {
+    if (request.url.pathname === '/management/v1/counters') {
+      if (request.headers['authorization'] !== 'OAuth metrica-access') return reply(401, { errors: [] })
+      return reply(200, { rows: 2, counters: [
+        { id: 123456, name: 'Primary site', site: 'site.example' },
+        { id: 654321, name: 'Second site', site: 'other.example' },
+      ] })
+    }
+    return reply(200, { data: [] })
+  }
   if (host === 'airtable.com') {
     const form = new URLSearchParams(request.body)
     const basic = `Basic ${Buffer.from('air-client:air-test-only').toString('base64')}`
@@ -1532,6 +1556,50 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(Object.keys(stored)).not.toContain('refreshToken')
     expect(Object.keys(stored)).not.toContain('expiresAt')
     expect(stored['accessToken']).toBe('ec-access')
+  })
+
+  it('connects Metrica without a manual counter id or token and activates only the consented counter', async () => {
+    const { api, call, owner, workspaceId, user } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner, 'POST', `/workspaces/${workspaceId}/sources/oauth/yandex_metrica/start`, {},
+    )
+    expect(start.status).toBe(200)
+    expect(new URL(start.body.authorizeUrl).hostname).toBe('oauth.yandex.ru')
+    const returned = await call<{ selectionId: string; counters: Array<{ id: string; name: string }> }>(
+      owner, 'POST', '/sources/oauth/yandex_metrica/complete', {
+        code: 'metrica-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce,
+      },
+    )
+    expect(returned.status).toBe(200)
+    expect(returned.body.counters).toEqual([
+      { id: '123456', name: 'Primary site', site: 'site.example' },
+      { id: '654321', name: 'Second site', site: 'other.example' },
+    ])
+    expect(returned.text).not.toContain('metrica-access')
+    const id = returned.body.selectionId
+    const foreign = await user(`another-${Math.random()}@oauth.example`)
+    const lookup = `/sources/oauth/yandex_metrica/discovery/${id}`
+    expect((await call(foreign, 'GET', lookup)).status).toBeGreaterThanOrEqual(400)
+    expect((await call(owner, 'GET', lookup)).status).toBe(200)
+    expect((await call(owner, 'POST', '/sources/oauth/yandex_metrica/select', {
+      selectionId: id, counterId: '999999',
+    })).status).toBeGreaterThanOrEqual(400)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    expect(await repo.listConnections()).toHaveLength(0)
+    const selected = await call<OAuthCompletedDto>(
+      owner, 'POST', '/sources/oauth/yandex_metrica/select',
+      { selectionId: id, counterId: '123456' },
+    )
+    expect(selected.status).toBe(201)
+    const source = await repo.getConnection(selected.body.source.id)
+    expect(source?.displayName).toContain('Primary site')
+    const creds = await api.runtime.vault.get(repo, {
+      workspaceId, connectionId: selected.body.source.id,
+    })
+    expect(creds['accessToken']).toBe('metrica-access')
+    expect((await call(owner, 'POST', '/sources/oauth/yandex_metrica/select', {
+      selectionId: id, counterId: '123456',
+    })).status).toBeGreaterThanOrEqual(400)
   })
 
   it('connects Airtable via PKCE and only activates a user-selected authorized table', async () => {
