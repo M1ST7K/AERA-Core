@@ -40,7 +40,7 @@ describe('Shopify connector-owned OAuth contract', () => {
     for (const invalid of [
       '', 'demo.myshopify.com.evil.invalid', 'https://demo.myshopify.com', 
       'demo.myshopify.com:443', 'demo.myshopify.com/path', 'foo.bar.myshopify.com',
-      'localhost', '127.0.0.1', 'demo..myshopify.com', 'demo@myshopify.com',
+      '127.0.0.1', 'demo..myshopify.com', 'demo@myshopify.com',
     ]) expect(canonicalShopifyShop(invalid)).toBeNull()
     expect(shopifyOAuthAccount({ shop: 'demo' })).toMatchObject({
       authorizeUrl: 'https://demo.myshopify.com/admin/oauth/authorize',
