@@ -226,6 +226,51 @@ describe('authenticated account verification', () => {
     expect(transport).toHaveBeenCalledOnce()
     expect(transport.mock.calls[0]![0].url.pathname).toBe('/v2/accounts/self')
   })
+  it('derives a stable UIS app_id from authenticated get.account, not the Data API hostname', async () => {
+    const c = config('uis', 'https://dataapi.uiscom.ru', '/v2.0', {
+      auth: { kind: 'body_template', fields: ['token'] },
+    })
+    const sent: Array<{ url: URL; method?: string; body?: string }> = []
+    const transport: RestTransport = async (request) => {
+      sent.push(request)
+      return {
+        status: 200,
+        body: { jsonrpc: '2.0', result: { data: [{ app_id: 1029384 }] } },
+        headers: {},
+        bytes: 0,
+        durationMs: 0,
+      }
+    }
+    expect(await verifiedRemoteAccountIdentity(c, { token: 'key-a' }, policy, transport)).toBe(
+      'account:uis:1029384',
+    )
+    expect(await verifiedRemoteAccountIdentity(c, { token: 'key-b' }, policy, transport)).toBe(
+      'account:uis:1029384',
+    )
+    expect(sent[0]!.url.href).toBe('https://dataapi.uiscom.ru/v2.0')
+    expect(sent[0]!.method).toBe('POST')
+    expect(JSON.parse(sent[0]!.body!)).toMatchObject({
+      method: 'get.account',
+      params: { access_token: 'key-a' },
+    })
+    await expect(
+      verifiedRemoteAccountIdentity(
+        c,
+        { token: 'key-c' },
+        policy,
+        opts({ result: { data: [{ app_id: 12 }, { app_id: 13 }] } }),
+      ),
+    ).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+    await expect(
+      verifiedRemoteAccountIdentity(
+        c,
+        { token: 'key-d' },
+        policy,
+        opts({ result: { data: [{ app_id: 12 }] } }, 403),
+      ),
+    ).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+  })
+
   it('detects Close organization shared by separate API keys, never the employee id', async () => {
     const c = config('close', 'https://api.close.com/api/v1', '/opportunity/', {
       auth: { kind: 'basic', passwordOptional: true },
