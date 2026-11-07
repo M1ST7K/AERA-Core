@@ -49,3 +49,44 @@ describe.each(['memory', 'pglite'] as const)('verified source identity: %s', (ki
     }
   }, 60_000)
 })
+
+
+describe.each(['memory', 'pglite'] as const)('atomic config and credential edits: %s', (kind) => {
+  it('rejects mismatched credentials without changing the connection, then commits both together', async () => {
+    const pg = kind === 'pglite' ? await createPgliteDb() : null
+    try {
+      const store = pg ? new DrizzleTenantStore(pg.db) : new MemoryTenantStore()
+      await store.createWorkspace({ id: 'ws_atomic', name: 'Atomic', baseCurrency: 'RUB', timezone: 'UTC', locale: 'ru', isDemo: false, entitlements: MVP_ENTITLEMENTS })
+      const repo = await store.forWorkspace('ws_atomic')
+      const vault = new CredentialVault({ keyBase64: Buffer.alloc(32, 8).toString('base64') })
+      const runtime = new IntegrationRuntime({ store, vault, now: () => new Date('2026-11-08T12:00:00Z') })
+      const connector = createMockCrmConnector(buildDemoDataset({ now: new Date('2026-11-08T12:00:00Z') }).crm)
+      const created = await runtime.addConnection(repo, {
+        id: 'atomic_source', connector, displayName: 'Original', credentials: { token: 'old' }, actorId: 'owner',
+      })
+      const previous = await repo.getCredential(created.id)
+      expect(previous).toBeDefined()
+      const changed = { ...created, displayName: 'Updated' }
+      const newEncrypted = vault.seal({
+        workspaceId: repo.workspaceId, connectionId: created.id, providerKey: created.providerKey,
+      }, { token: 'new' }, '2026-11-08T12:01:00Z', previous)
+      await expect(repo.saveConnectionWithCredential(changed, { ...newEncrypted, connectionId: 'incorrect_id' }))
+        .rejects.toThrow('Credential does not belong to the connection')
+      expect((await repo.getConnection(created.id))?.displayName).toBe('Original')
+      expect(await vault.get(repo, { workspaceId: repo.workspaceId, connectionId: created.id }))
+        .toMatchObject({ token: 'old' })
+      if (kind === 'pglite') {
+        await expect(repo.saveConnectionWithCredential(changed, {
+          ...newEncrypted, ciphertext: null as unknown as string,
+        })).rejects.toThrow()
+        expect((await repo.getConnection(created.id))?.displayName).toBe('Original')
+      }
+      await repo.saveConnectionWithCredential(changed, newEncrypted)
+      expect((await repo.getConnection(created.id))?.displayName).toBe('Updated')
+      expect(await vault.get(repo, { workspaceId: repo.workspaceId, connectionId: created.id }))
+        .toMatchObject({ token: 'new' })
+    } finally {
+      await pg?.close()
+    }
+  }, 60_000)
+})

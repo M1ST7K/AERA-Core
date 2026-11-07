@@ -1057,10 +1057,12 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsedConfig.errors)
     if (!sameResourceIdentity(currentConfig, parsedConfig.value))
       throw new HttpError(422, 'RESOURCE_IDENTITY_IMMUTABLE', 'errors.resourceIdentityImmutable')
-    // A validated account/dataset identity must remain immutable even on the generic
-    // REST configuration editor; changing path/tenant requires a fresh source.
-    if (connection.sourceIdentity || catalogDatasetIdentity(currentConfig))
-      assertSameSource(currentConfig, parsedConfig.value)
+    // A configuration editor can change filters/mapping without changing its account.
+    // Compare immutable catalog scopes instead of serializing every query/header/body.
+    if (currentConfig.template !== parsedConfig.value.template ||
+        currentConfig.baseUrl !== parsedConfig.value.baseUrl ||
+        catalogDatasetIdentity(currentConfig) !== catalogDatasetIdentity(parsedConfig.value))
+      throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
     const displayName = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
     if (!displayName || displayName.length > 80)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
@@ -1098,25 +1100,35 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         ),
       )
     const at = now().toISOString()
-    if (body['secrets'] !== undefined) {
-      // The config editor must not bypass OAuth/manual reconnect account checks.
-      try {
-        if (
-          !(await reconnectMatchesAccount(
-            currentConfig,
-            connection.sourceIdentity,
-            storedCredentials,
-            secretsForVault(parsedSecrets.value),
-            policy,
-            deps.restTransport,
-          ))
+    const effectiveCredentials = secretsForVault(parsedSecrets.value)
+    // Reverify identity even when only the configuration changes (e.g. an agency
+    // Client-Login header selects another advertiser using the same token).
+    try {
+      const verifiedNext = await verifiedRemoteAccountIdentity(
+        draft.config, effectiveCredentials, policy, deps.restTransport,
+      )
+      const verifiedPrevious = connection.sourceIdentity?.startsWith('rest-api:account:')
+        ? connection.sourceIdentity.slice('rest-api:'.length)
+        : await verifiedRemoteAccountIdentity(
+          currentConfig, storedCredentials, policy, deps.restTransport,
         )
+      if (verifiedNext || verifiedPrevious) {
+        if (!verifiedNext || verifiedPrevious !== verifiedNext)
           throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
-      } catch (error) {
-        if (error instanceof AccountIdentityVerificationError)
-          throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
-        throw error
+      } else if (!catalogDatasetIdentity(currentConfig)) {
+        // Unknown legacy account scope: retain the strict baseline until an
+        // authenticated identity adapter exists; never invent a matching account.
+        assertSameSource(currentConfig, draft.config)
       }
+      if (connection.sourceIdentity) {
+        const derived = verifiedNext ?? catalogDatasetIdentity(draft.config)
+        if (!derived || connection.sourceIdentity !== `rest-api:${derived}`)
+          throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+      }
+    } catch (error) {
+      if (error instanceof AccountIdentityVerificationError)
+        throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+      throw error
     }
     const updated: Connection = {
       ...connection,
@@ -1125,18 +1137,22 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       config: draft.config as unknown as Record<string, unknown>,
       capabilities: draft.capabilities,
     }
-    await repo.saveConnection(updated)
-    if (body['secrets'] !== undefined)
-      await runtime.vault.put(
-        repo,
-        {
+    if (body['secrets'] !== undefined) {
+      // Connection and encrypted credentials must commit atomically. If the database
+      // rejects credential rotation, the old config remains intact as well.
+      await repo.withCredentialLock(connection.id, async () => {
+        const previous = await repo.getCredential(connection.id)
+        if (!previous) throw new Error('Existing credential required')
+        const encrypted = runtime.vault.seal({
           workspaceId: repo.workspaceId,
           connectionId: connection.id,
           providerKey: connection.providerKey,
-        },
-        secretsForVault(parsedSecrets.value),
-        at,
-      )
+        }, effectiveCredentials, at, previous)
+        await repo.saveConnectionWithCredential(updated, encrypted)
+      })
+    } else {
+      await repo.saveConnection(updated)
+    }
     runtime.bindConnector(
       updated.id,
       createRestConnector({ config: draft.config, capabilities: draft.capabilities, policy }),

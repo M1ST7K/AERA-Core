@@ -617,6 +617,44 @@ export class DrizzleTenantStore implements TenantStore {
             throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection disappeared')
         })
       },
+      async saveConnectionWithCredential(connection, credential) {
+        rejectCrossWorkspace(workspaceId, connection.workspaceId)
+        rejectCrossWorkspace(workspaceId, credential.workspaceId)
+        if (credential.connectionId !== connection.id ||
+            credential.providerKey !== connection.providerKey)
+          throw new Error('Credential does not belong to the connection')
+        await db.transaction(async (tx) => {
+          const [row] = await tx.select().from(s.connections)
+            .where(and(W(s.connections), eq(s.connections.id, connection.id)))
+            .limit(1).for('update')
+          if (!row) throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection not found')
+          assertConnectionUpdateAllowed(toConnection(row), connection)
+          const [previous] = await tx.select({ connectionId: s.connectorCredentials.connectionId })
+            .from(s.connectorCredentials)
+            .where(and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connection.id)))
+            .limit(1).for('update')
+          if (!previous) throw new Error('Existing credential required')
+          const values = connectionRow(connection)
+          const {
+            id: _id, workspaceId: _workspaceId, kind: _kind,
+            providerKey: _providerKey, sourceIdentity: _sourceIdentity,
+            createdAt: _createdAt, ...update
+          } = values
+          await tx.update(s.connections).set(update)
+            .where(and(W(s.connections), eq(s.connections.id, connection.id)))
+          const changed = await tx.update(s.connectorCredentials).set({
+            keyVersion: credential.keyVersion,
+            iv: credential.iv,
+            authTag: credential.tag,
+            ciphertext: credential.ciphertext,
+            rotatedAt: credential.rotatedAt,
+            expiresAt: credential.expiresAt,
+          })
+            .where(and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connection.id)))
+            .returning({ id: s.connectorCredentials.connectionId })
+          if (changed.length !== 1) throw new Error('Credential rotation did not persist')
+        })
+      },
       async createConnectionBundle({ connection, credential, audit, mapping, linkRules = [] }) {
         rejectCrossWorkspace(workspaceId, connection.workspaceId)
         rejectCrossWorkspace(workspaceId, credential.workspaceId)
