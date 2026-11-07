@@ -782,6 +782,7 @@ export type OAuthProviderIdDto =
   | 'amocrm'
   | 'kommo'
   | 'bitrix24'
+  | 'drchrono'
   | 'yandex-direct'
   | 'vk-ads'
   | 'google-ads'
@@ -792,6 +793,7 @@ export type OAuthProviderIdDto =
   | 'zendesk_sell'
   | 'keap'
   | 'ecwid'
+  | 'airtable'
   | 'meta-ads'
   | 'woocommerce'
 export type OAuthProvidersDto = {

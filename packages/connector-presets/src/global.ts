@@ -1573,6 +1573,9 @@ const airtable: ApiPreset = {
     ),
     currencyField('USD'),
   ],
+  // Keep personal-access-token connections working; new customers can grant a read-only
+  // Airtable OAuth token through the existing server-side source flow instead of pasting a PAT.
+  oauth: { client: 'airtable' },
   build: (v) => {
     const entity = v['entity']!
     const money = entity === 'opportunity' || entity === 'order'

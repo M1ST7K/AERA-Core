@@ -1,3 +1,4 @@
+import { AIRTABLE_OAUTH_APPLICATION } from '@aera/connector-presets/airtable-oauth'
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import {
   AMOCRM_CONNECTOR_KEY,
@@ -354,6 +355,8 @@ const OAUTH_PROVIDERS = {
     scope: 'read_store_profile read_orders read_customers',
     needsPortal: false,
   },
+  // Provider-specific registration lives in its connector catalog; do not duplicate it here.
+  ...{ [AIRTABLE_OAUTH_APPLICATION.id]: AIRTABLE_OAUTH_APPLICATION.provider },
   // Meta (Facebook Login, manual flow): GET code exchange at the Graph API; the preset then
   // trades the short-lived token for a ~60-day one (fb_exchange_token). No refresh token.
   'meta-ads': {
