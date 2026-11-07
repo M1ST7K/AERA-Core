@@ -434,6 +434,18 @@ describe('api: connector presets', () => {
     expect(connection.providerKey).toBe('amocrm')
   })
 
+  it('rejects a repeat native amoCRM portal even when the active source predates source_identity', async () => {
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const prior = (await repo.listConnections()).find((c) => c.providerKey === 'amocrm' && c.health.status !== 'disconnected')
+    expect(prior).toBeDefined()
+    const duplicate = await call<ApiErrorDto>('POST',
+      `/workspaces/${workspaceId}/sources/presets/amocrm`,
+      { values: { address: 'demo.amocrm.ru', accessToken: AMO_TOKEN } },
+    )
+    expect(duplicate.status).toBe(409)
+    expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
+  })
+
   it('connects an ad cabinet as an auxiliary source even when all business slots are used', async () => {
     const res = await call<ActivatedPresetSourceDto>(
       'POST',
