@@ -629,7 +629,12 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         provider === GOOGLE_ANALYTICS_PROVIDER
           ? { ...vals, propertyId: '1' }
           : provider === AIRTABLE_PROVIDER
-            ? { baseId: 'app00000000000000', tableId: 'tbl00000000000000', entity: 'opportunity', currency: 'USD' }
+            ? {
+                baseId: 'app00000000000000',
+                tableId: 'tbl00000000000000',
+                entity: 'opportunity',
+                currency: 'USD',
+              }
             : { ...placeholders, ...vals }
       const compiled = (() => {
         try {
@@ -871,18 +876,25 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const id = c.req.param('selectionId')
     const baseId = c.req.param('baseId')
     const pending = airtableSelections.peek(id, userId, deps.now())
-    if (!pending || !AIRTABLE_BASE_ID.test(baseId) ||
-      !pending.bases.some((base) => base.id === baseId)) throw invalidSelection()
+    if (
+      !pending ||
+      !AIRTABLE_BASE_ID.test(baseId) ||
+      !pending.bases.some((base) => base.id === baseId)
+    )
+      throw invalidSelection()
     await authorizedWorkspace(deps, userId, pending.workspaceId)
     let tables = pending.tables[baseId]
     if (!tables) {
       const token = pending.credentials[OAUTH_FIELDS.accessToken]
       if (!token) throw invalidSelection()
-      tables = await listAirtableTables({
-        accessToken: token,
-        policy: deps.restEgress,
-        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
-      }, baseId).catch(() => {
+      tables = await listAirtableTables(
+        {
+          accessToken: token,
+          policy: deps.restEgress,
+          ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+        },
+        baseId,
+      ).catch(() => {
         throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
       })
       if (!airtableSelections.rememberTables(id, userId, baseId, tables, deps.now()))
@@ -899,9 +911,15 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const baseId = bodyString(body, 'baseId', 64)
     const tableId = bodyString(body, 'tableId', 64)
     const entity = bodyString(body, 'entity', 32) ?? 'opportunity'
-    if (!selectionId || !baseId || !tableId || !AIRTABLE_BASE_ID.test(baseId) ||
+    if (
+      !selectionId ||
+      !baseId ||
+      !tableId ||
+      !AIRTABLE_BASE_ID.test(baseId) ||
       !AIRTABLE_TABLE_ID.test(tableId) ||
-      !['opportunity', 'order', 'lead', 'customer'].includes(entity)) throw invalidSelection()
+      !['opportunity', 'order', 'lead', 'customer'].includes(entity)
+    )
+      throw invalidSelection()
     const pending = airtableSelections.peek(selectionId, userId, deps.now())
     if (!pending) throw invalidSelection()
     const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
@@ -909,24 +927,45 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (!grant) throw invalidSelection()
     try {
       const values = { baseId, tableId, entity, currency: 'USD' }
-      const activate = async () => grant.reconnectId
-        ? await reconnectGenericPreset(
-            repo, deps, AIRTABLE_PROVIDER, grant.reconnectId,
-            grant.credentials, values, userId, {}, grant.grantedScopes,
-          )
-        : await activateGenericPreset(
-            repo, deps, AIRTABLE_PROVIDER, grant.credentials, values, userId, {}, {
-              displayName: 'Airtable · ' + (grant.bases.find((base) => base.id === baseId)?.name ?? 'Base') +
-                ' / ' + (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
-              grantedScopes: grant.grantedScopes,
-            },
-          )
+      const activate = async () =>
+        grant.reconnectId
+          ? await reconnectGenericPreset(
+              repo,
+              deps,
+              AIRTABLE_PROVIDER,
+              grant.reconnectId,
+              grant.credentials,
+              values,
+              userId,
+              {},
+              grant.grantedScopes,
+            )
+          : await activateGenericPreset(
+              repo,
+              deps,
+              AIRTABLE_PROVIDER,
+              grant.credentials,
+              values,
+              userId,
+              {},
+              {
+                displayName:
+                  'Airtable · ' +
+                  (grant.bases.find((base) => base.id === baseId)?.name ?? 'Base') +
+                  ' / ' +
+                  (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
+                grantedScopes: grant.grantedScopes,
+              },
+            )
       const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate)
       if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
-      return c.json({
-        workspaceId: grant.workspaceId,
-        source: { ...activated.connection, jobId: activated.jobId, jobState: activated.jobState },
-      }, 201)
+      return c.json(
+        {
+          workspaceId: grant.workspaceId,
+          source: { ...activated.connection, jobId: activated.jobId, jobState: activated.jobState },
+        },
+        201,
+      )
     } catch (error) {
       airtableSelections.release(selectionId, userId)
       throw error
@@ -994,8 +1033,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       }).catch(() => {
         throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
       })
-      if (!bases.length)
-        throw new HttpError(422, 'AIRTABLE_NO_BASES', 'errors.validation')
+      if (!bases.length) throw new HttpError(422, 'AIRTABLE_NO_BASES', 'errors.validation')
       const selection = airtableSelections.create(
         {
           workspaceId: state.w,
