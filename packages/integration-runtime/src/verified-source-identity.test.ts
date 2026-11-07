@@ -90,3 +90,44 @@ describe.each(['memory', 'pglite'] as const)('atomic config and credential edits
     }
   }, 60_000)
 })
+
+
+describe.each(['memory', 'pglite'] as const)('webhook quota atomicity: %s', (kind) => {
+  it('enforces a ten-flow webhook cap when distinct flow keys race', async () => {
+    const pg = kind === 'pglite' ? await createPgliteDb() : null
+    try {
+      const store = pg ? new DrizzleTenantStore(pg.db) : new MemoryTenantStore()
+      const workspaceId = 'ws_webhook_quota'
+      await store.createWorkspace({
+        id: workspaceId, name: 'Webhook Quota', baseCurrency: 'RUB',
+        timezone: 'UTC', locale: 'ru', isDemo: false, entitlements: MVP_ENTITLEMENTS,
+      })
+      const repo = await store.forWorkspace(workspaceId)
+      const at = new Date('2026-11-08T12:00:00Z')
+      const runtime = new IntegrationRuntime({
+        store,
+        vault: new CredentialVault({ keyBase64: Buffer.alloc(32, 12).toString('base64') }),
+        now: () => at,
+      })
+      const base = createMockCrmConnector(buildDemoDataset({ now: at }).crm)
+      const connector = { ...base, key: 'generic-webhook' }
+      const add = (flowKey: string) => runtime.addConnection(repo, {
+        connector, kind: 'auxiliary', displayName: flowKey,
+        sourceIdentity: `webhook-preset:generic_webhook:${flowKey}`,
+        credentials: { webhookSecret: 'synthetic-only' }, actorId: 'owner',
+        config: { template: 'generic_webhook', flowKey },
+      })
+      for (let i = 0; i < 9; i += 1) await add(`flow_${i}`)
+      const attempts = await Promise.allSettled([add('flow_9'), add('flow_10')])
+      expect(attempts.filter((item) => item.status === 'fulfilled')).toHaveLength(1)
+      expect(attempts.filter((item) => item.status === 'rejected')).toHaveLength(1)
+      const active = (await repo.listConnections())
+        .filter((item) => item.health.status !== 'disconnected')
+      expect(active).toHaveLength(10)
+      expect((await repo.listAudit()).filter((item) => item.action === 'connection_created'))
+        .toHaveLength(10)
+    } finally {
+      await pg?.close()
+    }
+  }, 60_000)
+})
