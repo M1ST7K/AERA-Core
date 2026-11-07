@@ -15,8 +15,9 @@ export const AIRTABLE_OAUTH_APPLICATION = {
     tokenRequest: 'form',
     clientAuth: 'basic',
     pkce: true,
-    scope:
-      'data.records:read data.recordComments:read schema.bases:read user.email:read workspacesAndBases:read',
+    // Listing bases/tables and reading their records requires these two read scopes only.
+    // workspacesAndBases:read is plan-restricted and comments/email scopes are unnecessary.
+    scope: 'data.records:read schema.bases:read',
     needsPortal: false,
   },
 } as const
