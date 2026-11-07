@@ -121,6 +121,18 @@ async function createWebhookSource(
     actorId: string
   },
 ): Promise<ActivatedPresetSourceDto> {
+  // Generic webhooks/integrators have no provider-attested account or flow ID.
+  // Until an authenticated flow-ID contract exists, one active source per preset
+  // is the only fail-closed scope: issuing a fresh secret must not create clones.
+  // Old NULL-identity rows also reserve the preset, even before migration 0082.
+  const duplicate = (await repo.listConnections()).some(
+    (connection) =>
+      connection.providerKey === GENERIC_WEBHOOK_KEY &&
+      connection.health.status !== 'disconnected' &&
+      connection.config?.['template'] === input.preset.id,
+  )
+  if (duplicate) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+
   // Shown once in the response; afterwards it exists only encrypted in the vault.
   const secret = randomBytes(32).toString('base64url')
   let connection
@@ -135,6 +147,9 @@ async function createWebhookSource(
       displayName: input.displayName,
       accountDescriptor: input.preset.name,
       category: CONNECTION_CATEGORY[input.preset.category] as ConnectionCategory,
+      // Atomic UNIQUE in 0082 protects concurrent creates after the legacy precheck.
+      // This is an exclusive preset reservation, NOT a provider-attested account ID.
+      sourceIdentity: `webhook-preset:${input.preset.id}`,
       credentials: { webhookSecret: secret },
       actorId: input.actorId,
       config: { verification: 'token', template: input.preset.id, entityTypes: input.entityTypes },
@@ -146,6 +161,8 @@ async function createWebhookSource(
   } catch (error) {
     if (error instanceof EntitlementError)
       throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+    if (error instanceof Error && error.message === 'Connection already exists')
+      throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
     throw error
   }
   const now = deps.now()
