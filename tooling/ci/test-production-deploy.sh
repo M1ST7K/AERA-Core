@@ -5,6 +5,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEPLOY="$ROOT/infra/deploy/deploy.sh"
 FAKE_SHA="0123456789abcdef0123456789abcdef01234567"
 TEMP="$(mktemp -d)"
+# Synthetic tests never read the host's real protected runtime credentials.
+export AERA_RUNTIME_ENV_FILE="$TEMP/not-configured.env"
 BIN="$TEMP/bin"
 LOG="$TEMP/docker.log"
 LOCK="$TEMP/deploy.lock"
