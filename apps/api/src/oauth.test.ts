@@ -599,6 +599,13 @@ describe('api: oauth connect', () => {
       action: 'api_key',
       delegatedUnavailable: 'APP_NOT_APPROVED',
     })
+    // Airtable's Builder Hub app is development-only: credentials alone must never turn on
+    // an unapproved multi-customer OAuth button in Smart Connect.
+    expect(byId.get('airtable')).toMatchObject({
+      action: 'api_key',
+      delegatedUnavailable: 'APP_NOT_APPROVED',
+      writeAccess: false,
+    })
     expect(res.body.providers.length).toBeGreaterThan(70)
     expect(JSON.stringify(res.body)).not.toMatch(/secret|client_secret/i)
     expect((await api.app.request('/v1/integration-providers')).status).toBe(401)
@@ -1024,6 +1031,18 @@ describe('oauth configuration', () => {
         AERA_OAUTH_STATE_SECRET: SECRET,
       }).oauth?.clients['google-analytics'],
     ).toMatchObject({ tokenUrl: 'https://oauth2.googleapis.com/token', tokenRequest: 'form' })
+    expect(
+      loadApiConfig({
+        AIRTABLE_CLIENT_ID: 'air-app',
+        AIRTABLE_CLIENT_SECRET: 'fixture-only',
+        AIRTABLE_REDIRECT_URI: 'https://aera-platform.ru/api/connect/callback/airtable',
+        AERA_OAUTH_STATE_SECRET: SECRET,
+      }).oauth?.clients.airtable,
+    ).toMatchObject({
+      tokenUrl: 'https://airtable.com/oauth2/v1/token',
+      tokenRequest: 'form',
+      clientAuth: 'basic',
+    })
     expect(() =>
       loadApiConfig({
         GOOGLE_ANALYTICS_CLIENT_ID: 'ga',
@@ -1529,16 +1548,16 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
     const challenge = url.searchParams.get('code_challenge')
     expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/)
-    const done = await call<OAuthCompletedDto>(
-      owner,
-      'POST',
-      '/sources/oauth/airtable/complete',
-      { code: 'air-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
-    )
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/airtable/complete', {
+      code: 'air-code',
+      state: stateOf(start.body.authorizeUrl),
+      nonce: start.body.nonce,
+    })
     expect(done.status).toBe(201)
     expect(done.text).not.toMatch(/air-access|air-refresh|air-test-only/)
     const exchange = adsRequests.find(
-      (request) => request.url.host === 'airtable.com' && request.url.pathname === '/oauth2/v1/token',
+      (request) =>
+        request.url.host === 'airtable.com' && request.url.pathname === '/oauth2/v1/token',
     )!
     const form = new URLSearchParams(exchange.body)
     expect(exchange.method).toBe('POST')
@@ -1562,7 +1581,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(stored['expiresAt']).toBeTruthy()
     expect(Object.keys(stored)).not.toContain('clientSecret')
     expect(adsRequests.some((req) => req.url.host === 'api.airtable.com')).toBe(true)
-    expect((await repo.listConnections()).some((conn) => conn.id === done.body.source.id)).toBe(true)
+    expect((await repo.listConnections()).some((conn) => conn.id === done.body.source.id)).toBe(
+      true,
+    )
   })
 
   it('connects Meta Ads by consent with a long-lived token and no refresh token', async () => {
