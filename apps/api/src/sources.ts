@@ -258,14 +258,17 @@ export async function replaceSourceCredentials(
           workspaceId: repo.workspaceId,
           connectionId: connection.id,
         })
-    if (!(await reconnectMatchesAccount(
-      config,
-      connection.sourceIdentity,
-      oldCredentials,
-      credentials,
-      deps.restEgress,
-      deps.restTransport,
-    ))) throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+    if (
+      !(await reconnectMatchesAccount(
+        config,
+        connection.sourceIdentity,
+        oldCredentials,
+        credentials,
+        deps.restEgress,
+        deps.restTransport,
+      ))
+    )
+      throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
   } catch (error) {
     if (error instanceof AccountIdentityVerificationError)
       throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
@@ -501,10 +504,11 @@ export async function activateRestSource(
           await repo.listConnections(),
           draft.config,
           verifiedIdentity,
-          (connectionId) => deps.runtime.vault.get(repo, {
-            workspaceId: repo.workspaceId,
-            connectionId,
-          }),
+          (connectionId) =>
+            deps.runtime.vault.get(repo, {
+              workspaceId: repo.workspaceId,
+              connectionId,
+            }),
           deps.restEgress,
           deps.restTransport,
         )
@@ -645,11 +649,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   // Owner-only, on-demand provider evidence, separate from minimized canonical analytics.
   // Existing stored MoySklad connections can read these fixed collections with their vault
   // token; no existing source configuration, sync cursor or revenue mapping is mutated.
-  const moyskladRead = async (
-    c: Context<Env>,
-    positions = false,
-    coverageOnly = false,
-  ) => {
+  const moyskladRead = async (c: Context<Env>, positions = false, coverageOnly = false) => {
     const { repo } = await access(c, 'integrations.manage')
     if (!probeLimiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
@@ -662,8 +662,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     )
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     const collection = moyskladCollection(c.req.param('collection'))
-    if (!collection)
-      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    if (!collection) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     const path = positions
       ? moyskladPositionsPath(collection.key, c.req.param('documentId'))
       : collection.path
@@ -677,16 +676,18 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       auth: stored.auth,
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
       timezone: '+03:00',
-      resources: [{
-        key: 'moysklad_read',
-        entityType: 'product_or_service',
-        path,
-        responseRoot: 'rows',
-        idPath: 'id',
-        pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
-        pageSize: limit,
-        timeoutMs: 30_000,
-      }],
+      resources: [
+        {
+          key: 'moysklad_read',
+          entityType: 'product_or_service',
+          path,
+          responseRoot: 'rows',
+          idPath: 'id',
+          pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+          pageSize: limit,
+          timeoutMs: 30_000,
+        },
+      ],
     })
     if (!parsed.ok) throw new HttpError(500, 'VALIDATION_FAILED', 'errors.validation')
     const credentials = await runtime.vault.get(repo, {
@@ -708,18 +709,26 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       )
       const body = page.response.body
       const reportedSize =
-        body && typeof body === 'object' && !Array.isArray(body) &&
-        'meta' in body && body.meta && typeof body.meta === 'object' &&
-        'size' in body.meta && typeof body.meta.size === 'number'
+        body &&
+        typeof body === 'object' &&
+        !Array.isArray(body) &&
+        'meta' in body &&
+        body.meta &&
+        typeof body.meta === 'object' &&
+        'size' in body.meta &&
+        typeof body.meta.size === 'number'
           ? body.meta.size
           : null
       if (coverageOnly) {
         c.header('Cache-Control', 'no-store, private')
         return c.json({
           collection: collection.key,
-          state: reportedSize === 0 && page.records.length === 0
-            ? 'empty'
-            : reportedSize === null ? 'available_unverified' : 'available',
+          state:
+            reportedSize === 0 && page.records.length === 0
+              ? 'empty'
+              : reportedSize === null
+                ? 'available_unverified'
+                : 'available',
           checkedAt: now().toISOString(),
           reportedTotal: reportedSize,
           // Null is not zero; this endpoint does not measure the durable read store.
@@ -793,26 +802,37 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const connection = await restConnection(repo, c.req.param('connectionId'))
     const stored = storedConfig(connection)
-    if (stored.template !== 'moysklad' ||
-        stored.baseUrl !== 'https://api.moysklad.ru/api/remap/1.2' ||
-        (stored.auth.kind !== 'bearer' && stored.auth.kind !== 'basic'))
+    if (
+      stored.template !== 'moysklad' ||
+      stored.baseUrl !== 'https://api.moysklad.ru/api/remap/1.2' ||
+      (stored.auth.kind !== 'bearer' && stored.auth.kind !== 'basic')
+    )
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     const parsed = parseRestConfig({
       baseUrl: stored.baseUrl,
       auth: stored.auth,
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
-      resources: [{
-        key: 'moysklad_context', entityType: 'product_or_service',
-        path: '/context/employee', responseRoot: '', idPath: 'id',
-        pagination: { kind: 'none' }, pageSize: 1, timeoutMs: 30_000,
-      }],
+      resources: [
+        {
+          key: 'moysklad_context',
+          entityType: 'product_or_service',
+          path: '/context/employee',
+          responseRoot: '',
+          idPath: 'id',
+          pagination: { kind: 'none' },
+          pageSize: 1,
+          timeoutMs: 30_000,
+        },
+      ],
     })
     if (!parsed.ok) throw new HttpError(500, 'VALIDATION_FAILED', 'errors.validation')
     const credentials = await runtime.vault.get(repo, {
-      workspaceId: repo.workspaceId, connectionId: connection.id,
+      workspaceId: repo.workspaceId,
+      connectionId: connection.id,
     })
     const client = createRestClient({
-      config: parsed.value, policy,
+      config: parsed.value,
+      policy,
       ...(deps.restTransport ? { transport: deps.restTransport } : {}),
     })
     try {
@@ -849,24 +869,23 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       connectionId: connection.id,
       mode: 'on_demand_read_only',
       collections: Object.entries(MOYSKLAD_READ_COLLECTIONS).map(([key, item]) => ({
-        key, group: item.group,
+        key,
+        group: item.group,
       })),
       importedIntoCanonicalAnalytics: false,
     })
   })
 
-  app.get(
-    '/workspaces/:workspaceId/connections/:connectionId/moysklad/coverage/:collection',
-    (c) => moyskladRead(c, false, true),
+  app.get('/workspaces/:workspaceId/connections/:connectionId/moysklad/coverage/:collection', (c) =>
+    moyskladRead(c, false, true),
   )
 
   app.get(
     '/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection/:documentId/positions',
     (c) => moyskladRead(c, true),
   )
-  app.get(
-    '/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection',
-    (c) => moyskladRead(c),
+  app.get('/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection', (c) =>
+    moyskladRead(c),
   )
 
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
@@ -1077,14 +1096,17 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     if (body['secrets'] !== undefined) {
       // The config editor must not bypass OAuth/manual reconnect account checks.
       try {
-        if (!(await reconnectMatchesAccount(
-          currentConfig,
-          connection.sourceIdentity,
-          storedCredentials,
-          secretsForVault(parsedSecrets.value),
-          policy,
-          deps.restTransport,
-        ))) throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+        if (
+          !(await reconnectMatchesAccount(
+            currentConfig,
+            connection.sourceIdentity,
+            storedCredentials,
+            secretsForVault(parsedSecrets.value),
+            policy,
+            deps.restTransport,
+          ))
+        )
+          throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
       } catch (error) {
         if (error instanceof AccountIdentityVerificationError)
           throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')

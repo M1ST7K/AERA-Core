@@ -43,7 +43,9 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
   const path = first.path
   const capture = (pattern: RegExp, input = path) => input.match(pattern)?.[1]
   const segment = (text: unknown) =>
-    typeof text === 'string' && text.length > 0 && text.length <= 180 &&
+    typeof text === 'string' &&
+    text.length > 0 &&
+    text.length <= 180 &&
     /^[a-zA-Z0-9_.:@/-]+$/.test(text)
       ? text // provider IDs and Airtable base/table IDs can be case-sensitive
       : undefined
@@ -52,30 +54,47 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
     return safe ? `catalog:${template}:${safe}` : undefined
   }
   const originWithPath = () => id(host + origin.pathname.replace(/\/+$/, ''))
-  const fromHost = (domain: RegExp) => domain.test(host) ? id(host) : undefined
+  const fromHost = (domain: RegExp) => (domain.test(host) ? id(host) : undefined)
   const fromPath = (regex: RegExp) => id(capture(regex))
-  const data = first.body && typeof first.body === 'object' && !Array.isArray(first.body)
-    ? first.body as Record<string, unknown> : {}
-  const v = data['variables'] && typeof data['variables'] === 'object'
-    ? data['variables'] as Record<string, unknown> : {}
+  const data =
+    first.body && typeof first.body === 'object' && !Array.isArray(first.body)
+      ? (first.body as Record<string, unknown>)
+      : {}
+  const v =
+    data['variables'] && typeof data['variables'] === 'object'
+      ? (data['variables'] as Record<string, unknown>)
+      : {}
   const query = first.query as Readonly<Record<string, string>>
   const header = (name: string) =>
     Object.entries(config.staticHeaders).find(([key]) => key.toLowerCase() === name)?.[1]
 
   switch (template) {
-    case 'airtable': return id(capture(/^\/(app[A-Za-z0-9]+\/tbl[A-Za-z0-9]+)$/))
-    case 'google-analytics': return fromPath(/^\/properties\/([1-9]\d*):runReport$/)
-    case 'google-ads': return fromPath(/^\/customers\/(\d{10})\/googleAds:search$/)
-    case 'meta-ads': return fromPath(/^\/act_(\d+)\/insights$/)
-    case 'shopify': return fromHost(/^[a-z0-9-]+\.myshopify\.com$/)
-    case 'pipedrive': return fromHost(/^[a-z0-9-]+\.pipedrive\.com$/)
-    case 'bitrix24': return fromHost(/^[a-z0-9-]+\.bitrix24\.(ru|com|by|kz)$/)
-    case 'kommo': return fromHost(/^[a-z0-9-]+\.kommo\.com$/)
-    case 'freshsales': return fromHost(/^[a-z0-9-]+\.myfreshworks\.com$/)
-    case 'retailcrm': return fromHost(/^[a-z0-9-]+\.retailcrm\.ru$/)
-    case 'planfix': return fromHost(/^[a-z0-9-]+\.planfix\.ru$/)
-    case 'insales': return fromHost(/^[a-z0-9-]+\.myinsales\.ru$/)
-    case 'activecampaign': return fromHost(/^[a-z0-9-]+\.api-[a-z0-9]+\.com$/)
+    case 'airtable':
+      return id(capture(/^\/(app[A-Za-z0-9]+\/tbl[A-Za-z0-9]+)$/))
+    case 'google-analytics':
+      return fromPath(/^\/properties\/([1-9]\d*):runReport$/)
+    case 'google-ads':
+      return fromPath(/^\/customers\/(\d{10})\/googleAds:search$/)
+    case 'meta-ads':
+      return fromPath(/^\/act_(\d+)\/insights$/)
+    case 'shopify':
+      return fromHost(/^[a-z0-9-]+\.myshopify\.com$/)
+    case 'pipedrive':
+      return fromHost(/^[a-z0-9-]+\.pipedrive\.com$/)
+    case 'bitrix24':
+      return fromHost(/^[a-z0-9-]+\.bitrix24\.(ru|com|by|kz)$/)
+    case 'kommo':
+      return fromHost(/^[a-z0-9-]+\.kommo\.com$/)
+    case 'freshsales':
+      return fromHost(/^[a-z0-9-]+\.myfreshworks\.com$/)
+    case 'retailcrm':
+      return fromHost(/^[a-z0-9-]+\.retailcrm\.ru$/)
+    case 'planfix':
+      return fromHost(/^[a-z0-9-]+\.planfix\.ru$/)
+    case 'insales':
+      return fromHost(/^[a-z0-9-]+\.myinsales\.ru$/)
+    case 'activecampaign':
+      return fromHost(/^[a-z0-9-]+\.api-[a-z0-9]+\.com$/)
     case 'woocommerce':
     case 'onec_odata':
       return originWithPath()
@@ -96,18 +115,39 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
         : undefined
     }
     case 'monday_crm':
-      return id(Array.isArray(v['board']) && v['board'].length === 1 ? String(v['board'][0]) : undefined)
-    case 'ozon': return id(header('client-id'))
-    case 'tbank': return id(query['accountNumber'])
-    case 'iiko': return id(Array.isArray(data['organizationIds']) && data['organizationIds'].length === 1 ? data['organizationIds'][0] : undefined)
-    case 'roistat': return id(query['project'])
-    case 'calltouch': return fromPath(/^\/(\d+)\/calls-diary\/calls$/)
-    case 'yandex_metrica': return id(query['ids'])
-    case 'yandex_market': return fromPath(/^\/v1\/businesses\/(\d+)\/orders$/)
+      return id(
+        Array.isArray(v['board']) && v['board'].length === 1 ? String(v['board'][0]) : undefined,
+      )
+    case 'ozon':
+      return id(header('client-id'))
+    case 'tbank':
+      return id(query['accountNumber'])
+    case 'iiko':
+      return id(
+        Array.isArray(data['organizationIds']) && data['organizationIds'].length === 1
+          ? data['organizationIds'][0]
+          : undefined,
+      )
+    case 'roistat':
+      return id(query['project'])
+    case 'calltouch':
+      return fromPath(/^\/(\d+)\/calls-diary\/calls$/)
+    case 'yandex_metrica':
+      return id(query['ids'])
+    case 'yandex_market':
+      return fromPath(/^\/v1\/businesses\/(\d+)\/orders$/)
     // The login is a representative, not the advertiser ID; authenticate Clients.get.
-    case 'yandex-direct': return undefined
-    case 'calendly': return id(capture(/^https:\/\/api\.calendly\.com\/organizations\/([a-z0-9-]+)$/i, query['organization'] ?? ''))
-    default: return undefined
+    case 'yandex-direct':
+      return undefined
+    case 'calendly':
+      return id(
+        capture(
+          /^https:\/\/api\.calendly\.com\/organizations\/([a-z0-9-]+)$/i,
+          query['organization'] ?? '',
+        ),
+      )
+    default:
+      return undefined
   }
 }
 
@@ -134,23 +174,28 @@ export async function verifiedRemoteAccountIdentity(
   const probes: Record<string, { url: string; key: string; check: RegExp }> = {
     hubspot: {
       url: 'https://api.hubapi.com/integrations/v1/me',
-      key: 'portalId', check: /^[1-9]\d{0,19}$/,
+      key: 'portalId',
+      check: /^[1-9]\d{0,19}$/,
     },
     moysklad: {
       url: 'https://api.moysklad.ru/api/remap/1.2/context/employee',
-      key: 'accountId', check: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      key: 'accountId',
+      check: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     },
     stripe: {
       url: 'https://api.stripe.com/v1/account',
-      key: 'id', check: /^acct_[A-Za-z0-9]{8,50}$/,
+      key: 'id',
+      check: /^acct_[A-Za-z0-9]{8,50}$/,
     },
     square: {
       url: 'https://connect.squareup.com/v2/merchants/me',
-      key: 'merchant.id', check: /^[A-Z0-9]{8,40}$/,
+      key: 'merchant.id',
+      check: /^[A-Z0-9]{8,40}$/,
     },
     wildberries: {
       url: 'https://common-api.wildberries.ru/api/v1/seller-info',
-      key: 'sid', check: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+      key: 'sid',
+      check: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
     },
     calendly: {
       url: 'https://api.calendly.com/users/me',
@@ -160,7 +205,8 @@ export async function verifiedRemoteAccountIdentity(
     zendesk_sell: {
       // The account ID, not the authenticating agent's user ID, is stable.
       url: 'https://api.getbase.com/v2/accounts/self',
-      key: 'data.id', check: /^[1-9]\d{0,19}$/,
+      key: 'data.id',
+      check: /^[1-9]\d{0,19}$/,
     },
   }
   // Stable account IDs used in Basic Auth are not passwords or fingerprints.
@@ -179,13 +225,14 @@ export async function verifiedRemoteAccountIdentity(
     if (
       config.baseUrl !== 'https://api.direct.yandex.com/json/v501' ||
       (config.auth.kind !== 'bearer' && config.auth.kind !== 'oauth2')
-    ) throw new AccountIdentityVerificationError()
+    )
+      throw new AccountIdentityVerificationError()
     const token = config.auth.kind === 'oauth2' ? credentials['accessToken'] : credentials['token']
     if (!token) throw new AccountIdentityVerificationError()
-    const login = Object.entries(config.staticHeaders)
-      .find(([name]) => name.toLowerCase() === 'client-login')?.[1]
-    if (login && !/^[A-Za-z0-9._-]{1,64}$/.test(login))
-      throw new AccountIdentityVerificationError()
+    const login = Object.entries(config.staticHeaders).find(
+      ([name]) => name.toLowerCase() === 'client-login',
+    )?.[1]
+    if (login && !/^[A-Za-z0-9._-]{1,64}$/.test(login)) throw new AccountIdentityVerificationError()
     // The canonical advertiser ClientId is shared across different representatives;
     // Client-Login scopes agency tokens to the selected advertiser.
     let response: Awaited<ReturnType<RestTransport>>
@@ -197,7 +244,11 @@ export async function verifiedRemoteAccountIdentity(
         headers: {
           accept: 'application/json',
           'content-type': 'application/json',
-          ...authHeaders(config.auth, credentials, config.auth.kind === 'oauth2' ? token : undefined),
+          ...authHeaders(
+            config.auth,
+            credentials,
+            config.auth.kind === 'oauth2' ? token : undefined,
+          ),
           ...(login ? { 'Client-Login': login } : {}),
         },
         timeoutMs: 8_000,
@@ -207,15 +258,25 @@ export async function verifiedRemoteAccountIdentity(
       throw new AccountIdentityVerificationError()
     }
     const body = response.body
-    const result = body && typeof body === 'object' && !Array.isArray(body)
-      ? (body as Record<string, unknown>)['result'] : undefined
-    const clients = result && typeof result === 'object' && !Array.isArray(result)
-      ? (result as Record<string, unknown>)['Clients'] : undefined
+    const result =
+      body && typeof body === 'object' && !Array.isArray(body)
+        ? (body as Record<string, unknown>)['result']
+        : undefined
+    const clients =
+      result && typeof result === 'object' && !Array.isArray(result)
+        ? (result as Record<string, unknown>)['Clients']
+        : undefined
     const only = Array.isArray(clients) && clients.length === 1 ? clients[0] : undefined
-    const raw = only && typeof only === 'object' && !Array.isArray(only)
-      ? (only as Record<string, unknown>)['ClientId'] : undefined
-    const accountId = typeof raw === 'number' && Number.isSafeInteger(raw)
-      ? String(raw) : typeof raw === 'string' ? raw : ''
+    const raw =
+      only && typeof only === 'object' && !Array.isArray(only)
+        ? (only as Record<string, unknown>)['ClientId']
+        : undefined
+    const accountId =
+      typeof raw === 'number' && Number.isSafeInteger(raw)
+        ? String(raw)
+        : typeof raw === 'string'
+          ? raw
+          : ''
     if (response.status !== 200 || !/^[1-9]\d{0,19}$/.test(accountId))
       throw new AccountIdentityVerificationError()
     return `account:yandex-direct:${accountId}`
@@ -232,16 +293,22 @@ export async function verifiedRemoteAccountIdentity(
     calendly: 'https://api.calendly.com',
     zendesk_sell: 'https://api.getbase.com/v2',
   }
-  if (!provider || config.baseUrl !== expected[provider]) throw new AccountIdentityVerificationError()
+  if (!provider || config.baseUrl !== expected[provider])
+    throw new AccountIdentityVerificationError()
   const token = credentials['accessToken']
-  const headers = authHeaders(config.auth, credentials, config.auth.kind === 'oauth2' ? token : undefined)
+  const headers = authHeaders(
+    config.auth,
+    credentials,
+    config.auth.kind === 'oauth2' ? token : undefined,
+  )
   if (config.auth.kind === 'oauth2' && !token) throw new AccountIdentityVerificationError()
   if (
     config.auth.kind !== 'bearer' &&
     config.auth.kind !== 'basic' &&
     config.auth.kind !== 'oauth2' &&
     !(provider === 'wildberries' && config.auth.kind === 'header_template')
-  ) throw new AccountIdentityVerificationError()
+  )
+    throw new AccountIdentityVerificationError()
   let response: Awaited<ReturnType<RestTransport>>
   try {
     response = await transport({
@@ -253,24 +320,35 @@ export async function verifiedRemoteAccountIdentity(
   } catch {
     throw new AccountIdentityVerificationError()
   }
-  if (response.status !== 200 || !response.body || typeof response.body !== 'object' || Array.isArray(response.body))
-    throw new AccountIdentityVerificationError()
-  const value = probe.key.split('.').reduce<unknown>(
-    (current, field) =>
-      current && typeof current === 'object' && !Array.isArray(current)
-        ? (current as Record<string, unknown>)[field] : undefined,
-    response.body,
+  if (
+    response.status !== 200 ||
+    !response.body ||
+    typeof response.body !== 'object' ||
+    Array.isArray(response.body)
   )
-  const canonical = typeof value === 'number' && Number.isSafeInteger(value)
-    ? String(value)
-    : typeof value === 'string' ? value : ''
+    throw new AccountIdentityVerificationError()
+  const value = probe.key
+    .split('.')
+    .reduce<unknown>(
+      (current, field) =>
+        current && typeof current === 'object' && !Array.isArray(current)
+          ? (current as Record<string, unknown>)[field]
+          : undefined,
+      response.body,
+    )
+  const canonical =
+    typeof value === 'number' && Number.isSafeInteger(value)
+      ? String(value)
+      : typeof value === 'string'
+        ? value
+        : ''
   if (!probe.check.test(canonical)) throw new AccountIdentityVerificationError()
   if (provider === 'calendly' && config.resources[0]?.query['organization'] !== canonical)
     throw new AccountIdentityVerificationError()
   // Only UUIDs are canonicalized case-insensitively; merchant and token-derived
   // account IDs (Stripe/Square/Calendly) may be case-sensitive.
-  const normalized = provider === 'moysklad' || provider === 'wildberries'
-    ? canonical.toLowerCase() : canonical
+  const normalized =
+    provider === 'moysklad' || provider === 'wildberries' ? canonical.toLowerCase() : canonical
   return `account:${provider}:${normalized}`
 }
 
@@ -297,7 +375,8 @@ export async function hasActiveLegacySourceDuplicate(
       existing.health.status === 'disconnected' ||
       existing.sourceIdentity ||
       existing.config?.['template'] !== newConfig.template
-    ) continue
+    )
+      continue
     const parsed = parseRestConfig(existing.config)
     if (!parsed.ok) throw new AccountIdentityVerificationError()
 
@@ -305,7 +384,12 @@ export async function hasActiveLegacySourceDuplicate(
     if (!oldIdentity) {
       try {
         const credentials = await readLegacyCredentials(existing.id)
-        oldIdentity = await verifiedRemoteAccountIdentity(parsed.value, credentials, policy, transport)
+        oldIdentity = await verifiedRemoteAccountIdentity(
+          parsed.value,
+          credentials,
+          policy,
+          transport,
+        )
       } catch {
         // Never expose a provider error or secret from a historical credential.
         throw new AccountIdentityVerificationError()
@@ -335,9 +419,9 @@ export async function reconnectMatchesAccount(
   if (!next) return true
   const previous = storedIdentity?.startsWith('rest-api:')
     ? storedIdentity.slice('rest-api:'.length)
-    : storedIdentity ??
+    : (storedIdentity ??
       (oldCredentials
         ? await verifiedRemoteAccountIdentity(config, oldCredentials, policy, transport)
-        : undefined)
+        : undefined))
   return previous === next
 }
