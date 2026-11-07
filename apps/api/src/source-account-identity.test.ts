@@ -7,6 +7,7 @@ import {
   reconnectMatchesAccount,
 } from './source-account-identity'
 import type { RestConfig, RestTransport } from '@aera/connector-rest'
+import type { Connection } from '@aera/domain'
 
 function config(template: string, baseUrl: string, path: string, extras: Record<string, unknown> = {}): RestConfig {
   return {
@@ -121,12 +122,15 @@ describe('legacy active connection dedup preflight', () => {
     path: string,
     status: 'connected' | 'disconnected' = 'connected',
     overrides: Record<string, unknown> = {},
-  ) => ({
-    id,
-    providerKey: 'rest-api',
-    health: { status },
-    config: { ...config(template, baseUrl, path), ...overrides },
-  }) as never
+  ) => {
+    const { timezone: _invalidTestTimezone, ...canonical } = config(template, baseUrl, path)
+    return {
+      id,
+      providerKey: 'rest-api',
+      health: { status },
+      config: { ...canonical, ...overrides },
+    } as unknown as Connection
+  }
 
   it('rejects same Airtable table despite different display names while allowing another table', async () => {
     const a = old('old_table', 'airtable', 'https://api.airtable.com/v0', '/appAbc/tblXyZ')
@@ -179,7 +183,7 @@ describe('legacy active connection dedup preflight', () => {
     ]
     const vault = vi.fn()
     expect(await hasActiveLegacySourceDuplicate(
-      rows as never, incoming, 'catalog:airtable:appAbc/tblXyZ', vault, policy,
+      rows, incoming, 'catalog:airtable:appAbc/tblXyZ', vault, policy,
     )).toBe(false)
     expect(vault).not.toHaveBeenCalled()
   })
