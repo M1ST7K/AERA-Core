@@ -2,7 +2,12 @@ import { startRestFixture, type RestFixture } from '@aera/connector-testkit/rest
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { parseRestConfig, parseRestSecrets, resourceUrl } from './config'
 import type { RestTransport } from './connector'
-import { createRestClient, createRestConnector, restCapabilities, yandexDirectHttpError } from './connector'
+import {
+  createRestClient,
+  createRestConnector,
+  restCapabilities,
+  yandexDirectHttpError,
+} from './connector'
 import { diffMappings, requiredFieldsFor, validateMapping } from './mapping'
 import { parseFieldMaps, parseStatusMaps } from './mapping-input'
 import { currencyExponent, toMinorUnits } from './money'
@@ -22,9 +27,11 @@ describe('Yandex Direct safe provider failure classifications', () => {
     yandexDirectHttpError({ body, status, headers: {}, bytes: 0, durationMs: 1 })
 
   it('distinguishes developer API approval from ordinary invalid parameters, no raw messages', () => {
-    const error = from(JSON.stringify({
-      error: { error_code: 58, error_string: 'sensitive provider message', request_id: 'x' },
-    }))
+    const error = from(
+      JSON.stringify({
+        error: { error_code: 58, error_string: 'sensitive provider message', request_id: 'x' },
+      }),
+    )
     expect(error.code).toBe('PROVIDER_APP_APPROVAL_REQUIRED')
     expect(error.message).not.toContain('sensitive')
     expect(from({ error: { error_code: 8000 } }).code).toBe('VALIDATION_FAILED')
@@ -587,7 +594,15 @@ describe('token exchange: distinguish invalid credentials from broken provider A
         template: 'Bearer {{access_token}}',
         ttlSeconds: 3000,
       },
-      resources: [{ key: 'visits', entityType: 'booking', path: '/visit', idPath: 'id', responseRoot: 'data' }],
+      resources: [
+        {
+          key: 'visits',
+          entityType: 'booking',
+          path: '/visit',
+          idPath: 'id',
+          responseRoot: 'data',
+        },
+      ],
     })
     expect(parsed.ok).toBe(true)
     if (!parsed.ok) throw new Error('Fixture REST config invalid')
@@ -603,11 +618,12 @@ describe('token exchange: distinguish invalid credentials from broken provider A
       }
     }
     const client = createRestClient({ config: parsed.value, transport })
-    const fetch = () => client.fetchPage(
-      parsed.value.resources[0]!,
-      { username: 'operator@example.test', password: 'fixture-secret' },
-      null,
-    )
+    const fetch = () =>
+      client.fetchPage(
+        parsed.value.resources[0]!,
+        { username: 'operator@example.test', password: 'fixture-secret' },
+        null,
+      )
     return { fetch, calls }
   }
 
@@ -618,13 +634,16 @@ describe('token exchange: distinguish invalid credentials from broken provider A
     [404, 'PROVIDER_SCHEMA_CHANGED'],
     [405, 'PROVIDER_SCHEMA_CHANGED'],
     [422, 'VALIDATION_FAILED'],
-  ] as const)('maps login HTTP %i to %s instead of blaming every response on credentials', async (status, code) => {
-    const { fetch, calls } = login(status)
-    await expect(fetch()).rejects.toMatchObject({ code })
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({ pathname: '/api/v2/auth', method: 'POST' })
-    expect(JSON.stringify(calls[0])).toContain('operator@example.test')
-  })
+  ] as const)(
+    'maps login HTTP %i to %s instead of blaming every response on credentials',
+    async (status, code) => {
+      const { fetch, calls } = login(status)
+      await expect(fetch()).rejects.toMatchObject({ code })
+      expect(calls).toHaveLength(1)
+      expect(calls[0]).toMatchObject({ pathname: '/api/v2/auth', method: 'POST' })
+      expect(JSON.stringify(calls[0])).toContain('operator@example.test')
+    },
+  )
 
   it('distinguishes a mismatched token response from a bad password', async () => {
     const { fetch, calls } = login(200, { data: { access_token: 'token-in-another-path' } })
