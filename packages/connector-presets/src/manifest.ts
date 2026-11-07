@@ -116,7 +116,13 @@ export const PROVIDER_REGISTRATION: Readonly<
  * it; the consent summary must say so, and AERA's own write actions stay behind their review.
  */
 // Direct's `direct:api` allows editing advertising materials even though AERA only reads reports.
-const WRITE_CAPABLE_GRANTS: ReadonlySet<string> = new Set(['amocrm', 'kommo', 'bitrix24', 'keap', 'yandex-direct'])
+const WRITE_CAPABLE_GRANTS: ReadonlySet<string> = new Set([
+  'amocrm',
+  'kommo',
+  'bitrix24',
+  'keap',
+  'yandex-direct',
+])
 
 /** Systems handled through the store's own install/approval screen instead of a central app. */
 const PROVIDER_INSTALL: ReadonlySet<string> = new Set(['woocommerce'])
