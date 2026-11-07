@@ -241,6 +241,25 @@ export async function safeGetJson(input: SafeRequest): Promise<JsonResponse> {
       } catch {
         throw new RestHttpError('INVALID_JSON')
       }
+    } else if (
+      response.status >= 400 &&
+      url.hostname === 'api.direct.yandex.com' &&
+      url.pathname.startsWith('/json/v501/') &&
+      response.raw.length <= 16_384
+    ) {
+      // Successful Direct Reports responses are TSV; unsuccessful ones are JSON.
+      // Preserve ONLY its numeric code, never its potentially sensitive raw error body.
+      try {
+        const candidate = JSON.parse(text) as unknown
+        if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+          const error = (candidate as Record<string, unknown>)['error']
+          if (error && typeof error === 'object' && !Array.isArray(error)) {
+            const code = (error as Record<string, unknown>)['error_code']
+            if (typeof code === 'number' && Number.isSafeInteger(code))
+              body = { error: { error_code: code } }
+          }
+        }
+      } catch { /* Preserve HTTP status, no provider text reaches the connector. */ }
     }
     return {
       status: response.status,
