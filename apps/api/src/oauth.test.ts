@@ -1646,6 +1646,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
       ...cb,
       nonce: start.body.nonce,
     })
+    expect(tokenCalls(), `Token endpoint should have been called; status: ${done.status}`).toBe(before + 1)
     expect(done.status, done.text).toBe(201)
     expect(done.text).not.toMatch(/shopify-fixture-token|shopify-fixture-secret-only/)
     expect(tokenCalls()).toBe(before + 1)
