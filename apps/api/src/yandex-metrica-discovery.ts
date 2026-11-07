@@ -14,11 +14,14 @@ type MetadataContext = {
 
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>) : null
+    ? (value as Record<string, unknown>)
+    : null
 }
 
 /** Fixed Yandex host and endpoint, OAuth token sent only in the request header. */
-export async function listYandexMetricaCounters(context: MetadataContext): Promise<YandexMetricaCounter[]> {
+export async function listYandexMetricaCounters(
+  context: MetadataContext,
+): Promise<YandexMetricaCounter[]> {
   const url = new URL('https://api-metrika.yandex.net/management/v1/counters')
   url.searchParams.set('per_page', String(MAX_COUNTERS))
   url.searchParams.set('offset', '1')
@@ -31,26 +34,41 @@ export async function listYandexMetricaCounters(context: MetadataContext): Promi
   if (result.status !== 200) throw new Error('METRICA_COUNTERS_UNAVAILABLE')
   const payload = object(result.body)
   const raw = payload?.['counters']
-  if (!Array.isArray(raw) || raw.length > MAX_COUNTERS ||
-    (typeof payload?.['rows'] === 'number' && payload['rows'] > MAX_COUNTERS))
+  if (
+    !Array.isArray(raw) ||
+    raw.length > MAX_COUNTERS ||
+    (typeof payload?.['rows'] === 'number' && payload['rows'] > MAX_COUNTERS)
+  )
     throw new Error('METRICA_COUNTERS_INVALID')
   const seen = new Set<string>()
   const counters: YandexMetricaCounter[] = []
   for (const item of raw) {
     const counter = object(item)
     const numericId = counter?.['id']
-    const id = typeof numericId === 'number' && Number.isSafeInteger(numericId)
-      ? String(numericId) : typeof numericId === 'string' ? numericId : ''
+    const id =
+      typeof numericId === 'number' && Number.isSafeInteger(numericId)
+        ? String(numericId)
+        : typeof numericId === 'string'
+          ? numericId
+          : ''
     const name = counter?.['name']
     const site = counter?.['site']
-    if (!/^[1-9][0-9]{0,19}$/.test(id) || seen.has(id) ||
-      typeof name !== 'string' || !name.trim() || name.length > 180)
+    if (
+      !/^[1-9][0-9]{0,19}$/.test(id) ||
+      seen.has(id) ||
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.length > 180
+    )
       throw new Error('METRICA_COUNTERS_INVALID')
-    if (site !== undefined && site !== null &&
-      (typeof site !== 'string' || site.length > 255))
+    if (site !== undefined && site !== null && (typeof site !== 'string' || site.length > 255))
       throw new Error('METRICA_COUNTERS_INVALID')
     seen.add(id)
-    counters.push({ id, name: name.trim(), site: typeof site === 'string' && site.trim() ? site : null })
+    counters.push({
+      id,
+      name: name.trim(),
+      site: typeof site === 'string' && site.trim() ? site : null,
+    })
   }
   return counters
 }
