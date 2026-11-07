@@ -123,12 +123,19 @@ export type BuiltinRegistryOptions = {
  * Only the exact official Metrica template/endpoint and known purchase resource qualify.
  */
 export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
-  if (config.template !== 'yandex_metrica' ||
-      config.baseUrl !== 'https://api-metrika.yandex.net/stat/v1') return config
+  if (
+    config.template !== 'yandex_metrica' ||
+    config.baseUrl !== 'https://api-metrika.yandex.net/stat/v1'
+  )
+    return config
   let changed = false
   const resources = config.resources.map((resource) => {
-    if (resource.key !== 'purchases' || resource.path !== '/data' ||
-        resource.entityType !== 'order') return resource
+    if (
+      resource.key !== 'purchases' ||
+      resource.path !== '/data' ||
+      resource.entityType !== 'order'
+    )
+      return resource
     if (resource.maxLookbackDays && resource.maxLookbackDays <= 365) return resource
     changed = true
     return { ...resource, maxLookbackDays: 365 }
