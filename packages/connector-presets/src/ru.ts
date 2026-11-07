@@ -1875,9 +1875,10 @@ const yandexMetrica: ApiPreset = {
         path: '/data',
         query: {
           ids: v['counterId']!,
-          // Yandex API requires the currency-qualified ecommerce revenue metric.
-          // The former 'ecommerceRevenue' (without currency) yields HTTP 400.
-          metrics: `ym:s:ecommerce${v['currency']!}ConvertedRevenue`,
+          // Verified with the owner's consented counter via fixed-host read-only
+          // report: this official metric returns HTTP 200; the failure came from
+          // unbounded historical date1, not a missing revenue metric.
+          metrics: 'ym:s:ecommerceRevenue',
           dimensions: 'ym:s:purchaseID,ym:s:date',
           date2: 'today',
           accuracy: 'full',
