@@ -188,6 +188,8 @@ async function createWebhookSource(
   } catch (error) {
     if (error instanceof EntitlementError)
       throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+    if (error instanceof Error && error.message === 'Webhook flow limit reached')
+      throw new HttpError(409, 'WEBHOOK_FLOW_LIMIT', 'errors.entitlementExceeded')
     if (error instanceof Error && error.message === 'Connection already exists')
       throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
     throw error
