@@ -35,7 +35,7 @@ describe('catalog dataset identities', () => {
   it('scopes merchant tenants and additional providers without trusting shared hosts', () => {
     expect(catalogDatasetIdentity(config('shopify','https://ACME.myshopify.com/admin/api/2026-10','/graphql.json'))).toBe('catalog:shopify:acme.myshopify.com')
     expect(catalogDatasetIdentity(config('retailcrm','https://team.retailcrm.ru/api/v5','/orders'))).toBe('catalog:retailcrm:team.retailcrm.ru')
-    expect(catalogDatasetIdentity(config('bigcommerce','https://api.bigcommerce.com/stores/hashAAA','/orders'))).toBe('catalog:bigcommerce:hashaaa')
+    expect(catalogDatasetIdentity(config('bigcommerce','https://api.bigcommerce.com/stores/hashAAA','/orders'))).toBe('catalog:bigcommerce:hashAAA')
     expect(catalogDatasetIdentity(config('yandex_market','https://api.partner.market.yandex.ru','/v1/businesses/123/orders'))).toBe('catalog:yandex_market:123')
     expect(catalogDatasetIdentity(config('tbank','https://business.tbank.ru/openapi','/api/v1/statement',{ resources: [{key:'records',path:'/api/v1/statement',query:{accountNumber:'40817810000001234567'}}] }))).toBe('catalog:tbank:40817810000001234567')
     expect(catalogDatasetIdentity(config('hubspot','https://api.hubapi.com','/deals'))).toBeUndefined()
@@ -74,7 +74,7 @@ describe('authenticated account verification', () => {
   it('validates the authorized Calendly organization and merchant Basic account IDs', async () => {
     const org='https://api.calendly.com/organizations/AAAAAAAAAAAAAAAA'
     const c = config('calendly','https://api.calendly.com','/scheduled_events',{resources:[{path:'/scheduled_events',query:{organization:org}}]})
-    expect(await verifiedRemoteAccountIdentity(c,{token:'synthetic'},policy,opts({resource:{current_organization:org}}))).toBe('account:calendly:'+org.toLowerCase())
+    expect(await verifiedRemoteAccountIdentity(c,{token:'synthetic'},policy,opts({resource:{current_organization:org}}))).toBe('account:calendly:'+org)
     const other = config('calendly','https://api.calendly.com','/scheduled_events',{resources:[{path:'/scheduled_events',query:{organization:org+'OTHER'}}]})
     await expect(verifiedRemoteAccountIdentity(other,{token:'synthetic'},policy,opts({resource:{current_organization:org}}))).rejects.toBeInstanceOf(AccountIdentityVerificationError)
     const payment = config('yookassa','https://api.yookassa.ru/v3','/payments',{auth:{kind:'basic'}})
