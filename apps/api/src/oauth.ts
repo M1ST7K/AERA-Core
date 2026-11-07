@@ -972,6 +972,104 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     }
   })
 
+  // A single consent can authorize several already-discovered Airtable tables. Each table
+  // remains a distinct source with its own sync, dedup index and explicit entity mapping.
+  app.post('/sources/oauth/airtable/select-batch', async (c) => {
+    const userId = await deps.requireUser(c)
+    if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    const selectionId = bodyString(body, 'selectionId', 128)
+    const raw = body['tables']
+    if (!selectionId || !Array.isArray(raw) || raw.length < 1 || raw.length > 20)
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
+
+    const selected = raw.map((value): { baseId: string; tableId: string; entity: string } | null => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+      const table = value as Record<string, unknown>
+      if (
+        typeof table['baseId'] !== 'string' || !AIRTABLE_BASE_ID.test(table['baseId']) ||
+        typeof table['tableId'] !== 'string' || !AIRTABLE_TABLE_ID.test(table['tableId']) ||
+        typeof table['entity'] !== 'string' ||
+        !['opportunity', 'order', 'lead', 'customer'].includes(table['entity'])
+      )
+        return null
+      return { baseId: table['baseId'], tableId: table['tableId'], entity: table['entity'] }
+    })
+    if (selected.some((item) => item === null))
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
+    const entries = selected.filter((item): item is NonNullable<typeof item> => item !== null)
+    const pending = airtableSelections.peek(selectionId, userId, deps.now())
+    if (!pending) throw invalidSelection()
+    const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
+    // Renewals must target a single existing dataset. Batch activation never mutates that source.
+    if (pending.reconnectId) throw invalidSelection()
+    const grant = airtableSelections.reserveBatch(selectionId, userId, entries, deps.now())
+    if (!grant) throw invalidSelection()
+
+    const results: Array<{
+      baseId: string
+      tableId: string
+      status: 'connected' | 'already_connected' | 'failed'
+      sourceId?: string
+      code?: string
+    }> = []
+    let firstSourceId: string | null = null
+    try {
+      for (const { baseId, tableId, entity } of entries) {
+        try {
+          const activated = await activateGenericPreset(
+            repo,
+            deps,
+            AIRTABLE_PROVIDER,
+            grant.credentials,
+            { baseId, tableId, entity, currency: 'USD' },
+            userId,
+            {},
+            {
+              displayName:
+                'Airtable · ' +
+                (grant.bases.find((base) => base.id === baseId)?.name ?? 'Base') +
+                ' / ' +
+                (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
+              grantedScopes: grant.grantedScopes,
+            },
+          )
+          firstSourceId ??= activated.connection.id
+          results.push({ baseId, tableId, status: 'connected', sourceId: activated.connection.id })
+        } catch (error) {
+          const code = error instanceof HttpError ? error.code : 'SOURCE_CONNECT_FAILED'
+          results.push({
+            baseId,
+            tableId,
+            status: code === 'SOURCE_ALREADY_CONNECTED' ? 'already_connected' : 'failed',
+            code: ['SOURCE_ALREADY_CONNECTED', 'ENTITLEMENT_EXCEEDED'].includes(code)
+              ? code
+              : 'SOURCE_CONNECT_FAILED',
+          })
+        }
+      }
+      if (firstSourceId) {
+        if (grant.attemptId)
+          await repo.transitionConnectAttempt(grant.attemptId, {
+            state: 'COMPLETED_AUTHORIZED',
+            at: deps.now().toISOString(),
+            connectionId: firstSourceId,
+          })
+        if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
+      } else {
+        // No source was created: let the owner retry with the same unexpired grant.
+        airtableSelections.release(selectionId, userId)
+      }
+      return c.json(
+        { workspaceId: grant.workspaceId, results, connected: results.filter((r) => r.status === 'connected').length },
+        results.some((r) => r.status !== 'connected') ? 207 : 201,
+      )
+    } catch (error) {
+      airtableSelections.release(selectionId, userId)
+      throw error
+    }
+  })
+
   app.post('/sources/oauth/:provider/complete', async (c) => {
     const userId = await deps.requireUser(c)
     if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
