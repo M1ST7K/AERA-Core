@@ -160,6 +160,29 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
   }
 }
 
+/**
+ * A source may contain more than one provider dataset. Keep each authenticated
+ * catalog scope stable, while allowing regular query filters and form settings
+ * to evolve without forcing a reconnect. First-resource-only checks are unsafe.
+ */
+export function sameCatalogDatasetScopes(before: RestConfig, after: RestConfig): boolean {
+  if (before.template !== after.template || before.baseUrl !== after.baseUrl ||
+      before.resources.length !== after.resources.length) return false
+  const byKey = new Map(before.resources.map((resource) => [resource.key, resource]))
+  const scoped = Boolean(catalogDatasetIdentity(before) || catalogDatasetIdentity(after))
+  for (const next of after.resources) {
+    const previous = byKey.get(next.key)
+    if (!previous) return false
+    const oldId = catalogDatasetIdentity({ ...before, resources: [previous] })
+    const newId = catalogDatasetIdentity({ ...after, resources: [next] })
+    if (oldId !== newId) return false
+    // For a secondary resource with no parsable account/dataset identifier,
+    // fail closed on changing its endpoint rather than silently mixing data.
+    if (scoped && !oldId && previous.path !== next.path) return false
+  }
+  return true
+}
+
 /** A failed/malformed who-am-I response must never silently make a duplicate source. */
 export class AccountIdentityVerificationError extends Error {
   readonly code = 'SOURCE_IDENTITY_UNVERIFIED'
