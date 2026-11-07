@@ -700,7 +700,9 @@ export class MemoryTenantStore implements TenantStore {
             workspaceId: existing.workspaceId,
             kind: existing.kind,
             providerKey: existing.providerKey,
-            sourceIdentity: existing.sourceIdentity,
+            ...(existing.sourceIdentity !== undefined
+              ? { sourceIdentity: existing.sourceIdentity }
+              : {}),
             createdAt: existing.createdAt,
           }),
         )
