@@ -425,6 +425,15 @@ async function executeLeasedSync(
         batch.events,
       )
       accumulate(stats, pageStats)
+      // A page is not checkpointable while any of its provider rows failed canonical
+      // normalization. Keep the last committed cursor so the next authorized poll
+      // fetches the failed snapshot again; successfully ingested rows are idempotent.
+      // Otherwise advancing the watermark makes a failed raw envelope unreachable.
+      if (pageStats.failed > 0) {
+        if (!job.warnings.includes('NORMALIZATION_FAILED'))
+          job.warnings.push('NORMALIZATION_FAILED')
+        break
+      }
       cursor = batch.nextCursor
       assertLease()
       if (kind !== 'reconciliation') await repo.setCursor(connectionId, cursorKind, cursor)
