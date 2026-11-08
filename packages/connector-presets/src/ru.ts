@@ -1890,7 +1890,8 @@ const yandexMetrica: ApiPreset = {
         pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit', firstOffset: 1 },
         pageSize: 200,
         idPath: 'dimensions[0].name',
-        idSuffixPaths: ['dimensions[1].name'],
+        // Source IDs are locale-independent; names change with lang/translation.
+        idSuffixPaths: ['dimensions[1].id'],
         createdAtPath: 'dimensions[0].name',
       },
       {
@@ -1926,7 +1927,7 @@ const yandexMetrica: ApiPreset = {
         views: { path: 'metrics[2]' },
         campaignName: { path: 'dimensions[1].name' },
         adAccountId: { fixed: v['counterId']! },
-        utm: { source: { path: 'dimensions[1].name' } },
+        utm: { source: { path: 'dimensions[1].id' } },
       },
       purchases: {
         amount: { path: 'metrics[0]', unit: 'major' },
