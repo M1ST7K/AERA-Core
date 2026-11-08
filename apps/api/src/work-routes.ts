@@ -695,6 +695,7 @@ export async function projectPendingNativeImports(
   now: () => Date,
   jobId?: string,
   limit = 50,
+  actorAllowed?: (actorId: string) => Promise<boolean>,
 ): Promise<number> {
   const pending = await repo.work().read((engine) => engine.pendingNativeImportProjections(limit, jobId))
   if (pending.length === 0) return 0
@@ -703,6 +704,7 @@ export async function projectPendingNativeImports(
     : null
   let projected = 0
   for (const { jobId: importId, record, actorId } of pending) {
+    if (actorAllowed && !(await actorAllowed(actorId))) continue
     const command = nativeCreate(record, pipeline)
     if (!command) continue
     try {
@@ -740,6 +742,7 @@ export async function reconcilePendingNativeImports(
   records: NativeRecords,
   now: () => Date,
   maxWorkspaces = 20,
+  canProcess?: (workspaceId: string) => Promise<boolean>,
 ): Promise<number> {
   const workspaceIds = await store.listWorkspaceIds()
   if (!workspaceIds.length || maxWorkspaces <= 0) return 0
@@ -750,7 +753,15 @@ export async function reconcilePendingNativeImports(
     const workspaceId = workspaceIds[(first + offset) % workspaceIds.length]!
     try {
       const repo = await store.forWorkspace(workspaceId)
-      total += await projectPendingNativeImports(records, workspaceId, repo, now, undefined, 50)
+      const workspace = await repo.getWorkspace()
+      if ((workspace.status ?? 'active') !== 'active' ||
+          (canProcess && !(await canProcess(workspaceId)))) continue
+      total += await projectPendingNativeImports(
+        records, workspaceId, repo, now, undefined, 50,
+        async (actorId) => (await store.listMemberships(actorId)).some(
+          (membership) => membership.workspaceId === workspaceId && membership.status === 'active',
+        ),
+      )
     } catch (error) {
       // One broken tenant must not block recovery for every other tenant.
       console.error('[work-import] native projection sweep deferred',
