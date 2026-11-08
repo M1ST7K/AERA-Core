@@ -1,0 +1,85 @@
+import { deflateRawSync } from 'node:zlib'
+import { describe, expect, it } from 'vitest'
+import { encodeTable, parseXlsx } from './work-bytes'
+
+type ZipItem = { name: string; payload: Buffer; compress?: boolean; descriptor?: boolean; advertisedSize?: number }
+function zip(items: ZipItem[]) {
+  const parts: Buffer[] = []
+  const central: Buffer[] = []
+  let offset = 0
+  for (const item of items) {
+    const name = Buffer.from(item.name)
+    const stored = item.compress ? deflateRawSync(item.payload) : item.payload
+    const flags = item.descriptor ? 8 : 0
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(flags, 6)
+    local.writeUInt16LE(item.compress ? 8 : 0, 8)
+    if (!item.descriptor) {
+      local.writeUInt32LE(stored.length, 18)
+      local.writeUInt32LE(item.payload.length, 22)
+    }
+    local.writeUInt16LE(name.length, 26)
+    const descriptor = Buffer.alloc(item.descriptor ? 16 : 0)
+    if (item.descriptor) {
+      descriptor.writeUInt32LE(0x08074b50, 0)
+      descriptor.writeUInt32LE(stored.length, 8)
+      descriptor.writeUInt32LE(item.payload.length, 12)
+    }
+    const dir = Buffer.alloc(46)
+    dir.writeUInt32LE(0x02014b50, 0)
+    dir.writeUInt16LE(20, 4)
+    dir.writeUInt16LE(20, 6)
+    dir.writeUInt16LE(flags, 8)
+    dir.writeUInt16LE(item.compress ? 8 : 0, 10)
+    dir.writeUInt32LE(stored.length, 20)
+    dir.writeUInt32LE(item.advertisedSize ?? item.payload.length, 24)
+    dir.writeUInt16LE(name.length, 28)
+    dir.writeUInt32LE(offset, 42)
+    parts.push(local, name, stored, descriptor)
+    central.push(dir, name)
+    offset += local.length + name.length + stored.length + descriptor.length
+  }
+  const directory = Buffer.concat(central)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(items.length, 8)
+  end.writeUInt16LE(items.length, 10)
+  end.writeUInt32LE(directory.length, 12)
+  end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...parts, directory, end])
+}
+
+const worksheet = Buffer.from('<worksheet><sheetData><row><c t="inlineStr"><is><t>name</t></is></c></row><row><c t="inlineStr"><is><t>Ada</t></is></c></row></sheetData></worksheet>')
+
+describe('XLSX Core import ZIP boundary', () => {
+  it.each([false, true])('handles central-directory XLSX descriptor=%s', (descriptor) => {
+    for (const compress of [false, true]) {
+      const bytes = zip([{ name: 'xl/worksheets/sheet1.xml', payload: worksheet, compress, descriptor }])
+      expect(parseXlsx(bytes)).toEqual({ headers: ['name'], rows: [['Ada']] })
+    }
+  })
+  it('fails closed on truncated central directory', () => {
+    const data = zip([{ name: 'xl/worksheets/sheet1.xml', payload: worksheet }])
+    expect(() => parseXlsx(data.subarray(0, data.length - 1))).toThrow('XLSX_CENTRAL_DIRECTORY_MISSING')
+  })
+  it('rejects zip bombs before inflation', () => {
+    const bytes = zip([{ name: 'xl/worksheets/sheet1.xml', payload: worksheet, compress: true, advertisedSize: 50_000_000 }])
+    expect(() => parseXlsx(bytes)).toThrow('XLSX_EXPANDED_LIMIT')
+  })
+  it('never trusts the declared uncompressed size, including zero', () => {
+    for (const advertisedSize of [0, worksheet.length + 50]) {
+      const bytes = zip([{ name: 'xl/worksheets/sheet1.xml', payload: worksheet, compress: true, advertisedSize }])
+      expect(() => parseXlsx(bytes)).toThrow()
+    }
+  })
+  it('rejects archives over the entry budget', () => {
+    const bytes = zip(Array.from({ length: 129 }, (_, i) => ({ name: 'x' + i, payload: Buffer.from('x') })))
+    expect(() => parseXlsx(bytes)).toThrow('XLSX_DIRECTORY_INVALID')
+  })
+  it('preserves Core-generated XLSX round trip', () => {
+    const exported = encodeTable('xlsx', ['name'], [['Ada']])
+    expect(parseXlsx(exported.bytes)).toEqual({ headers: ['name'], rows: [['Ada']] })
+  })
+})

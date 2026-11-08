@@ -182,25 +182,93 @@ function zipStored(files: Array<[string, string]>) {
   return Buffer.concat([...parts, centralBytes, end])
 }
 
+const MAX_IMPORT_FILE_BYTES = 5_000_000
+const MAX_XLSX_ENTRY_BYTES = 16 * 1024 * 1024
+const MAX_XLSX_TOTAL_BYTES = 24 * 1024 * 1024
+const MAX_XLSX_ENTRIES = 128
+
+/** Read the ZIP central directory so valid Excel data-descriptor archives are supported.
+ * Only worksheet/shared-string XML is inflated; the remaining entries are validated
+ * against the declared size budgets without allocating their contents.
+ */
 function readZip(bytes: Uint8Array) {
+  if (bytes.byteLength > MAX_IMPORT_FILE_BYTES) throw new Error('XLSX_COMPRESSED_LIMIT')
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const entries = new Map<string, Uint8Array>()
-  let offset = 0
   const decoder = new TextDecoder()
-  while (offset + 30 <= bytes.length && view.getUint32(offset, true) === 0x04034b50) {
-    const method = view.getUint16(offset + 8, true)
-    const compressedSize = view.getUint32(offset + 18, true)
-    const nameLength = view.getUint16(offset + 26, true)
-    const extraLength = view.getUint16(offset + 28, true)
-    const nameStart = offset + 30
-    const dataStart = nameStart + nameLength + extraLength
-    const name = decoder.decode(bytes.slice(nameStart, nameStart + nameLength))
-    const compressed = bytes.slice(dataStart, dataStart + compressedSize)
-    if (method === 0) entries.set(name, compressed)
-    else if (method === 8) entries.set(name, inflateRawSync(compressed))
-    else throw new Error('ZIP_METHOD')
-    offset = dataStart + compressedSize
+
+  // The End of Central Directory can be followed by a ZIP comment (up to 65,535 bytes).
+  let directoryEnd = -1
+  for (let position = bytes.length - 22; position >= Math.max(0, bytes.length - 22 - 65_535); position--) {
+    if (view.getUint32(position, true) === 0x06054b50 &&
+        position + 22 + view.getUint16(position + 20, true) === bytes.length) {
+      directoryEnd = position
+      break
+    }
   }
+  if (directoryEnd < 0) throw new Error('XLSX_CENTRAL_DIRECTORY_MISSING')
+  if (view.getUint16(directoryEnd + 4, true) !== 0 || view.getUint16(directoryEnd + 6, true) !== 0) {
+    throw new Error('XLSX_MULTIDISK_UNSUPPORTED')
+  }
+  const entryCount = view.getUint16(directoryEnd + 10, true)
+  const diskEntries = view.getUint16(directoryEnd + 8, true)
+  const directorySize = view.getUint32(directoryEnd + 12, true)
+  const directoryStart = view.getUint32(directoryEnd + 16, true)
+  if (entryCount !== diskEntries || entryCount > MAX_XLSX_ENTRIES ||
+      directoryStart + directorySize > directoryEnd) {
+    throw new Error('XLSX_DIRECTORY_INVALID')
+  }
+
+  const entries = new Map<string, Uint8Array>()
+  const seen = new Set<string>()
+  let expandedBytes = 0
+  let offset = directoryStart
+  for (let index = 0; index < entryCount; index++) {
+    if (offset + 46 > directoryStart + directorySize || view.getUint32(offset, true) !== 0x02014b50) {
+      throw new Error('XLSX_DIRECTORY_INVALID')
+    }
+    const flags = view.getUint16(offset + 8, true)
+    const method = view.getUint16(offset + 10, true)
+    const compressedSize = view.getUint32(offset + 20, true)
+    const uncompressedSize = view.getUint32(offset + 24, true)
+    const nameLength = view.getUint16(offset + 28, true)
+    const extraLength = view.getUint16(offset + 30, true)
+    const commentLength = view.getUint16(offset + 32, true)
+    const disk = view.getUint16(offset + 34, true)
+    const localOffset = view.getUint32(offset + 42, true)
+    const nextOffset = offset + 46 + nameLength + extraLength + commentLength
+    // ZIP64, encrypted, split archives and unsupported compression methods are rejected.
+    if (nameLength === 0 || nextOffset > directoryStart + directorySize || disk !== 0 ||
+        (flags & 0x0041) !== 0 || (method !== 0 && method !== 8) ||
+        compressedSize === 0xffffffff || uncompressedSize === 0xffffffff ||
+        localOffset === 0xffffffff) {
+      throw new Error('XLSX_DIRECTORY_INVALID')
+    }
+    const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLength))
+    if (seen.has(name)) throw new Error('XLSX_DUPLICATE_ENTRY')
+    seen.add(name)
+    if (localOffset + 30 > directoryStart || view.getUint32(localOffset, true) !== 0x04034b50 ||
+        view.getUint16(localOffset + 8, true) !== method) throw new Error('XLSX_INVALID_ENTRY')
+
+    const localNameLength = view.getUint16(localOffset + 26, true)
+    const localExtraLength = view.getUint16(localOffset + 28, true)
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength
+    if (dataStart > directoryStart || compressedSize > directoryStart - dataStart ||
+        decoder.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)) !== name) {
+      throw new Error('XLSX_INVALID_ENTRY')
+    }
+    const remaining = Math.min(MAX_XLSX_ENTRY_BYTES, MAX_XLSX_TOTAL_BYTES - expandedBytes)
+    if (uncompressedSize > remaining) throw new Error('XLSX_EXPANDED_LIMIT')
+    expandedBytes += uncompressedSize
+    // Ignore irrelevant Office parts, but still account for their advertised size.
+    if (name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name)) {
+      const compressed = bytes.subarray(dataStart, dataStart + compressedSize)
+      const value = method === 0 ? compressed : inflateRawSync(compressed, { maxOutputLength: Math.max(1, remaining) })
+      if (value.byteLength !== uncompressedSize) throw new Error('XLSX_UNCOMPRESSED_SIZE_MISMATCH')
+      entries.set(name, value)
+    }
+    offset = nextOffset
+  }
+  if (offset !== directoryStart + directorySize) throw new Error('XLSX_DIRECTORY_INVALID')
   return entries
 }
 
