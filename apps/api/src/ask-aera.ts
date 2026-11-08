@@ -281,6 +281,27 @@ export async function answerWorkspaceQuestion(input: {
   if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
 
   if (intent?.kind === 'sources' && !structured) {
+    // Connection names themselves are tenant-sensitive metadata. Members without
+    // integrations.read must not enumerate configured providers or their counts.
+    if (!input.actorRole || !workspaceRoleHasPermission(input.actorRole, 'integrations.read')) {
+      const denied = input.locale === 'ru'
+        ? 'Нет права просматривать подключённые системы этого рабочего пространства.'
+        : 'You do not have permission to view this workspace’s integrations.'
+      return {
+        state: 'answered',
+        telegramHtml: denied,
+        response: {
+          workspaceId: input.repo.workspaceId,
+          recognized: true,
+          kind: 'sources',
+          answer: denied,
+          periodDays: null,
+          sources: [],
+          aiRequests: null,
+          context: emptyContext(),
+        },
+      }
+    }
     const connections = await input.repo.listConnections()
     let telegramHtml = composeSources(connections, input.locale)
     // Show *actual stored* canonical coverage alongside connected status for authorized
