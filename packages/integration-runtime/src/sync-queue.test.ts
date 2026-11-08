@@ -142,6 +142,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       }
       const first = await runSync(syncDeps, CRM, 'incremental')
       expect(first.job.state).toBe('partial')
+      expect(first.job.errorCode).toBe('SYNC_SCAN_INCOMPLETE')
       expect(first.job.warnings).toContain('SYNC_SCAN_INCOMPLETE')
       expect(await h.repo.getCursor(CRM, 'incremental')).toBe('resume-from-page-2')
       expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
@@ -237,7 +238,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       await h.enqueue('partial-row')
       expect(await h.tick()).toBe(1)
       expect(await h.job('partial-row')).toMatchObject({
-        state: 'partial', recordsFetched: 1, recordsNormalized: 0,
+        state: 'partial', errorCode: 'NORMALIZATION_FAILED', recordsFetched: 1, recordsNormalized: 0,
       })
       expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
         status: 'degraded', lastErrorCode: 'NORMALIZATION_FAILED', errorCount: 1,
@@ -254,7 +255,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       h.script(() => page('empty-but-still-broken'))
       await h.enqueue('empty-after-partial')
       expect(await h.tick()).toBe(1)
-      expect(await h.job('empty-after-partial')).toMatchObject({ state: 'partial' })
+      expect(await h.job('empty-after-partial')).toMatchObject({ state: 'partial', errorCode: 'NORMALIZATION_FAILED' })
       expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
         status: 'degraded', lastErrorCode: 'NORMALIZATION_FAILED',
       })
@@ -311,7 +312,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       await h.enqueue('mixed-first')
       expect(await h.tick()).toBe(1)
       expect(await h.job('mixed-first')).toMatchObject({
-        state: 'partial', recordsFetched: 2, recordsNormalized: 1,
+        state: 'partial', errorCode: 'NORMALIZATION_FAILED', recordsFetched: 2, recordsNormalized: 1,
       })
       expect(await h.repo.getCursor(CRM, 'incremental')).toBe(startingCursor)
       expect((await h.repo.getConnection(CRM))?.health.status).toBe('degraded')
@@ -345,7 +346,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       }))
       await h.enqueue('partial-rights')
       expect(await h.tick()).toBe(1)
-      expect(await h.job('partial-rights')).toMatchObject({ state: 'partial' })
+      expect(await h.job('partial-rights')).toMatchObject({ state: 'partial', errorCode: 'RESOURCE_UNAVAILABLE' })
       const health = (await h.repo.getConnection(CRM))?.health
       expect(health).toMatchObject({
         status: 'degraded', lastErrorCode: 'RESOURCE_UNAVAILABLE',
