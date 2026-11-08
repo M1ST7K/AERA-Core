@@ -140,6 +140,39 @@ export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
     changed = true
     return { ...resource, maxLookbackDays: 365 }
   })
+  // Existing OAuth connections persist a purchases-only config. Append a read-only
+  // traffic report at runtime, preserving prior resource-index cursors and all secrets.
+  // Only the known official purchase report from this Metrica preset qualifies.
+  const purchases = resources.find((resource) =>
+    resource.key === 'purchases' &&
+    resource.path === '/data' &&
+    resource.entityType === 'order' &&
+    resource.query['metrics'] === 'ym:s:ecommerceRevenue' &&
+    resource.query['dimensions'] === 'ym:s:purchaseID,ym:s:date',
+  )
+  const counter = purchases?.query['ids']
+  if (purchases && counter && /^\d{1,20}$/.test(counter) &&
+      !resources.some((resource) => resource.key === 'traffic_by_source') &&
+      resources.length < 10) {
+    resources.push({
+      ...purchases,
+      key: 'traffic_by_source',
+      entityType: 'marketing_performance',
+      query: {
+        ids: counter,
+        metrics: 'ym:s:visits,ym:s:users,ym:s:pageviews',
+        dimensions: 'ym:s:date,ym:s:lastTrafficSource',
+        date2: 'today',
+        accuracy: 'full',
+      },
+      idPath: 'dimensions[0].name',
+      idSuffixPaths: ['dimensions[1].id'],
+      createdAtPath: 'dimensions[0].name',
+      updatedAtPath: undefined,
+      maxLookbackDays: 365,
+    })
+    changed = true
+  }
   return changed ? { ...config, resources } : config
 }
 
@@ -154,6 +187,21 @@ export function createBuiltinConnectorRegistry(
     return createRestConnector({
       config: capLegacyMetricaLookback(parsed.value),
       capabilities: connection.capabilities,
+      // The legacy saved mapping includes purchases only. Customer mappings win.
+      ...(parsed.value.template === 'yandex_metrica' &&
+      parsed.value.baseUrl === 'https://api-metrika.yandex.net/stat/v1'
+        ? { defaultFieldMaps: {
+            traffic_by_source: {
+              sessions: { path: 'metrics[0]' },
+              activeUsers: { path: 'metrics[1]' },
+              views: { path: 'metrics[2]' },
+              utm: { source: { path: 'dimensions[1].id' } },
+              ...(parsed.value.resources.find(r => r.key === 'purchases')?.query['ids']
+                ? { adAccountId: { fixed: parsed.value.resources.find(r => r.key === 'purchases')!.query['ids']! } }
+                : {}),
+            },
+          } }
+        : {}),
       policy: options.restEgress ?? DEFAULT_EGRESS_POLICY,
       ...(options.restTransport ? { transport: options.restTransport } : {}),
       ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
