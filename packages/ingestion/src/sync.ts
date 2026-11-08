@@ -434,7 +434,14 @@ async function executeLeasedSync(
     }
     if (!scanComplete && !job.warnings.includes('SYNC_SCAN_INCOMPLETE'))
       job.warnings.push('SYNC_SCAN_INCOMPLETE')
-    job.state = stats.failed > 0 || !scanComplete ? 'partial' : 'succeeded'
+    const unresolvedRaw = await repo.hasUnprocessedRawEnvelopes(
+      connectionId, ctx.mapping?.version ?? null,
+    )
+    if (unresolvedRaw && !job.warnings.includes('UNRESOLVED_RAW_FAILURES'))
+      job.warnings.push('UNRESOLVED_RAW_FAILURES')
+    // 403 on one optional category is still a partial provider scan, never complete coverage.
+    job.state = stats.failed > 0 || !scanComplete || unavailable.size > 0 || unresolvedRaw
+      ? 'partial' : 'succeeded'
     if (stats.unmappedStatuses > 0) job.warnings.push('UNMAPPED_STATUSES')
     // Provider access and a successful fetch do not make Airtable data analytics-ready.
     // Never mark its source healthy while its statuses remain unmapped.
@@ -447,8 +454,8 @@ async function executeLeasedSync(
     // HTTP 200 and a fresh timestamp do not imply all provider rows became canonical
     // records. A failed row, denied resource or unfinished bounded scan must be visible
     // as degraded rather than the misleading green "healthy" state.
-    const incomplete = job.state === 'partial' || unavailable.size > 0
-    const incompleteCode = stats.failed > 0
+    const incomplete = job.state === 'partial'
+    const incompleteCode = stats.failed > 0 || unresolvedRaw
       ? 'NORMALIZATION_FAILED'
       : unavailable.size > 0
         ? 'RESOURCE_UNAVAILABLE'
@@ -473,6 +480,13 @@ async function executeLeasedSync(
     await repo.clearDataQualityIssues(
       (i) => i.connectionId === connectionId && i.section === 'connection_health',
     )
+    // Clear a normalization alarm only when no retryable/dead-lettered snapshots of this
+    // mapping remain. An HTTP-success scan with skipped duplicate failures cannot erase it.
+    if (!unresolvedRaw && stats.failed === 0)
+      await repo.clearDataQualityIssues(
+        (i) => i.connectionId === connectionId && i.section === 'sync_failures' &&
+          i.code === 'NORMALIZATION_FAILED',
+      )
     // Re-raised by every successful pass while the account keeps the resource switched off or
     // the connected user still lacks read rights on it.
     for (const [resource, { canonicalType, reason }] of unavailable)
