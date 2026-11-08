@@ -103,9 +103,10 @@ describe('ASK permission-aware MoySklad grant and coverage', () => {
     const listRecords = vi.fn(async () => {
       throw new Error('member must not read source inventory')
     })
+    const listConnections = vi.fn(async () => [source])
     const repo = {
       workspaceId: 'ws_1',
-      listConnections: vi.fn(async () => [source]),
+      listConnections,
       listRecords,
     } as unknown as WorkspaceRepository
     const response = await answerWorkspaceQuestion({
@@ -115,7 +116,11 @@ describe('ASK permission-aware MoySklad grant and coverage', () => {
     expect(response.state).toBe('answered')
     if (response.state !== 'answered') return
     expect(response.response.kind).toBe('sources')
+    expect(response.response.sources).toEqual([])
+    expect(response.response.answer).toContain('Нет права')
+    expect(response.response.answer).not.toContain('MoySklad')
     expect(response.response.answer).not.toContain('stored_active=')
+    expect(listConnections).not.toHaveBeenCalled()
     expect(listRecords).not.toHaveBeenCalled()
   })
 
