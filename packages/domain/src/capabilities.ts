@@ -11,6 +11,8 @@ export type ConnectorCapabilities = {
   outcomes: boolean
   payments: boolean
   products: boolean
+  /** Read-only task records from a connected external system. */
+  externalTasks?: boolean
   services: boolean
   staff: boolean
   locations: boolean
@@ -99,6 +101,7 @@ export const NO_CAPABILITIES: ConnectorCapabilities = {
   outcomes: false,
   payments: false,
   products: false,
+  externalTasks: false,
   services: false,
   staff: false,
   locations: false,

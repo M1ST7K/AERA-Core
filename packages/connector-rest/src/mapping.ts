@@ -173,14 +173,17 @@ export function validateMapping(
     if (map.conversionValue && !map.currency) add(k, 'currency', 'CURRENCY_REQUIRED')
     if (map.currency && 'fixed' in map.currency && !normalizeCurrency(map.currency.fixed))
       add(k, 'currency', 'INVALID_CURRENCY')
-    if (map.status && !STATUS_TYPES.includes(type)) add(k, 'status', 'FIELD_NOT_ALLOWED_FOR_TYPE')
+    if (map.status && !STATUS_TYPES.includes(type) && type !== 'external_task')
+      add(k, 'status', 'FIELD_NOT_ALLOWED_FOR_TYPE')
     if ((map.confirmed || map.refund) && type !== 'payment')
       add(k, map.confirmed ? 'confirmed' : 'refund', 'FIELD_NOT_ALLOWED_FOR_TYPE')
     for (const field of MARKETING_FIELDS)
       if (map[field] && type !== 'marketing_performance')
         add(k, field, 'FIELD_NOT_ALLOWED_FOR_TYPE')
     if (type === 'marketing_performance') {
-      if (!map.campaignId) add(k, 'campaignId', 'CAMPAIGN_REQUIRED')
+      // Analytics counters report visits by source/date without an ad campaign.
+      // Require a campaign only for campaign-specific spend rows, not site traffic.
+      if (map.amount && !map.campaignId) add(k, 'campaignId', 'CAMPAIGN_REQUIRED')
       if (!resource.createdAtPath) add(k, 'createdAtPath', 'DATE_REQUIRED')
     }
     if ((map.messageDirection || map.messageClosed) && type !== 'communication')

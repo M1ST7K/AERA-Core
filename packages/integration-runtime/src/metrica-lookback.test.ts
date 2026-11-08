@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseRestConfig, syncWindow } from '@aera/connector-rest'
-import { capLegacyMetricaLookback } from './registry'
+import { capLegacyMetricaLookback, verifiedMetricaTrafficCounter } from './registry'
 
 const now = new Date('2026-11-08T02:00:00.000Z')
 const ancient = '0001-01-01T00:00:00.000Z'
@@ -43,6 +43,43 @@ describe('Yandex Metrica legacy source compatibility', () => {
     )
     expect(patched.auth).toEqual(before.auth)
     expect(patched.resources[0]?.query).toEqual(before.resources[0]?.query)
+    expect(patched.resources[1]).toMatchObject({
+      key: 'traffic_by_source',
+      entityType: 'marketing_performance',
+      query: {
+        ids: '113697362',
+        metrics: 'ym:s:visits,ym:s:users,ym:s:pageviews',
+        dimensions: 'ym:s:date,ym:s:lastTrafficSource',
+      },
+    })
+    expect(before.resources).toHaveLength(1)
+  })
+
+  it('uses trusted mapping defaults only for the exact official site-traffic report', () => {
+    const saved = config('yandex_metrica')
+    expect(verifiedMetricaTrafficCounter(saved)).toBeNull()
+    const augmented = capLegacyMetricaLookback(saved)
+    expect(verifiedMetricaTrafficCounter(augmented)).toBe('113697362')
+
+    const customMetric = {
+      ...augmented,
+      resources: augmented.resources.map((resource) =>
+        resource.key === 'traffic_by_source'
+          ? { ...resource, query: { ...resource.query, metrics: 'ym:s:pageviews' } }
+          : resource,
+      ),
+    }
+    expect(verifiedMetricaTrafficCounter(customMetric)).toBeNull()
+
+    const wrongAccount = {
+      ...augmented,
+      resources: augmented.resources.map((resource) =>
+        resource.key === 'traffic_by_source'
+          ? { ...resource, query: { ...resource.query, ids: 'not-an-id' } }
+          : resource,
+      ),
+    }
+    expect(verifiedMetricaTrafficCounter(wrongAccount)).toBeNull()
   })
 
   it('never changes unrelated providers or customized shorter lookback', () => {
@@ -52,6 +89,9 @@ describe('Yandex Metrica legacy source compatibility', () => {
     expect(capLegacyMetricaLookback(changedHost)).toBe(changedHost)
     const preset = config('yandex_metrica')
     preset.resources[0]!.maxLookbackDays = 30
-    expect(capLegacyMetricaLookback(preset)).toBe(preset)
+    const extended = capLegacyMetricaLookback(preset)
+    expect(extended.resources[0]?.maxLookbackDays).toBe(30)
+    expect(extended.resources[1]?.key).toBe('traffic_by_source')
+    expect(preset.resources).toHaveLength(1)
   })
 })

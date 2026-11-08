@@ -35,9 +35,17 @@ export function syncHandlers(runtime: IntegrationRuntime): Record<string, JobHan
   }
 }
 
-const syncable = (c: Connection) =>
+/**
+ * Mapping problems are not authorization failures. Airtable can keep fetching authorized
+ * records while the owner classifies statuses/columns; otherwise a MAPPING_REQUIRED source
+ * is excluded from every scheduler tick and becomes permanently stale.
+ * Keep every other action_required reason (expired/revoked/scoped credentials, etc.) stopped.
+ * Explicit connection pauses are checked separately by both schedulers.
+ */
+export const syncable = (c: Connection) =>
   c.health.status !== 'disconnected' &&
-  c.health.status !== 'action_required' &&
+  (c.health.status !== 'action_required' ||
+    (c.config?.['template'] === 'airtable' && c.health.lastErrorCode === 'MAPPING_REQUIRED')) &&
   (c.capabilities.polling || c.capabilities.incrementalSync)
 
 /** Enqueues one incremental sync per syncable connection per interval bucket. */

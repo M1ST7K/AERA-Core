@@ -2,13 +2,21 @@ import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { safeGetJson } from '@aera/connector-rest'
 
 export type AirtableBase = { id: string; name: string }
-export type AirtableTable = { id: string; name: string }
+export type AirtableField = { id: string; name: string; type: string }
+export type AirtableTable = {
+  id: string
+  name: string
+  fields?: AirtableField[]
+  primaryFieldId?: string
+}
+export const AIRTABLE_FIELD_ID = /^fld[A-Za-z0-9]{14}$/
 export const AIRTABLE_SELECTION_TTL_MS = 10 * 60_000
 export const AIRTABLE_BASE_ID = /^app[A-Za-z0-9]{14}$/
 export const AIRTABLE_TABLE_ID = /^tbl[A-Za-z0-9]{14}$/
 const MAX_SELECTIONS = 128
 const MAX_BASES = 200
 const MAX_TABLES = 200
+const MAX_FIELDS_PER_TABLE = 300
 
 type MetadataContext = {
   accessToken: string
@@ -85,6 +93,65 @@ export async function listAirtableBases(context: MetadataContext): Promise<Airta
   return bases
 }
 
+function parseAirtableFields(raw: unknown): AirtableField[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_FIELDS_PER_TABLE) return null
+  const used = new Set<string>()
+  const fields: AirtableField[] = []
+  for (const field of raw) {
+    const item = object(field)
+    if (
+      !item ||
+      typeof item.id !== 'string' ||
+      !AIRTABLE_FIELD_ID.test(item.id) ||
+      typeof item.name !== 'string' ||
+      !item.name.trim() ||
+      item.name.length > 180 ||
+      typeof item.type !== 'string' ||
+      !/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(item.type) ||
+      used.has(item.id)
+    )
+      return null
+    used.add(item.id)
+    fields.push({ id: item.id, name: item.name, type: item.type })
+  }
+  return fields
+}
+
+/** Grant-scoped field choices, verified against metadata from the same OAuth selection.
+ * A client-supplied field ID alone is not an authorization to read or map a column. */
+export function airtableFieldMappingAuthorized(
+  table: AirtableTable | undefined,
+  entity: string,
+  amountField?: string,
+  statusField?: string,
+): boolean {
+  if (!table) return false
+  if (amountField && entity !== 'opportunity' && entity !== 'order') return false
+  if (statusField && !['opportunity', 'order', 'lead', 'booking', 'external_task'].includes(entity))
+    return false
+  if (amountField && statusField && amountField === statusField) return false
+  const field = (id: string | undefined, allowed: readonly string[]) =>
+    !id ||
+    (AIRTABLE_FIELD_ID.test(id) &&
+      !!table.fields?.some((column) => column.id === id && allowed.includes(column.type)))
+  return (
+    field(amountField, ['currency', 'number']) &&
+    field(statusField, ['singleSelect', 'singleLineText'])
+  )
+}
+
+/** Airtable's server-declared primary field is the table's natural display label.
+ * Only select a scalar, already authorized column; never infer a customer name from raw text. */
+export function airtablePrimaryLabelField(table: AirtableTable | undefined): string | undefined {
+  const primary = table?.primaryFieldId
+  if (!primary || !AIRTABLE_FIELD_ID.test(primary)) return undefined
+  return table.fields?.some(
+    (field) => field.id === primary && ['singleLineText', 'autoNumber'].includes(field.type),
+  )
+    ? primary
+    : undefined
+}
+
 export async function listAirtableTables(
   context: MetadataContext,
   baseId: string,
@@ -98,9 +165,26 @@ export async function listAirtableTables(
     timeoutMs: 15_000,
   })
   if (response.status !== 200) throw new Error('AIRTABLE_METADATA_UNAVAILABLE')
-  const tables = parseItems(object(response.body)?.tables, AIRTABLE_TABLE_ID, MAX_TABLES)
+  const rawTables = object(response.body)?.tables
+  const tables = parseItems(rawTables, AIRTABLE_TABLE_ID, MAX_TABLES)
   if (!tables) throw new Error('AIRTABLE_METADATA_INVALID')
-  return tables
+  return tables.map((table, i) => {
+    const schema = object((rawTables as unknown[])[i])
+    const rawFields = schema?.fields
+    if (rawFields === undefined) return table
+    const fields = parseAirtableFields(rawFields)
+    if (!fields) throw new Error('AIRTABLE_METADATA_INVALID')
+    // Metadata from the same OAuth-authorized base/table determines the primary label.
+    // Inconsistent or unsupported types remain unlabelled instead of guessing fields.
+    const primary = schema?.primaryFieldId
+    return {
+      ...table,
+      fields,
+      ...(typeof primary === 'string' && AIRTABLE_FIELD_ID.test(primary)
+        ? { primaryFieldId: primary }
+        : {}),
+    }
+  })
 }
 
 type PendingAirtableGrant = {

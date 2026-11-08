@@ -13,23 +13,30 @@ import {
 
 const at = new Date('2026-11-06T10:00:00.000Z')
 const pending: PendingArchivePage = {
-  workspaceId: 'ws_a', connectionId: 'conn_a',
-  collection: 'product', nextOffset: 0,
+  workspaceId: 'ws_a',
+  connectionId: 'conn_a',
+  collection: 'product',
+  nextOffset: 0,
   approvedAt: '2026-11-06T09:00:00.000Z',
 }
 const page = {
-  ...pending, expectedOffset: pending.nextOffset, nextOffset: null,
-  reportedTotal: 1, checkedAt: at.toISOString(),
+  ...pending,
+  expectedOffset: pending.nextOffset,
+  nextOffset: null,
+  reportedTotal: 1,
+  checkedAt: at.toISOString(),
   consentApprovedAt: pending.approvedAt,
   rows: [{ id: 'p1', value: { id: 'p1', name: 'private sample' } }],
 }
 
-function setup(overrides: {
-  authorized?: boolean
-  workspaceAllowed?: boolean
-  commit?: boolean
-  pageCount?: number
-} = {}) {
+function setup(
+  overrides: {
+    authorized?: boolean
+    workspaceAllowed?: boolean
+    commit?: boolean
+    pageCount?: number
+  } = {},
+) {
   const pendingPageWindow = vi.fn(async () => ({
     pages: overrides.pageCount === 0 ? [] : [pending],
     nextAfter: null,
@@ -39,8 +46,12 @@ function setup(overrides: {
   const readPage = vi.fn(async () => page)
   const isWorkspaceAllowed = vi.fn(async () => overrides.workspaceAllowed ?? true)
   const store = { pendingPageWindow, isAuthorized, commitPage } as ArchivePageAuthority
-  const worker = new MoyskladArchiveAutoSync(store, readPage as ReadArchivePage,
-    isWorkspaceAllowed, () => at)
+  const worker = new MoyskladArchiveAutoSync(
+    store,
+    readPage as ReadArchivePage,
+    isWorkspaceAllowed,
+    () => at,
+  )
   return { worker, pendingPageWindow, isAuthorized, commitPage, readPage, isWorkspaceAllowed }
 }
 
@@ -51,11 +62,13 @@ describe('MoySklad opt-in auto-sync boundary', () => {
     expect(s.pendingPageWindow).toHaveBeenCalledWith(at.toISOString(), 4, undefined, 0)
     expect(s.isWorkspaceAllowed).toHaveBeenCalledWith('ws_a')
     expect(s.isAuthorized).toHaveBeenCalledWith({
-      ...pending, at: at.toISOString(),
+      ...pending,
+      at: at.toISOString(),
     })
     expect(s.readPage).toHaveBeenCalledOnce()
     expect(s.commitPage).toHaveBeenCalledWith({
-      ...page, committedAt: at.toISOString(),
+      ...page,
+      committedAt: at.toISOString(),
     })
     expect(JSON.stringify(await s.worker.tick())).not.toContain('private sample')
   })
@@ -81,48 +94,71 @@ describe('MoySklad opt-in auto-sync boundary', () => {
     const pos = '51c380cf-97ef-469f-b650-b441ea7c4186'
     const config = parseRestConfig({
       baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
-      template: 'moysklad', auth: { kind: 'bearer' },
-      resources: [{ key: 'orders', entityType: 'order',
-        path: '/entity/customerorder', idPath: 'id' }],
+      template: 'moysklad',
+      auth: { kind: 'bearer' },
+      resources: [
+        { key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' },
+      ],
     })
     if (!config.ok) throw new Error('Fixture REST config rejected')
     const vaultCalls: unknown[] = []
     const runtime = {
-      store: { forWorkspace: async () => ({
-        getConnection: async () => ({
-          providerKey: 'rest-api', health: { status: 'healthy' }, config: config.value,
+      store: {
+        forWorkspace: async () => ({
+          getConnection: async () => ({
+            providerKey: 'rest-api',
+            health: { status: 'healthy' },
+            config: config.value,
+          }),
+          listConnectionPauses: async () => [],
         }),
-        listConnectionPauses: async () => [],
-      }) },
-      vault: { get: async (_repo: unknown, key: unknown) => {
-        vaultCalls.push(key)
-        return { token: 'private-test-token' }
-      } },
+      },
+      vault: {
+        get: async (_repo: unknown, key: unknown) => {
+          vaultCalls.push(key)
+          return { token: 'private-test-token' }
+        },
+      },
     } as unknown as IntegrationRuntime
     const paths: string[] = []
     const transport: RestTransport = async (request) => {
       paths.push(request.url.pathname)
       return {
-        status: 200, headers: {},
+        status: 200,
+        headers: {},
         body: { meta: { size: 1 }, rows: [{ id: pos, quantity: 2 }] },
-        bytes: 140, durationMs: 1,
+        bytes: 140,
+        durationMs: 1,
       }
     }
     const read = providerArchivePage(
-      runtime, { allowlist: ['api.moysklad.ru'] } as EgressPolicy, transport,
+      runtime,
+      { allowlist: ['api.moysklad.ru'] } as EgressPolicy,
+      transport,
     )
-    const received = await read({
-      ...pending, collection: 'positions:customerorder:' + doc,
-    }, at)
+    const received = await read(
+      {
+        ...pending,
+        collection: 'positions:customerorder:' + doc,
+      },
+      at,
+    )
     expect(received).toMatchObject({
-      collection: 'positions:customerorder:' + doc, reportedTotal: 1,
+      collection: 'positions:customerorder:' + doc,
+      reportedTotal: 1,
       rows: [{ id: pos, value: { id: pos, quantity: 2 } }],
     })
     expect(paths).toEqual(['/api/remap/1.2/entity/customerorder/' + doc + '/positions'])
     expect(vaultCalls).toHaveLength(1)
-    const invalid = await expect(read({
-      ...pending, collection: 'positions:customerorder:../../secrets',
-    }, at)).rejects.toThrow()
+    const invalid = await expect(
+      read(
+        {
+          ...pending,
+          collection: 'positions:customerorder:../../secrets',
+        },
+        at,
+      ),
+    ).rejects.toThrow()
     expect(paths).toHaveLength(1)
     expect(vaultCalls).toHaveLength(1)
     void invalid
@@ -132,48 +168,127 @@ describe('MoySklad opt-in auto-sync boundary', () => {
     const sku = '94975104-3cad-11e8-1e44-bd4d00000084'
     const config = parseRestConfig({
       baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
-      template: 'moysklad', auth: { kind: 'bearer' },
-      resources: [{ key: 'stock', entityType: 'product_or_service',
-        path: '/report/stock/all', idPath: 'id' }],
+      template: 'moysklad',
+      auth: { kind: 'bearer' },
+      resources: [
+        { key: 'stock', entityType: 'product_or_service', path: '/report/stock/all', idPath: 'id' },
+      ],
     })
     if (!config.ok) throw new Error('Fixture config rejected')
     const runtime = {
-      store: { forWorkspace: async () => ({
-        getConnection: async () => ({
-          providerKey: 'rest-api', health: { status: 'healthy' }, config: config.value,
+      store: {
+        forWorkspace: async () => ({
+          getConnection: async () => ({
+            providerKey: 'rest-api',
+            health: { status: 'healthy' },
+            config: config.value,
+          }),
+          listConnectionPauses: async () => [],
         }),
-        listConnectionPauses: async () => [],
-      }) },
+      },
       vault: { get: async () => ({ token: 'private-stock-token' }) },
     } as unknown as IntegrationRuntime
     const paths: string[] = []
     const transport: RestTransport = async (request) => {
       paths.push(request.url.toString())
       return {
-        status: 200, headers: {},
-        body: { meta: { size: 1 }, rows: [{
-          assortmentId: sku, stock: 7, reserve: 0,
-        }] },
-        bytes: 128, durationMs: 1,
+        status: 200,
+        headers: {},
+        body: {
+          meta: { size: 1 },
+          rows: [
+            {
+              assortmentId: sku,
+              stock: 7,
+              reserve: 0,
+            },
+          ],
+        },
+        bytes: 128,
+        durationMs: 1,
       }
     }
-    const read = providerArchivePage(runtime, {
-      allowlist: ['api.moysklad.ru'],
-    } as EgressPolicy, transport)
+    const read = providerArchivePage(
+      runtime,
+      {
+        allowlist: ['api.moysklad.ru'],
+      } as EgressPolicy,
+      transport,
+    )
     const result = await read({ ...pending, collection: 'stock' }, at)
-    expect(result.rows).toMatchObject([{
-      id: sku, value: { assortmentId: sku, id: sku, stock: 7 },
-    }])
+    expect(result.rows).toMatchObject([
+      {
+        id: sku,
+        value: { assortmentId: sku, id: sku, stock: 7 },
+      },
+    ])
     expect(paths).toHaveLength(1)
     expect(paths[0]).toContain('/report/stock/all')
     expect(paths[0]).not.toContain('order=')
   })
 
+  it('archives a consented MoySklad collection with the same Basic login credentials as its source', async () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad',
+      auth: { kind: 'basic' },
+      resources: [
+        { key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' },
+      ],
+    })
+    if (!parsed.ok) throw new Error('Fixture REST config rejected')
+    const runtime = {
+      store: {
+        forWorkspace: async () => ({
+          getConnection: async () => ({
+            providerKey: 'rest-api',
+            health: { status: 'healthy' },
+            config: parsed.value,
+          }),
+          listConnectionPauses: async () => [],
+        }),
+      },
+      vault: {
+        get: async () => ({
+          username: 'test-user@example.invalid',
+          password: 'test-password',
+        }),
+      },
+    } as unknown as IntegrationRuntime
+    const headers: string[] = []
+    const transport: RestTransport = async (request) => {
+      expect(request.url.origin).toBe('https://api.moysklad.ru')
+      expect(request.url.pathname).toBe('/api/remap/1.2/entity/product')
+      headers.push(request.headers.authorization ?? '')
+      return {
+        status: 200,
+        headers: {},
+        body: { meta: { size: 1 }, rows: [{ id: 'fixture-product', name: 'Fixture' }] },
+        bytes: 100,
+        durationMs: 1,
+      }
+    }
+    const read = providerArchivePage(
+      runtime,
+      { allowlist: ['api.moysklad.ru'] } as EgressPolicy,
+      transport,
+    )
+    const result = await read({ ...pending, collection: 'product' }, at)
+    expect(result.rows).toHaveLength(1)
+    expect(result.rows[0]?.id).toBe('fixture-product')
+    expect(headers).toEqual([
+      `Basic ${Buffer.from('test-user@example.invalid:test-password').toString('base64')}`,
+    ])
+    expect(JSON.stringify(result)).not.toContain('test-password')
+  })
+
   it('backs off on provider 429 without immediately requesting the same credentials twice', async () => {
     const s = setup()
-    s.readPage.mockRejectedValueOnce(new ConnectorError('RATE_LIMITED', 'rate', {
-      retryAfterSeconds: 120,
-    }))
+    s.readPage.mockRejectedValueOnce(
+      new ConnectorError('RATE_LIMITED', 'rate', {
+        retryAfterSeconds: 120,
+      }),
+    )
     expect(await s.worker.tick()).toMatchObject({ committed: 0, deferred: 1 })
     expect(await s.worker.tick()).toMatchObject({ committed: 0, deferred: 1 })
     expect(s.readPage).toHaveBeenCalledTimes(1)
@@ -182,7 +297,12 @@ describe('MoySklad opt-in auto-sync boundary', () => {
   it('does not overlap archive scans and returns safely after a transient failure', async () => {
     let resolve!: (value: typeof page) => void
     const s = setup()
-    s.readPage.mockImplementationOnce(() => new Promise((r) => { resolve = r }))
+    s.readPage.mockImplementationOnce(
+      () =>
+        new Promise((r) => {
+          resolve = r
+        }),
+    )
     const running = s.worker.tick()
     expect(await s.worker.tick()).toEqual({ committed: 0, rejected: 0, deferred: 0 })
     // The first tick reaches the provider read only after its own awaited checks.
@@ -203,8 +323,20 @@ describe('MoySklad opt-in auto-sync boundary', () => {
     const s = setup({ pageCount: 0 })
     const startRescans = vi.fn(async () => 0)
     const worker = new MoyskladArchiveAutoSync(
-      { pendingPageWindow: s.pendingPageWindow, isAuthorized: s.isAuthorized, commitPage: s.commitPage, startRescans }, s.readPage, async () => true, () => new Date('2026-11-06T10:00:00.000Z'))
+      {
+        pendingPageWindow: s.pendingPageWindow,
+        isAuthorized: s.isAuthorized,
+        commitPage: s.commitPage,
+        startRescans,
+      },
+      s.readPage,
+      async () => true,
+      () => new Date('2026-11-06T10:00:00.000Z'),
+    )
     await worker.tick()
-    expect(startRescans).toHaveBeenCalledWith('2026-11-06T10:00:00.000Z', MOYSKLAD_ARCHIVE_RESCAN_MS)
+    expect(startRescans).toHaveBeenCalledWith(
+      '2026-11-06T10:00:00.000Z',
+      MOYSKLAD_ARCHIVE_RESCAN_MS,
+    )
   })
 })

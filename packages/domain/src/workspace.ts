@@ -182,6 +182,7 @@ const BUSINESS_CAPABILITIES = [
   'outcomes',
   'payments',
   'products',
+  'externalTasks',
   'services',
   'staff',
   'locations',

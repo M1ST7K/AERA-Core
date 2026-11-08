@@ -71,6 +71,52 @@ describe('worker queue', () => {
 })
 
 describe('worker sync scheduling', () => {
+  it('continues Airtable reads during mapping review but does not retry authorization failures', async () => {
+    const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })
+    await provisionDemoWorkspace(runtime, { now: new Date('2026-11-08T12:00:00Z') })
+    const repo = await runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const crm = await repo.getConnection(DEMO_CONNECTIONS.crm)
+    const commerce = await repo.getConnection(DEMO_CONNECTIONS.commerce)
+    const booking = await repo.getConnection(DEMO_CONNECTIONS.booking)
+    if (!crm || !commerce || !booking) throw new Error('Missing scheduled fixture connections')
+    await repo.saveConnection({
+      ...crm,
+      config: { template: 'airtable' },
+      health: { ...crm.health, status: 'action_required', lastErrorCode: 'MAPPING_REQUIRED' },
+    })
+    await repo.saveConnection({
+      ...commerce,
+      config: { template: 'airtable' },
+      health: {
+        ...commerce.health,
+        status: 'action_required',
+        lastErrorCode: 'AUTH_SCOPE_MISSING',
+      },
+    })
+    await repo.saveConnection({
+      ...booking,
+      config: { template: 'another_provider' },
+      health: { ...booking.health, status: 'action_required', lastErrorCode: 'MAPPING_REQUIRED' },
+    })
+    const queue = new JobQueue(() => 0)
+    expect(await scheduleSyncs(queue, runtime.store, [DEMO_WORKSPACE_ID], 0, 60_000)).toBe(1)
+    expect(
+      queue.list().map((job) => (job.payload as { connectionId: string }).connectionId),
+    ).toEqual([DEMO_CONNECTIONS.crm])
+    expect(await scheduleDurableSyncs(runtime.store, [DEMO_WORKSPACE_ID], 0, 60_000)).toBe(1)
+    expect(
+      (await repo.listSyncJobs(DEMO_CONNECTIONS.crm))
+        .filter((job) => job.state === 'queued')
+        .map((job) => job.connectionId),
+    ).toEqual([DEMO_CONNECTIONS.crm])
+    expect(
+      (await repo.listSyncJobs(DEMO_CONNECTIONS.commerce)).filter((job) => job.state === 'queued'),
+    ).toHaveLength(0)
+    expect(
+      (await repo.listSyncJobs(DEMO_CONNECTIONS.booking)).filter((job) => job.state === 'queued'),
+    ).toHaveLength(0)
+  })
+
   it('durably schedules sync jobs and a restarted worker can claim and run them', async () => {
     const runtime = new IntegrationRuntime({ store: new MemoryTenantStore() })
     await provisionDemoWorkspace(runtime, { now: new Date() })

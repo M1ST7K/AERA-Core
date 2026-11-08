@@ -3,9 +3,9 @@ import {
   type CanonicalRecord,
   type FunnelStageEvidence,
   type FunnelStageTransition,
+  type Period,
 } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
-import type { Period } from '@aera/metrics'
 
 export type CrmFunnelLimitation =
   | 'OBSERVED_HISTORY_ONLY'
@@ -409,7 +409,14 @@ export async function crmFunnelWorkspace(
       const from = funnelStages[index - 1]!
       const to = funnelStages[index]!
       if (from.order === null || to.order === null) continue
-      const current = cohort(records, connectionId, pipelineId, from.stageId, to.stageId, selected.period)
+      const current = cohort(
+        records,
+        connectionId,
+        pipelineId,
+        from.stageId,
+        to.stageId,
+        selected.period,
+      )
       const baseline = cohort(
         records,
         connectionId,
