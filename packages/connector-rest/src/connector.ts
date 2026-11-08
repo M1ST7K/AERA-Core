@@ -222,6 +222,8 @@ export type RestConnectorOptions = {
   transport?: RestTransport
   /** Server-configured OAuth clients that `oauth2` sources refresh through. */
   oauthClients?: OAuthClients
+  /** Server-only trusted defaults for resources absent from a historical saved mapping. */
+  defaultFieldMaps?: Readonly<Record<string, EntityFieldMap>>
   /** Clock for OAuth token expiry when a request has none (probes); defaults to system time. */
   now?: () => Date
 }
@@ -806,7 +808,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         continue
       }
       const { records, next } = fetched
-      const fieldMap = fieldMapFor(ctx.mapping, resource.key)
+      const fieldMap = fieldMapFor(ctx.mapping, resource.key) ?? options.defaultFieldMaps?.[resource.key]
       const pending = state.pending[resource.key] ?? { at: '', ids: [] }
       for (const record of records) {
         const item = extractRecord(record, resource, fieldMap, config.timezone)
