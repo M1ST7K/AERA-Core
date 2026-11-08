@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CanonicalRecord, Connection } from '@aera/domain'
-import { sourceCoverageFacts } from './ask-aera-source-coverage'
+import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
 
 const connection = (id: string, overrides: Partial<Connection> = {}): Connection => ({
   id,
@@ -23,6 +23,12 @@ const record = (connectionId: string, canonicalType: CanonicalRecord['canonicalT
 } as CanonicalRecord)
 
 describe('ASK source-coverage facts reflect stored rows, not assumed access', () => {
+  it('uses the same least-privilege gate for source replies and the LLM facts path', () => {
+    expect(canReadSourceCoverage(undefined)).toBe(false)
+    expect(canReadSourceCoverage('member')).toBe(false)
+    expect(canReadSourceCoverage('owner')).toBe(true)
+  })
+
   it('counts only stored live canonical rows per active connection, never raw business details', () => {
     const sources = [
       connection('conn_a', { displayName: 'Airtable · Клиенты',

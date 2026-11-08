@@ -1,9 +1,18 @@
 import {
   CANONICAL_TYPES,
+  workspaceRoleHasPermission,
+  type WorkspaceRole,
   type CanonicalRecord,
   type CanonicalType,
   type Connection,
 } from '@aera/domain'
+
+/** Only roles explicitly allowed to inspect integrations AND analytics may receive row counts. */
+export function canReadSourceCoverage(role: WorkspaceRole | undefined): boolean {
+  return role !== undefined &&
+    workspaceRoleHasPermission(role, 'integrations.read') &&
+    workspaceRoleHasPermission(role, 'analytics.read')
+}
 
 const MAX_SOURCES_IN_PROMPT = 40
 const allowedTypes = new Set<string>(CANONICAL_TYPES)

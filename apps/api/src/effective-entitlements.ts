@@ -443,7 +443,7 @@ export function registerEffectiveEntitlementRoutes(
           periodEnd: usage.periodEnd,
         })
       try {
-        const open = await openQuestionFacts({ repo, at, locale })
+        const open = await openQuestionFacts({ repo, at, locale, actorRole })
         const history = deps.askHistory
           ? await deps.askHistory.listSession(workspace.id, userId, sessionId, ASK_CONTEXT_TURNS)
           : []
@@ -490,7 +490,7 @@ export function registerEffectiveEntitlementRoutes(
           : 'fast'
       // The template answer plus the same business details a free question gets, so a
       // recognised question is explained with real customers and deals, not a fixed template.
-      const details = await openQuestionFacts({ repo, at: now(), locale })
+      const details = await openQuestionFacts({ repo, at: now(), locale, actorRole })
         .then((open) => open.facts)
         .catch(() => '')
       const boundFacts = [verifiedFactsForLlm(result.response.context), details]

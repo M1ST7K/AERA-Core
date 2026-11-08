@@ -26,7 +26,7 @@ import {
   workspaceFrozen,
 } from './telegram-text'
 import { businessDetails } from './ask-aera-details'
-import { sourceCoverageFacts } from './ask-aera-source-coverage'
+import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
 import { isProductSalesRankingQuestion, isConnectedMoysklad, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
 import { answerMoyskladScope, moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import { investigateRevenue, investigationText } from './revenue-investigation'
@@ -307,9 +307,7 @@ export async function answerWorkspaceQuestion(input: {
     // Show *actual stored* canonical coverage alongside connected status for authorized
     // owner/analyst requests. Permission to see source names alone does not grant
     // access to record counts or raw provider data. No LLM call or AI quota is needed.
-    const mayReadCoverage = input.actorRole !== undefined &&
-      workspaceRoleHasPermission(input.actorRole, 'integrations.read') &&
-      workspaceRoleHasPermission(input.actorRole, 'analytics.read')
+    const mayReadCoverage = canReadSourceCoverage(input.actorRole)
     if (mayReadCoverage && connections.length > 0) {
       try {
         const records = await input.repo.listRecords()
@@ -453,6 +451,8 @@ export async function openQuestionFacts(input: {
   repo: WorkspaceRepository
   at: Date
   locale: AskAeraLocale
+  /** The caller's authenticated workspace role; no source row inventory without both grants. */
+  actorRole?: WorkspaceRole
 }): Promise<{ facts: string; periodDays: number; sources: AskAeraSourceDto[] }> {
   const { analysis, days } = await windowAnalysis(input.repo, input.at, OPEN_QUESTION_DAYS)
   const lines = [`Period: last ${days} days compared with the previous ${days} days.`]
@@ -484,7 +484,10 @@ export async function openQuestionFacts(input: {
       locale: input.locale,
     })
     if (details.length) lines.push('Details:', ...details)
-    lines.push(...sourceCoverageFacts(input.repo.workspaceId, analysis.connections, records))
+    // The free-form LLM path must enforce the SAME RBAC as the deterministic sources reply.
+    // Never send canonical row counts to a model for workspace.read-only members.
+    if (canReadSourceCoverage(input.actorRole))
+      lines.push(...sourceCoverageFacts(input.repo.workspaceId, analysis.connections, records))
   } catch (error) {
     console.error('[ask-aera] details failed:', error instanceof Error ? error.message : error)
   }
