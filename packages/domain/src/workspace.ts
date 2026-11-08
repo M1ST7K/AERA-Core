@@ -70,7 +70,10 @@ export function isValidCacChannelPlans(value: unknown): value is Record<string, 
       channelKey.length > CAC_CHANNEL_PLAN_LIMITS.maxKeyLength ||
       channelKey !== channelKey.trim() ||
       FORBIDDEN_CAC_CHANNEL_KEYS.has(channelKey) ||
-      /[\u0000-\u001f\u007f]/.test(channelKey)
+      Array.from(channelKey).some((character) => {
+        const code = character.charCodeAt(0)
+        return code < 0x20 || code === 0x7f
+      })
     )
       return false
     return Number.isSafeInteger(targetMinor) && (targetMinor as number) > 0
