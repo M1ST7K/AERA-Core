@@ -420,7 +420,8 @@ async function executeLeasedSync(
           reason: item.reason ?? 'switched_off',
         })
       const pageStats = await ingestEvents(
-        { repo, connection, connector, now, newId: deps.newId },
+        { repo, connection, connector, now, newId: deps.newId,
+          retryFailedSnapshots: true },
         batch.events,
       )
       accumulate(stats, pageStats)
@@ -455,6 +456,7 @@ async function executeLeasedSync(
     // records. A failed row, denied resource or unfinished bounded scan must be visible
     // as degraded rather than the misleading green "healthy" state.
     const incomplete = job.state === 'partial'
+    const failureObservedNow = stats.failed > 0 || unavailable.size > 0 || !scanComplete
     const incompleteCode = stats.failed > 0 || unresolvedRaw
       ? 'NORMALIZATION_FAILED'
       : unavailable.size > 0
@@ -474,7 +476,9 @@ async function executeLeasedSync(
         ...(kind === 'reconciliation'
           ? { lastReconciliationAt: now().toISOString() }
           : { lastIncrementalSyncAt: now().toISOString() }),
-        errorCount: incomplete ? h.errorCount + 1 : 0,
+        // Do not increment the error counter on empty successful reads while an
+        // older unresolved snapshot remains pending, though health stays degraded.
+        errorCount: incomplete ? h.errorCount + (failureObservedNow ? 1 : 0) : 0,
       }
     })
     await repo.clearDataQualityIssues(
