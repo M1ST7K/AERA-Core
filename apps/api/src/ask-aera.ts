@@ -434,7 +434,7 @@ export async function openQuestionFacts(input: {
       locale: input.locale,
     })
     if (details.length) lines.push('Details:', ...details)
-    lines.push(...sourceCoverageFacts(analysis.connections, records))
+    lines.push(...sourceCoverageFacts(input.repo.workspaceId, analysis.connections, records))
   } catch (error) {
     console.error('[ask-aera] details failed:', error instanceof Error ? error.message : error)
   }
