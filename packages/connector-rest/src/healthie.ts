@@ -222,7 +222,7 @@ function fresh(
     upper: now.toISOString(),
     ...(refDay ? { refDay } : {}),
     ...(appointmentHw ? { appointmentHw } : {}),
-    ...((mode === 'initial' || mode === 'reconcile')
+    ...(mode === 'initial' || mode === 'reconcile'
       ? { initialFrom: historyFrom(ctx), initialTo: futureUpper(now) }
       : {}),
   }
@@ -280,7 +280,8 @@ function retryAfterSeconds(response: JsonResponse): number {
 }
 
 function httpError(response: JsonResponse): ConnectorError {
-  if (response.status === 401) return new ConnectorError('AUTH_INVALID', 'Healthie rejected the API key')
+  if (response.status === 401)
+    return new ConnectorError('AUTH_INVALID', 'Healthie rejected the API key')
   if (response.status === 403)
     return new ConnectorError('AUTH_SCOPE_MISSING', 'Healthie API key lacks permission')
   if (response.status === 429)
@@ -311,7 +312,10 @@ function graphQlError(errors: unknown[]): ConnectorError {
     code === 'FORBIDDEN' ||
     code === 'PERMISSION_DENIED'
   )
-    return new ConnectorError('AUTH_SCOPE_MISSING', 'Healthie API key lacks permission or shard access')
+    return new ConnectorError(
+      'AUTH_SCOPE_MISSING',
+      'Healthie API key lacks permission or shard access',
+    )
   if (
     lower.includes('unauth') ||
     lower.includes('invalid api') ||
@@ -320,7 +324,9 @@ function graphQlError(errors: unknown[]): ConnectorError {
   )
     return new ConnectorError('AUTH_INVALID', 'Healthie rejected the API key')
   if (lower.includes('rate') || code === 'RATE_LIMITED' || code === 'TOO_MANY_REQUESTS')
-    return new ConnectorError('RATE_LIMITED', 'Healthie rate limit reached', { retryAfterSeconds: 60 })
+    return new ConnectorError('RATE_LIMITED', 'Healthie rate limit reached', {
+      retryAfterSeconds: 60,
+    })
   if (code === 'INTERNAL_SERVER_ERROR' || lower.includes('internal server'))
     return new ConnectorError('PROVIDER_UNAVAILABLE', 'Healthie GraphQL provider error')
   return new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie GraphQL operation failed')
@@ -328,12 +334,18 @@ function graphQlError(errors: unknown[]): ConnectorError {
 
 function graphQlData(body: unknown): Record<string, unknown> {
   if (!isRecord(body))
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie GraphQL response is not an object')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'Healthie GraphQL response is not an object',
+    )
   const errors = body['errors']
   if (Array.isArray(errors) && errors.length > 0) throw graphQlError(errors)
   const data = body['data']
   if (!isRecord(data))
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie GraphQL response has no data object')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'Healthie GraphQL response has no data object',
+    )
   return data
 }
 
@@ -346,6 +358,7 @@ type HealthieClient = {
 function safeCredential(value: string | undefined, max: number): string | undefined {
   const trimmed = value?.trim()
   if (!trimmed) return undefined
+  // eslint-disable-next-line no-control-regex -- Deliberately reject ASCII control bytes in credentials.
   if (trimmed.length > max || /[\r\n\u0000-\u001f\u007f]/.test(trimmed)) return undefined
   return trimmed
 }
@@ -399,7 +412,11 @@ type ConnectionPage = {
 
 function connectionPage(data: Record<string, unknown>, key: string): ConnectionPage {
   const connection = data[key]
-  if (!isRecord(connection) || !Array.isArray(connection['nodes']) || !isRecord(connection['page_info']))
+  if (
+    !isRecord(connection) ||
+    !Array.isArray(connection['nodes']) ||
+    !isRecord(connection['page_info'])
+  )
     throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', `Healthie ${key} connection shape changed`)
   const raw = connection['nodes']
   const records = raw.filter(isRecord)
@@ -420,18 +437,32 @@ function appointmentTypePage(
 ): { records: Record<string, unknown>[]; hasMore: boolean; endCursor: string | null } {
   const raw = data['appointmentTypes']
   if (!Array.isArray(raw))
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie appointmentTypes list shape changed')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'Healthie appointmentTypes list shape changed',
+    )
   const records = raw.filter(isRecord)
   if (records.length !== raw.length)
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie appointmentTypes contains an invalid row')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'Healthie appointmentTypes contains an invalid row',
+    )
   const hasMore = records.length === pageSize
-  const endCursor = records.length ? stringOf(records[records.length - 1]!, 'cursor') ?? null : null
+  const endCursor = records.length
+    ? (stringOf(records[records.length - 1]!, 'cursor') ?? null)
+    : null
   if (hasMore && !endCursor)
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie appointmentTypes page has no cursor')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'Healthie appointmentTypes page has no cursor',
+    )
   return { records, hasMore, endCursor }
 }
 
-function providerEvent(record: Record<string, unknown>, ctx: ConnectorContext): RawConnectorEvent | null {
+function providerEvent(
+  record: Record<string, unknown>,
+  ctx: ConnectorContext,
+): RawConnectorEvent | null {
   const id = idOf(record['id'])
   if (!id) return null
   const label = stringOf(record, 'full_name')
@@ -479,7 +510,10 @@ function appointmentTypeEvent(
   }
 }
 
-function locationEvent(record: Record<string, unknown>, ctx: ConnectorContext): RawConnectorEvent | null {
+function locationEvent(
+  record: Record<string, unknown>,
+  ctx: ConnectorContext,
+): RawConnectorEvent | null {
   const id = idOf(record['id'])
   if (!id) return null
   const label = stringOf(record, 'location')
@@ -497,15 +531,19 @@ function locationEvent(record: Record<string, unknown>, ctx: ConnectorContext): 
   }
 }
 
-function appointmentEvents(
-  record: Record<string, unknown>,
-  ctx: ConnectorContext,
-): { events: RawConnectorEvent[]; updatedAt: string; id: string } {
+function appointmentEvents(record: Record<string, unknown>): {
+  events: RawConnectorEvent[]
+  updatedAt: string
+  id: string
+} {
   const id = idOf(record['id'])
   if (!id) throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie appointment is missing id')
   const updatedAt = iso(record['updated_at'])
   if (!updatedAt)
-    throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie appointment is missing updated_at')
+    throw new ConnectorError(
+      'PROVIDER_SCHEMA_CHANGED',
+      'Healthie appointment is missing updated_at',
+    )
   const patientId = idOf(record['user_id'])
   const providerId = idOf(record['other_party_id'])
   const appointmentTypeId = idOf(record['appointment_type_id'])
@@ -555,8 +593,10 @@ function appointmentEvents(
 
 function skipAtWatermark(state: ScanState, at: string, id: string): boolean {
   if (state.mode !== 'incremental' || !state.appointmentHw) return false
-  return at < state.appointmentHw.at ||
+  return (
+    at < state.appointmentHw.at ||
     (at === state.appointmentHw.at && state.appointmentHw.ids.includes(id))
+  )
 }
 
 function passedWatermark(state: ScanState, at: string): boolean {
@@ -642,7 +682,10 @@ export function createHealthieConnector(options: HealthieConnectorOptions): Conn
         }
         if (page.hasMore) {
           if (page.endCursor === state.after)
-            throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie appointmentTypes cursor did not advance')
+            throw new ConnectorError(
+              'PROVIDER_SCHEMA_CHANGED',
+              'Healthie appointmentTypes cursor did not advance',
+            )
           state.after = page.endCursor
         } else finishResource(state, resource, today)
         if (page.hasMore || events.length > 0)
@@ -687,7 +730,7 @@ export function createHealthieConnector(options: HealthieConnectorOptions): Conn
         )
         let reachedWatermark = false
         for (const record of page.records) {
-          const projected = appointmentEvents(record, ctx)
+          const projected = appointmentEvents(record)
           if (passedWatermark(state, projected.updatedAt)) {
             reachedWatermark = true
             break
