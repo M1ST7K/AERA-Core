@@ -922,7 +922,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const selectionId = bodyString(body, 'selectionId', 128)
     const baseId = bodyString(body, 'baseId', 64)
     const tableId = bodyString(body, 'tableId', 64)
-    const entity = bodyString(body, 'entity', 32) ?? 'opportunity'
+    // Never infer 'deal' from an omitted entity: it corrupts CRM and revenue analytics.
+    const entity = bodyString(body, 'entity', 32)
     const amountField = body['amountField'] === undefined ? undefined : bodyString(body, 'amountField', 64)
     const statusField = body['statusField'] === undefined ? undefined : bodyString(body, 'statusField', 64)
     if (
