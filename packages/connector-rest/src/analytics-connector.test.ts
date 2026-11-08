@@ -114,6 +114,36 @@ describe('analytics-aware REST connector', () => {
     expect(normalized?.attributes).not.toHaveProperty('spend')
   })
 
+  it('rejects campaign-free traffic with negative or fractional visit counters', async () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://api-metrika.yandex.net/stat/v1',
+      auth: { kind: 'bearer' },
+      resources: [{
+        key: 'traffic_by_source', entityType: 'marketing_performance',
+        path: '/data', idPath: 'dimensions[0].name',
+        createdAtPath: 'dimensions[0].name',
+      }],
+    })
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
+    const connector = createRestConnector({ config: parsed.value })
+    for (const invalid of [-1, 1.5]) {
+      const occurredAt = '2026-11-01T00:00:00.000Z'
+      const payload = { sessions: invalid }
+      const envelope = createRawEnvelope({
+        id: `bad_traffic_${invalid}`, workspaceId: 'ws', connectionId: 'conn',
+        providerKey: 'rest', providerVersion: '1', connectorVersion: '1.0.0',
+        mappingVersion: 1, receivedAt: occurredAt,
+        event: {
+          providerEntityType: 'traffic_by_source',
+          providerEntityId: `2026-11-01:${invalid}`,
+          eventType: 'snapshot', occurredAt, payload,
+        },
+      })
+      await expect(connector.normalize({ envelope, payload }))
+        .rejects.toMatchObject({ code: 'MAPPING_INVALID' })
+    }
+  })
+
   it('fetches and preserves actual daily traffic-source statistics through REST scan and normalization', async () => {
     const parsed = parseRestConfig({
       template: 'yandex_metrica',

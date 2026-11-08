@@ -1055,11 +1055,9 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
           const campaign = typeof payload['campaign_id'] === 'string' ? payload['campaign_id'] : ''
           // An analytics visit row has a day and traffic source, not an ad campaign.
           // Never relax the campaign invariant for advertising spend or empty rows.
-          const websiteTraffic = !money && (
-            typeof payload['sessions'] === 'number' ||
-            typeof payload['active_users'] === 'number' ||
-            typeof payload['views'] === 'number'
-          )
+          const websiteTraffic = !money && (['sessions', 'active_users', 'views'] as const)
+            .some((key) => typeof payload[key] === 'number' &&
+              Number.isSafeInteger(payload[key]) && (payload[key] as number) >= 0)
           if ((!campaign && !websiteTraffic) || (money && money.amountMinor < 0))
             throw new ConnectorError(
               'MAPPING_INVALID',
