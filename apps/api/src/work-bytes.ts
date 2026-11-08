@@ -14,13 +14,23 @@ export function isLegacyXls(bytes: Uint8Array) {
   return XLS.every((byte, index) => bytes[index] === byte)
 }
 
+/** Header names are keys in the Work mapping. Never choose a different row as header or
+ * silently bind a repeated name to the last column of a user's CRM import.
+ */
+function validateImportHeaders(headers: readonly string[]) {
+  if (headers.every((header) => !header)) throw new Error('HEADER_MISSING')
+  const names = headers.map((header) => header.trim().toLowerCase().replace(/\s+/g, ' ')).filter(Boolean)
+  if (new Set(names).size !== names.length) throw new Error('HEADER_DUPLICATE')
+}
+
 export function parseCsv(text: string): ParsedTable {
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
   const first = source.split(/\r?\n/, 1)[0] ?? ''
   const delimiter = (first.match(/;/g) ?? []).length > (first.match(/,/g) ?? []).length ? ';' : ','
-  const table = parseDelimited(source, delimiter).filter((row) => row.some((cell) => cell.trim()))
+  const table = parseDelimited(source, delimiter)
   const headers = (table[0] ?? []).map((cell) => cell.trim())
-  return { headers, rows: table.slice(1) }
+  validateImportHeaders(headers)
+  return { headers, rows: table.slice(1).filter((row) => row.some((cell) => cell.trim())) }
 }
 
 export function mapRows(table: ParsedTable, mapping: Record<string, string>) {
@@ -66,6 +76,7 @@ export function parseXlsx(bytes: Uint8Array): ParsedTable {
   const shared = strings ? sharedStrings(new TextDecoder().decode(strings)) : []
   const table = sheetRows(new TextDecoder().decode(sheet), shared)
   const headers = (table[0] ?? []).map((cell) => cell.trim())
+  validateImportHeaders(headers)
   return { headers, rows: table.slice(1).filter((row) => row.some((cell) => cell.trim())) }
 }
 

@@ -597,7 +597,7 @@ function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: s
     table = format === 'xlsx' ? parseXlsx(bytes) : parseCsv(new TextDecoder().decode(bytes))
   } catch (error) {
     const code = error instanceof Error &&
-      /^(IMPORT_ROW_LIMIT|IMPORT_COLUMN_LIMIT|XLSX_COLUMN_LIMIT|XLSX_SHARED_STRINGS_LIMIT)$/.test(error.message)
+      /^(IMPORT_ROW_LIMIT|IMPORT_COLUMN_LIMIT|XLSX_COLUMN_LIMIT|XLSX_SHARED_STRINGS_LIMIT|HEADER_MISSING|HEADER_DUPLICATE)$/.test(error.message)
       ? error.message : 'FILE_UNREADABLE'
     return engine.failedImport({
       format,

@@ -116,6 +116,26 @@ describe('CSV export spreadsheet safety', () => {
 })
 
 
+describe('unambiguous import column names', () => {
+  it('does not reinterpret an empty CSV header as the first data row', () => {
+    expect(() => parseCsv(',\nAda,ada@example.com\n')).toThrow('HEADER_MISSING')
+  })
+
+  it('rejects duplicate normalized CSV headers instead of binding the last column', () => {
+    expect(() => parseCsv('name,email, EMAIL \nAda,first@a.test,second@b.test\n')).toThrow('HEADER_DUPLICATE')
+    expect(parseCsv('name,,email\nAda,,ada@example.com\n')).toEqual({
+      headers: ['name', '', 'email'],
+      rows: [['Ada', '', 'ada@example.com']],
+    })
+  })
+
+  it('rejects ambiguous XLSX column headings', () => {
+    const source = Buffer.from('<worksheet><sheetData><row><c t="inlineStr"><is><t>name</t></is></c><c t="inlineStr"><is><t>name</t></is></c></row><row><c t="inlineStr"><is><t>Ada</t></is></c><c t="inlineStr"><is><t>Grace</t></is></c></row></sheetData></worksheet>')
+    const bytes = zip([{ name: 'xl/worksheets/sheet1.xml', payload: source, compress: true }])
+    expect(() => parseXlsx(bytes)).toThrow('HEADER_DUPLICATE')
+  })
+})
+
 describe('bounded import parsing before allocation', () => {
   it('rejects CSV row and column bombs before constructing unbounded arrays', () => {
     expect(() => parseCsv('name\n' + 'Ada\n'.repeat(MAX_WORK_IMPORT_ROWS + 1))).toThrow('IMPORT_ROW_LIMIT')
