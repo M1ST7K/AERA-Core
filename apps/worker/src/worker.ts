@@ -169,6 +169,35 @@ export function startWorkspaceIndex(ids: readonly string[], cursor: string | nul
   return Math.floor(Math.max(0, nowMs) / 30_000) % ids.length
 }
 
+/**
+ * Global bound with one claimed job per tenant in each pass. The returned next index
+ * is the first tenant not given a turn on the previous pass.
+ */
+export async function claimFairWorkspaces(
+  ids: readonly string[],
+  limit: number,
+  start: number,
+  claimOne: (workspaceId: string) => Promise<number>,
+): Promise<{ attempted: number; nextIndex: number }> {
+  if (ids.length === 0 || limit <= 0) return { attempted: 0, nextIndex: 0 }
+  let index = start % ids.length
+  let attempted = 0
+  while (attempted < limit) {
+    let claimedInRound = 0
+    for (let visited = 0; visited < ids.length && attempted < limit; visited += 1) {
+      const workspaceId = ids[index]!
+      index = (index + 1) % ids.length
+      const claimed = await claimOne(workspaceId)
+      if (!Number.isInteger(claimed) || claimed < 0 || claimed > 1)
+        throw new Error('SYNC_CLAIM_CONTRACT_VIOLATION')
+      claimedInRound += claimed
+      attempted += claimed
+    }
+    if (claimedInRound === 0) break
+  }
+  return { attempted, nextIndex: index }
+}
+
 export class DurableSyncWorker {
   private inFlight = false
   private nextWorkspaceId: string | null = null
@@ -191,32 +220,25 @@ export class DurableSyncWorker {
     if (this.inFlight) return 0
     this.inFlight = true
     try {
-      let remaining = this.concurrency
-      let attempted = 0
       const ids = await syncableWorkspaces(
         await this.runtime.store.listWorkspaceIds(),
         this.allowed,
       )
-      if (remaining <= 0 || ids.length === 0) return 0
-      let index = startWorkspaceIndex(ids, this.nextWorkspaceId, this.now().getTime())
-      while (remaining > 0) {
-        let claimedInRound = 0
-        for (let visited = 0; visited < ids.length && remaining > 0; visited += 1) {
-          const workspaceId = ids[index]!
-          index = (index + 1) % ids.length
+      const start = startWorkspaceIndex(ids, this.nextWorkspaceId, this.now().getTime())
+      const { attempted, nextIndex } = await claimFairWorkspaces(
+        ids,
+        this.concurrency,
+        start,
+        async (workspaceId) => {
           const repo = await this.runtime.store.forWorkspace(workspaceId)
-          const claimed = await runDueSyncJobs(this.runtime, repo, {
+          return runDueSyncJobs(this.runtime, repo, {
             limit: 1,
             now: this.now,
             workerId: this.workerId,
           })
-          attempted += claimed
-          claimedInRound += claimed
-          remaining -= claimed
-        }
-        if (claimedInRound === 0) break
-      }
-      this.nextWorkspaceId = ids[index]!
+        },
+      )
+      this.nextWorkspaceId = ids[nextIndex] ?? null
       return attempted
     } finally {
       this.inFlight = false
