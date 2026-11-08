@@ -4,7 +4,7 @@ import { siteTrafficForPeriod } from './site-traffic'
 
 const period = { from: '2026-10-10T00:00:00.000Z', to: '2026-11-09T00:00:00.000Z' }
 const connection = (id: string, template: string, health: Connection['health']['status'] = 'healthy'): Connection => ({
-  id, workspaceId: 'ws', kind: 'business', position: 1, providerKey: 'rest',
+  id, workspaceId: 'ws', kind: 'business', position: 1, providerKey: 'rest-api',
   providerVersion: '1', displayName: id, accountDescriptor: id, category: 'analytics',
   capabilities: { ...NO_CAPABILITIES, marketingPerformance: true },
   health: { status: health, errorCount: 0 },
