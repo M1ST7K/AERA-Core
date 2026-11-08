@@ -742,10 +742,20 @@ export async function reconcilePendingNativeImports(
   maxWorkspaces = 20,
 ): Promise<number> {
   const workspaceIds = await store.listWorkspaceIds()
+  if (!workspaceIds.length || maxWorkspaces <= 0) return 0
+  // Cover all tenants over successive windows, not the same lexical first 20 forever.
+  const first = (Math.floor(now().getTime() / 60_000) * maxWorkspaces) % workspaceIds.length
   let total = 0
-  for (const workspaceId of workspaceIds.slice(0, maxWorkspaces)) {
-    const repo = await store.forWorkspace(workspaceId)
-    total += await projectPendingNativeImports(records, workspaceId, repo, now, undefined, 50)
+  for (let offset = 0; offset < Math.min(maxWorkspaces, workspaceIds.length); offset += 1) {
+    const workspaceId = workspaceIds[(first + offset) % workspaceIds.length]!
+    try {
+      const repo = await store.forWorkspace(workspaceId)
+      total += await projectPendingNativeImports(records, workspaceId, repo, now, undefined, 50)
+    } catch (error) {
+      // One broken tenant must not block recovery for every other tenant.
+      console.error('[work-import] native projection sweep deferred',
+        error instanceof Error ? error.name : 'unknown')
+    }
   }
   return total
 }
