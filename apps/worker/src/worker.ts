@@ -158,8 +158,20 @@ export async function syncableWorkspaces(
   return workspaceIds.filter((_, index) => decisions[index])
 }
 
+/** Fair start position across restarts, even when a process loses its in-memory cursor. */
+export function startWorkspaceIndex(ids: readonly string[], cursor: string | null, nowMs: number) {
+  if (ids.length === 0) return 0
+  if (cursor) {
+    const existing = ids.indexOf(cursor)
+    if (existing >= 0) return existing
+  }
+  // An unattended restart must not permanently privilege the lexically first workspace.
+  return Math.floor(Math.max(0, nowMs) / 30_000) % ids.length
+}
+
 export class DurableSyncWorker {
   private inFlight = false
+  private nextWorkspaceId: string | null = null
 
   constructor(
     private readonly runtime: IntegrationRuntime,
@@ -169,28 +181,42 @@ export class DurableSyncWorker {
     private readonly allowed?: SyncAllowed,
   ) {}
 
-  /** Overlapping ticks are skipped so the concurrency limit holds when a tick runs long. */
+  /**
+   * Visit tenants round-robin with at most one claim per tenant per round.
+   * The previous implementation gave an entire four-job budget to the first lexical
+   * workspace on every tick and could starve every later workspace indefinitely.
+   * Persisted job leases still enforce exact ownership across workers/restarts.
+   */
   async tick(): Promise<number> {
     if (this.inFlight) return 0
     this.inFlight = true
     try {
       let remaining = this.concurrency
       let attempted = 0
-      const workspaceIds = await syncableWorkspaces(
+      const ids = await syncableWorkspaces(
         await this.runtime.store.listWorkspaceIds(),
         this.allowed,
       )
-      for (const workspaceId of workspaceIds) {
-        if (remaining <= 0) break
-        const repo = await this.runtime.store.forWorkspace(workspaceId)
-        const claimed = await runDueSyncJobs(this.runtime, repo, {
-          limit: remaining,
-          now: this.now,
-          workerId: this.workerId,
-        })
-        attempted += claimed
-        remaining -= claimed
+      if (remaining <= 0 || ids.length === 0) return 0
+      let index = startWorkspaceIndex(ids, this.nextWorkspaceId, this.now().getTime())
+      while (remaining > 0) {
+        let claimedInRound = 0
+        for (let visited = 0; visited < ids.length && remaining > 0; visited += 1) {
+          const workspaceId = ids[index]!
+          index = (index + 1) % ids.length
+          const repo = await this.runtime.store.forWorkspace(workspaceId)
+          const claimed = await runDueSyncJobs(this.runtime, repo, {
+            limit: 1,
+            now: this.now,
+            workerId: this.workerId,
+          })
+          attempted += claimed
+          claimedInRound += claimed
+          remaining -= claimed
+        }
+        if (claimedInRound === 0) break
       }
+      this.nextWorkspaceId = ids[index]!
       return attempted
     } finally {
       this.inFlight = false
