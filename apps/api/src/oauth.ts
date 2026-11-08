@@ -1087,15 +1087,15 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             })
             continue
           }
+          const authorizedTable = grant.tables[baseId]?.find((table) => table.id === tableId)
+          const labelField = airtablePrimaryLabelField(authorizedTable)
           const activated = await activateGenericPreset(
             repo,
             deps,
             AIRTABLE_PROVIDER,
             grant.credentials,
             { baseId, tableId, entity, currency: workspace.baseCurrency,
-              ...(airtablePrimaryLabelField(grant.tables[baseId]?.find((table) => table.id === tableId))
-                ? { labelField: airtablePrimaryLabelField(grant.tables[baseId]?.find((table) => table.id === tableId))! }
-                : {}),
+              ...(labelField ? { labelField } : {}),
               ...(amountField ? { amountField } : {}), ...(statusField ? { statusField } : {}) },
             userId,
             {},
