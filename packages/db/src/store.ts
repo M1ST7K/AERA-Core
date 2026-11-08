@@ -624,14 +624,25 @@ export class DrizzleTenantStore implements TenantStore {
           // nest two pool transactions: a single-connection pool could deadlock.
           const lockKey = `connector_credentials:${workspaceId}:${connection.id}`
           await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
-          const [row] = await tx.select().from(s.connections)
+          const [row] = await tx
+            .select()
+            .from(s.connections)
             .where(and(W(s.connections), eq(s.connections.id, connection.id)))
-            .limit(1).for('update')
+            .limit(1)
+            .for('update')
           if (!row) throw new ConnectionUpdateError('CONNECTION_NOT_FOUND', 'Connection not found')
           assertConnectionUpdateAllowed(toConnection(row), connection)
-          const [previous] = await tx.select().from(s.connectorCredentials)
-            .where(and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connection.id)))
-            .limit(1).for('update')
+          const [previous] = await tx
+            .select()
+            .from(s.connectorCredentials)
+            .where(
+              and(
+                W(s.connectorCredentials),
+                eq(s.connectorCredentials.connectionId, connection.id),
+              ),
+            )
+            .limit(1)
+            .for('update')
           if (!previous) throw new Error('Existing credential required')
           const credential = seal({
             connectionId: previous.connectionId,
@@ -646,26 +657,41 @@ export class DrizzleTenantStore implements TenantStore {
             expiresAt: isoOrNull(previous.expiresAt),
           })
           rejectCrossWorkspace(workspaceId, credential.workspaceId)
-          if (credential.connectionId !== connection.id ||
-              credential.providerKey !== connection.providerKey)
+          if (
+            credential.connectionId !== connection.id ||
+            credential.providerKey !== connection.providerKey
+          )
             throw new Error('Credential does not belong to the connection')
           const values = connectionRow(connection)
           const {
-            id: _id, workspaceId: _workspaceId, kind: _kind,
-            providerKey: _providerKey, sourceIdentity: _sourceIdentity,
-            createdAt: _createdAt, ...update
+            id: _id,
+            workspaceId: _workspaceId,
+            kind: _kind,
+            providerKey: _providerKey,
+            sourceIdentity: _sourceIdentity,
+            createdAt: _createdAt,
+            ...update
           } = values
-          await tx.update(s.connections).set(update)
+          await tx
+            .update(s.connections)
+            .set(update)
             .where(and(W(s.connections), eq(s.connections.id, connection.id)))
-          const changed = await tx.update(s.connectorCredentials).set({
-            keyVersion: credential.keyVersion,
-            iv: credential.iv,
-            authTag: credential.tag,
-            ciphertext: credential.ciphertext,
-            rotatedAt: credential.rotatedAt,
-            expiresAt: credential.expiresAt,
-          })
-            .where(and(W(s.connectorCredentials), eq(s.connectorCredentials.connectionId, connection.id)))
+          const changed = await tx
+            .update(s.connectorCredentials)
+            .set({
+              keyVersion: credential.keyVersion,
+              iv: credential.iv,
+              authTag: credential.tag,
+              ciphertext: credential.ciphertext,
+              rotatedAt: credential.rotatedAt,
+              expiresAt: credential.expiresAt,
+            })
+            .where(
+              and(
+                W(s.connectorCredentials),
+                eq(s.connectorCredentials.connectionId, connection.id),
+              ),
+            )
             .returning({ id: s.connectorCredentials.connectionId })
           if (changed.length !== 1) throw new Error('Credential rotation did not persist')
         })
@@ -686,16 +712,18 @@ export class DrizzleTenantStore implements TenantStore {
             if (connection.providerKey === 'generic-webhook' && typeof flowPreset === 'string') {
               const lockKey = `aera:webhook-flow:${workspaceId}:${flowPreset}`
               await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
-              const [active] = await tx.select({ total: sql<number>`count(*)` })
+              const [active] = await tx
+                .select({ total: sql<number>`count(*)` })
                 .from(s.connections)
-                .where(and(
-                  W(s.connections),
-                  eq(s.connections.providerKey, 'generic-webhook'),
-                  sql`${s.connections.status} <> 'disconnected'`,
-                  sql`${s.connections.config} ->> 'template' = ${flowPreset}`,
-                ))
-              if (Number(active?.total ?? 0) >= 10)
-                throw new Error('Webhook flow limit reached')
+                .where(
+                  and(
+                    W(s.connections),
+                    eq(s.connections.providerKey, 'generic-webhook'),
+                    sql`${s.connections.status} <> 'disconnected'`,
+                    sql`${s.connections.config} ->> 'template' = ${flowPreset}`,
+                  ),
+                )
+              if (Number(active?.total ?? 0) >= 10) throw new Error('Webhook flow limit reached')
             }
             if (connection.kind === 'business') {
               const lockKey = `aera:business-source-slots:${workspaceId}`
