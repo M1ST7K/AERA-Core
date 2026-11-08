@@ -24,6 +24,7 @@ import {
 import type { IdentityGraph } from '@aera/identity'
 import { acquisitionsIn, buildCacBreakdown, type CacBreakdown } from './cac'
 import { projectedMonth, weightedPipeline } from './forecast'
+import { siteTrafficForPeriod } from './site-traffic'
 import { projectReconciliation, type ReconciliationProjection } from './reconciliation'
 import { resolve, type Resolution, type ResolvedOutcome } from './resolve'
 
@@ -353,6 +354,15 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const sessions = input.records.filter(
     (r) => r.canonicalType === 'web_session' && !r.deleted && inPeriod(r.occurredAt),
   )
+  // Provider reports contain aggregated daily *visits*, not individual sessions. When a
+  // first-party tracking stream has actual sessions it remains authoritative; otherwise
+  // select exactly one normalized site-analytics source. Never add GA4 and Metrica totals.
+  const siteTraffic = siteTrafficForPeriod(connections, input.records, period)
+  const useAggregateVisits = sessions.length === 0 && siteTraffic.connection !== null
+  const sessionSource: Contributors = useAggregateVisits
+    ? { connections: [siteTraffic.connection!], capability: 'marketingPerformance',
+        sourceEntity: 'marketing_performance' }
+    : tracking
 
   const repeatRate = () => {
     const completedAllTime = resolution.outcomes.filter((o) => o.state === 'completed')
@@ -369,7 +379,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const newPayingCustomers = acquisitionsIn(resolution, period).length
   const verifiedTotal = verifiedPaid
   const metrics: Record<MetricKey, MetricResult> = {
-    sessions: metric('sessions', 'count', [tracking], 'OBSERVED', () => sessions.length),
+    sessions: metric('sessions', 'count', [sessionSource], 'OBSERVED',
+      () => useAggregateVisits ? siteTraffic.visits : sessions.length),
     new_intents: metric('new_intents', 'count', [intentSources], 'VERIFIED', () => intents, {
       outcomeBased: true,
     }),
@@ -619,8 +630,9 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     outcomes,
     leads,
     sessions,
+    useAggregateVisits ? siteTraffic.records : [],
     payments,
-    tracking.connections.length > 0,
+    sessionSource.connections.length > 0,
   )
   const revenue = buildRevenue(input, payments, refunds, resolution)
   const campaigns = buildCampaigns(input, spend.records, payments)
@@ -663,7 +675,8 @@ function buildFunnel(
       conversionFromPrevious: previous?.value && m.value !== null ? m.value / previous.value : null,
     })
   }
-  if (connections.some((c) => c.capabilities.webSessions)) push('sessions', metrics.sessions)
+  if (connections.some((c) => c.capabilities.webSessions) ||
+      metrics.sessions.availability !== 'unavailable') push('sessions', metrics.sessions)
   if (metrics.new_intents.availability !== 'unavailable') push('intents', metrics.new_intents)
   if (metrics.committed_outcomes.availability !== 'unavailable')
     push('committed', metrics.committed_outcomes)
@@ -681,6 +694,7 @@ function buildSources(
   outcomes: ResolvedOutcome[],
   leads: CanonicalRecord[],
   sessions: CanonicalRecord[],
+  aggregateTraffic: CanonicalRecord[],
   payments: Resolution['payments'],
   hasTracking: boolean,
 ): SourceRow[] {
@@ -706,6 +720,13 @@ function buildSources(
   for (const s of sessions) {
     const r = row(channelOfSession(s).key)
     r.sessions = (r.sessions ?? 0) + 1
+  }
+  for (const s of aggregateTraffic) {
+    // Traffic-source totals are descriptive only; never invent per-session identity,
+    // joins to CRM outcomes, or conversion attribution from aggregated statistics.
+    const channel = s.attributes.utm?.source?.trim().toLowerCase() || UNATTRIBUTED_CHANNEL
+    const r = row(channel)
+    r.sessions = (r.sessions ?? 0) + (s.attributes.sessions ?? 0)
   }
   for (const lead of leads)
     row(input.attribution.byLead.get(lead.id)?.channel.key ?? UNATTRIBUTED_CHANNEL).intents += 1

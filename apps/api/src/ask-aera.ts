@@ -8,7 +8,7 @@ import type {
 } from '@aera/contracts/ask-aera'
 import { workspaceRoleHasPermission, type WorkspaceRole, type AiRequestMeter, type AiRequestUsage } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
-import { isMetricKey, type MetricKey } from '@aera/metrics'
+import { isMetricKey, siteTrafficForPeriod, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, insightFingerprint, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import {
   aiLimitReached,
@@ -433,6 +433,27 @@ export async function openQuestionFacts(input: {
       locale: input.locale,
     })
     if (details.length) lines.push('Details:', ...details)
+    // The model receives observed website statistics only from the selected connected
+    // analytics source. Never add GA4 and Metrica together, and never infer people from
+    // aggregated visitor counts or expose the provider token.
+    const traffic = siteTrafficForPeriod(analysis.connections, records, analysis.current.period)
+    if (traffic.connection && traffic.visits !== null) {
+      const pageViews = traffic.records.reduce((sum, record) =>
+        sum + (record.attributes.views ?? 0), 0)
+      const bySource = new Map<string, number>()
+      for (const record of traffic.records) {
+        const source = record.attributes.utm?.source || 'unspecified'
+        bySource.set(source, (bySource.get(source) ?? 0) + (record.attributes.sessions ?? 0))
+      }
+      lines.push(
+        `Website analytics provider: ${traffic.connection.displayName} (source connection ID ${traffic.connection.id}).`,
+        `Reported site visits in period: ${traffic.visits}; page views: ${pageViews}.`,
+        `Traffic sources (reported visits): ${[...bySource.entries()]
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .slice(0, 10).map(([source, visits]) => `${source}: ${visits}`).join('; ') || 'none'}.`,
+        'Unique visitors for the whole period are not available from summed daily/source-level unique user counts. Do not invent or sum them.',
+      )
+    }
   } catch (error) {
     console.error('[ask-aera] details failed:', error instanceof Error ? error.message : error)
   }

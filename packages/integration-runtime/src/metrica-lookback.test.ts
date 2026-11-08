@@ -43,6 +43,16 @@ describe('Yandex Metrica legacy source compatibility', () => {
     )
     expect(patched.auth).toEqual(before.auth)
     expect(patched.resources[0]?.query).toEqual(before.resources[0]?.query)
+    expect(patched.resources[1]).toMatchObject({
+      key: 'traffic_by_source',
+      entityType: 'marketing_performance',
+      query: {
+        ids: '113697362',
+        metrics: 'ym:s:visits,ym:s:users,ym:s:pageviews',
+        dimensions: 'ym:s:date,ym:s:lastTrafficSource',
+      },
+    })
+    expect(before.resources).toHaveLength(1)
   })
 
   it('never changes unrelated providers or customized shorter lookback', () => {
@@ -52,6 +62,9 @@ describe('Yandex Metrica legacy source compatibility', () => {
     expect(capLegacyMetricaLookback(changedHost)).toBe(changedHost)
     const preset = config('yandex_metrica')
     preset.resources[0]!.maxLookbackDays = 30
-    expect(capLegacyMetricaLookback(preset)).toBe(preset)
+    const extended = capLegacyMetricaLookback(preset)
+    expect(extended.resources[0]?.maxLookbackDays).toBe(30)
+    expect(extended.resources[1]?.key).toBe('traffic_by_source')
+    expect(preset.resources).toHaveLength(1)
   })
 })
