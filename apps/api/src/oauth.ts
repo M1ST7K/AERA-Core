@@ -69,6 +69,7 @@ import {
   AIRTABLE_TABLE_ID,
   AIRTABLE_FIELD_ID,
   airtableFieldMappingAuthorized,
+  airtablePrimaryLabelField,
   listAirtableBases,
   listAirtableTables,
   PendingAirtableSelections,
@@ -947,7 +948,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       if (!airtableFieldMappingAuthorized(table, entity, amountField, statusField))
         throw invalidSelection()
       const workspace = await repo.getWorkspace()
+      const labelField = airtablePrimaryLabelField(table)
       const values = { baseId, tableId, entity, currency: workspace.baseCurrency,
+        ...(labelField ? { labelField } : {}),
         ...(amountField ? { amountField } : {}), ...(statusField ? { statusField } : {}) }
       const activate = async () =>
         grant.reconnectId
@@ -1090,6 +1093,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             AIRTABLE_PROVIDER,
             grant.credentials,
             { baseId, tableId, entity, currency: workspace.baseCurrency,
+              ...(airtablePrimaryLabelField(grant.tables[baseId]?.find((table) => table.id === tableId))
+                ? { labelField: airtablePrimaryLabelField(grant.tables[baseId]?.find((table) => table.id === tableId))! }
+                : {}),
               ...(amountField ? { amountField } : {}), ...(statusField ? { statusField } : {}) },
             userId,
             {},
