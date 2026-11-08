@@ -48,6 +48,20 @@ describe('automation webhook outbound SSRF boundary', () => {
     expect(posts).toBe(0)
   })
 
+  it('recognizes a bracketed public IPv6 literal without repeating DNS lookup', async () => {
+    let address: string | null = null
+    let resolves = 0
+    const transport = createHttpsWebhookTransport({
+      resolve: async () => { resolves++; return [] },
+      send: async (_url, pinned) => { address = pinned.address; return { status: 204 } },
+    })
+    await expect(transport({
+      url: 'https://[2606:4700:4700::1111]/callback', body: '{}', headers: {},
+    })).resolves.toEqual({ status: 204 })
+    expect(address).toBe('2606:4700:4700::1111')
+    expect(resolves).toBe(0)
+  })
+
   it('uses the vetted IP in the actual HTTPS socket lookup, preserving hostname and TLS', async () => {
     const seen: { url: URL | null; options: RequestOptions | null; body: string | null } = {
       url: null, options: null, body: null,
@@ -74,6 +88,8 @@ describe('automation webhook outbound SSRF boundary', () => {
     expect(seen.url?.hostname).toBe('hooks.example.com')
     expect(seen.options?.method).toBe('POST')
     expect(seen.options?.agent).toBe(false)
+    expect(seen.options?.rejectUnauthorized).toBe(true)
+    expect(seen.options?.servername).toBe('hooks.example.com')
     expect(seen.body).toBe('{"test":true}')
     const pinnedLookup = seen.options?.lookup
     expect(pinnedLookup).toBeTypeOf('function')
