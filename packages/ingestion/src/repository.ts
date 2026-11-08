@@ -335,7 +335,10 @@ export interface WorkspaceRepository extends PlatformRepository {
   /** Atomic, tenant-scoped claim of an already failed snapshot. A dead-letter is never
    * automatically retried, and a pending claim needs a 30-minute stale lease to reclaim. */
   claimFailedRawEnvelope(
-    deduplicationKey: string, at: string, maxAttempts: number, expectedPayloadHash: string,
+    deduplicationKey: string,
+    at: string,
+    maxAttempts: number,
+    expectedPayloadHash: string,
   ): Promise<RawIngestionEnvelope | undefined>
   /** Failed or dead-lettered rows must remain visible after a later HTTP-success sync. */
   hasUnprocessedRawEnvelopes(connectionId: string, mappingVersion: number | null): Promise<boolean>
@@ -872,25 +875,38 @@ export class MemoryTenantStore implements TenantStore {
       hasRawEnvelope: async (key) => d.raw.has(key),
       claimFailedRawEnvelope: async (key, at, maxAttempts, expectedPayloadHash) => {
         const previous = d.raw.get(key)
-        if (!previous || previous.processingAttempts >= maxAttempts ||
-          previous.payloadHash !== expectedPayloadHash) return undefined
+        if (
+          !previous ||
+          previous.processingAttempts >= maxAttempts ||
+          previous.payloadHash !== expectedPayloadHash
+        )
+          return undefined
         const staleAt = Date.parse(at) - 30 * 60_000
-        if (previous.processingStatus !== 'failed' &&
-          !(previous.processingStatus === 'pending' &&
-            (previous.processedAt === null || Date.parse(previous.processedAt) <= staleAt)))
+        if (
+          previous.processingStatus !== 'failed' &&
+          !(
+            previous.processingStatus === 'pending' &&
+            (previous.processedAt === null || Date.parse(previous.processedAt) <= staleAt)
+          )
+        )
           return undefined
         // Do not change the provider identity, original mapping version or attempt history.
         // This sync claim is atomic within the in-memory repository's event loop.
         const claimed: RawIngestionEnvelope = {
-          ...previous, processingStatus: 'pending', processedAt: at,
+          ...previous,
+          processingStatus: 'pending',
+          processedAt: at,
         }
         d.raw.set(key, clone(claimed))
         return clone(claimed)
       },
       hasUnprocessedRawEnvelopes: async (connectionId, mappingVersion) =>
-        [...d.raw.values()].some((row) =>
-          row.connectionId === connectionId && row.mappingVersion === mappingVersion &&
-          ['failed', 'pending', 'dead_lettered'].includes(row.processingStatus)),
+        [...d.raw.values()].some(
+          (row) =>
+            row.connectionId === connectionId &&
+            row.mappingVersion === mappingVersion &&
+            ['failed', 'pending', 'dead_lettered'].includes(row.processingStatus),
+        ),
       saveRawEnvelope: async (envelope) => {
         if (envelope.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
         d.raw.set(envelope.deduplicationKey, clone(envelope))

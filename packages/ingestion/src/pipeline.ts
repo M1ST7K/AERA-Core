@@ -89,13 +89,17 @@ export async function ingestEvents(
       // An atomic store claim fences two workers; webhook/event replays remain immutable.
       // Provider event IDs can also come from webhook deliveries; those must never
       // be replayed automatically even when the eventType happens to say snapshot.
-      const claimed = options.retryFailedSnapshots === true &&
-        event.eventType === 'snapshot' && !event.providerEventId
-        ? await repo.claimFailedRawEnvelope(
-            raw.deduplicationKey, now().toISOString(), MAX_NORMALIZATION_ATTEMPTS,
-            raw.payloadHash,
-          )
-        : undefined
+      const claimed =
+        options.retryFailedSnapshots === true &&
+        event.eventType === 'snapshot' &&
+        !event.providerEventId
+          ? await repo.claimFailedRawEnvelope(
+              raw.deduplicationKey,
+              now().toISOString(),
+              MAX_NORMALIZATION_ATTEMPTS,
+              raw.payloadHash,
+            )
+          : undefined
       if (!claimed) {
         stats.duplicates += 1
         continue

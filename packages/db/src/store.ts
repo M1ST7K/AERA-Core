@@ -1007,22 +1007,24 @@ export class DrizzleTenantStore implements TenantStore {
         const [row] = await db
           .update(s.rawIngestionEnvelopes)
           .set({ processingStatus: 'pending', processedAt: at })
-          .where(and(
-            W(s.rawIngestionEnvelopes),
-            eq(s.rawIngestionEnvelopes.deduplicationKey, key),
-            eq(s.rawIngestionEnvelopes.payloadHash, expectedPayloadHash),
-            lt(s.rawIngestionEnvelopes.processingAttempts, maxAttempts),
-            or(
-              eq(s.rawIngestionEnvelopes.processingStatus, 'failed'),
-              and(
-                eq(s.rawIngestionEnvelopes.processingStatus, 'pending'),
-                or(
-                  isNull(s.rawIngestionEnvelopes.processedAt),
-                  lte(s.rawIngestionEnvelopes.processedAt, staleBefore),
+          .where(
+            and(
+              W(s.rawIngestionEnvelopes),
+              eq(s.rawIngestionEnvelopes.deduplicationKey, key),
+              eq(s.rawIngestionEnvelopes.payloadHash, expectedPayloadHash),
+              lt(s.rawIngestionEnvelopes.processingAttempts, maxAttempts),
+              or(
+                eq(s.rawIngestionEnvelopes.processingStatus, 'failed'),
+                and(
+                  eq(s.rawIngestionEnvelopes.processingStatus, 'pending'),
+                  or(
+                    isNull(s.rawIngestionEnvelopes.processedAt),
+                    lte(s.rawIngestionEnvelopes.processedAt, staleBefore),
+                  ),
                 ),
               ),
             ),
-          ))
+          )
           .returning()
         return row ? toRaw(row) : undefined
       },
@@ -1030,15 +1032,20 @@ export class DrizzleTenantStore implements TenantStore {
         const [row] = await db
           .select({ id: s.rawIngestionEnvelopes.id })
           .from(s.rawIngestionEnvelopes)
-          .where(and(
-            W(s.rawIngestionEnvelopes),
-            eq(s.rawIngestionEnvelopes.connectionId, connectionId),
-            mappingVersion === null
-              ? isNull(s.rawIngestionEnvelopes.mappingVersion)
-              : eq(s.rawIngestionEnvelopes.mappingVersion, mappingVersion),
-            inArray(s.rawIngestionEnvelopes.processingStatus,
-              ['pending', 'failed', 'dead_lettered']),
-          ))
+          .where(
+            and(
+              W(s.rawIngestionEnvelopes),
+              eq(s.rawIngestionEnvelopes.connectionId, connectionId),
+              mappingVersion === null
+                ? isNull(s.rawIngestionEnvelopes.mappingVersion)
+                : eq(s.rawIngestionEnvelopes.mappingVersion, mappingVersion),
+              inArray(s.rawIngestionEnvelopes.processingStatus, [
+                'pending',
+                'failed',
+                'dead_lettered',
+              ]),
+            ),
+          )
           .limit(1)
         return row !== undefined
       },
