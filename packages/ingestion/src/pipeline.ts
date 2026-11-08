@@ -84,9 +84,12 @@ export async function ingestEvents(
       // A failed snapshot is NOT a processed duplicate. A fixed mapper/connector must
       // be able to recover it when the provider returns the same version again.
       // An atomic store claim fences two workers; webhook/event replays remain immutable.
-      const claimed = event.eventType === 'snapshot'
+      // Provider event IDs can also come from webhook deliveries; those must never
+      // be replayed automatically even when the eventType happens to say snapshot.
+      const claimed = event.eventType === 'snapshot' && !event.providerEventId
         ? await repo.claimFailedRawEnvelope(
             raw.deduplicationKey, now().toISOString(), MAX_NORMALIZATION_ATTEMPTS,
+            raw.payloadHash,
           )
         : undefined
       if (!claimed) {
