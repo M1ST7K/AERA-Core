@@ -44,6 +44,84 @@ describe('ASK permission-aware MoySklad grant and coverage', () => {
     expect(moyskladScopeQuestion('Почему AERA не видит все разрешения из моего склада?')).toBe('permissions')
     expect(moyskladScopeQuestion('Что загружено из MoySklad?')).toBe('coverage')
     expect(moyskladScopeQuestion('Какие товары продаются лучше всего?')).toBeNull()
+    // Multi-source audits used to be hijacked by the MoySklad consent shortcut.
+    expect(moyskladScopeQuestion(
+      'Проверь Airtable, МойСклад, Яндекс Метрика и Яндекс Директ: доступ, ошибки, данные, синхронизация',
+    )).toBeNull()
+    expect(moyskladScopeQuestion(
+      'Check MoySklad and Google Analytics access, sync and imported records',
+    )).toBeNull()
+    // The owner-only, metadata-only MoySklad question must still work in isolation.
+    expect(moyskladScopeQuestion('Что загружено из МойСклад?')).toBe('coverage')
+  })
+
+  it('answers a multi-provider source audit with tenant-scoped stored facts, not MoySklad-only permission text', async () => {
+    const airtable = {
+      ...source, id: 'conn_airtable', displayName: 'Airtable · Клиенты',
+      config: { template: 'airtable' },
+      health: { status: 'action_required', errorCount: 1,
+        lastErrorCode: 'MAPPING_REQUIRED',
+        lastIncrementalSyncAt: '2026-11-07T11:00:00.000Z' },
+    } as unknown as Connection
+    const metrica = { ...source, id: 'conn_metrica', displayName: 'Яндекс Метрика',
+      health: { status: 'degraded', errorCount: 1, lastErrorCode: 'SYNC_SCAN_INCOMPLETE' },
+    } as unknown as Connection
+    const repo = {
+      workspaceId: 'ws_1',
+      listConnections: vi.fn(async () => [source, airtable, metrica]),
+      listRecords: vi.fn(async () => [{
+        id: 'customer_1', workspaceId: 'ws_1', connectionId: 'conn_airtable',
+        canonicalType: 'customer', deleted: false,
+        attributes: { displayLabel: 'PRIVATE CUSTOMER NAME' },
+        source: { providerEntityType: 'records', providerEntityId: 'SECRET_RAW_ID' },
+      }, {
+        id: 'foreign_1', workspaceId: 'foreign_workspace', connectionId: 'conn_airtable',
+        canonicalType: 'payment', deleted: false, attributes: {},
+      }]),
+      appendAudit: vi.fn(async () => {}),
+    } as unknown as WorkspaceRepository
+    const response = await answerWorkspaceQuestion({
+      repo, locale: 'ru', at, actorRole: 'owner',
+      message: 'Проверь источники Airtable, МойСклад и Яндекс Метрика: доступ, данные, ошибки и синхронизацию',
+      aiRequests: { consume: () => { throw new Error('source summary must not call AI') } } as never,
+    })
+    expect(response.state).toBe('answered')
+    if (response.state !== 'answered') return
+    expect(response.response.kind).toBe('sources')
+    expect(response.response.answer).toContain('source_id="conn_airtable"')
+    expect(response.response.answer).toContain('stored_active=1 types=[customer:1]')
+    expect(response.response.answer).toContain('last_sync=2026-11-07T11:00:00.000Z')
+    expect(response.response.answer).toContain('last_error=MAPPING_REQUIRED')
+    expect(response.response.answer).toContain('source_id="conn_metrica"')
+    expect(response.response.answer).not.toContain('PRIVATE CUSTOMER NAME')
+    expect(response.response.answer).not.toContain('SECRET_RAW_ID')
+    expect(response.response.answer).not.toContain('types=[payment:1]')
+    expect(response.response.answer).not.toContain('Страницы прочитаны до конца')
+  })
+
+  it('does not read or expose canonical source inventories to a role without integrations.read', async () => {
+    const listRecords = vi.fn(async () => {
+      throw new Error('member must not read source inventory')
+    })
+    const listConnections = vi.fn(async () => [source])
+    const repo = {
+      workspaceId: 'ws_1',
+      listConnections,
+      listRecords,
+    } as unknown as WorkspaceRepository
+    const response = await answerWorkspaceQuestion({
+      repo, locale: 'ru', at, actorRole: 'member',
+      message: 'Какие источники подключены? Покажи данные, ошибки, синхронизацию',
+    })
+    expect(response.state).toBe('answered')
+    if (response.state !== 'answered') return
+    expect(response.response.kind).toBe('sources')
+    expect(response.response.sources).toEqual([])
+    expect(response.response.answer).toContain('Нет права')
+    expect(response.response.answer).not.toContain('MoySklad')
+    expect(response.response.answer).not.toContain('stored_active=')
+    expect(listConnections).not.toHaveBeenCalled()
+    expect(listRecords).not.toHaveBeenCalled()
   })
 
   it('reports the actual owner consent without inventing provider-token permissions', async () => {
