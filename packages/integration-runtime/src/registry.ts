@@ -243,7 +243,7 @@ export function verifiedMetricaTrafficCounter(config: RestConfig): string | null
       resource.idSuffixPaths[0] !== 'dimensions[1].id')
     return null
   const counter = resource.query['ids']
-  return counter && /^\\d{1,20}$/.test(counter) ? counter : null
+  return counter && /^\d{1,20}$/.test(counter) ? counter : null
 }
 
 export function createBuiltinConnectorRegistry(
