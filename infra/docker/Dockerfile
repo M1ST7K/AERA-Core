@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim
+FROM node:22.23.4-bookworm-slim@sha256:aaa4b5baf1ecff3b283486bb1f90405cdda225a3e6f79660d2c559fa510a7292
 
 ARG AERA_BUILD_SHA=""
 ENV AERA_BUILD_SHA=$AERA_BUILD_SHA
