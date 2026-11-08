@@ -1089,7 +1089,10 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
                 ...counter('impressions'),
                 ...counter('clicks'),
                 ...counter('sessions'),
-                ...counter('active_users'),
+                // Payload keys are snake_case but canonical record attributes are camelCase.
+                ...(typeof payload['active_users'] === 'number'
+                  ? { activeUsers: payload['active_users'] }
+                  : {}),
                 ...counter('views'),
                 ...(Object.keys(utm).length ? { utm } : {}),
               },
