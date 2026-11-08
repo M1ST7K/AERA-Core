@@ -282,7 +282,36 @@ export async function answerWorkspaceQuestion(input: {
 
   if (intent?.kind === 'sources' && !structured) {
     const connections = await input.repo.listConnections()
-    const telegramHtml = composeSources(connections, input.locale)
+    let telegramHtml = composeSources(connections, input.locale)
+    // Show *actual stored* canonical coverage alongside connected status for authorized
+    // owner/analyst requests. Permission to see source names alone does not grant
+    // access to record counts or raw provider data. No LLM call or AI quota is needed.
+    const mayReadCoverage = input.actorRole !== undefined &&
+      workspaceRoleHasPermission(input.actorRole, 'integrations.read') &&
+      workspaceRoleHasPermission(input.actorRole, 'analytics.read')
+    if (mayReadCoverage && connections.length > 0) {
+      try {
+        const records = await input.repo.listRecords()
+        const allFacts = sourceCoverageFacts(input.repo.workspaceId, connections, records)
+        const factLines = allFacts.slice(3, 15)
+        const truncated = allFacts.length > 15
+          ? input.locale === 'ru' ? 'Остальные источники: откройте раздел «Источники».'
+            : 'For additional sources, open Connections.'
+          : ''
+        const escape = (value: string) =>
+          value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        telegramHtml += '\n\n' +
+          (input.locale === 'ru'
+            ? '<b>Фактически сохранённые записи AERA (не полнота данных у провайдера)</b>'
+            : '<b>Records stored by AERA (not verified provider completeness)</b>') +
+          '\n' + factLines.map(escape).join('\n') +
+          (truncated ? '\n' + truncated : '')
+      } catch {
+        telegramHtml += '\n\n' + (input.locale === 'ru'
+          ? 'Проверка сохранённых записей сейчас недоступна; статус подключения не доказывает полноту данных.'
+          : 'Stored-record verification is unavailable; connected status does not imply complete data.')
+      }
+    }
     return {
       state: 'answered',
       telegramHtml,
