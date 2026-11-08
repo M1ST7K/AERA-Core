@@ -160,9 +160,25 @@ export function appendLegacyGa4Traffic(config: RestConfig): RestConfig {
   if (purchases.key !== 'purchases' || purchases.entityType !== 'order' ||
       purchases.method !== 'POST' || purchases.responseRoot !== 'rows' ||
       !property || purchases.idPath !== 'dimensionValues[0].value') return config
-  const body = purchases.body
-  const currencyCode = body && !Array.isArray(body) && typeof body === 'object'
-    ? (body as Record<string, unknown>)['currencyCode'] : undefined
+  // A matching key/path alone does not authorize adding a second report to a
+  // customized resource. Verify the real historical ecommerce report signature.
+  const body = purchases.body && !Array.isArray(purchases.body) &&
+    typeof purchases.body === 'object'
+    ? purchases.body as Record<string, unknown> : null
+  const dimensionNames = Array.isArray(body?.['dimensions'])
+    ? body!['dimensions'].map((item: unknown) =>
+        item && typeof item === 'object' && !Array.isArray(item)
+          ? (item as Record<string, unknown>)['name'] : null)
+    : []
+  const metricNames = Array.isArray(body?.['metrics'])
+    ? body!['metrics'].map((item: unknown) =>
+        item && typeof item === 'object' && !Array.isArray(item)
+          ? (item as Record<string, unknown>)['name'] : null)
+    : []
+  if (dimensionNames.length !== 2 || dimensionNames[0] !== 'transactionId' ||
+      dimensionNames[1] !== 'date' || metricNames.length !== 1 ||
+      metricNames[0] !== 'purchaseRevenue') return config
+  const currencyCode = body?.['currencyCode']
   const currency = typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode)
     ? currencyCode : undefined
   const augmented = parseRestConfig({

@@ -125,6 +125,16 @@ describe('GA4 purchases-only OAuth compatibility', () => {
     expect(appendLegacyGa4Traffic(wrongHost)).toBe(wrongHost)
     expect(appendLegacyGa4Traffic(wrongClient)).toBe(wrongClient)
     expect(appendLegacyGa4Traffic(wrongTemplate)).toBe(wrongTemplate)
+    const valid = savedGa4()
+    const changedPurchase = {
+      ...valid,
+      resources: [{
+        ...valid.resources[0]!,
+        body: { ...(valid.resources[0]!.body as Record<string, unknown>),
+          metrics: [{ name: 'engagementRate' }] },
+      }],
+    }
+    expect(appendLegacyGa4Traffic(changedPurchase)).toBe(changedPurchase)
     const augmented = appendLegacyGa4Traffic(savedGa4())
     expect(appendLegacyGa4Traffic(augmented)).toBe(augmented)
   })
