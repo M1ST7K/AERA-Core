@@ -122,12 +122,14 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
   it(
     'does not report healthy when a fetched row cannot be normalized, and recovers after a clean scan',
     withHarness(async (h) => {
+      // Exactly the same upstream snapshot must be recovered after the mapper is fixed.
+      const event = {
+        providerEntityType: 'contact', providerEntityId: 'recovered-contact-1',
+        eventType: 'snapshot' as const, occurredAt: h.now().toISOString(),
+        payload: { label: 'Recovered customer' },
+      }
       h.script(() => ({
-        events: [{
-          providerEntityType: 'leads', providerEntityId: 'broken-row-1',
-          eventType: 'snapshot', occurredAt: h.now().toISOString(),
-          payload: { status: 'malformed-provider-row' },
-        }],
+        events: [event],
         nextCursor: 'after-partial', hasMore: false,
       }))
       const connection = await h.repo.getConnection(CRM)
@@ -150,11 +152,24 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
         (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
       )).toBe(true)
 
-      // A genuinely complete subsequent scan clears stale health failure indicators.
-      h.script(() => page('after-recovery'))
+      // Re-read the previously failed snapshot with a working normalizer. The atomic
+      // retry claim, not a mapping-version bump, must allow this to be ingested.
+      h.script(() => ({
+        events: [event], nextCursor: 'after-recovery', hasMore: false,
+      }))
       await h.enqueue('clean-after-partial')
       expect(await h.tick()).toBe(1)
-      expect(await h.job('clean-after-partial')).toMatchObject({ state: 'succeeded' })
+      expect(await h.job('clean-after-partial')).toMatchObject({
+        state: 'succeeded', recordsNormalized: 1,
+      })
+      expect((await h.repo.listRecords()).some(
+        (record) => record.connectionId === CRM &&
+          record.source.providerEntityId === 'recovered-contact-1' &&
+          record.attributes.displayLabel === 'Recovered customer',
+      )).toBe(true)
+      expect((await h.repo.listDataQualityIssues()).some(
+        (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
+      )).toBe(false)
       const health = (await h.repo.getConnection(CRM))?.health
       expect(health?.status).toBe('healthy')
       expect(health?.errorCount).toBe(0)
@@ -176,7 +191,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       }))
       await h.enqueue('partial-rights')
       expect(await h.tick()).toBe(1)
-      expect(await h.job('partial-rights')).toMatchObject({ state: 'succeeded' })
+      expect(await h.job('partial-rights')).toMatchObject({ state: 'partial' })
       const health = (await h.repo.getConnection(CRM))?.health
       expect(health).toMatchObject({
         status: 'degraded', lastErrorCode: 'RESOURCE_UNAVAILABLE',
