@@ -246,7 +246,8 @@ describe('bounded import parsing before allocation', () => {
   it('rejects XLSX worksheet row bombs even with tiny compressed bodies', () => {
     const payload = Buffer.from(
       '<worksheet><sheetData>' +
-      '<row><c t="inlineStr"><is><t>x</t></is></c></row>'.repeat(MAX_WORK_IMPORT_ROWS + 1) +
+      // One header plus MAX_WORK_IMPORT_ROWS data rows is valid; the next row must fail.
+      '<row><c t="inlineStr"><is><t>x</t></is></c></row>'.repeat(MAX_WORK_IMPORT_ROWS + 2) +
       '</sheetData></worksheet>',
     )
     const bytes = zip([{ name: 'xl/worksheets/sheet1.xml', payload, compress: true }])
