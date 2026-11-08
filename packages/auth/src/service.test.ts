@@ -185,6 +185,19 @@ describe('auth service', () => {
     await ctx.auth.logout({ refreshToken: 'art_unknown' })
   })
 
+  it('logout with pre-rotation tokens revokes the live rotated session', async () => {
+    const ctx = setup()
+    const { session } = await registerVerified(ctx)
+    const rotated = await ctx.auth.refresh(session.refreshToken)
+    // Unknown credentials remain harmless and do not revoke unrelated sessions.
+    await ctx.auth.logout({ accessToken: 'aat_unknown', refreshToken: 'art_unknown' })
+    expect((await ctx.auth.resolveAccess(rotated.accessToken)).sessionId).toBe(session.sessionId)
+    // The browser sent logout concurrently with an already successful refresh.
+    await ctx.auth.logout({ accessToken: session.accessToken, refreshToken: session.refreshToken })
+    await expectAuthError(ctx.auth.resolveAccess(rotated.accessToken), 'SESSION_REVOKED')
+    await expectAuthError(ctx.auth.refresh(rotated.refreshToken), 'SESSION_REVOKED')
+  })
+
   it('a restarted service restores the session from the persisted refresh token', async () => {
     const ctx = setup()
     const { user, session } = await registerVerified(ctx)
