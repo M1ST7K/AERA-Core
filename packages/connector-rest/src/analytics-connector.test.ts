@@ -20,7 +20,7 @@ describe('analytics-aware REST connector', () => {
     }, {}, { daily: [] })
     expect(traffic.issues.some((issue) => issue.code === 'CAMPAIGN_REQUIRED')).toBe(false)
     const paid = validateMapping(parsed.value, {
-      daily: { amount: { path: 'cost' }, currency: { fixed: 'RUB' } },
+      daily: { amount: { path: 'cost', unit: 'major' }, currency: { fixed: 'RUB' } },
     }, {}, { daily: [] })
     expect(paid.issues).toContainEqual(expect.objectContaining({
       field: 'campaignId', code: 'CAMPAIGN_REQUIRED',

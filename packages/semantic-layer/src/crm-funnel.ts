@@ -3,9 +3,9 @@ import {
   type CanonicalRecord,
   type FunnelStageEvidence,
   type FunnelStageTransition,
+  type Period,
 } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
-import type { Period } from '@aera/metrics'
 
 export type CrmFunnelLimitation =
   | 'OBSERVED_HISTORY_ONLY'
