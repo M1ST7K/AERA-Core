@@ -175,7 +175,8 @@ export function compilePreset(preset: Preset, raw: unknown): CompiledApiPreset {
       ? {
           ...connection,
           resources: connection.resources.map((resource) => {
-            const selected = BITRIX_PHONE_SELECT[resource.key]
+            const key = typeof resource['key'] === 'string' ? resource['key'] : null
+            const selected = key === null ? undefined : BITRIX_PHONE_SELECT[key]
             if (!selected) return resource
             return {
               ...resource,
