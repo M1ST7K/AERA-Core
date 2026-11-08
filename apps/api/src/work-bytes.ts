@@ -25,8 +25,7 @@ function validateImportHeaders(headers: readonly string[]) {
 
 export function parseCsv(text: string): ParsedTable {
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
-  const first = source.split(/\r?\n/, 1)[0] ?? ''
-  const delimiter = (first.match(/;/g) ?? []).length > (first.match(/,/g) ?? []).length ? ';' : ','
+  const delimiter = detectCsvDelimiter(source)
   const table = parseDelimited(source, delimiter)
   const headers = (table[0] ?? []).map((cell) => cell.trim())
   validateImportHeaders(headers)
@@ -82,15 +81,46 @@ export function parseXlsx(bytes: Uint8Array): ParsedTable {
   return { headers, rows: table.slice(1).filter((row) => row.some((cell) => cell.trim())) }
 }
 
+/** Count delimiters only outside quoted fields in the first logical CSV record. */
+function detectCsvDelimiter(text: string): ',' | ';' {
+  let commas = 0
+  let semicolons = 0
+  let inQuotes = false
+  let atStart = true
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i] ?? ''
+    if (inQuotes) {
+      if (char === '"') {
+        if (text[i + 1] === '"') i += 1
+        else inQuotes = false
+      }
+      continue
+    }
+    if (char === '"' && atStart) {
+      inQuotes = true
+      atStart = false
+    } else if (char === ',' || char === ';') {
+      if (char === ',') commas += 1
+      else semicolons += 1
+      atStart = true
+    } else if (char === '\n' || char === '\r') {
+      break
+    } else atStart = false
+  }
+  return semicolons > commas ? ';' : ','
+}
+
+/** RFC-4180 style finite-state parser; malformed quoting must never shift customer fields. */
 function parseDelimited(text: string, delimiter: string) {
   const rows: string[][] = []
   let row: string[] = []
   let cell = ''
-  let quoted = false
+  let state: 'start' | 'plain' | 'quoted' | 'closed' = 'start'
   const pushCell = () => {
     if (row.length >= MAX_IMPORT_COLUMNS) throw new Error('IMPORT_COLUMN_LIMIT')
     row.push(cell)
     cell = ''
+    state = 'start'
   }
   const pushRow = () => {
     if (rows.length >= MAX_WORK_IMPORT_ROWS + 1) throw new Error('IMPORT_ROW_LIMIT')
@@ -99,32 +129,31 @@ function parseDelimited(text: string, delimiter: string) {
   }
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i] ?? ''
-    if (quoted) {
+    if (state === 'quoted') {
       if (char === '"') {
-        if (text[i + 1] === '"') {
-          cell += '"'
-          i += 1
-        } else quoted = false
+        if (text[i + 1] === '"') { cell += '"'; i += 1 }
+        else state = 'closed'
       } else cell += char
       continue
     }
-    if (char === '"') {
-      quoted = true
-      continue
-    }
-    if (char === delimiter) {
-      pushCell()
-      continue
-    }
+    if (char === delimiter) { pushCell(); continue }
     if (char === '\n' || char === '\r') {
       if (char === '\r' && text[i + 1] === '\n') i += 1
       pushCell()
       pushRow()
       continue
     }
+    if (char === '"') {
+      if (state !== 'start') throw new Error('CSV_UNREADABLE')
+      state = 'quoted'
+      continue
+    }
+    if (state === 'closed') throw new Error('CSV_UNREADABLE')
     cell += char
+    state = 'plain'
   }
-  if (cell.length > 0 || row.length > 0) {
+  if (state === 'quoted') throw new Error('CSV_UNREADABLE')
+  if (cell.length > 0 || row.length > 0 || state === 'closed') {
     pushCell()
     pushRow()
   }
