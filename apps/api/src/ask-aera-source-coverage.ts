@@ -66,9 +66,11 @@ export function sourceCoverageFacts(
     const count = [...byType.values()].reduce((sum, n) => sum + n, 0)
     const distribution = [...byType].sort((a, b) => a[0].localeCompare(b[0]))
       .map(([type, n]) => `${type}:${n}`).join(', ')
-    const mappingWarning = source.config?.['template'] === 'airtable' &&
-      (source.health.lastErrorCode === 'MAPPING_REQUIRED' ||
-       source.health.status === 'action_required')
+    // A provider HTTP "healthy" status says nothing about semantic column/type
+    // correctness. Legacy Airtable tables were silently classified as deals, even
+    // when they contained tasks or customers. Do not promote that to verified CRM
+    // analytics until a separate, versioned mapping/record reconciliation is accepted.
+    const mappingWarning = source.config?.['template'] === 'airtable'
       ? '; semantic_mapping=unverified' : ''
     lines.push(
       `- source_id=${JSON.stringify(source.id)} source_name=${safeLabel(source.displayName)} status=${source.health.status} stored_active=${count} types=[${distribution || 'none'}]${mappingWarning} last_sync=${safeTimestamp(source.health.lastIncrementalSyncAt)} last_provider_read=${safeTimestamp(source.health.lastApiSuccessAt)} last_error=${safeErrorCode(source.health.lastErrorCode)}`,
