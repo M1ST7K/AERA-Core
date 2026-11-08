@@ -44,6 +44,15 @@ describe('ASK permission-aware MoySklad grant and coverage', () => {
     expect(moyskladScopeQuestion('Почему AERA не видит все разрешения из моего склада?')).toBe('permissions')
     expect(moyskladScopeQuestion('Что загружено из MoySklad?')).toBe('coverage')
     expect(moyskladScopeQuestion('Какие товары продаются лучше всего?')).toBeNull()
+    // Multi-source audits used to be hijacked by the MoySklad consent shortcut.
+    expect(moyskladScopeQuestion(
+      'Проверь Airtable, МойСклад, Яндекс Метрика и Яндекс Директ: доступ, ошибки, данные, синхронизация',
+    )).toBeNull()
+    expect(moyskladScopeQuestion(
+      'Check MoySklad and Google Analytics access, sync and imported records',
+    )).toBeNull()
+    // The owner-only, metadata-only MoySklad question must still work in isolation.
+    expect(moyskladScopeQuestion('Что загружено из МойСклад?')).toBe('coverage')
   })
 
   it('reports the actual owner consent without inventing provider-token permissions', async () => {
