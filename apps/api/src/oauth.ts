@@ -67,6 +67,7 @@ import { createAmoSource, type AmoRouteDeps } from './amocrm'
 import {
   AIRTABLE_BASE_ID,
   AIRTABLE_TABLE_ID,
+  airtableFieldMappingAuthorized,
   listAirtableBases,
   listAirtableTables,
   PendingAirtableSelections,
@@ -920,12 +921,16 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const baseId = bodyString(body, 'baseId', 64)
     const tableId = bodyString(body, 'tableId', 64)
     const entity = bodyString(body, 'entity', 32) ?? 'opportunity'
+    const amountField = body['amountField'] === undefined ? undefined : bodyString(body, 'amountField', 64)
+    const statusField = body['statusField'] === undefined ? undefined : bodyString(body, 'statusField', 64)
     if (
       !selectionId ||
       !baseId ||
       !tableId ||
       !AIRTABLE_BASE_ID.test(baseId) ||
       !AIRTABLE_TABLE_ID.test(tableId) ||
+      (body['amountField'] !== undefined && !amountField) ||
+      (body['statusField'] !== undefined && !statusField) ||
       !['opportunity', 'order', 'lead', 'customer', 'booking', 'product_or_service'].includes(
         entity,
       )
@@ -937,7 +942,12 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const grant = airtableSelections.reserve(selectionId, userId, baseId, tableId, deps.now())
     if (!grant) throw invalidSelection()
     try {
-      const values = { baseId, tableId, entity, currency: 'USD' }
+      const table = grant.tables[baseId]?.find((item) => item.id === tableId)
+      if (!airtableFieldMappingAuthorized(table, entity, amountField, statusField))
+        throw invalidSelection()
+      const workspace = await repo.getWorkspace()
+      const values = { baseId, tableId, entity, currency: workspace.baseCurrency,
+        ...(amountField ? { amountField } : {}), ...(statusField ? { statusField } : {}) }
       const activate = async () =>
         grant.reconnectId
           ? await reconnectGenericPreset(
@@ -995,7 +1005,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
 
     const selected = raw.map(
-      (value): { baseId: string; tableId: string; entity: string } | null => {
+      (value): { baseId: string; tableId: string; entity: string; amountField?: string; statusField?: string } | null => {
         if (!value || typeof value !== 'object' || Array.isArray(value)) return null
         const table = value as Record<string, unknown>
         if (
@@ -1004,12 +1014,19 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           typeof table['tableId'] !== 'string' ||
           !AIRTABLE_TABLE_ID.test(table['tableId']) ||
           typeof table['entity'] !== 'string' ||
+          (table['amountField'] !== undefined && (typeof table['amountField'] !== 'string' ||
+            !AIRTABLE_FIELD_ID.test(table['amountField']))) ||
+          (table['statusField'] !== undefined && (typeof table['statusField'] !== 'string' ||
+            !AIRTABLE_FIELD_ID.test(table['statusField']))) ||
           !['opportunity', 'order', 'lead', 'customer', 'booking', 'product_or_service'].includes(
             table['entity'],
           )
         )
           return null
-        return { baseId: table['baseId'], tableId: table['tableId'], entity: table['entity'] }
+        return { baseId: table['baseId'], tableId: table['tableId'], entity: table['entity'],
+          ...(typeof table['amountField'] === 'string' ? { amountField: table['amountField'] } : {}),
+          ...(typeof table['statusField'] === 'string' ? { statusField: table['statusField'] } : {}),
+        }
       },
     )
     if (selected.some((item) => item === null))
@@ -1018,11 +1035,16 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const pending = airtableSelections.peek(selectionId, userId, deps.now())
     if (!pending) throw invalidSelection()
     const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
+    if (entries.some(({ baseId, tableId, entity, amountField, statusField }) =>
+      !airtableFieldMappingAuthorized(pending.tables[baseId]?.find((table) =>
+        table.id === tableId), entity, amountField, statusField)))
+      throw invalidSelection()
     // Renewals must target a single existing dataset. Batch activation never mutates that source.
     if (pending.reconnectId) throw invalidSelection()
     const grant = airtableSelections.reserveBatch(selectionId, userId, entries, deps.now())
     if (!grant) throw invalidSelection()
 
+    const workspace = await repo.getWorkspace()
     const results: Array<{
       baseId: string
       tableId: string
@@ -1032,7 +1054,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     }> = []
     let firstSourceId: string | null = null
     try {
-      for (const { baseId, tableId, entity } of entries) {
+      for (const { baseId, tableId, entity, amountField, statusField } of entries) {
         try {
           // The durable PostgreSQL unique index prevents races; this read also makes
           // the result truthful in memory/test stores and before probing a duplicate.
@@ -1066,7 +1088,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             deps,
             AIRTABLE_PROVIDER,
             grant.credentials,
-            { baseId, tableId, entity, currency: 'USD' },
+            { baseId, tableId, entity, currency: workspace.baseCurrency,
+              ...(amountField ? { amountField } : {}), ...(statusField ? { statusField } : {}) },
             userId,
             {},
             {

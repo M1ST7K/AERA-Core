@@ -4,6 +4,7 @@ import {
   listAirtableBases,
   listAirtableTables,
   PendingAirtableSelections,
+  airtableFieldMappingAuthorized,
 } from './airtable-discovery'
 import type { SafeRequest } from '@aera/connector-rest'
 
@@ -22,6 +23,19 @@ function grant() {
 }
 
 describe('Airtable OAuth post-consent selection', () => {
+  it('maps only field IDs granted by the selected table and rejects cross-table or wrong types', () => {
+    const schema = { id: TABLE, name: 'Встречи', fields: [
+      { id: 'fld11111111111111', name: 'Сумма / потенциал', type: 'currency' },
+      { id: 'fld22222222222222', name: 'Статус', type: 'singleSelect' },
+      { id: 'fld33333333333333', name: 'Комментарий', type: 'multilineText' },
+    ] }
+    expect(airtableFieldMappingAuthorized(schema, 'opportunity', 'fld11111111111111', 'fld22222222222222')).toBe(true)
+    expect(airtableFieldMappingAuthorized(schema, 'customer', 'fld11111111111111')).toBe(false)
+    expect(airtableFieldMappingAuthorized(schema, 'booking', undefined, 'fld22222222222222')).toBe(true)
+    expect(airtableFieldMappingAuthorized(schema, 'opportunity', undefined, 'fld33333333333333')).toBe(false)
+    expect(airtableFieldMappingAuthorized(schema, 'opportunity', 'fld99999999999999')).toBe(false)
+    expect(airtableFieldMappingAuthorized(undefined, 'opportunity')).toBe(false)
+  })
   it('binds the grant to the user and accepted base/table, and consumes only on success', () => {
     const pending = new PendingAirtableSelections()
     const { selectionId } = pending.create(grant(), at)
