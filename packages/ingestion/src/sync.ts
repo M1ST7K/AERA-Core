@@ -442,7 +442,8 @@ async function executeLeasedSync(
       if (
         connection.config?.['template'] === 'airtable' ||
         (connection.config?.['template'] === 'yandex_metrica' && job.state === 'succeeded')
-      ) delete corrected.lastErrorCode
+      )
+        delete corrected.lastErrorCode
       return {
         ...corrected,
         status: airtableMappingRequired ? 'action_required' : 'healthy',
