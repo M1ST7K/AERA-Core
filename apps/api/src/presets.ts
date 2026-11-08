@@ -85,6 +85,21 @@ function valuesOf(body: Record<string, unknown>): Record<string, unknown> {
 
 type WebhookStatusMaps = Partial<Record<string, Record<string, OutcomeState>>>
 
+/**
+ * An explicit second webhook stream may be labelled by a tenant operator. This is
+ * NOT an authenticated upstream identity; it is only a namespace for an intentional
+ * independently configured stream. The default still blocks accidental duplicates.
+ */
+function optionalFlowKey(values: Record<string, unknown>): string | undefined {
+  const value = values['flowKey']
+  if (value === undefined || value === '') return undefined
+  if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/.test(value))
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
+      flowKey: 'INVALID_FORMAT',
+    })
+  return value
+}
+
 function canonicalStatusMaps(entityTypes: GenericEntityType[]): WebhookStatusMaps {
   const result: WebhookStatusMaps = {}
   for (const type of entityTypes) {
@@ -114,6 +129,7 @@ async function createWebhookSource(
   input: {
     preset: Preset
     entityTypes: GenericEntityType[]
+    flowKey?: string
     statusMaps?: WebhookStatusMaps | undefined
     /** Some event maps advertising spend (an ad cabinet through an integration platform). */
     adSpend?: boolean
@@ -121,6 +137,27 @@ async function createWebhookSource(
     actorId: string
   },
 ): Promise<ActivatedPresetSourceDto> {
+  // Generic webhooks/integrators have no provider-attested account or flow ID.
+  // Until an authenticated flow-ID contract exists, one active source per preset
+  // is the only fail-closed scope: issuing a fresh secret must not create clones.
+  // Old NULL-identity rows also reserve the preset, even before migration 0082.
+  const samePreset = (await repo.listConnections()).filter(
+    (connection) =>
+      connection.providerKey === GENERIC_WEBHOOK_KEY &&
+      connection.health.status !== 'disconnected' &&
+      connection.config?.['template'] === input.preset.id,
+  )
+  const duplicate = samePreset.some((connection) =>
+    input.flowKey
+      ? connection.config?.['flowKey'] === input.flowKey
+      : !connection.config?.['flowKey'],
+  )
+  if (duplicate) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+  // Auxiliary sources have no business-slot entitlement. Do not permit an unlimited
+  // number of user-declared stream namespaces to exhaust tenant resources.
+  if (samePreset.length >= 10)
+    throw new HttpError(409, 'WEBHOOK_FLOW_LIMIT', 'errors.entitlementExceeded')
+
   // Shown once in the response; afterwards it exists only encrypted in the vault.
   const secret = randomBytes(32).toString('base64url')
   let connection
@@ -135,9 +172,17 @@ async function createWebhookSource(
       displayName: input.displayName,
       accountDescriptor: input.preset.name,
       category: CONNECTION_CATEGORY[input.preset.category] as ConnectionCategory,
+      // Atomic UNIQUE in 0082 protects concurrent creates after the legacy precheck.
+      // This is an exclusive preset reservation, NOT a provider-attested account ID.
+      sourceIdentity: `webhook-preset:${input.preset.id}${input.flowKey ? `:${input.flowKey}` : ''}`,
       credentials: { webhookSecret: secret },
       actorId: input.actorId,
-      config: { verification: 'token', template: input.preset.id, entityTypes: input.entityTypes },
+      config: {
+        verification: 'token',
+        template: input.preset.id,
+        entityTypes: input.entityTypes,
+        ...(input.flowKey ? { flowKey: input.flowKey } : {}),
+      },
       mapping: {
         statusMaps: mergedStatusMaps(input.entityTypes, input.statusMaps),
         requiredFields: [],
@@ -146,6 +191,10 @@ async function createWebhookSource(
   } catch (error) {
     if (error instanceof EntitlementError)
       throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+    if (error instanceof Error && error.message === 'Webhook flow limit reached')
+      throw new HttpError(409, 'WEBHOOK_FLOW_LIMIT', 'errors.entitlementExceeded')
+    if (error instanceof Error && error.message === 'Connection already exists')
+      throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
     throw error
   }
   const now = deps.now()
@@ -167,11 +216,14 @@ async function createIntegratorSource(
   preset: IntegratorPreset,
   displayName: string,
   actorId: string,
+  rawValues: Record<string, unknown>,
 ): Promise<ActivatedPresetSourceDto> {
+  const flowKey = optionalFlowKey(rawValues)
   const entityTypes = [...new Set(preset.events.map((e) => e.entityType))] as GenericEntityType[]
   return createWebhookSource(repo, deps, {
     preset,
     entityTypes,
+    flowKey,
     statusMaps: preset.statusMaps,
     // Spend is claimed only for ad cabinets whose route exports spend (ADR-018); analytics or
     // listing statistics never make spend look like a known 0.
@@ -213,6 +265,7 @@ async function createNativeWebhookSource(
   return createWebhookSource(repo, deps, {
     preset,
     entityTypes: [...new Set(entityTypes)],
+    flowKey: optionalFlowKey(values),
     displayName,
     actorId,
   })
@@ -255,7 +308,14 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
 
     if (preset.method === 'integrator')
       return c.json<ActivatedPresetSourceDto>(
-        await createIntegratorSource(repo, deps, preset, displayName, actorId),
+        await createIntegratorSource(
+          repo,
+          deps,
+          preset,
+          displayName,
+          actorId,
+          body['values'] === undefined ? {} : valuesOf(body),
+        ),
         201,
       )
 

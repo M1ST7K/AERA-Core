@@ -91,6 +91,8 @@ export class IntegrationRuntime {
       kind?: ConnectionKind
       displayName: string
       accountDescriptor?: string
+      /** Only use a stable account/dataset ID verified by the provider adapter. */
+      sourceIdentity?: string
       category?: ConnectionCategory
       credentials: Record<string, string>
       actorId: string
@@ -107,6 +109,26 @@ export class IntegrationRuntime {
     const workspace = await repo.getWorkspace()
     const existing = await repo.listConnections()
     const kind = input.kind ?? 'business'
+    const verifiedIdentity = input.sourceIdentity?.trim()
+    const hasControlCharacter = verifiedIdentity
+      ? Array.from(verifiedIdentity).some((character) => character.charCodeAt(0) < 0x20)
+      : false
+    if (
+      input.sourceIdentity !== undefined &&
+      (!verifiedIdentity || verifiedIdentity.length > 200 || hasControlCharacter)
+    )
+      throw new Error('Invalid verified source identity')
+    // Report duplicates before the business-slot entitlement. This is a UX precheck:
+    // the partial UNIQUE index in persistence remains the atomic race authority.
+    if (
+      verifiedIdentity &&
+      existing.some(
+        (connection) =>
+          connection.health.status !== 'disconnected' &&
+          connection.sourceIdentity === `${input.connector.key}:${verifiedIdentity}`,
+      )
+    )
+      throw new Error('Connection already exists')
     if (kind === 'business') assertCanAddBusinessConnection(workspace, existing)
     const at = this.now().toISOString()
     const connection: Connection = {
@@ -121,6 +143,7 @@ export class IntegrationRuntime {
       providerVersion: input.connector.version,
       displayName: input.displayName,
       accountDescriptor: input.accountDescriptor ?? input.displayName,
+      ...(verifiedIdentity ? { sourceIdentity: `${input.connector.key}:${verifiedIdentity}` } : {}),
       category: input.category ?? input.connector.categories[0] ?? 'other',
       capabilities: input.connector.capabilities,
       health: { status: 'syncing', errorCount: 0 },

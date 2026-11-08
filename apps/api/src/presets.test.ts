@@ -16,6 +16,8 @@ const now = () => new Date(START * 1000)
 const AMO_TOKEN = jwt({ exp: START + 86_400 })
 const HUBSPOT_TOKEN = 'pat-na1-secret-value'
 const DIRECT_TOKEN = 'y0_direct-secret'
+const INTERCOM_TOKEN = 'intercom-test-only'
+const SECOND_HUBSPOT_TOKEN = 'pat-na1-same-portal'
 const PLANFIX_TOKEN = 'planfix-secret-value'
 const ROTATED_PLANFIX_TOKEN = 'planfix-rotated-value'
 const hubspotTokens = new Set([HUBSPOT_TOKEN])
@@ -39,9 +41,16 @@ async function hubspot(request: SafeRequest): Promise<JsonResponse> {
     if (request.headers['authorization'] !== `Bearer ${DIRECT_TOKEN}`)
       return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
     const day = new Date((START - 86_400) * 1000).toISOString().slice(0, 10)
+    if (request.url.pathname === '/json/v501/clients')
+      return ok({ result: { Clients: [{ ClientId: 123456789 }] } })
     return ok(
       `Date\tCampaignId\tCampaignName\tImpressions\tClicks\tCost\n${day}\t42\tПоиск\t100\t5\t1500.00\n`,
     )
+  }
+  if (request.url.host === 'api.intercom.io') {
+    if (request.headers['authorization'] !== `Bearer ${INTERCOM_TOKEN}`)
+      return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
+    return ok({ data: [], pages: { next: null } })
   }
   // Planfix REST lists for one account; the account's address is in the URL.
   if (request.url.host === 'acme.planfix.ru') {
@@ -52,6 +61,7 @@ async function hubspot(request: SafeRequest): Promise<JsonResponse> {
   if (![...hubspotTokens].some((t) => request.headers['authorization'] === `Bearer ${t}`))
     return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
   const at = new Date((START - 3_600) * 1000).toISOString()
+  if (request.url.pathname === '/integrations/v1/me') return ok({ portalId: 123456789 })
   if (request.url.pathname === '/crm/v3/objects/deals')
     return ok({
       results: [
@@ -251,6 +261,35 @@ describe('api: connector presets', () => {
     ).toBeNull()
   })
 
+  it('rejects unverified Intercom/shared-host REST sources before creating any connection', async () => {
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const before = (await repo.listConnections()).length
+    const rejected = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/intercom`,
+      { values: { token: INTERCOM_TOKEN } },
+    )
+    expect(rejected.status).toBe(422)
+    expect(rejected.body.error.code).toBe('SOURCE_IDENTITY_UNVERIFIED')
+    expect(rejected.text).not.toContain(INTERCOM_TOKEN)
+    expect((await repo.listConnections()).length).toBe(before)
+  })
+
+  it('rejects another HubSpot grant for the same verified portal, even with a new token', async () => {
+    hubspotTokens.add(SECOND_HUBSPOT_TOKEN)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const before = (await repo.listConnections()).length
+    const duplicate = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/hubspot`,
+      { values: { token: SECOND_HUBSPOT_TOKEN }, displayName: 'Another HubSpot' },
+    )
+    expect(duplicate.status).toBe(409)
+    expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
+    expect((await repo.listConnections()).length).toBe(before)
+    hubspotTokens.delete(SECOND_HUBSPOT_TOKEN)
+  })
+
   it('creates a token-verified webhook source for an integrator preset', async () => {
     const res = await call<ActivatedPresetSourceDto>(
       'POST',
@@ -302,6 +341,70 @@ describe('api: connector presets', () => {
       template: 'salesforce',
       entityTypes: ['opportunity'],
     })
+    expect(connection.sourceIdentity).toBe('generic-webhook:webhook-preset:salesforce')
+
+    const before = (await repo.listConnections()).length
+    const duplicate = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/salesforce`,
+      { displayName: 'Same Salesforce, new secret' },
+    )
+    expect(duplicate.status).toBe(409)
+    expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
+    expect((await repo.listConnections()).length).toBe(before)
+    // A different provider preset is not blocked by the Salesforce reservation.
+    const another = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/zoho_crm`,
+      { displayName: 'Zoho' },
+    )
+    expect(another.status).toBe(201)
+  })
+
+  it('serializes simultaneous integrator preset activation to one live source', async () => {
+    const path = `/workspaces/${workspaceId}/sources/presets/xero`
+    const replies = await Promise.all([
+      call<ActivatedPresetSourceDto | ApiErrorDto>('POST', path, { displayName: 'Xero A' }),
+      call<ActivatedPresetSourceDto | ApiErrorDto>('POST', path, { displayName: 'Xero B' }),
+    ])
+    expect(replies.map((response) => response.status).sort()).toEqual([201, 409])
+    const blocked = replies.find((response) => response.status === 409)!
+    expect((blocked.body as ApiErrorDto).error.code).toBe('SOURCE_ALREADY_CONNECTED')
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    expect(
+      (await repo.listConnections()).filter((row) => row.config?.['template'] === 'xero'),
+    ).toHaveLength(1)
+  })
+
+  it('allows explicit independent webhook streams but rejects reuse of the same stream code', async () => {
+    const path = `/workspaces/${workspaceId}/sources/presets/generic_webhook`
+    const create = (flowKey: string) =>
+      call<ActivatedPresetSourceDto | ApiErrorDto>('POST', path, {
+        values: { entityTypes: 'lead', flowKey },
+      })
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const createdIds: string[] = []
+    try {
+      const first = await create('branch_north')
+      const second = await create('branch_south')
+      if (first.status === 201)
+        createdIds.push((first.body as ActivatedPresetSourceDto).connection.id)
+      if (second.status === 201)
+        createdIds.push((second.body as ActivatedPresetSourceDto).connection.id)
+      expect(first.status).toBe(201)
+      expect(second.status).toBe(201)
+      const duplicate = await create('branch_north')
+      expect(duplicate.status).toBe(409)
+      expect((duplicate.body as ApiErrorDto).error.code).toBe('SOURCE_ALREADY_CONNECTED')
+      const rows = await repo.listConnections()
+      expect(rows.find((v) => v.config?.['flowKey'] === 'branch_north')?.sourceIdentity).toBe(
+        'generic-webhook:webhook-preset:generic_webhook:branch_north',
+      )
+    } finally {
+      // This suite shares a workspace fixture: clean up only the streams created by
+      // this regression, or the later default-webhook scenario sees extra sources.
+      for (const id of createdIds) await repo.removeConnection(id)
+    }
   })
 
   it('declares only selected capabilities for the native generic webhook', async () => {
@@ -318,6 +421,19 @@ describe('api: connector presets', () => {
     expect(connection.capabilities.leads).toBe(false)
     expect(connection.capabilities.payments).toBe(false)
     expect(connection.config).toMatchObject({ entityTypes: ['marketing_performance'] })
+
+    const duplicate = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/generic_webhook`,
+      { values: { entityTypes: 'lead' }, displayName: 'Second webhook' },
+    )
+    expect(duplicate.status).toBe(409)
+    expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
+    expect(
+      (await repo.listConnections()).filter(
+        (row) => row.config?.['template'] === 'generic_webhook',
+      ),
+    ).toHaveLength(1)
   })
 
   it('creates the native amoCRM connection through its own onboarding path', async () => {
@@ -331,6 +447,21 @@ describe('api: connector presets', () => {
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     const connection = (await repo.listConnections()).find((c) => c.id === res.body.connection.id)!
     expect(connection.providerKey).toBe('amocrm')
+  })
+
+  it('rejects a repeat native amoCRM portal even when the active source predates source_identity', async () => {
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const prior = (await repo.listConnections()).find(
+      (c) => c.providerKey === 'amocrm' && c.health.status !== 'disconnected',
+    )
+    expect(prior).toBeDefined()
+    const duplicate = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/amocrm`,
+      { values: { address: 'demo.amocrm.ru', accessToken: AMO_TOKEN } },
+    )
+    expect(duplicate.status).toBe(409)
+    expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
   })
 
   it('connects an ad cabinet as an auxiliary source even when all business slots are used', async () => {

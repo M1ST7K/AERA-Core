@@ -164,6 +164,21 @@ export async function createAmoSource(
       state: statusMap[`${pipeline.id}:${stage.id}`] ?? 'qualified',
     })),
   }))
+  // Native amoCRM rows created before source_identity existed are still active.
+  // Their accountDescriptor/config is a canonical portal from the authenticated
+  // amoCRM probe, so reject the same portal before a new secret or slot is created.
+  const portal = `${draft.subdomain}.${draft.zone}`.toLowerCase()
+  if (
+    (await repo.listConnections()).some(
+      (candidate) =>
+        candidate.providerKey === 'amocrm' &&
+        candidate.health.status !== 'disconnected' &&
+        (candidate.accountDescriptor.toLowerCase() === portal ||
+          (candidate.config?.['subdomain'] === draft.subdomain &&
+            candidate.config?.['zone'] === draft.zone)),
+    )
+  )
+    throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
   let connection
   try {
     connection = await deps.runtime.addConnection(repo, {
@@ -174,6 +189,8 @@ export async function createAmoSource(
       }),
       displayName,
       accountDescriptor: `${draft.subdomain}.${draft.zone}`,
+      // Manual token and OAuth both authenticate this canonical portal first.
+      sourceIdentity: `portal:${draft.subdomain}.${draft.zone}`,
       category: 'crm',
       credentials: input.credentials,
       actorId,
@@ -190,6 +207,8 @@ export async function createAmoSource(
   } catch (error) {
     if (error instanceof EntitlementError)
       throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
+    if (error instanceof Error && error.message === 'Connection already exists')
+      throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
     throw error
   }
   const { job } = await enqueueSyncJob(repo, {

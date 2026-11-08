@@ -70,7 +70,10 @@ export function isValidCacChannelPlans(value: unknown): value is Record<string, 
       channelKey.length > CAC_CHANNEL_PLAN_LIMITS.maxKeyLength ||
       channelKey !== channelKey.trim() ||
       FORBIDDEN_CAC_CHANNEL_KEYS.has(channelKey) ||
-      /[\u0000-\u001f\u007f]/.test(channelKey)
+      Array.from(channelKey).some((character) => {
+        const code = character.charCodeAt(0)
+        return code < 0x20 || code === 0x7f
+      })
     )
       return false
     return Number.isSafeInteger(targetMinor) && (targetMinor as number) > 0
@@ -223,6 +226,8 @@ export type Connection = {
   displayName: string
   /** Human account descriptor, e.g. "Sales — Branch B". Connections are never keyed by provider. */
   accountDescriptor: string
+  /** Provider-verified immutable secret-free account/dataset identity; absent until verified. */
+  sourceIdentity?: string
   category: ConnectionCategory
   capabilities: ConnectorCapabilities
   health: ConnectionHealth

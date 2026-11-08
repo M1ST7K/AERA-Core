@@ -67,6 +67,14 @@ import {
   moyskladPositionsPath,
 } from './moysklad-read'
 import { projectMoyskladReadPermissions } from './moysklad-permissions'
+import {
+  AccountIdentityVerificationError,
+  catalogDatasetIdentity,
+  sameCatalogDatasetScopes,
+  hasActiveLegacySourceDuplicate,
+  verifiedRemoteAccountIdentity,
+  reconnectMatchesAccount,
+} from './source-account-identity'
 
 export type SourceRouteDeps = {
   runtime: IntegrationRuntime
@@ -241,6 +249,32 @@ export async function replaceSourceCredentials(
   // OAuth refresh from it could write the old tokens back over the new ones.
   if ((await repo.listSyncJobs(connection.id)).some((job) => job.state === 'running'))
     throw new HttpError(409, 'SYNC_IN_PROGRESS', 'errors.syncInProgress')
+  // A new OAuth/manual token may belong to another tenant on the same common
+  // hostname. Check the provider account BEFORE replacing anything in the vault.
+  // Legacy NULL identities are compared against the old encrypted credential.
+  try {
+    const oldCredentials = connection.sourceIdentity
+      ? undefined
+      : await deps.runtime.vault.get(repo, {
+          workspaceId: repo.workspaceId,
+          connectionId: connection.id,
+        })
+    if (
+      !(await reconnectMatchesAccount(
+        config,
+        connection.sourceIdentity,
+        oldCredentials,
+        credentials,
+        deps.restEgress,
+        deps.restTransport,
+      ))
+    )
+      throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+  } catch (error) {
+    if (error instanceof AccountIdentityVerificationError)
+      throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+    throw error
+  }
   deps.runtime.bindConnector(
     connection.id,
     createRestConnector({
@@ -445,6 +479,51 @@ export async function activateRestSource(
     connection = existing
     deps.runtime.bindConnector(connection.id, connector)
   } else {
+    // The identity is derived from the validated catalog dataset or from an authenticated
+    // provider WHOAMI call. Never use common API hosts, display labels or token fingerprints.
+    let verifiedIdentity: string | undefined
+    try {
+      const credentials = input.credentials ?? secretsForVault(input.secrets)
+      verifiedIdentity =
+        (await verifiedRemoteAccountIdentity(
+          draft.config,
+          credentials,
+          deps.restEgress,
+          deps.restTransport,
+        )) ?? catalogDatasetIdentity(draft.config)
+    } catch (error) {
+      if (error instanceof AccountIdentityVerificationError)
+        throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+      throw error
+    }
+    // An unverified shared-host REST account has no safe uniqueness key. Never
+    // persist a NULL identity: a second token for the same tenant would bypass
+    // the database's active-source constraint.
+    if (!verifiedIdentity)
+      throw new HttpError(422, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+    // Pre-migration rows have NULL source_identity. The partial UNIQUE index cannot
+    // compare them; verify their provider account/dataset before any vault write.
+    if (verifiedIdentity) {
+      let duplicate: boolean
+      try {
+        duplicate = await hasActiveLegacySourceDuplicate(
+          await repo.listConnections(),
+          draft.config,
+          verifiedIdentity,
+          (connectionId) =>
+            deps.runtime.vault.get(repo, {
+              workspaceId: repo.workspaceId,
+              connectionId,
+            }),
+          deps.restEgress,
+          deps.restTransport,
+        )
+      } catch {
+        // A legacy tenant identity could not be proven. Never create a silent clone.
+        throw new HttpError(503, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+      }
+      if (duplicate) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+    }
     try {
       connection = await deps.runtime.addConnection(repo, {
         connector,
@@ -453,6 +532,7 @@ export async function activateRestSource(
         displayName: input.displayName,
         accountDescriptor,
         category,
+        ...(verifiedIdentity ? { sourceIdentity: verifiedIdentity } : {}),
         credentials: input.credentials ?? secretsForVault(input.secrets),
         actorId: input.actorId,
         auditDetails: grantedScopeAuditDetails(input.grantedScopes),
@@ -468,14 +548,9 @@ export async function activateRestSource(
     } catch (error) {
       if (error instanceof EntitlementError)
         throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
-      // An independent Airtable OAuth consent is not permission to duplicate the same table.
-      // PostgreSQL's partial unique index is the final race-safe authority: no token or
-      // other source detail is returned with this conflict.
-      if (
-        draft.config.template === 'airtable' &&
-        error instanceof Error &&
-        error.message === 'Connection already exists'
-      )
+      // A provider-scoped active source collision is always secret-free HTTP 409.
+      // The DB constraint, not the UI preflight, decides the concurrent race.
+      if (error instanceof Error && error.message === 'Connection already exists')
         throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
       throw error
     }
@@ -580,11 +655,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   // Owner-only, on-demand provider evidence, separate from minimized canonical analytics.
   // Existing stored MoySklad connections can read these fixed collections with their vault
   // token; no existing source configuration, sync cursor or revenue mapping is mutated.
-  const moyskladRead = async (
-    c: Context<Env>,
-    positions = false,
-    coverageOnly = false,
-  ) => {
+  const moyskladRead = async (c: Context<Env>, positions = false, coverageOnly = false) => {
     const { repo } = await access(c, 'integrations.manage')
     if (!probeLimiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
@@ -597,8 +668,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     )
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     const collection = moyskladCollection(c.req.param('collection'))
-    if (!collection)
-      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    if (!collection) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     const path = positions
       ? moyskladPositionsPath(collection.key, c.req.param('documentId'))
       : collection.path
@@ -612,16 +682,18 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       auth: stored.auth,
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
       timezone: '+03:00',
-      resources: [{
-        key: 'moysklad_read',
-        entityType: 'product_or_service',
-        path,
-        responseRoot: 'rows',
-        idPath: 'id',
-        pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
-        pageSize: limit,
-        timeoutMs: 30_000,
-      }],
+      resources: [
+        {
+          key: 'moysklad_read',
+          entityType: 'product_or_service',
+          path,
+          responseRoot: 'rows',
+          idPath: 'id',
+          pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+          pageSize: limit,
+          timeoutMs: 30_000,
+        },
+      ],
     })
     if (!parsed.ok) throw new HttpError(500, 'VALIDATION_FAILED', 'errors.validation')
     const credentials = await runtime.vault.get(repo, {
@@ -643,18 +715,26 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       )
       const body = page.response.body
       const reportedSize =
-        body && typeof body === 'object' && !Array.isArray(body) &&
-        'meta' in body && body.meta && typeof body.meta === 'object' &&
-        'size' in body.meta && typeof body.meta.size === 'number'
+        body &&
+        typeof body === 'object' &&
+        !Array.isArray(body) &&
+        'meta' in body &&
+        body.meta &&
+        typeof body.meta === 'object' &&
+        'size' in body.meta &&
+        typeof body.meta.size === 'number'
           ? body.meta.size
           : null
       if (coverageOnly) {
         c.header('Cache-Control', 'no-store, private')
         return c.json({
           collection: collection.key,
-          state: reportedSize === 0 && page.records.length === 0
-            ? 'empty'
-            : reportedSize === null ? 'available_unverified' : 'available',
+          state:
+            reportedSize === 0 && page.records.length === 0
+              ? 'empty'
+              : reportedSize === null
+                ? 'available_unverified'
+                : 'available',
           checkedAt: now().toISOString(),
           reportedTotal: reportedSize,
           // Null is not zero; this endpoint does not measure the durable read store.
@@ -728,26 +808,37 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const connection = await restConnection(repo, c.req.param('connectionId'))
     const stored = storedConfig(connection)
-    if (stored.template !== 'moysklad' ||
-        stored.baseUrl !== 'https://api.moysklad.ru/api/remap/1.2' ||
-        (stored.auth.kind !== 'bearer' && stored.auth.kind !== 'basic'))
+    if (
+      stored.template !== 'moysklad' ||
+      stored.baseUrl !== 'https://api.moysklad.ru/api/remap/1.2' ||
+      (stored.auth.kind !== 'bearer' && stored.auth.kind !== 'basic')
+    )
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
     const parsed = parseRestConfig({
       baseUrl: stored.baseUrl,
       auth: stored.auth,
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
-      resources: [{
-        key: 'moysklad_context', entityType: 'product_or_service',
-        path: '/context/employee', responseRoot: '', idPath: 'id',
-        pagination: { kind: 'none' }, pageSize: 1, timeoutMs: 30_000,
-      }],
+      resources: [
+        {
+          key: 'moysklad_context',
+          entityType: 'product_or_service',
+          path: '/context/employee',
+          responseRoot: '',
+          idPath: 'id',
+          pagination: { kind: 'none' },
+          pageSize: 1,
+          timeoutMs: 30_000,
+        },
+      ],
     })
     if (!parsed.ok) throw new HttpError(500, 'VALIDATION_FAILED', 'errors.validation')
     const credentials = await runtime.vault.get(repo, {
-      workspaceId: repo.workspaceId, connectionId: connection.id,
+      workspaceId: repo.workspaceId,
+      connectionId: connection.id,
     })
     const client = createRestClient({
-      config: parsed.value, policy,
+      config: parsed.value,
+      policy,
       ...(deps.restTransport ? { transport: deps.restTransport } : {}),
     })
     try {
@@ -784,24 +875,23 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       connectionId: connection.id,
       mode: 'on_demand_read_only',
       collections: Object.entries(MOYSKLAD_READ_COLLECTIONS).map(([key, item]) => ({
-        key, group: item.group,
+        key,
+        group: item.group,
       })),
       importedIntoCanonicalAnalytics: false,
     })
   })
 
-  app.get(
-    '/workspaces/:workspaceId/connections/:connectionId/moysklad/coverage/:collection',
-    (c) => moyskladRead(c, false, true),
+  app.get('/workspaces/:workspaceId/connections/:connectionId/moysklad/coverage/:collection', (c) =>
+    moyskladRead(c, false, true),
   )
 
   app.get(
     '/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection/:documentId/positions',
     (c) => moyskladRead(c, true),
   )
-  app.get(
-    '/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection',
-    (c) => moyskladRead(c),
+  app.get('/workspaces/:workspaceId/connections/:connectionId/moysklad/read/:collection', (c) =>
+    moyskladRead(c),
   )
 
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
@@ -968,6 +1058,14 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsedConfig.errors)
     if (!sameResourceIdentity(currentConfig, parsedConfig.value))
       throw new HttpError(422, 'RESOURCE_IDENTITY_IMMUTABLE', 'errors.resourceIdentityImmutable')
+    // A configuration editor can change filters/mapping without changing its account.
+    // Compare immutable catalog scopes instead of serializing every query/header/body.
+    if (
+      currentConfig.template !== parsedConfig.value.template ||
+      currentConfig.baseUrl !== parsedConfig.value.baseUrl ||
+      !sameCatalogDatasetScopes(currentConfig, parsedConfig.value)
+    )
+      throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
     const displayName = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
     if (!displayName || displayName.length > 80)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
@@ -1005,17 +1103,42 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         ),
       )
     const at = now().toISOString()
-    if (body['secrets'] !== undefined)
-      await runtime.vault.put(
-        repo,
-        {
-          workspaceId: repo.workspaceId,
-          connectionId: connection.id,
-          providerKey: connection.providerKey,
-        },
-        secretsForVault(parsedSecrets.value),
-        at,
+    const effectiveCredentials = secretsForVault(parsedSecrets.value)
+    // Reverify identity even when only the configuration changes (e.g. an agency
+    // Client-Login header selects another advertiser using the same token).
+    try {
+      const verifiedNext = await verifiedRemoteAccountIdentity(
+        draft.config,
+        effectiveCredentials,
+        policy,
+        deps.restTransport,
       )
+      const verifiedPrevious = connection.sourceIdentity?.startsWith('rest-api:account:')
+        ? connection.sourceIdentity.slice('rest-api:'.length)
+        : await verifiedRemoteAccountIdentity(
+            currentConfig,
+            storedCredentials,
+            policy,
+            deps.restTransport,
+          )
+      if (verifiedNext || verifiedPrevious) {
+        if (!verifiedNext || verifiedPrevious !== verifiedNext)
+          throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+      } else if (!catalogDatasetIdentity(currentConfig)) {
+        // Unknown legacy account scope: retain the strict baseline until an
+        // authenticated identity adapter exists; never invent a matching account.
+        assertSameSource(currentConfig, draft.config)
+      }
+      if (connection.sourceIdentity) {
+        const derived = verifiedNext ?? catalogDatasetIdentity(draft.config)
+        if (!derived || connection.sourceIdentity !== `rest-api:${derived}`)
+          throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
+      }
+    } catch (error) {
+      if (error instanceof AccountIdentityVerificationError)
+        throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+      throw error
+    }
     const updated: Connection = {
       ...connection,
       displayName,
@@ -1023,7 +1146,24 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       config: draft.config as unknown as Record<string, unknown>,
       capabilities: draft.capabilities,
     }
-    await repo.saveConnection(updated)
+    if (body['secrets'] !== undefined) {
+      // Connection and encrypted credentials must commit atomically. If the database
+      // rejects credential rotation, the old config remains intact as well.
+      await repo.saveConnectionWithCredential(updated, (previous) =>
+        runtime.vault.seal(
+          {
+            workspaceId: repo.workspaceId,
+            connectionId: connection.id,
+            providerKey: connection.providerKey,
+          },
+          effectiveCredentials,
+          at,
+          previous,
+        ),
+      )
+    } else {
+      await repo.saveConnection(updated)
+    }
     runtime.bindConnector(
       updated.id,
       createRestConnector({ config: draft.config, capabilities: draft.capabilities, policy }),
