@@ -78,4 +78,39 @@ describe('analytics-aware REST connector', () => {
       utm: { source: 'google', medium: 'cpc', campaign: 'spring' },
     })
   })
+  it('normalizes Metrica daily visits without inventing an advertising campaign', async () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://api-metrika.yandex.net/stat/v1',
+      auth: { kind: 'bearer' },
+      resources: [{
+        key: 'traffic_by_source', entityType: 'marketing_performance',
+        path: '/data', idPath: 'dimensions[0].name',
+        createdAtPath: 'dimensions[0].name',
+        idSuffixPaths: ['dimensions[1].name'],
+      }],
+    })
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
+    const connector = createRestConnector({ config: parsed.value })
+    const at = '2026-11-01T00:00:00.000Z'
+    const payload = {
+      sessions: 138, active_users: 91, views: 201,
+      utm_source: 'organic', ad_account_id: '113697362',
+    }
+    const envelope = createRawEnvelope({
+      id: 'raw_metrica', workspaceId: 'ws', connectionId: 'conn',
+      providerKey: 'rest', providerVersion: '1', connectorVersion: '1.0.0',
+      mappingVersion: 1, receivedAt: at,
+      event: { providerEntityType: 'traffic_by_source',
+        providerEntityId: '2026-11-01:organic', eventType: 'snapshot',
+        occurredAt: at, payload },
+    })
+    const [normalized] = await connector.normalize({ envelope, payload })
+    expect(normalized?.canonicalType).toBe('marketing_performance')
+    expect(normalized?.attributes).toMatchObject({
+      sessions: 138, activeUsers: 91, views: 201,
+      adAccountId: '113697362', utm: { source: 'organic' },
+    })
+    expect(normalized?.attributes).not.toHaveProperty('campaignId')
+    expect(normalized?.attributes).not.toHaveProperty('spend')
+  })
 })

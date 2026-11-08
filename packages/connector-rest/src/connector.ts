@@ -222,6 +222,9 @@ export type RestConnectorOptions = {
   transport?: RestTransport
   /** Server-configured OAuth clients that `oauth2` sources refresh through. */
   oauthClients?: OAuthClients
+  /** Trusted preset-only fallback for legacy connections whose stored mapping predates new read-only resources.
+   * Never overrides a customer's saved mapping and is never accepted from a request. */
+  defaultFieldMaps?: Readonly<Record<string, EntityFieldMap>>
   /** Clock for OAuth token expiry when a request has none (probes); defaults to system time. */
   now?: () => Date
 }
@@ -806,7 +809,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         continue
       }
       const { records, next } = fetched
-      const fieldMap = fieldMapFor(ctx.mapping, resource.key)
+      const fieldMap = fieldMapFor(ctx.mapping, resource.key) ?? options.defaultFieldMaps?.[resource.key]
       const pending = state.pending[resource.key] ?? { at: '', ids: [] }
       for (const record of records) {
         const item = extractRecord(record, resource, fieldMap, config.timezone)
@@ -1050,10 +1053,17 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         }
         case 'marketing_performance': {
           const campaign = typeof payload['campaign_id'] === 'string' ? payload['campaign_id'] : ''
-          if (!campaign || (money && money.amountMinor < 0))
+          // An analytics visit row has a day and traffic source, not an ad campaign.
+          // Never relax the campaign invariant for advertising spend or empty rows.
+          const websiteTraffic = !money && (
+            typeof payload['sessions'] === 'number' ||
+            typeof payload['active_users'] === 'number' ||
+            typeof payload['views'] === 'number'
+          )
+          if ((!campaign && !websiteTraffic) || (money && money.amountMinor < 0))
             throw new ConnectorError(
               'MAPPING_INVALID',
-              'Marketing row has no campaign or a negative cost',
+              'Marketing row has neither a campaign nor measured website traffic, or a negative cost',
             )
           const name = typeof payload['campaign_name'] === 'string' ? payload['campaign_name'] : ''
           const account =
@@ -1072,7 +1082,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
                 // An ad report row covers one calendar day: the row's business date.
                 periodStart: envelope.occurredAt.slice(0, 10),
                 periodEnd: envelope.occurredAt.slice(0, 10),
-                campaignId: campaign,
+                ...(campaign ? { campaignId: campaign } : {}),
                 ...(name ? { campaignName: name } : {}),
                 ...(account ? { adAccountId: account } : {}),
                 ...(money ? { spend: money } : {}),
