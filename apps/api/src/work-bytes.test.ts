@@ -53,7 +53,68 @@ function zip(items: ZipItem[]) {
 
 const worksheet = Buffer.from('<worksheet><sheetData><row><c t="inlineStr"><is><t>name</t></is></c></row><row><c t="inlineStr"><is><t>Ada</t></is></c></row></sheetData></worksheet>')
 
+/** Independent ZIP directory/header assertions; Core's parseXlsx intentionally tolerates broken CRCs. */
+function independentCrc(bytes: Buffer) {
+  const table = Array.from({ length: 256 }, (_, start) => {
+    let value = start
+    for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0)
+    return value >>> 0
+  })
+  let crc = 0xffffffff
+  for (const byte of bytes) crc = table[(crc ^ byte) & 0xff]! ^ (crc >>> 8)
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function independentlyVerifyStoredZip(bytes: Buffer) {
+  const eocd = bytes.length - 22
+  expect(bytes.readUInt32LE(eocd)).toBe(0x06054b50)
+  const count = bytes.readUInt16LE(eocd + 10)
+  let cursor = bytes.readUInt32LE(eocd + 16)
+  const entries = new Map<string, string>()
+  for (let index = 0; index < count; index++) {
+    expect(bytes.readUInt32LE(cursor)).toBe(0x02014b50)
+    expect(bytes.readUInt16LE(cursor + 10)).toBe(0) // stored; not DEFLATE
+    const expectedCrc = bytes.readUInt32LE(cursor + 16)
+    const size = bytes.readUInt32LE(cursor + 20)
+    const nameSize = bytes.readUInt16LE(cursor + 28)
+    const extraSize = bytes.readUInt16LE(cursor + 30)
+    const commentSize = bytes.readUInt16LE(cursor + 32)
+    const start = bytes.readUInt32LE(cursor + 42)
+    const name = bytes.subarray(cursor + 46, cursor + 46 + nameSize).toString('utf8')
+    expect(bytes.readUInt32LE(start)).toBe(0x04034b50)
+    expect(bytes.readUInt16LE(start + 8)).toBe(0)
+    expect(bytes.readUInt32LE(start + 14)).toBe(expectedCrc)
+    expect(bytes.readUInt32LE(start + 18)).toBe(size)
+    const localNameLength = bytes.readUInt16LE(start + 26)
+    const localExtraLength = bytes.readUInt16LE(start + 28)
+    expect(bytes.subarray(start + 30, start + 30 + localNameLength).toString('utf8')).toBe(name)
+    const dataStart = start + 30 + localNameLength + localExtraLength
+    const data = bytes.subarray(dataStart, dataStart + size)
+    expect(data.length).toBe(size)
+    expect(independentCrc(data)).toBe(expectedCrc)
+    entries.set(name, data.toString('utf8'))
+    cursor += 46 + nameSize + extraSize + commentSize
+  }
+  expect(cursor).toBe(eocd)
+  return entries
+}
+
 describe('XLSX Core import ZIP boundary', () => {
+  it('exports a standards-addressable XLSX with valid independent ZIP CRCs', () => {
+    expect(independentCrc(Buffer.from('123456789'))).toBe(0xcbf43926)
+    const exported = encodeTable('xlsx', ['name', 'email'], [['Ada', 'ada@example.com']])
+    const entries = independentlyVerifyStoredZip(exported.bytes)
+    expect([...entries.keys()]).toEqual([
+      '[Content_Types].xml', '_rels/.rels', 'xl/workbook.xml',
+      'xl/_rels/workbook.xml.rels', 'xl/worksheets/sheet1.xml',
+    ])
+    expect(entries.get('[Content_Types].xml')).toContain('Extension="rels"')
+    expect(entries.get('_rels/.rels')).toContain('Target="xl/workbook.xml"')
+    expect(entries.get('xl/_rels/workbook.xml.rels')).toContain('Target="worksheets/sheet1.xml"')
+    expect(entries.get('xl/_rels/workbook.xml.rels')).toContain('Id="rId1"')
+    expect(entries.get('xl/workbook.xml')).toContain('r:id="rId1"')
+    expect(parseXlsx(exported.bytes).rows).toEqual([['Ada', 'ada@example.com']])
+  })
   it.each([false, true])('handles central-directory XLSX descriptor=%s', (descriptor) => {
     for (const compress of [false, true]) {
       const bytes = zip([{ name: 'xl/worksheets/sheet1.xml', payload: worksheet, compress, descriptor }])
