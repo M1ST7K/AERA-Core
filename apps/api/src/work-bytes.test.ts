@@ -157,6 +157,29 @@ describe('XLSX Core import ZIP boundary', () => {
 })
 
 
+describe('strict CSV import grammar', () => {
+  it('detects semicolons outside quoted commas and preserves escaped quotes', () => {
+    expect(parseCsv('name;"full, legal, title";email\nAda;"Smith, John, Jr";ada@example.com\n')).toEqual({
+      headers: ['name', 'full, legal, title', 'email'],
+      rows: [['Ada', 'Smith, John, Jr', 'ada@example.com']],
+    })
+    expect(parseCsv('name,notes\nAda,"She said ""hello"""\n').rows).toEqual([
+      ['Ada', 'She said "hello"'],
+    ])
+    expect(parseCsv('name,"long\nheading"\nAda,"line1\nline2"\n')).toEqual({
+      headers: ['name', 'long\nheading'],
+      rows: [['Ada', 'line1\nline2']],
+    })
+  })
+  it('rejects partial and ambiguous quoted CSV instead of binding the wrong field', () => {
+    for (const bad of [
+      'name,email\n"Ada,ada@example.com',
+      'name,email\nAd"a,ada@example.com',
+      'name,email\n"Ada"suffix,ada@example.com',
+    ]) expect(() => parseCsv(bad)).toThrow('CSV_UNREADABLE')
+  })
+})
+
 describe('CSV export spreadsheet safety', () => {
   it('neutralizes formula-looking values in headers and records without mutating stored data', () => {
     const values = ['=1+1', '+SUM(A1:A2)', '-2+3', '@SUM(A1)', '  =HYPERLINK("https://invalid.test")', '\t=42', '\ufeff=3', '\u200b=4']
