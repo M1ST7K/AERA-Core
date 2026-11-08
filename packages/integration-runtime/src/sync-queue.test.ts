@@ -120,6 +120,76 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
   }
 
   it(
+    'does not report healthy when a fetched row cannot be normalized, and recovers after a clean scan',
+    withHarness(async (h) => {
+      h.script(() => ({
+        events: [{
+          providerEntityType: 'leads', providerEntityId: 'broken-row-1',
+          eventType: 'snapshot', occurredAt: h.now().toISOString(),
+          payload: { status: 'malformed-provider-row' },
+        }],
+        nextCursor: 'after-partial', hasMore: false,
+      }))
+      const connection = await h.repo.getConnection(CRM)
+      if (!connection) throw new Error('No fixture connection')
+      const scripted = h.runtime.connectorFor(connection)
+      h.runtime.bindConnector(CRM, {
+        ...scripted,
+        normalize: async () => { throw new Error('synthetic malformed row') },
+      })
+      await h.enqueue('partial-row')
+      expect(await h.tick()).toBe(1)
+      expect(await h.job('partial-row')).toMatchObject({
+        state: 'partial', recordsFetched: 1, recordsNormalized: 0,
+      })
+      expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
+        status: 'degraded', lastErrorCode: 'NORMALIZATION_FAILED', errorCount: 1,
+        lastApiSuccessAt: h.now().toISOString(),
+      })
+      expect((await h.repo.listDataQualityIssues()).some(
+        (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
+      )).toBe(true)
+
+      // A genuinely complete subsequent scan clears stale health failure indicators.
+      h.script(() => page('after-recovery'))
+      await h.enqueue('clean-after-partial')
+      expect(await h.tick()).toBe(1)
+      expect(await h.job('clean-after-partial')).toMatchObject({ state: 'succeeded' })
+      const health = (await h.repo.getConnection(CRM))?.health
+      expect(health?.status).toBe('healthy')
+      expect(health?.errorCount).toBe(0)
+      expect(health?.lastErrorCode).toBeUndefined()
+    }),
+    TIMEOUT,
+  )
+
+  it(
+    'marks the source degraded if a skippable provider category returns 403 despite HTTP success elsewhere',
+    withHarness(async (h) => {
+      h.script(() => ({
+        events: [], nextCursor: 'after-denied', hasMore: false,
+        unavailable: [{
+          providerEntityType: 'private_records',
+          canonicalType: 'customer',
+          reason: 'access_denied',
+        }],
+      }))
+      await h.enqueue('partial-rights')
+      expect(await h.tick()).toBe(1)
+      expect(await h.job('partial-rights')).toMatchObject({ state: 'succeeded' })
+      const health = (await h.repo.getConnection(CRM))?.health
+      expect(health).toMatchObject({
+        status: 'degraded', lastErrorCode: 'RESOURCE_UNAVAILABLE',
+        errorCount: 1, lastApiSuccessAt: h.now().toISOString(),
+      })
+      expect((await h.repo.listDataQualityIssues()).some(
+        (issue) => issue.connectionId === CRM && issue.code === 'RESOURCE_UNAVAILABLE',
+      )).toBe(true)
+    }),
+    TIMEOUT,
+  )
+
+  it(
     'retries a transient provider failure with backoff, then dead-letters it',
     withHarness(async (h) => {
       h.script(() => {
