@@ -99,6 +99,26 @@ describe('ASK permission-aware MoySklad grant and coverage', () => {
     expect(response.response.answer).not.toContain('Страницы прочитаны до конца')
   })
 
+  it('does not read or expose canonical source inventories to a role without integrations.read', async () => {
+    const listRecords = vi.fn(async () => {
+      throw new Error('member must not read source inventory')
+    })
+    const repo = {
+      workspaceId: 'ws_1',
+      listConnections: vi.fn(async () => [source]),
+      listRecords,
+    } as unknown as WorkspaceRepository
+    const response = await answerWorkspaceQuestion({
+      repo, locale: 'ru', at, actorRole: 'member',
+      message: 'Какие источники подключены? Покажи данные, ошибки, синхронизацию',
+    })
+    expect(response.state).toBe('answered')
+    if (response.state !== 'answered') return
+    expect(response.response.kind).toBe('sources')
+    expect(response.response.answer).not.toContain('stored_active=')
+    expect(listRecords).not.toHaveBeenCalled()
+  })
+
   it('reports the actual owner consent without inventing provider-token permissions', async () => {
     const h = setup()
     const response = await h.ask('Какие разрешения МойСклад видит AERA?')
