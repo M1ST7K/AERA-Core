@@ -1,3 +1,4 @@
+import { googleAnalyticsTrafficMap, googleAnalyticsTrafficResource } from '@aera/connector-presets'
 import { CONNECTOR_OAUTH_APPLICATIONS } from '@aera/connector-presets/oauth-applications'
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import {
@@ -143,6 +144,37 @@ export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
   return changed ? { ...config, resources } : config
 }
 
+/**
+ * Old persisted GA4 sources can contain only the ecommerce purchase report while the
+ * current canonical preset also exposes sessions. Append precisely one official GA4
+ * read-only resource at runtime. Keep purchases at index zero (durable cursor identity),
+ * the stored OAuth grant and the original mapping untouched.
+ */
+export function appendLegacyGa4Traffic(config: RestConfig): RestConfig {
+  if (config.template !== 'google-analytics' ||
+      config.baseUrl !== 'https://analyticsdata.googleapis.com/v1beta' ||
+      config.auth.kind !== 'oauth2' || config.auth.client !== 'google-analytics' ||
+      config.resources.length !== 1) return config
+  const purchases = config.resources[0]!
+  const property = /^\/properties\/([1-9]\d{0,19}):runReport$/.exec(purchases.path)
+  if (purchases.key !== 'purchases' || purchases.entityType !== 'order' ||
+      purchases.method !== 'POST' || purchases.responseRoot !== 'rows' ||
+      !property || purchases.idPath !== 'dimensionValues[0].value') return config
+  const body = purchases.body
+  const currencyCode = body && !Array.isArray(body) && typeof body === 'object'
+    ? (body as Record<string, unknown>)['currencyCode'] : undefined
+  const currency = typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode)
+    ? currencyCode : undefined
+  const augmented = parseRestConfig({
+    ...config,
+    resources: [...config.resources, googleAnalyticsTrafficResource({
+      propertyId: property[1]!,
+      ...(currency ? { currency } : {}),
+    })],
+  })
+  return augmented.ok ? augmented.value : config
+}
+
 export function createBuiltinConnectorRegistry(
   options: BuiltinRegistryOptions = {},
 ): ConnectorRegistry {
@@ -151,9 +183,21 @@ export function createBuiltinConnectorRegistry(
     const parsed = parseRestConfig(connection.config ?? {})
     if (!parsed.ok)
       throw new ConnectorError('VALIDATION_FAILED', 'Stored REST configuration is invalid')
+    const metricaCompatible = capLegacyMetricaLookback(parsed.value)
+    const compatible = appendLegacyGa4Traffic(metricaCompatible)
+    const recoveredGa4 = compatible !== metricaCompatible
+    const purchaseBody = recoveredGa4 ? metricaCompatible.resources[0]?.body : undefined
+    const currencyCode = purchaseBody && !Array.isArray(purchaseBody) &&
+      typeof purchaseBody === 'object'
+      ? (purchaseBody as Record<string, unknown>)['currencyCode'] : undefined
+    const currency = typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode)
+      ? currencyCode : undefined
     return createRestConnector({
-      config: capLegacyMetricaLookback(parsed.value),
+      config: compatible,
       capabilities: connection.capabilities,
+      ...(recoveredGa4 ? { defaultFieldMaps: {
+        traffic: googleAnalyticsTrafficMap({ ...(currency ? { currency } : {}) }),
+      } } : {}),
       policy: options.restEgress ?? DEFAULT_EGRESS_POLICY,
       ...(options.restTransport ? { transport: options.restTransport } : {}),
       ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
