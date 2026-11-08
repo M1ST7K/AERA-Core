@@ -68,7 +68,7 @@ export async function ingestEvents(
 
   for (const event of events) {
     stats.received += 1
-    const raw = createRawEnvelope({
+    let raw = createRawEnvelope({
       id: options.newId(),
       workspaceId: repo.workspaceId,
       connectionId: connection.id,
@@ -81,8 +81,26 @@ export async function ingestEvents(
     })
 
     if (await repo.hasRawEnvelope(raw.deduplicationKey)) {
-      stats.duplicates += 1
-      continue
+      // A failed snapshot is NOT a processed duplicate. A fixed mapper/connector must
+      // be able to recover it when the provider returns the same version again.
+      // An atomic store claim fences two workers; webhook/event replays remain immutable.
+      const claimed = event.eventType === 'snapshot'
+        ? await repo.claimFailedRawEnvelope(
+            raw.deduplicationKey, now().toISOString(), MAX_NORMALIZATION_ATTEMPTS,
+          )
+        : undefined
+      if (!claimed) {
+        stats.duplicates += 1
+        continue
+      }
+      // Keep the original persisted row identity and bounded retry count. The new
+      // provider snapshot supplies the minimized payload, not a stale stored copy.
+      raw = {
+        ...raw,
+        id: claimed.id,
+        createdAt: claimed.createdAt,
+        processingAttempts: claimed.processingAttempts,
+      }
     }
 
     try {
@@ -124,6 +142,7 @@ function markProcessed(raw: RawIngestionEnvelope, now: () => Date): RawIngestion
     processingStatus: 'processed',
     processingAttempts: raw.processingAttempts + 1,
     processedAt: now().toISOString(),
+    lastError: null,
   }
 }
 
