@@ -1737,6 +1737,16 @@ describe('api: generic oauth providers (ADR-018)', () => {
     })
     expect(rejected.status).toBeGreaterThanOrEqual(400)
     expect(await repo.listConnections()).toHaveLength(0)
+    // An authorized table with no classification must never become a fabricated deal.
+    const missingEntity = await call<ApiErrorDto>(
+      owner, 'POST', '/sources/oauth/airtable/select', {
+        selectionId: done.body.selectionId,
+        baseId: 'app12345678901234',
+        tableId: 'tbl12345678901234',
+      },
+    )
+    expect(missingEntity.status).toBe(400)
+    expect(await repo.listConnections()).toHaveLength(0)
     const selected = await call<OAuthCompletedDto>(
       owner,
       'POST',
