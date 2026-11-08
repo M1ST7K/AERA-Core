@@ -46,7 +46,9 @@ describe('site-traffic report selection', () => {
     expect(uncovered.connection?.id).toBe('metrica')
     expect(uncovered.records).toHaveLength(0)
     expect(uncovered.visits).toBeNull()
-    expect(siteTrafficForPeriod([metrica], [], period).visits).toBeNull()
+    const noImport = siteTrafficForPeriod([metrica], [], period)
+    expect(noImport.connection?.id).toBe('metrica')
+    expect(noImport.visits).toBeNull()
     // A zero row within the selected period is genuinely observed and remains zero.
     expect(siteTrafficForPeriod([metrica], [record('metrica', 0)], period).visits).toBe(0)
   })

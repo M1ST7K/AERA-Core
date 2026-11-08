@@ -60,5 +60,8 @@ export function siteTrafficForPeriod(
   // Old traffic rows prove only past observations, not that the provider covered this
   // requested period. An absent report must never be converted into a measured zero.
   // Keep the historical source for honest provenance, but mark visits unavailable.
-  return { connection: historicalConnection, records: [], visits: null }
+  // Even a connection with no usable rows is an identified analytics source.
+  // Preserve its identity so missing first-read is reported as unavailable data,
+  // not misleadingly as a missing analytics capability.
+  return { connection: historicalConnection ?? candidates[0] ?? null, records: [], visits: null }
 }
