@@ -1098,6 +1098,18 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
             }),
           ]
         }
+        case 'external_task':
+          // An externally observed task is not a sale or an AERA-managed task.
+          // Keep source-native status and label, never upgrade to paid/completed funnel.
+          return [
+            buildEnvelope(envelope, {
+              canonicalType: 'external_task',
+              attributes: { displayLabel: label ?? envelope.providerEntityId },
+              ...(status ? { nativeStatus: status } : {}),
+              crossReferences,
+              presentFields,
+            }),
+          ]
         case 'product_or_service':
         case 'staff_member':
         case 'location':

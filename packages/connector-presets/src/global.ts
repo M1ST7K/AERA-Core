@@ -1123,8 +1123,8 @@ const stripe: ApiPreset = {
   // docs.stripe.com/keys: keys are created on the Dashboard API keys page.
   keyUrl: 'https://dashboard.stripe.com/apikeys',
   keySteps: L(
-    'API keys → Create restricted key: Charges, Refunds, Customers — Read, а также Connect → Accounts — Read, чтобы проверить ID аккаунта перед подключением и не создать дубль.',
-    'API keys → Create restricted key: Charges, Refunds, Customers — Read, plus Connect → Accounts — Read to verify the account ID before creating a duplicate.',
+    'API keys → Create restricted key: Charges, Refunds, Customers — Read.',
+    'API keys → Create restricted key: Charges, Refunds, Customers — Read.',
   ),
   reads: L(
     'Платежи (успешные — как подтверждённые), возвраты и клиентов.',
@@ -1563,6 +1563,7 @@ const airtable: ApiPreset = {
           { value: 'customer', label: L('Клиенты', 'Customers') },
           { value: 'booking', label: L('Записи и встречи', 'Bookings and meetings') },
           { value: 'product_or_service', label: L('Товары и услуги', 'Products and services') },
+          { value: 'external_task', label: L('Задачи (только чтение)', 'External tasks (read-only)') },
         ],
       },
     ),
@@ -1581,6 +1582,12 @@ const airtable: ApiPreset = {
       L('Необязательно, так же (fldXXXX).', 'Optional, same way (fldXXXX).'),
       { optional: true, pattern: /^fld[A-Za-z0-9]{14}$/ },
     ),
+    text(
+      'labelField',
+      L('ID основного поля названия', 'Primary record name field ID'),
+      L('Необязательно. При OAuth AERA безопасно определяет основное поле из схемы Airtable.', 'Optional. With OAuth, AERA discovers this field from Airtable schema.'),
+      { optional: true, pattern: /^fld[A-Za-z0-9]{14}$/ },
+    ),
     currencyField('USD'),
   ],
   // Keep personal-access-token connections working; new customers can grant a read-only
@@ -1590,13 +1597,14 @@ const airtable: ApiPreset = {
     const entity = v['entity']!
     const money = entity === 'opportunity' || entity === 'order'
     const map = {
+      ...(v['labelField'] ? { label: { path: `fields.${v['labelField']}` } } : {}),
       ...(money && v['amountField']
         ? {
             amount: { path: `fields.${v['amountField']}`, unit: 'major' as const },
             currency: { fixed: v['currency']! },
           }
         : {}),
-      ...(entity !== 'customer' && v['statusField']
+      ...(['opportunity', 'order', 'lead', 'booking', 'external_task'].includes(entity) && v['statusField']
         ? { status: { path: `fields.${v['statusField']}` } }
         : {}),
     }

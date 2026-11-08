@@ -8,6 +8,8 @@ export const CANONICAL_TYPES = [
   'order',
   'payment',
   'product_or_service',
+  /** External-provider task, read only and distinct from AERA-managed work. */
+  'external_task',
   'staff_member',
   'location',
   'web_session',
@@ -37,6 +39,7 @@ export const CAPABILITY_FOR_TYPE: Record<
   order: 'orders',
   payment: 'payments',
   product_or_service: 'products',
+  external_task: 'externalTasks',
   staff_member: 'staff',
   location: 'locations',
   web_session: 'webSessions',
@@ -169,6 +172,14 @@ export type ReferenceEntity = EntityBase & {
   displayLabel: string
 }
 
+/** Read-only record from another provider. It is NOT an AERA-managed work task
+ * or a sales funnel outcome, and native status is not a financial stage. */
+export type ExternalTaskEntity = EntityBase & {
+  type: 'external_task'
+  displayLabel: string
+  nativeStatus?: string
+}
+
 export type CanonicalEntity =
   | CustomerEntity
   | LeadEntity
@@ -177,6 +188,7 @@ export type CanonicalEntity =
   | WebSessionEntity
   | MarketingPerformanceEntity
   | ReferenceEntity
+  | ExternalTaskEntity
 
 /** Blueprint §105: one provider record maps to exactly one canonical record per connection. */
 export type ExternalEntityReference = {

@@ -23,6 +23,7 @@ export const REST_ENTITY_TYPES = [
   'order',
   'payment',
   'product_or_service',
+  'external_task',
   'staff_member',
   'location',
   'marketing_performance',
