@@ -12,12 +12,13 @@ export function startNativeImportProjectionScheduler(
   records: NativeRecordsStore,
   now: () => Date = () => new Date(),
   intervalMs = 60_000,
+  canProcess?: (workspaceId: string) => Promise<boolean>,
 ): { stop: () => Promise<void> } {
   let closed = false
   let inFlight: Promise<void> | null = null
   const sweep = () => {
     if (closed || inFlight) return
-    inFlight = reconcilePendingNativeImports(store, records, now)
+    inFlight = reconcilePendingNativeImports(store, records, now, 20, canProcess)
       .then(() => undefined)
       .catch((error: unknown) => {
         console.error('[work-import] outbox sweep failed',
