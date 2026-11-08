@@ -25,17 +25,20 @@ function safeLabel(value: string): string {
  * cross this boundary. Never infer source completeness or analytics correctness.
  */
 export function sourceCoverageFacts(
+  workspaceId: string,
   connections: readonly Connection[],
   records: readonly CanonicalRecord[],
 ): string[] {
+  // The caller's authenticated workspace, not a provider-supplied connection ID, is
+  // the trust boundary. Keep this explicit even if a repository query regresses.
   const sources = connections
-    .filter((source) => source.health.status !== 'disconnected')
+    .filter((source) => source.workspaceId === workspaceId && source.health.status !== 'disconnected')
     .sort((a, b) => a.id.localeCompare(b.id))
   const visible = sources.slice(0, MAX_SOURCES_IN_PROMPT)
   const counts = new Map<string, Map<CanonicalType, number>>()
   for (const source of visible) counts.set(source.id, new Map())
   for (const record of records) {
-    if (record.deleted || !allowedTypes.has(record.canonicalType)) continue
+    if (record.workspaceId !== workspaceId || record.deleted || !allowedTypes.has(record.canonicalType)) continue
     const byType = counts.get(record.connectionId)
     if (!byType) continue
     byType.set(record.canonicalType, (byType.get(record.canonicalType) ?? 0) + 1)
