@@ -397,6 +397,7 @@ async function executeLeasedSync(
   // Preserve the cursor and show partial coverage when the page budget is exhausted.
   let scanComplete = false
   let haltedOnFailedPage = false
+  let haltedOnMissingExternalId = false
   const unavailable = new Map<
     string,
     { canonicalType: CanonicalType; reason: 'switched_off' | 'access_denied' }
@@ -436,6 +437,13 @@ async function executeLeasedSync(
           job.warnings.push('NORMALIZATION_FAILED')
         break
       }
+      // REST providers can return an HTTP 200 page containing rows with no extractable
+      // external ID. Those records never reach ingestEvents, so stats.failed cannot
+      // detect them. Do not checkpoint past an unidentifiable row.
+      if (batch.warnings?.includes('RECORD_WITHOUT_EXTERNAL_ID')) {
+        haltedOnMissingExternalId = true
+        break
+      }
       cursor = batch.nextCursor
       assertLease()
       if (kind !== 'reconciliation') await repo.setCursor(connectionId, cursorKind, cursor)
@@ -444,7 +452,7 @@ async function executeLeasedSync(
         break
       }
     }
-    if (!scanComplete && !haltedOnFailedPage &&
+    if (!scanComplete && !haltedOnFailedPage && !haltedOnMissingExternalId &&
       !job.warnings.includes('SYNC_SCAN_INCOMPLETE'))
       job.warnings.push('SYNC_SCAN_INCOMPLETE')
     const unresolvedRaw = await repo.hasUnprocessedRawEnvelopes(
@@ -453,7 +461,8 @@ async function executeLeasedSync(
     if (unresolvedRaw && !job.warnings.includes('UNRESOLVED_RAW_FAILURES'))
       job.warnings.push('UNRESOLVED_RAW_FAILURES')
     // 403 on one optional category is still a partial provider scan, never complete coverage.
-    job.state = stats.failed > 0 || !scanComplete || unavailable.size > 0 || unresolvedRaw
+    job.state = stats.failed > 0 || !scanComplete || unavailable.size > 0 || unresolvedRaw ||
+      haltedOnMissingExternalId
       ? 'partial' : 'succeeded'
     if (stats.unmappedStatuses > 0) job.warnings.push('UNMAPPED_STATUSES')
     // Provider access and a successful fetch do not make Airtable data analytics-ready.
@@ -468,12 +477,15 @@ async function executeLeasedSync(
     // records. A failed row, denied resource or unfinished bounded scan must be visible
     // as degraded rather than the misleading green "healthy" state.
     const incomplete = job.state === 'partial'
-    const failureObservedNow = stats.failed > 0 || unavailable.size > 0 || !scanComplete
+    const failureObservedNow = stats.failed > 0 || unavailable.size > 0 ||
+      (!scanComplete && !haltedOnFailedPage) || haltedOnMissingExternalId
     const incompleteCode = stats.failed > 0 || unresolvedRaw
       ? 'NORMALIZATION_FAILED'
-      : unavailable.size > 0
-        ? 'RESOURCE_UNAVAILABLE'
-        : 'SYNC_SCAN_INCOMPLETE'
+      : haltedOnMissingExternalId
+        ? 'PROVIDER_SCHEMA_CHANGED'
+        : unavailable.size > 0
+          ? 'RESOURCE_UNAVAILABLE'
+          : 'SYNC_SCAN_INCOMPLETE'
     // Clients read both source health and the latest sync-job DTO. A partial job
     // without errorCode used to look like a successful import in job history.
     if (job.state === 'partial') job.errorCode = incompleteCode
@@ -506,6 +518,19 @@ async function executeLeasedSync(
         (i) => i.connectionId === connectionId && i.section === 'sync_failures' &&
           i.code === 'NORMALIZATION_FAILED',
       )
+    // Rows without provider IDs have no canonical/raw envelope to retry. This issue remains
+    // actionable until the source schema or its ID mapping is repaired and a full page reads.
+    if (haltedOnMissingExternalId)
+      await repo.upsertDataQualityIssue({
+        section: 'connection_health',
+        code: 'PROVIDER_SCHEMA_CHANGED',
+        severity: 'high',
+        connectionId,
+        affectedMetrics: [],
+        messageKey: 'dq.connection.PROVIDER_SCHEMA_CHANGED',
+        messageParams: { connection: connection.displayName },
+        recommendedActionKey: 'dq.action.checkSourceSettings',
+      }, now().toISOString())
     // Re-raised by every successful pass while the account keeps the resource switched off or
     // the connected user still lacks read rights on it.
     for (const [resource, { canonicalType, reason }] of unavailable)

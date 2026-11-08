@@ -121,6 +121,50 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
   }
 
   it(
+    'never checkpoints a REST page with dropped external IDs despite HTTP 200',
+    withHarness(async (h) => {
+      const original = await h.repo.getCursor(CRM, 'incremental')
+      const event = {
+        providerEntityType: 'contact', providerEntityId: 'identified-customer',
+        eventType: 'snapshot' as const, occurredAt: h.now().toISOString(),
+        payload: { label: 'Identified customer' },
+      }
+      h.script(() => ({
+        events: [event], nextCursor: 'unsafe-after-dropped-record', hasMore: false,
+        warnings: ['RECORD_WITHOUT_EXTERNAL_ID'],
+      }))
+      await h.enqueue('invalid-external-id')
+      expect(await h.tick()).toBe(1)
+      expect(await h.job('invalid-external-id')).toMatchObject({
+        state: 'partial', errorCode: 'PROVIDER_SCHEMA_CHANGED', recordsFetched: 1,
+      })
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe(original)
+      expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
+        status: 'degraded', lastErrorCode: 'PROVIDER_SCHEMA_CHANGED',
+      })
+      expect((await h.repo.listDataQualityIssues()).some(
+        issue => issue.connectionId === CRM && issue.code === 'PROVIDER_SCHEMA_CHANGED',
+      )).toBe(true)
+      // Once the upstream ID mapping is repaired, the same previously processed
+      // row deduplicates; no duplicate customer and no lost page checkpoint.
+      h.script(() => ({
+        events: [event], nextCursor: 'safe-after-repaired-id', hasMore: false,
+      }))
+      await h.enqueue('repaired-external-id')
+      expect(await h.tick()).toBe(1)
+      expect(await h.job('repaired-external-id')).toMatchObject({
+        state: 'succeeded', duplicates: 1, errorCode: null,
+      })
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe('safe-after-repaired-id')
+      expect((await h.repo.getConnection(CRM))?.health.status).toBe('healthy')
+      expect((await h.repo.listDataQualityIssues()).some(
+        issue => issue.connectionId === CRM && issue.code === 'PROVIDER_SCHEMA_CHANGED',
+      )).toBe(false)
+    }),
+    TIMEOUT,
+  )
+
+  it(
     'preserves a bounded scan cursor and degraded health until all remaining pages finish',
     withHarness(async (h) => {
       const startingCursor = await h.repo.getCursor(CRM, 'incremental')
