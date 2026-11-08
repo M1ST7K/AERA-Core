@@ -3,7 +3,7 @@ import { safeGetJson } from '@aera/connector-rest'
 
 export type AirtableBase = { id: string; name: string }
 export type AirtableField = { id: string; name: string; type: string }
-export type AirtableTable = { id: string; name: string; fields?: AirtableField[] }
+export type AirtableTable = { id: string; name: string; fields?: AirtableField[]; primaryFieldId?: string }
 export const AIRTABLE_FIELD_ID = /^fld[A-Za-z0-9]{14}$/
 export const AIRTABLE_SELECTION_TTL_MS = 10 * 60_000
 export const AIRTABLE_BASE_ID = /^app[A-Za-z0-9]{14}$/
@@ -123,6 +123,17 @@ export function airtableFieldMappingAuthorized(
     field(statusField, ['singleSelect', 'singleLineText'])
 }
 
+/** Airtable's server-declared primary field is the table's natural display label.
+ * Only select a scalar, already authorized column; never infer a customer name from raw text. */
+export function airtablePrimaryLabelField(table: AirtableTable | undefined): string | undefined {
+  const primary = table?.primaryFieldId
+  if (!primary || !AIRTABLE_FIELD_ID.test(primary)) return undefined
+  return table.fields?.some((field) =>
+    field.id === primary && ['singleLineText', 'autoNumber'].includes(field.type))
+    ? primary
+    : undefined
+}
+
 export async function listAirtableTables(
   context: MetadataContext,
   baseId: string,
@@ -145,7 +156,14 @@ export async function listAirtableTables(
     if (rawFields === undefined) return table
     const fields = parseAirtableFields(rawFields)
     if (!fields) throw new Error('AIRTABLE_METADATA_INVALID')
-    return { ...table, fields }
+    // Metadata from the same OAuth-authorized base/table determines the primary label.
+    // Inconsistent or unsupported types remain unlabelled instead of guessing fields.
+    const primary = schema?.primaryFieldId
+    return {
+      ...table, fields,
+      ...(typeof primary === 'string' && AIRTABLE_FIELD_ID.test(primary)
+        ? { primaryFieldId: primary } : {}),
+    }
   })
 }
 
