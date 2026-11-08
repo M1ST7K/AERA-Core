@@ -474,6 +474,9 @@ async function executeLeasedSync(
       : unavailable.size > 0
         ? 'RESOURCE_UNAVAILABLE'
         : 'SYNC_SCAN_INCOMPLETE'
+    // Clients read both source health and the latest sync-job DTO. A partial job
+    // without errorCode used to look like a successful import in job history.
+    if (job.state === 'partial') job.errorCode = incompleteCode
     await updateHealth(repo, connection, now, (h) => {
       const corrected = { ...h }
       // Reset prior failures only after a complete ingest of all permitted resources.
