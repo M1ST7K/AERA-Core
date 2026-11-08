@@ -4,7 +4,7 @@ import { isIP } from 'node:net'
 import { isPublicHttpsUrl } from '@aera/domain'
 import type { WebhookTransport } from '@aera/db'
 
-type PublicAddress = { address: string; family: 4 | 6 }
+type PublicAddress = { address: string; family: number }
 
 /** Deny special-use addresses, including mapped IPv4, IPv6 local/ULA and benchmark networks. */
 export function isPublicWebhookIp(address: string): boolean {
