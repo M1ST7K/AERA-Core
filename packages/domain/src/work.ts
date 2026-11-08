@@ -1324,11 +1324,12 @@ export class WorkEngine {
   }
 
   /** Persistent outbox: import↔work-record links are committed with the job. */
-  pendingNativeImportProjections(limit = 50) {
+  pendingNativeImportProjections(limit = 50, onlyJobId?: string) {
     const pending: Array<{ jobId: string; record: WorkRecord; actorId: string }> = []
     for (const link of this.state.links) {
       if (pending.length >= limit) break
-      if (link.fromType !== 'import_projection' || link.toType !== 'record') continue
+      if (link.fromType !== 'import_projection' || link.toType !== 'record' ||
+          (onlyJobId && link.fromId !== onlyJobId)) continue
       const job = this.state.imports.find((item) => item.id === link.fromId)
       if (!job || job.status !== 'partial') continue
       const record = this.state.records.find((item) => item.id === link.toId)
@@ -1349,7 +1350,7 @@ export class WorkEngine {
     const record = this.state.records.find((item) => item.id === workId)
     if (!record || (record.fields.nativeId && record.fields.nativeId !== nativeId))
       throw new WorkError('CONFLICT', 'nativeId')
-    this.rememberNative(workId, nativeId)
+    if (!record.fields.nativeId) this.rememberNative(workId, nativeId)
     this.finalizeNativeImportProjection(jobId)
     return job
   }
