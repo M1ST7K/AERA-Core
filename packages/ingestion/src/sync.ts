@@ -396,6 +396,7 @@ async function executeLeasedSync(
   // A bounded scan is not complete merely because this worker stopped iterating.
   // Preserve the cursor and show partial coverage when the page budget is exhausted.
   let scanComplete = false
+  let haltedOnFailedPage = false
   const unavailable = new Map<
     string,
     { canonicalType: CanonicalType; reason: 'switched_off' | 'access_denied' }
@@ -430,6 +431,7 @@ async function executeLeasedSync(
       // fetches the failed snapshot again; successfully ingested rows are idempotent.
       // Otherwise advancing the watermark makes a failed raw envelope unreachable.
       if (pageStats.failed > 0) {
+        haltedOnFailedPage = true
         if (!job.warnings.includes('NORMALIZATION_FAILED'))
           job.warnings.push('NORMALIZATION_FAILED')
         break
@@ -442,7 +444,8 @@ async function executeLeasedSync(
         break
       }
     }
-    if (!scanComplete && !job.warnings.includes('SYNC_SCAN_INCOMPLETE'))
+    if (!scanComplete && !haltedOnFailedPage &&
+      !job.warnings.includes('SYNC_SCAN_INCOMPLETE'))
       job.warnings.push('SYNC_SCAN_INCOMPLETE')
     const unresolvedRaw = await repo.hasUnprocessedRawEnvelopes(
       connectionId, ctx.mapping?.version ?? null,
