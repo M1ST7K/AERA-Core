@@ -157,7 +157,10 @@ describe('GA4 purchases-only OAuth compatibility', () => {
     delete missingCampaign['campaign_id']
     const organic = await connector.normalize({ envelope, payload: missingCampaign })
     expect(organic[0]?.attributes).not.toHaveProperty('campaignId')
-    expect(organic[0]?.attributes.sessions).toBe(13)
+    const organicTraffic = organic[0]
+    if (!organicTraffic || organicTraffic.canonicalType !== 'marketing_performance')
+      throw new Error('Expected canonical site traffic')
+    expect(organicTraffic.attributes.sessions).toBe(13)
   })
 
   it('does not widen arbitrary REST origins, OAuth clients, or already upgraded sources', () => {

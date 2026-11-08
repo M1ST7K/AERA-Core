@@ -155,8 +155,10 @@ export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
   if (purchases && counter && /^\d{1,20}$/.test(counter) &&
       !resources.some((resource) => resource.key === 'traffic_by_source') &&
       resources.length < 10) {
+    // A legacy purchase timestamp field must not be carried into daily traffic.
+    const { updatedAtPath: _legacyPurchaseTimestamp, ...trafficBase } = purchases
     resources.push({
-      ...purchases,
+      ...trafficBase,
       key: 'traffic_by_source',
       entityType: 'marketing_performance',
       query: {
@@ -169,7 +171,6 @@ export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
       idPath: 'dimensions[0].name',
       idSuffixPaths: ['dimensions[1].id'],
       createdAtPath: 'dimensions[0].name',
-      updatedAtPath: undefined,
       maxLookbackDays: 365,
     })
     changed = true
