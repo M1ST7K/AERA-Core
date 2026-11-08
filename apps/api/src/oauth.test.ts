@@ -1745,7 +1745,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
         tableId: 'tbl12345678901234',
       },
     )
-    expect(missingEntity.status).toBe(422)
+    expect(missingEntity.status).toBe(400)
     expect(await repo.listConnections()).toHaveLength(0)
     const selected = await call<OAuthCompletedDto>(
       owner,
