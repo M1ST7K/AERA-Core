@@ -31,6 +31,7 @@ describe('Airtable OAuth post-consent selection', () => {
     ] }
     expect(airtableFieldMappingAuthorized(schema, 'opportunity', 'fld11111111111111', 'fld22222222222222')).toBe(true)
     expect(airtableFieldMappingAuthorized(schema, 'customer', 'fld11111111111111')).toBe(false)
+    expect(airtableFieldMappingAuthorized(schema, 'product_or_service', undefined, 'fld22222222222222')).toBe(false)
     expect(airtableFieldMappingAuthorized(schema, 'booking', undefined, 'fld22222222222222')).toBe(true)
     expect(airtableFieldMappingAuthorized(schema, 'opportunity', undefined, 'fld33333333333333')).toBe(false)
     expect(airtableFieldMappingAuthorized(schema, 'opportunity', 'fld99999999999999')).toBe(false)
