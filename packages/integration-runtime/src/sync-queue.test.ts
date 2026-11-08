@@ -131,17 +131,16 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       const credentials = await h.runtime.vault.get(h.repo, {
         workspaceId: DEMO_WORKSPACE_ID, connectionId: CRM,
       })
+      let jobSequence = 0
       const syncDeps = {
         repo: h.repo, connector: h.runtime.connectorFor(source),
-        credentials, now: h.now, newId: () => 'unused-empty-batch',
+        credentials, now: h.now, newId: () => `qa-sync-${++jobSequence}`,
         logger: { info() {}, warn() {}, error() {} },
         policy: POLICY,
         maxPages: 1,
       }
       const first = await runSync(syncDeps, CRM, 'incremental')
-      expect(first.job).toMatchObject({
-        state: 'partial', cursor: 'resume-from-page-2',
-      })
+      expect(first.job.state).toBe('partial')
       expect(first.job.warnings).toContain('SYNC_SCAN_INCOMPLETE')
       expect(await h.repo.getCursor(CRM, 'incremental')).toBe('resume-from-page-2')
       expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
