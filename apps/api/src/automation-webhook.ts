@@ -84,7 +84,7 @@ export function createHttpsWebhookTransport(deps: Dependencies = {}): WebhookTra
     const endpoint = new URL(url)
     if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password)
       throw new Error('SSRF_BLOCKED')
-    const host = endpoint.hostname.replace(/^\\[|\\]$/g, '')
+    const host = endpoint.hostname.replace(/^\[|\]$/g, '')
     const family = isIP(host)
     const addresses = family
       ? [{ address: host, family: family as 4 | 6 }]
