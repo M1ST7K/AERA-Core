@@ -67,7 +67,8 @@ describe('GA4 purchases-only OAuth compatibility', () => {
   it('normalizes historical GA4 organic visits without inventing an advertising campaign', async () => {
     const legacy = appendLegacyGa4Traffic(savedGa4())
     const connector = createRestConnector({
-      config: legacy,
+      // HTTP fixture uses a static test-only Bearer header; production remains OAuth.
+      config: { ...legacy, auth: { kind: 'bearer' } },
       defaultFieldMaps: { traffic: googleAnalyticsTrafficMap({}) },
       transport: async () => ({
         status: 200, headers: {}, bytes: 200, durationMs: 1,
