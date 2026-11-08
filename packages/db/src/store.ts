@@ -44,7 +44,7 @@ import {
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, desc, eq, inArray, isNull, lte, max, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import { inheritRegistrationTrial } from './grant-registration-trial'
 import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
@@ -995,6 +995,50 @@ export class DrizzleTenantStore implements TenantStore {
           .select({ id: s.rawIngestionEnvelopes.id })
           .from(s.rawIngestionEnvelopes)
           .where(and(W(s.rawIngestionEnvelopes), eq(s.rawIngestionEnvelopes.deduplicationKey, key)))
+          .limit(1)
+        return row !== undefined
+      },
+      async claimFailedRawEnvelope(key, at, maxAttempts, expectedPayloadHash) {
+        if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10)
+          throw new Error('Invalid retry limit')
+        const staleBefore = new Date(Date.parse(at) - 30 * 60_000).toISOString()
+        // One UPDATE ... RETURNING is the claim; two workers cannot claim the same
+        // failed envelope. After a crashed worker, an old pending claim is reclaimable.
+        const [row] = await db
+          .update(s.rawIngestionEnvelopes)
+          .set({ processingStatus: 'pending', processedAt: at })
+          .where(and(
+            W(s.rawIngestionEnvelopes),
+            eq(s.rawIngestionEnvelopes.deduplicationKey, key),
+            eq(s.rawIngestionEnvelopes.payloadHash, expectedPayloadHash),
+            lt(s.rawIngestionEnvelopes.processingAttempts, maxAttempts),
+            or(
+              eq(s.rawIngestionEnvelopes.processingStatus, 'failed'),
+              and(
+                eq(s.rawIngestionEnvelopes.processingStatus, 'pending'),
+                or(
+                  isNull(s.rawIngestionEnvelopes.processedAt),
+                  lte(s.rawIngestionEnvelopes.processedAt, staleBefore),
+                ),
+              ),
+            ),
+          ))
+          .returning()
+        return row ? toRaw(row) : undefined
+      },
+      async hasUnprocessedRawEnvelopes(connectionId, mappingVersion) {
+        const [row] = await db
+          .select({ id: s.rawIngestionEnvelopes.id })
+          .from(s.rawIngestionEnvelopes)
+          .where(and(
+            W(s.rawIngestionEnvelopes),
+            eq(s.rawIngestionEnvelopes.connectionId, connectionId),
+            mappingVersion === null
+              ? isNull(s.rawIngestionEnvelopes.mappingVersion)
+              : eq(s.rawIngestionEnvelopes.mappingVersion, mappingVersion),
+            inArray(s.rawIngestionEnvelopes.processingStatus,
+              ['pending', 'failed', 'dead_lettered']),
+          ))
           .limit(1)
         return row !== undefined
       },
