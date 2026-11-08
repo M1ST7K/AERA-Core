@@ -65,11 +65,11 @@ describe('ASK source-coverage facts reflect stored rows, not assumed access', ()
       connection('foreign_conn', { workspaceId: 'ws_foreign', displayName: 'PRIVATE FOREIGN' }),
     ], [
       { ...record('conn_shared', 'customer'), workspaceId: 'ws_foreign' },
-      record('conn_shared', 'external_task'),
+      record('conn_shared', 'order'),
       record('foreign_conn', 'payment'),
-    ]).join('\\n')
+    ]).join('\n')
     expect(safe).toContain('source_id="conn_shared"')
-    expect(safe).toContain('stored_active=1 types=[external_task:1]')
+    expect(safe).toContain('stored_active=1 types=[order:1]')
     expect(safe).not.toContain('customer:1')
     expect(safe).not.toContain('foreign_conn')
     expect(safe).not.toContain('PRIVATE FOREIGN')
