@@ -378,24 +378,28 @@ describe('api: connector presets', () => {
 
   it('allows explicit independent webhook streams but rejects reuse of the same stream code', async () => {
     const path = `/workspaces/${workspaceId}/sources/presets/generic_webhook`
-    const create = (flowKey: string) => call<ActivatedPresetSourceDto | ApiErrorDto>('POST', path, {
-      values: { entityTypes: 'lead', flowKey },
-    })
+    const create = (flowKey: string) =>
+      call<ActivatedPresetSourceDto | ApiErrorDto>('POST', path, {
+        values: { entityTypes: 'lead', flowKey },
+      })
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     const createdIds: string[] = []
     try {
       const first = await create('branch_north')
       const second = await create('branch_south')
-      if (first.status === 201) createdIds.push((first.body as ActivatedPresetSourceDto).connection.id)
-      if (second.status === 201) createdIds.push((second.body as ActivatedPresetSourceDto).connection.id)
+      if (first.status === 201)
+        createdIds.push((first.body as ActivatedPresetSourceDto).connection.id)
+      if (second.status === 201)
+        createdIds.push((second.body as ActivatedPresetSourceDto).connection.id)
       expect(first.status).toBe(201)
       expect(second.status).toBe(201)
       const duplicate = await create('branch_north')
       expect(duplicate.status).toBe(409)
       expect((duplicate.body as ApiErrorDto).error.code).toBe('SOURCE_ALREADY_CONNECTED')
       const rows = await repo.listConnections()
-      expect(rows.find((v) => v.config?.['flowKey'] === 'branch_north')?.sourceIdentity)
-        .toBe('generic-webhook:webhook-preset:generic_webhook:branch_north')
+      expect(rows.find((v) => v.config?.['flowKey'] === 'branch_north')?.sourceIdentity).toBe(
+        'generic-webhook:webhook-preset:generic_webhook:branch_north',
+      )
     } finally {
       // This suite shares a workspace fixture: clean up only the streams created by
       // this regression, or the later default-webhook scenario sees extra sources.
@@ -426,7 +430,9 @@ describe('api: connector presets', () => {
     expect(duplicate.status).toBe(409)
     expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
     expect(
-      (await repo.listConnections()).filter((row) => row.config?.['template'] === 'generic_webhook'),
+      (await repo.listConnections()).filter(
+        (row) => row.config?.['template'] === 'generic_webhook',
+      ),
     ).toHaveLength(1)
   })
 
@@ -445,9 +451,12 @@ describe('api: connector presets', () => {
 
   it('rejects a repeat native amoCRM portal even when the active source predates source_identity', async () => {
     const repo = await api.runtime.store.forWorkspace(workspaceId)
-    const prior = (await repo.listConnections()).find((c) => c.providerKey === 'amocrm' && c.health.status !== 'disconnected')
+    const prior = (await repo.listConnections()).find(
+      (c) => c.providerKey === 'amocrm' && c.health.status !== 'disconnected',
+    )
     expect(prior).toBeDefined()
-    const duplicate = await call<ApiErrorDto>('POST',
+    const duplicate = await call<ApiErrorDto>(
+      'POST',
       `/workspaces/${workspaceId}/sources/presets/amocrm`,
       { values: { address: 'demo.amocrm.ru', accessToken: AMO_TOKEN } },
     )
