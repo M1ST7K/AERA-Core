@@ -245,6 +245,16 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
         (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
       )).toBe(true)
 
+      // The next HTTP-success scan may contain no rows. It must NOT erase a
+      // previously failed raw envelope or turn the source healthy.
+      h.script(() => page('empty-but-still-broken'))
+      await h.enqueue('empty-after-partial')
+      expect(await h.tick()).toBe(1)
+      expect(await h.job('empty-after-partial')).toMatchObject({ state: 'partial' })
+      expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
+        status: 'degraded', lastErrorCode: 'NORMALIZATION_FAILED',
+      })
+
       // Re-read the previously failed snapshot with a working normalizer. The atomic
       // retry claim, not a mapping-version bump, must allow this to be ingested.
       h.script(() => ({
