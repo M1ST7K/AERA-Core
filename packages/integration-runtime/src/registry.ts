@@ -165,13 +165,15 @@ export function appendLegacyGa4Traffic(config: RestConfig): RestConfig {
   const body = purchases.body && !Array.isArray(purchases.body) &&
     typeof purchases.body === 'object'
     ? purchases.body as Record<string, unknown> : null
-  const dimensionNames = Array.isArray(body?.['dimensions'])
-    ? body!['dimensions'].map((item: unknown) =>
+  const dimensions = body?.['dimensions']
+  const metrics = body?.['metrics']
+  const dimensionNames = Array.isArray(dimensions)
+    ? dimensions.map((item: unknown) =>
         item && typeof item === 'object' && !Array.isArray(item)
           ? (item as Record<string, unknown>)['name'] : null)
     : []
-  const metricNames = Array.isArray(body?.['metrics'])
-    ? body!['metrics'].map((item: unknown) =>
+  const metricNames = Array.isArray(metrics)
+    ? metrics.map((item: unknown) =>
         item && typeof item === 'object' && !Array.isArray(item)
           ? (item as Record<string, unknown>)['name'] : null)
     : []
