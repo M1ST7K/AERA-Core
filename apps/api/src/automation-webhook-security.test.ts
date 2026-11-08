@@ -49,16 +49,16 @@ describe('automation webhook outbound SSRF boundary', () => {
   })
 
   it('uses the vetted IP in the actual HTTPS socket lookup, preserving hostname and TLS', async () => {
-    let seenUrl: URL | null = null
-    let seenOptions: RequestOptions | null = null
-    let seenBody: string | null = null
+    const seen: { url: URL | null; options: RequestOptions | null; body: string | null } = {
+      url: null, options: null, body: null,
+    }
 
     const mockHttps = ((url: URL, options: RequestOptions, callback: (response: IncomingMessage) => void) => {
-      seenUrl = url
-      seenOptions = options
+      seen.url = url
+      seen.options = options
       const outgoing = new EventEmitter() as ClientRequest
       outgoing.end = ((body: string) => {
-        seenBody = body
+        seen.body = body
         queueMicrotask(() => callback({ statusCode: 204, resume: () => undefined } as unknown as IncomingMessage))
         return outgoing
       }) as ClientRequest['end']
@@ -71,11 +71,11 @@ describe('automation webhook outbound SSRF boundary', () => {
         '{"test":true}', { 'content-type': 'application/json' }, mockHttps,
       ),
     ).resolves.toEqual({ status: 204 })
-    expect(seenUrl?.hostname).toBe('hooks.example.com')
-    expect(seenOptions?.method).toBe('POST')
-    expect(seenOptions?.agent).toBe(false)
-    expect(seenBody).toBe('{"test":true}')
-    const pinnedLookup = seenOptions?.lookup
+    expect(seen.url?.hostname).toBe('hooks.example.com')
+    expect(seen.options?.method).toBe('POST')
+    expect(seen.options?.agent).toBe(false)
+    expect(seen.body).toBe('{"test":true}')
+    const pinnedLookup = seen.options?.lookup
     expect(pinnedLookup).toBeTypeOf('function')
     if (!pinnedLookup) throw new Error('missing pinned lookup callback')
     const address = await new Promise<{ address: string; family: number }>((resolve, reject) => {
