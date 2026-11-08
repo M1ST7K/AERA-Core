@@ -311,6 +311,21 @@ function ads(request: SafeRequest): JsonResponse | null {
   }
   if (host === 'api.direct.yandex.com') {
     if (request.headers['authorization'] !== 'Bearer ya-access') return reply(401, null)
+    if (request.url.pathname === '/json/v501/clients') {
+      const body = JSON.parse(request.body ?? '{}') as {
+        method?: string
+        params?: { FieldNames?: string[] }
+      }
+      if (
+        request.method !== 'POST' ||
+        body.method !== 'get' ||
+        !body.params?.FieldNames?.includes('ClientId')
+      )
+        return reply(400, { error: { error_code: 400 } })
+      // Canonical advertiser identity must be authenticated independently of OAuth
+      // representative login. This mock intentionally cannot use the report TSV.
+      return reply(200, { result: { Clients: [{ ClientId: 123456789 }] } })
+    }
     const day = new Date(clock - 86_400_000).toISOString().slice(0, 10)
     return reply(
       200,
@@ -1237,6 +1252,15 @@ describe('api: generic oauth providers (ADR-018)', () => {
       { code: 'ya-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
     )
     expect(done.status).toBe(201)
+    const accountProbe = adsRequests.find(
+      (request) => request.url.host === 'api.direct.yandex.com' &&
+        request.url.pathname === '/json/v501/clients',
+    )
+    expect(accountProbe?.method).toBe('POST')
+    expect(JSON.parse(accountProbe?.body ?? '{}')).toMatchObject({
+      method: 'get',
+      params: { FieldNames: ['ClientId'] },
+    })
     expect(done.text).not.toMatch(/ya-access|ya-refresh|ya-secret/)
     const exchange = adsRequests.find((r) => r.url.host === 'oauth.yandex.ru')!
     expect(exchange.method).toBe('POST')
