@@ -78,6 +78,17 @@ describe('XLSX Core import ZIP boundary', () => {
     const bytes = zip(Array.from({ length: 129 }, (_, i) => ({ name: 'x' + i, payload: Buffer.from('x') })))
     expect(() => parseXlsx(bytes)).toThrow('XLSX_DIRECTORY_INVALID')
   })
+  it('preserves sparse cell coordinates instead of silently shifting imported fields', () => {
+    const sparse = Buffer.from('<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>name</t></is></c><c r="B1" t="inlineStr"><is><t>phone</t></is></c><c r="C1" t="inlineStr"><is><t>email</t></is></c></row><row><c r="A2" t="inlineStr"><is><t>Ada</t></is></c><c r="C2" t="inlineStr"><is><t>ada@example.com</t></is></c></row></sheetData></worksheet>')
+    const data = zip([{ name: 'xl/worksheets/sheet1.xml', payload: sparse, compress: true, descriptor: true }])
+    expect(parseXlsx(data)).toEqual({ headers: ['name', 'phone', 'email'], rows: [['Ada', '', 'ada@example.com']] })
+  })
+  it('does not emit invalid Excel coordinates after column Z', () => {
+    const columns = Array.from({ length: 28 }, (_, index) => 'col_' + index)
+    const values = Array.from({ length: 28 }, (_, index) => 'value_' + index)
+    const result = encodeTable('xlsx', columns, [values])
+    expect(parseXlsx(result.bytes)).toEqual({ headers: columns, rows: [values] })
+  })
   it('preserves Core-generated XLSX round trip', () => {
     const exported = encodeTable('xlsx', ['name'], [['Ada']])
     expect(parseXlsx(exported.bytes)).toEqual({ headers: ['name'], rows: [['Ada']] })

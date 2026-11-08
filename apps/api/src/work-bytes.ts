@@ -135,7 +135,15 @@ function sheetXml(columns: string[], rows: string[][]) {
 }
 
 function columnName(index: number) {
-  return String.fromCharCode(65 + index)
+  if (!Number.isInteger(index) || index < 0 || index >= 16_384) throw new Error('XLSX_COLUMN_LIMIT')
+  let value = index + 1
+  let name = ''
+  while (value > 0) {
+    value -= 1
+    name = String.fromCharCode(65 + (value % 26)) + name
+    value = Math.floor(value / 26)
+  }
+  return name
 }
 
 function contentTypes() {
@@ -280,24 +288,45 @@ function sharedStrings(xmlText: string) {
   )
 }
 
+const MAX_SHEET_COLUMNS = 256
+
+/** Excel omits empty cells: the OOXML "r" coordinate is authoritative for field alignment. */
+function sheetColumnIndex(attributes: string): number | null {
+  const match = /\br=(["'])([A-Z]{1,3})[1-9]\d*\1/i.exec(attributes)
+  if (!match) return null
+  let position = 0
+  for (const character of match[2]!.toUpperCase()) {
+    position = position * 26 + character.charCodeAt(0) - 64
+  }
+  if (position < 1 || position > MAX_SHEET_COLUMNS) throw new Error('XLSX_COLUMN_LIMIT')
+  return position - 1
+}
+
 function sheetRows(xmlText: string, strings: readonly string[]) {
   const rows: string[][] = []
   for (const row of xmlText.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const cells: string[] = []
+    const used = new Set<number>()
+    let nextColumn = 0
     for (const cell of (row[1] ?? '').matchAll(/<c\b([^>]*)>([\s\S]*?)<\/c>/g)) {
       const attrs = cell[1] ?? ''
       const body = cell[2] ?? ''
+      const column = sheetColumnIndex(attrs) ?? nextColumn
+      if (column >= MAX_SHEET_COLUMNS) throw new Error('XLSX_COLUMN_LIMIT')
+      if (used.has(column)) throw new Error('XLSX_DUPLICATE_CELL')
+      used.add(column)
+      nextColumn = column + 1
       const type = /t="([^"]+)"/.exec(attrs)?.[1]
-      if (type === 'inlineStr') {
-        cells.push(
-          [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)]
+      const value = type === 'inlineStr'
+        ? [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)]
             .map((match) => unescape(match[1] ?? ''))
-            .join(''),
-        )
-      } else {
-        const raw = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? ''
-        cells.push(type === 's' ? (strings[Number(raw)] ?? '') : unescape(raw))
-      }
+            .join('')
+        : (() => {
+            const raw = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1] ?? ''
+            return type === 's' ? (strings[Number(raw)] ?? '') : unescape(raw)
+          })()
+      while (cells.length < column) cells.push('')
+      cells[column] = value
     }
     rows.push(cells)
   }
