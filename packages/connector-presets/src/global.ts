@@ -1596,7 +1596,7 @@ const airtable: ApiPreset = {
             currency: { fixed: v['currency']! },
           }
         : {}),
-      ...(entity !== 'customer' && v['statusField']
+      ...(['opportunity', 'order', 'lead', 'booking'].includes(entity) && v['statusField']
         ? { status: { path: `fields.${v['statusField']}` } }
         : {}),
     }
