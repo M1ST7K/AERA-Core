@@ -558,7 +558,9 @@ async function executeLeasedSync(
         now().toISOString(),
       )
 
-    if (deps.afterSuccessfulSync) {
+    // Enrichment may rely on a complete canonical snapshot. A partial provider scan,
+    // normalization failure or inaccessible resource must not be treated as success.
+    if (job.state === 'succeeded' && deps.afterSuccessfulSync) {
       try {
         const latestConnection = (await repo.getConnection(connectionId)) ?? connection
         const freshCredentials = deps.reloadCredentials

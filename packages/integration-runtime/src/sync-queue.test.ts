@@ -205,6 +205,40 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
   )
 
   it(
+    'runs post-sync enrichment only after a fully completed scan',
+    withHarness(async (h) => {
+      const initial = await h.repo.getCursor(CRM, 'incremental')
+      h.script((cursor) =>
+        cursor === initial ? page('after-first-page', true) : page('complete', false))
+      const source = await h.repo.getConnection(CRM)
+      if (!source) throw new Error('No fixture connection')
+      const credentials = await h.runtime.vault.get(h.repo, {
+        workspaceId: DEMO_WORKSPACE_ID, connectionId: CRM,
+      })
+      const enrichment = vi.fn(async () => {})
+      let sequence = 0
+      const syncDeps = {
+        repo: h.repo, connector: h.runtime.connectorFor(source),
+        credentials, now: h.now, newId: () => `qa-enrichment-${++sequence}`,
+        logger: { info() {}, warn() {}, error() {} },
+        policy: POLICY, maxPages: 1, afterSuccessfulSync: enrichment,
+      }
+      const partial = await runSync(syncDeps, CRM, 'incremental')
+      expect(partial.job.state).toBe('partial')
+      expect(enrichment).not.toHaveBeenCalled()
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe('after-first-page')
+
+      const complete = await runSync(syncDeps, CRM, 'incremental')
+      expect(complete.job.state).toBe('succeeded')
+      expect(enrichment).toHaveBeenCalledTimes(1)
+      expect(enrichment).toHaveBeenCalledWith(
+        expect.objectContaining({ job: expect.objectContaining({ state: 'succeeded' }) }),
+      )
+    }),
+    TIMEOUT,
+  )
+
+  it(
     'atomically claims only identical failed snapshots and does not replay processed or dead letters',
     withHarness(async (h) => {
       const at = h.now().toISOString()
