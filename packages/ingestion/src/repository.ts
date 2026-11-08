@@ -137,7 +137,10 @@ export function assertConnectionUpdateAllowed(existing: Connection, next: Connec
     )
   }
   const immutable: Array<
-    keyof Pick<Connection, 'id' | 'workspaceId' | 'kind' | 'providerKey' | 'createdAt' | 'sourceIdentity'>
+    keyof Pick<
+      Connection,
+      'id' | 'workspaceId' | 'kind' | 'providerKey' | 'createdAt' | 'sourceIdentity'
+    >
   > = ['id', 'workspaceId', 'kind', 'providerKey', 'createdAt', 'sourceIdentity']
   for (const field of immutable) {
     if (existing[field] !== next[field]) {
@@ -716,22 +719,27 @@ export class MemoryTenantStore implements TenantStore {
         )
       },
       saveConnectionWithCredential: (connection, seal) =>
-        memoryCredentialLock(`${workspaceId}:${connection.id}`, () => slotQueue.enqueue(async () => {
-          if (connection.workspaceId !== workspaceId)
-            throw new Error('Cross-workspace write rejected')
-          const existing = d.connections.get(connection.id)
-          const previous = d.credentials.get(connection.id)
-          if (!existing || !previous) throw new Error('Existing connection and credential required')
-          assertConnectionUpdateAllowed(existing, connection)
-          const credential = seal(clone(previous))
-          if (credential.workspaceId !== workspaceId ||
+        memoryCredentialLock(`${workspaceId}:${connection.id}`, () =>
+          slotQueue.enqueue(async () => {
+            if (connection.workspaceId !== workspaceId)
+              throw new Error('Cross-workspace write rejected')
+            const existing = d.connections.get(connection.id)
+            const previous = d.credentials.get(connection.id)
+            if (!existing || !previous)
+              throw new Error('Existing connection and credential required')
+            assertConnectionUpdateAllowed(existing, connection)
+            const credential = seal(clone(previous))
+            if (
+              credential.workspaceId !== workspaceId ||
               credential.connectionId !== existing.id ||
-              credential.providerKey !== existing.providerKey)
-            throw new Error('Credential does not belong to the connection')
-          // No writes before all validation and in-memory encryption complete.
-          d.connections.set(existing.id, clone(connection))
-          d.credentials.set(credential.connectionId, clone(credential))
-        })),
+              credential.providerKey !== existing.providerKey
+            )
+              throw new Error('Credential does not belong to the connection')
+            // No writes before all validation and in-memory encryption complete.
+            d.connections.set(existing.id, clone(connection))
+            d.credentials.set(credential.connectionId, clone(credential))
+          }),
+        ),
       createConnectionBundle: ({ connection, credential, audit, mapping, linkRules = [] }) => {
         const write = async () => {
           if (connection.workspaceId !== workspaceId)
@@ -743,20 +751,26 @@ export class MemoryTenantStore implements TenantStore {
           if (d.connections.has(connection.id)) throw new Error('Connection already exists')
           if (
             connection.sourceIdentity &&
-            [...d.connections.values()].some((candidate) =>
-              candidate.sourceIdentity === connection.sourceIdentity &&
-              candidate.health.status !== 'disconnected',
+            [...d.connections.values()].some(
+              (candidate) =>
+                candidate.sourceIdentity === connection.sourceIdentity &&
+                candidate.health.status !== 'disconnected',
             )
-          ) throw new Error('Connection already exists')
+          )
+            throw new Error('Connection already exists')
           // The global source-identity UNIQUE does not cap distinct explicit webhook
           // flows. Serialize and enforce this resource limit in the same write.
           const flowPreset = connection.config?.['template']
-          if (connection.providerKey === 'generic-webhook' && typeof flowPreset === 'string' &&
-              [...d.connections.values()].filter((candidate) =>
+          if (
+            connection.providerKey === 'generic-webhook' &&
+            typeof flowPreset === 'string' &&
+            [...d.connections.values()].filter(
+              (candidate) =>
                 candidate.providerKey === 'generic-webhook' &&
                 candidate.health.status !== 'disconnected' &&
                 candidate.config?.['template'] === flowPreset,
-              ).length >= 10)
+            ).length >= 10
+          )
             throw new Error('Webhook flow limit reached')
           if (connection.id !== credential.connectionId)
             throw new Error('Credential does not belong to the connection')
