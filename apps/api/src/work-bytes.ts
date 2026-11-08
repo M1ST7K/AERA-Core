@@ -220,6 +220,24 @@ function zipStored(files: Array<[string, string]>) {
 }
 
 const MAX_IMPORT_FILE_BYTES = 5_000_000
+
+/** Avoid Buffer's permissive base64 decoder: corrupt or noncanonical uploads must not
+ * be interpreted as different customer records. Reject before allocating >5 MB.
+ */
+export function decodeImportBase64(value: unknown): Buffer {
+  const maxEncodedLength = Math.ceil(MAX_IMPORT_FILE_BYTES / 3) * 4
+  if (
+    typeof value !== 'string' ||
+    value.length < 4 ||
+    value.length > maxEncodedLength ||
+    value.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]*={0,2}$/.test(value)
+  ) throw new Error('IMPORT_BASE64_INVALID')
+  const bytes = Buffer.from(value, 'base64')
+  if (bytes.length < 1 || bytes.length > MAX_IMPORT_FILE_BYTES || bytes.toString('base64') !== value)
+    throw new Error('IMPORT_BASE64_INVALID')
+  return bytes
+}
 const MAX_XLSX_ENTRY_BYTES = 16 * 1024 * 1024
 const MAX_XLSX_TOTAL_BYTES = 24 * 1024 * 1024
 const MAX_XLSX_ENTRIES = 128

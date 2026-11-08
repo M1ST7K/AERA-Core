@@ -1,6 +1,6 @@
 import { deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { encodeTable, MAX_WORK_IMPORT_ROWS, parseCsv, parseXlsx } from './work-bytes'
+import { decodeImportBase64, encodeTable, MAX_WORK_IMPORT_ROWS, parseCsv, parseXlsx } from './work-bytes'
 
 type ZipItem = { name: string; payload: Buffer; compress?: boolean; descriptor?: boolean; advertisedSize?: number }
 function zip(items: ZipItem[]) {
@@ -133,6 +133,23 @@ describe('unambiguous import column names', () => {
     const source = Buffer.from('<worksheet><sheetData><row><c t="inlineStr"><is><t>name</t></is></c><c t="inlineStr"><is><t>name</t></is></c></row><row><c t="inlineStr"><is><t>Ada</t></is></c><c t="inlineStr"><is><t>Grace</t></is></c></row></sheetData></worksheet>')
     const bytes = zip([{ name: 'xl/worksheets/sheet1.xml', payload: source, compress: true }])
     expect(() => parseXlsx(bytes)).toThrow('HEADER_DUPLICATE')
+  })
+})
+
+describe('canonical base64 import transport', () => {
+  it('accepts canonical padded content and the exact 5,000,000-byte source boundary', () => {
+    expect(decodeImportBase64('Zg==').toString('utf8')).toBe('f')
+    expect(decodeImportBase64('Zm8=').toString('utf8')).toBe('fo')
+    expect(decodeImportBase64('Zm9v').toString('utf8')).toBe('foo')
+    const raw = Buffer.alloc(5_000_000, 0x61)
+    expect(decodeImportBase64(raw.toString('base64')).length).toBe(raw.length)
+  })
+
+  it('rejects malformed, noncanonical, padded and oversize input before importing', () => {
+    for (const bad of [undefined, null, '', 'Zg=', 'Zg===', 'Zg==\\n', 'Zg== ', 'Zg-=', 'Zh==', '////\n', '💥']) {
+      expect(() => decodeImportBase64(bad)).toThrow('IMPORT_BASE64_INVALID')
+    }
+    expect(() => decodeImportBase64(Buffer.alloc(5_000_001).toString('base64'))).toThrow('IMPORT_BASE64_INVALID')
   })
 })
 
