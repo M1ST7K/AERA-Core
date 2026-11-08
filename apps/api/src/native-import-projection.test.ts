@@ -1,0 +1,92 @@
+import { emptyWorkState, WorkEngine } from '@aera/domain'
+import { describe, expect, it } from 'vitest'
+import { projectPendingNativeImports } from './work-routes'
+
+function pendingDeal() {
+  let next = 0
+  const engine = new WorkEngine(emptyWorkState(), {
+    now: '2026-11-09T00:00:00.000Z',
+    id: () => 'work_' + (++next),
+  })
+  const result = engine.importRows({
+    format: 'csv',
+    fileName: 'deals.csv',
+    entityType: 'deal',
+    mode: 'entity',
+    actorId: 'user_revocable',
+    nativeProjection: true,
+    rows: [{ title: 'Pending customer deal' }],
+  })
+  expect(result.job.status).toBe('partial')
+  const gateway = {
+    read: async <T>(fn: (work: WorkEngine) => T) => fn(engine),
+    commit: async <T>(_key: unknown, fn: (work: WorkEngine) => T) => fn(engine),
+  } as unknown as Parameters<typeof projectPendingNativeImports>[2]['work'] extends () => infer W ? W : never
+  return {
+    engine,
+    job: result.job,
+    repo: { work: () => gateway },
+  }
+}
+
+describe('native import outbox actor permission boundary', () => {
+  it('never creates a CRM pipeline or row when the importer was revoked', async () => {
+    const { engine, repo, job } = pendingDeal()
+    const commands: string[] = []
+    const records = {
+      run: async (_id: unknown, command: { type: string }) => {
+        commands.push(command.type)
+        throw new Error('Native access must not be attempted')
+      },
+    } as unknown as Parameters<typeof projectPendingNativeImports>[0]
+    const projected = await projectPendingNativeImports(
+      records, 'ws_1', repo, () => new Date(), job.id, 50,
+      async (actorId) => { expect(actorId).toBe('user_revocable'); return false },
+    )
+    expect(projected).toBe(0)
+    expect(commands).toEqual([])
+    expect(engine.getImport(job.id)?.status).toBe('partial')
+    expect(engine.pendingNativeImportProjections()).toHaveLength(1)
+  })
+
+  it('rechecks permission after pipeline lookup, before creating a native row', async () => {
+    const { engine, repo, job } = pendingDeal()
+    let checked = 0
+    const commands: string[] = []
+    const records = {
+      run: async (_id: unknown, command: { type: string }) => {
+        commands.push(command.type)
+        return { kind: 'list', body: { items: [{ id: 'pipeline_1', stages: [] }] } }
+      },
+    } as unknown as Parameters<typeof projectPendingNativeImports>[0]
+    const projected = await projectPendingNativeImports(
+      records, 'ws_1', repo, () => new Date(), job.id, 50,
+      async () => ++checked === 1,
+    )
+    expect(projected).toBe(0)
+    expect(commands).toEqual(['list'])
+    expect(engine.getImport(job.id)?.status).toBe('partial')
+  })
+
+  it('acknowledges the native entity exactly once after authorization and safe replay', async () => {
+    const { engine, repo, job } = pendingDeal()
+    const commands: string[] = []
+    const records = {
+      run: async (_id: unknown, command: { type: string }) => {
+        commands.push(command.type)
+        return command.type === 'list'
+          ? { kind: 'list', body: { items: [{ id: 'pipeline_1', stages: [] }] } }
+          : { kind: 'entity', body: { id: 'native_deal_1' } }
+      },
+    } as unknown as Parameters<typeof projectPendingNativeImports>[0]
+    expect(await projectPendingNativeImports(
+      records, 'ws_1', repo, () => new Date(), job.id, 50, async () => true,
+    )).toBe(1)
+    expect(engine.getImport(job.id)?.status).toBe('succeeded')
+    expect(engine.pendingNativeImportProjections()).toHaveLength(0)
+    expect(await projectPendingNativeImports(
+      records, 'ws_1', repo, () => new Date(), job.id, 50, async () => true,
+    )).toBe(0)
+    expect(commands).toEqual(['list', 'create'])
+  })
+})
