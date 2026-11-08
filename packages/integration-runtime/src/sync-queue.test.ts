@@ -1,4 +1,4 @@
-import { ConnectorError, type ConnectorDefinition, type SyncBatch } from '@aera/connector-sdk'
+import { ConnectorError, createRawEnvelope, type ConnectorDefinition, type SyncBatch } from '@aera/connector-sdk'
 import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
 import type { ErrorCode, SyncJob } from '@aera/domain'
 import {
@@ -118,6 +118,60 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       await h.close()
     }
   }
+
+  it(
+    'atomically claims only identical failed snapshots and does not replay processed or dead letters',
+    withHarness(async (h) => {
+      const at = h.now().toISOString()
+      const raw = createRawEnvelope({
+        id: 'raw_claim_test', workspaceId: DEMO_WORKSPACE_ID, connectionId: CRM,
+        providerKey: 'mock-crm', providerVersion: '1',
+        connectorVersion: '1.0.0', mappingVersion: null,
+        receivedAt: at,
+        event: {
+          providerEntityType: 'contact', providerEntityId: 'claim-example',
+          eventType: 'snapshot', occurredAt: at, payload: { label: 'safe-fixture' },
+        },
+      })
+      await h.repo.saveRawEnvelope({
+        ...raw, processingStatus: 'failed', processingAttempts: 1,
+        lastError: 'SyntheticError',
+      })
+      expect(await h.repo.hasUnprocessedRawEnvelopes(CRM, null)).toBe(true)
+      const first = await h.repo.claimFailedRawEnvelope(raw.deduplicationKey, at, 3, raw.payloadHash)
+      expect(first).toMatchObject({
+        id: raw.id, processingStatus: 'pending', processingAttempts: 1,
+      })
+      // A second worker cannot claim an in-progress row; wrong payload hashes cannot
+      // take over even after a crashed claim becomes stale.
+      expect(await h.repo.claimFailedRawEnvelope(raw.deduplicationKey, at, 3, raw.payloadHash))
+        .toBeUndefined()
+      const recoveredAt = new Date(h.clock.t + 31 * 60_000).toISOString()
+      expect(await h.repo.claimFailedRawEnvelope(raw.deduplicationKey, recoveredAt, 3,
+        'a'.repeat(64))).toBeUndefined()
+      const reclaimed = await h.repo.claimFailedRawEnvelope(
+        raw.deduplicationKey, recoveredAt, 3, raw.payloadHash,
+      )
+      expect(reclaimed?.processingStatus).toBe('pending')
+      expect(reclaimed?.processingAttempts).toBe(1)
+      await h.repo.saveRawEnvelope({
+        ...reclaimed!, processingStatus: 'processed', processingAttempts: 2,
+        processedAt: recoveredAt, lastError: null,
+      })
+      expect(await h.repo.hasUnprocessedRawEnvelopes(CRM, null)).toBe(false)
+      expect(await h.repo.claimFailedRawEnvelope(raw.deduplicationKey,
+        new Date(h.clock.t + 2 * 3_600_000).toISOString(), 3, raw.payloadHash))
+        .toBeUndefined()
+      await h.repo.saveRawEnvelope({
+        ...reclaimed!, processingStatus: 'dead_lettered', processingAttempts: 3,
+      })
+      expect(await h.repo.hasUnprocessedRawEnvelopes(CRM, null)).toBe(true)
+      expect(await h.repo.claimFailedRawEnvelope(raw.deduplicationKey,
+        new Date(h.clock.t + 3 * 3_600_000).toISOString(), 3, raw.payloadHash))
+        .toBeUndefined()
+    }),
+    TIMEOUT,
+  )
 
   it(
     'does not report healthy when a fetched row cannot be normalized, and recovers after a clean scan',
