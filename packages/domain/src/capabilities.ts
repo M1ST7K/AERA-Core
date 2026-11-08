@@ -12,7 +12,7 @@ export type ConnectorCapabilities = {
   payments: boolean
   products: boolean
   /** Read-only task records from a connected external system. */
-  externalTasks: boolean
+  externalTasks?: boolean
   services: boolean
   staff: boolean
   locations: boolean
