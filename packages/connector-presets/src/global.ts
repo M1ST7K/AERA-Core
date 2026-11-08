@@ -1581,6 +1581,12 @@ const airtable: ApiPreset = {
       L('Необязательно, так же (fldXXXX).', 'Optional, same way (fldXXXX).'),
       { optional: true, pattern: /^fld[A-Za-z0-9]{14}$/ },
     ),
+    text(
+      'labelField',
+      L('ID основного поля названия', 'Primary record name field ID'),
+      L('Необязательно. При OAuth AERA безопасно определяет основное поле из схемы Airtable.', 'Optional. With OAuth, AERA discovers this field from Airtable schema.'),
+      { optional: true, pattern: /^fld[A-Za-z0-9]{14}$/ },
+    ),
     currencyField('USD'),
   ],
   // Keep personal-access-token connections working; new customers can grant a read-only
@@ -1590,6 +1596,7 @@ const airtable: ApiPreset = {
     const entity = v['entity']!
     const money = entity === 'opportunity' || entity === 'order'
     const map = {
+      ...(v['labelField'] ? { label: { path: `fields.${v['labelField']}` } } : {}),
       ...(money && v['amountField']
         ? {
             amount: { path: `fields.${v['amountField']}`, unit: 'major' as const },
