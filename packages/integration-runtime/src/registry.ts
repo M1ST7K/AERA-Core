@@ -166,7 +166,7 @@ export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
         accuracy: 'full',
       },
       idPath: 'dimensions[0].name',
-      idSuffixPaths: ['dimensions[1].name'],
+      idSuffixPaths: ['dimensions[1].id'],
       createdAtPath: 'dimensions[0].name',
       updatedAtPath: undefined,
       maxLookbackDays: 365,
@@ -195,7 +195,7 @@ export function createBuiltinConnectorRegistry(
               sessions: { path: 'metrics[0]' },
               activeUsers: { path: 'metrics[1]' },
               views: { path: 'metrics[2]' },
-              utm: { source: { path: 'dimensions[1].name' } },
+              utm: { source: { path: 'dimensions[1].id' } },
               ...(parsed.value.resources.find(r => r.key === 'purchases')?.query['ids']
                 ? { adAccountId: { fixed: parsed.value.resources.find(r => r.key === 'purchases')!.query['ids']! } }
                 : {}),
