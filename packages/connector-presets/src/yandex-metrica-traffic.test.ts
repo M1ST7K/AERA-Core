@@ -20,7 +20,7 @@ describe('Yandex Metrica website analytics', () => {
       updatedSinceParam: 'date1',
       maxLookbackDays: 365,
       idPath: 'dimensions[0].name',
-      idSuffixPaths: ['dimensions[1].name'],
+      idSuffixPaths: ['dimensions[1].id'],
     })
     expect(config.fieldMaps.traffic_by_source).toMatchObject({
       sessions: { path: 'metrics[0]' },
