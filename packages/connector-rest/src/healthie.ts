@@ -358,6 +358,7 @@ type HealthieClient = {
 function safeCredential(value: string | undefined, max: number): string | undefined {
   const trimmed = value?.trim()
   if (!trimmed) return undefined
+  // eslint-disable-next-line no-control-regex -- Deliberately reject ASCII control bytes in credentials.
   if (trimmed.length > max || /[\r\n\u0000-\u001f\u007f]/.test(trimmed)) return undefined
   return trimmed
 }
