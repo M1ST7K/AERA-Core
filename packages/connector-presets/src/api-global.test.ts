@@ -1200,7 +1200,6 @@ it('Airtable OAuth supports explicitly classified bookings/products without sile
   }
 })
 
-
 it('discovers the Calendly organization with the customer token', async () => {
   const seen: string[] = []
   const values = await discoverPresetValues(
