@@ -1,3 +1,4 @@
+import { googleAnalyticsTrafficMap, googleAnalyticsTrafficResource } from '@aera/connector-presets'
 import { CONNECTOR_OAUTH_APPLICATIONS } from '@aera/connector-presets/oauth-applications'
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
 import {
@@ -176,6 +177,55 @@ export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
   return changed ? { ...config, resources } : config
 }
 
+/**
+ * Old persisted GA4 sources can contain only the ecommerce purchase report while the
+ * current canonical preset also exposes sessions. Append precisely one official GA4
+ * read-only resource at runtime. Keep purchases at index zero (durable cursor identity),
+ * the stored OAuth grant and the original mapping untouched.
+ */
+export function appendLegacyGa4Traffic(config: RestConfig): RestConfig {
+  if (config.template !== 'google-analytics' ||
+      config.baseUrl !== 'https://analyticsdata.googleapis.com/v1beta' ||
+      config.auth.kind !== 'oauth2' || config.auth.client !== 'google-analytics' ||
+      config.resources.length !== 1) return config
+  const purchases = config.resources[0]!
+  const property = /^\/properties\/([1-9]\d{0,19}):runReport$/.exec(purchases.path)
+  if (purchases.key !== 'purchases' || purchases.entityType !== 'order' ||
+      purchases.method !== 'POST' || purchases.responseRoot !== 'rows' ||
+      !property || purchases.idPath !== 'dimensionValues[0].value') return config
+  // A matching key/path alone does not authorize adding a second report to a
+  // customized resource. Verify the real historical ecommerce report signature.
+  const body = purchases.body && !Array.isArray(purchases.body) &&
+    typeof purchases.body === 'object'
+    ? purchases.body as Record<string, unknown> : null
+  const dimensions = body?.['dimensions']
+  const metrics = body?.['metrics']
+  const dimensionNames = Array.isArray(dimensions)
+    ? dimensions.map((item: unknown) =>
+        item && typeof item === 'object' && !Array.isArray(item)
+          ? (item as Record<string, unknown>)['name'] : null)
+    : []
+  const metricNames = Array.isArray(metrics)
+    ? metrics.map((item: unknown) =>
+        item && typeof item === 'object' && !Array.isArray(item)
+          ? (item as Record<string, unknown>)['name'] : null)
+    : []
+  if (dimensionNames.length !== 2 || dimensionNames[0] !== 'transactionId' ||
+      dimensionNames[1] !== 'date' || metricNames.length !== 1 ||
+      metricNames[0] !== 'purchaseRevenue') return config
+  const currencyCode = body?.['currencyCode']
+  const currency = typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode)
+    ? currencyCode : undefined
+  const augmented = parseRestConfig({
+    ...config,
+    resources: [...config.resources, googleAnalyticsTrafficResource({
+      propertyId: property[1]!,
+      ...(currency ? { currency } : {}),
+    })],
+  })
+  return augmented.ok ? augmented.value : config
+}
+
 export function createBuiltinConnectorRegistry(
   options: BuiltinRegistryOptions = {},
 ): ConnectorRegistry {
@@ -184,8 +234,17 @@ export function createBuiltinConnectorRegistry(
     const parsed = parseRestConfig(connection.config ?? {})
     if (!parsed.ok)
       throw new ConnectorError('VALIDATION_FAILED', 'Stored REST configuration is invalid')
+    const metricaCompatible = capLegacyMetricaLookback(parsed.value)
+    const compatible = appendLegacyGa4Traffic(metricaCompatible)
+    const recoveredGa4 = compatible !== metricaCompatible
+    const purchaseBody = recoveredGa4 ? metricaCompatible.resources[0]?.body : undefined
+    const currencyCode = purchaseBody && !Array.isArray(purchaseBody) &&
+      typeof purchaseBody === 'object'
+      ? (purchaseBody as Record<string, unknown>)['currencyCode'] : undefined
+    const currency = typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode)
+      ? currencyCode : undefined
     return createRestConnector({
-      config: capLegacyMetricaLookback(parsed.value),
+      config: compatible,
       capabilities: connection.capabilities,
       // The legacy saved mapping includes purchases only. Customer mappings win.
       ...(parsed.value.template === 'yandex_metrica' &&
@@ -202,6 +261,11 @@ export function createBuiltinConnectorRegistry(
             },
           } }
         : {}),
+      // Fixed-origin Metrica and GA4 are disjoint templates; neither fallback
+      // overrides an explicit saved connection mapping.
+      ...(recoveredGa4 ? { defaultFieldMaps: {
+        traffic: googleAnalyticsTrafficMap({ ...(currency ? { currency } : {}) }),
+      } } : {}),
       policy: options.restEgress ?? DEFAULT_EGRESS_POLICY,
       ...(options.restTransport ? { transport: options.restTransport } : {}),
       ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),
