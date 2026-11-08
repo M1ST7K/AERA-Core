@@ -342,9 +342,13 @@ export function registerEffectiveEntitlementRoutes(
       moyskladScopeQuestion(message) !== null && result.response.kind === 'open'
     const archiveAnswerFromHistory =
       /Владелец AERA разрешил архивное чтение|Сохранённые строки \/ число, сообщённое API|Страницы прочитаны до конца для \d+ из \d+|Owner approved archive reads|Stored rows \/ API-reported totals/iu
-    const modelSafeHistory = (turns: ReadonlyArray<{
-      role: 'user' | 'assistant'; text: string; kind: string | null
-    }>) => {
+    const modelSafeHistory = (
+      turns: ReadonlyArray<{
+        role: 'user' | 'assistant'
+        text: string
+        kind: string | null
+      }>,
+    ) => {
       let suppressFollowingAssistant = false
       return turns.filter((turn) => {
         if (turn.role === 'user') {
@@ -355,9 +359,11 @@ export function registerEffectiveEntitlementRoutes(
           suppressFollowingAssistant = false
           return false
         }
-        return turn.kind !== 'sources' &&
+        return (
+          turn.kind !== 'sources' &&
           !archiveAnswerFromHistory.test(turn.text) &&
           moyskladScopeQuestion(turn.text) === null
+        )
       })
     }
 
@@ -406,8 +412,7 @@ export function registerEffectiveEntitlementRoutes(
     // A scope/grant response must not be rewritten by a model or delivered after role loss.
     if (moyskladScopeQuestion(message) && result.response.kind === 'open') {
       const fresh = await requireWorkspaceRead(c)
-      if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
-          fresh.actorRole !== actorRole)
+      if (fresh.userId !== userId || fresh.sessionId !== sessionId || fresh.actorRole !== actorRole)
         throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
       return c.json<AskAeraResponseDto>(await remember(result.response))
     }
@@ -451,7 +456,8 @@ export function registerEffectiveEntitlementRoutes(
           question: message,
           facts: open.facts,
           history: modelSafeHistory(history).map((turn) => ({
-            role: turn.role, text: turn.text,
+            role: turn.role,
+            text: turn.text,
           })),
           locale,
           config: cloudRu,

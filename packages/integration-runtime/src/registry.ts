@@ -144,17 +144,22 @@ export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
   // Existing OAuth connections persist a purchases-only config. Append a read-only
   // traffic report at runtime, preserving prior resource-index cursors and all secrets.
   // Only the known official purchase report from this Metrica preset qualifies.
-  const purchases = resources.find((resource) =>
-    resource.key === 'purchases' &&
-    resource.path === '/data' &&
-    resource.entityType === 'order' &&
-    resource.query['metrics'] === 'ym:s:ecommerceRevenue' &&
-    resource.query['dimensions'] === 'ym:s:purchaseID,ym:s:date',
+  const purchases = resources.find(
+    (resource) =>
+      resource.key === 'purchases' &&
+      resource.path === '/data' &&
+      resource.entityType === 'order' &&
+      resource.query['metrics'] === 'ym:s:ecommerceRevenue' &&
+      resource.query['dimensions'] === 'ym:s:purchaseID,ym:s:date',
   )
   const counter = purchases?.query['ids']
-  if (purchases && counter && /^\d{1,20}$/.test(counter) &&
-      !resources.some((resource) => resource.key === 'traffic_by_source') &&
-      resources.length < 10) {
+  if (
+    purchases &&
+    counter &&
+    /^\d{1,20}$/.test(counter) &&
+    !resources.some((resource) => resource.key === 'traffic_by_source') &&
+    resources.length < 10
+  ) {
     // A legacy purchase timestamp field must not be carried into daily traffic.
     const { updatedAtPath: _legacyPurchaseTimestamp, ...trafficBase } = purchases
     resources.push({
@@ -185,44 +190,67 @@ export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
  * the stored OAuth grant and the original mapping untouched.
  */
 export function appendLegacyGa4Traffic(config: RestConfig): RestConfig {
-  if (config.template !== 'google-analytics' ||
-      config.baseUrl !== 'https://analyticsdata.googleapis.com/v1beta' ||
-      config.auth.kind !== 'oauth2' || config.auth.client !== 'google-analytics' ||
-      config.resources.length !== 1) return config
+  if (
+    config.template !== 'google-analytics' ||
+    config.baseUrl !== 'https://analyticsdata.googleapis.com/v1beta' ||
+    config.auth.kind !== 'oauth2' ||
+    config.auth.client !== 'google-analytics' ||
+    config.resources.length !== 1
+  )
+    return config
   const purchases = config.resources[0]!
   const property = /^\/properties\/([1-9]\d{0,19}):runReport$/.exec(purchases.path)
-  if (purchases.key !== 'purchases' || purchases.entityType !== 'order' ||
-      purchases.method !== 'POST' || purchases.responseRoot !== 'rows' ||
-      !property || purchases.idPath !== 'dimensionValues[0].value') return config
+  if (
+    purchases.key !== 'purchases' ||
+    purchases.entityType !== 'order' ||
+    purchases.method !== 'POST' ||
+    purchases.responseRoot !== 'rows' ||
+    !property ||
+    purchases.idPath !== 'dimensionValues[0].value'
+  )
+    return config
   // A matching key/path alone does not authorize adding a second report to a
   // customized resource. Verify the real historical ecommerce report signature.
-  const body = purchases.body && !Array.isArray(purchases.body) &&
-    typeof purchases.body === 'object'
-    ? purchases.body as Record<string, unknown> : null
+  const body =
+    purchases.body && !Array.isArray(purchases.body) && typeof purchases.body === 'object'
+      ? (purchases.body as Record<string, unknown>)
+      : null
   const dimensions = body?.['dimensions']
   const metrics = body?.['metrics']
   const dimensionNames = Array.isArray(dimensions)
     ? dimensions.map((item: unknown) =>
         item && typeof item === 'object' && !Array.isArray(item)
-          ? (item as Record<string, unknown>)['name'] : null)
+          ? (item as Record<string, unknown>)['name']
+          : null,
+      )
     : []
   const metricNames = Array.isArray(metrics)
     ? metrics.map((item: unknown) =>
         item && typeof item === 'object' && !Array.isArray(item)
-          ? (item as Record<string, unknown>)['name'] : null)
+          ? (item as Record<string, unknown>)['name']
+          : null,
+      )
     : []
-  if (dimensionNames.length !== 2 || dimensionNames[0] !== 'transactionId' ||
-      dimensionNames[1] !== 'date' || metricNames.length !== 1 ||
-      metricNames[0] !== 'purchaseRevenue') return config
+  if (
+    dimensionNames.length !== 2 ||
+    dimensionNames[0] !== 'transactionId' ||
+    dimensionNames[1] !== 'date' ||
+    metricNames.length !== 1 ||
+    metricNames[0] !== 'purchaseRevenue'
+  )
+    return config
   const currencyCode = body?.['currencyCode']
-  const currency = typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode)
-    ? currencyCode : undefined
+  const currency =
+    typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode) ? currencyCode : undefined
   const augmented = parseRestConfig({
     ...config,
-    resources: [...config.resources, googleAnalyticsTrafficResource({
-      propertyId: property[1]!,
-      ...(currency ? { currency } : {}),
-    })],
+    resources: [
+      ...config.resources,
+      googleAnalyticsTrafficResource({
+        propertyId: property[1]!,
+        ...(currency ? { currency } : {}),
+      }),
+    ],
   })
   return augmented.ok ? augmented.value : config
 }
@@ -230,18 +258,23 @@ export function appendLegacyGa4Traffic(config: RestConfig): RestConfig {
 /** Only the official daily visits report may use a server-owned fallback map.
  * A custom report on the same host must supply an explicit validated user mapping. */
 export function verifiedMetricaTrafficCounter(config: RestConfig): string | null {
-  if (config.template !== 'yandex_metrica' ||
-      config.baseUrl !== 'https://api-metrika.yandex.net/stat/v1')
+  if (
+    config.template !== 'yandex_metrica' ||
+    config.baseUrl !== 'https://api-metrika.yandex.net/stat/v1'
+  )
     return null
   const resource = config.resources.find((r) => r.key === 'traffic_by_source')
-  if (!resource || resource.entityType !== 'marketing_performance' ||
-      resource.path !== '/data' ||
-      resource.query['metrics'] !== 'ym:s:visits,ym:s:users,ym:s:pageviews' ||
-      resource.query['dimensions'] !== 'ym:s:date,ym:s:lastTrafficSource' ||
-      resource.idPath !== 'dimensions[0].name' ||
-      resource.createdAtPath !== 'dimensions[0].name' ||
-      resource.idSuffixPaths?.length !== 1 ||
-      resource.idSuffixPaths[0] !== 'dimensions[1].id')
+  if (
+    !resource ||
+    resource.entityType !== 'marketing_performance' ||
+    resource.path !== '/data' ||
+    resource.query['metrics'] !== 'ym:s:visits,ym:s:users,ym:s:pageviews' ||
+    resource.query['dimensions'] !== 'ym:s:date,ym:s:lastTrafficSource' ||
+    resource.idPath !== 'dimensions[0].name' ||
+    resource.createdAtPath !== 'dimensions[0].name' ||
+    resource.idSuffixPaths?.length !== 1 ||
+    resource.idSuffixPaths[0] !== 'dimensions[1].id'
+  )
     return null
   const counter = resource.query['ids']
   return counter && /^\d{1,20}$/.test(counter) ? counter : null
@@ -260,30 +293,39 @@ export function createBuiltinConnectorRegistry(
     const compatible = appendLegacyGa4Traffic(metricaCompatible)
     const recoveredGa4 = compatible !== metricaCompatible
     const purchaseBody = recoveredGa4 ? metricaCompatible.resources[0]?.body : undefined
-    const currencyCode = purchaseBody && !Array.isArray(purchaseBody) &&
-      typeof purchaseBody === 'object'
-      ? (purchaseBody as Record<string, unknown>)['currencyCode'] : undefined
-    const currency = typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode)
-      ? currencyCode : undefined
+    const currencyCode =
+      purchaseBody && !Array.isArray(purchaseBody) && typeof purchaseBody === 'object'
+        ? (purchaseBody as Record<string, unknown>)['currencyCode']
+        : undefined
+    const currency =
+      typeof currencyCode === 'string' && /^[A-Z]{3}$/.test(currencyCode) ? currencyCode : undefined
     return createRestConnector({
       config: compatible,
       capabilities: connection.capabilities,
       // A validated official visits report can recover a historical missing map.
       // Never interpret a customized report with hard-coded metric positions.
-      ...(metricaCounter ? { defaultFieldMaps: {
-        traffic_by_source: {
-          sessions: { path: 'metrics[0]' },
-          activeUsers: { path: 'metrics[1]' },
-          views: { path: 'metrics[2]' },
-          adAccountId: { fixed: metricaCounter },
-          utm: { source: { path: 'dimensions[1].id' } },
-        },
-      } } : {}),
+      ...(metricaCounter
+        ? {
+            defaultFieldMaps: {
+              traffic_by_source: {
+                sessions: { path: 'metrics[0]' },
+                activeUsers: { path: 'metrics[1]' },
+                views: { path: 'metrics[2]' },
+                adAccountId: { fixed: metricaCounter },
+                utm: { source: { path: 'dimensions[1].id' } },
+              },
+            },
+          }
+        : {}),
       // Fixed-origin Metrica and GA4 are disjoint templates; neither fallback
       // overrides an explicit saved connection mapping.
-      ...(recoveredGa4 ? { defaultFieldMaps: {
-        traffic: googleAnalyticsTrafficMap({ ...(currency ? { currency } : {}) }),
-      } } : {}),
+      ...(recoveredGa4
+        ? {
+            defaultFieldMaps: {
+              traffic: googleAnalyticsTrafficMap({ ...(currency ? { currency } : {}) }),
+            },
+          }
+        : {}),
       policy: options.restEgress ?? DEFAULT_EGRESS_POLICY,
       ...(options.restTransport ? { transport: options.restTransport } : {}),
       ...(options.oauthClients ? { oauthClients: options.oauthClients } : {}),

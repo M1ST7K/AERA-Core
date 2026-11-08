@@ -3,7 +3,12 @@ import { safeGetJson } from '@aera/connector-rest'
 
 export type AirtableBase = { id: string; name: string }
 export type AirtableField = { id: string; name: string; type: string }
-export type AirtableTable = { id: string; name: string; fields?: AirtableField[]; primaryFieldId?: string }
+export type AirtableTable = {
+  id: string
+  name: string
+  fields?: AirtableField[]
+  primaryFieldId?: string
+}
 export const AIRTABLE_FIELD_ID = /^fld[A-Za-z0-9]{14}$/
 export const AIRTABLE_SELECTION_TTL_MS = 10 * 60_000
 export const AIRTABLE_BASE_ID = /^app[A-Za-z0-9]{14}$/
@@ -94,10 +99,18 @@ function parseAirtableFields(raw: unknown): AirtableField[] | null {
   const fields: AirtableField[] = []
   for (const field of raw) {
     const item = object(field)
-    if (!item || typeof item.id !== 'string' || !AIRTABLE_FIELD_ID.test(item.id) ||
-        typeof item.name !== 'string' || !item.name.trim() || item.name.length > 180 ||
-        typeof item.type !== 'string' || !/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(item.type) ||
-        used.has(item.id)) return null
+    if (
+      !item ||
+      typeof item.id !== 'string' ||
+      !AIRTABLE_FIELD_ID.test(item.id) ||
+      typeof item.name !== 'string' ||
+      !item.name.trim() ||
+      item.name.length > 180 ||
+      typeof item.type !== 'string' ||
+      !/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(item.type) ||
+      used.has(item.id)
+    )
+      return null
     used.add(item.id)
     fields.push({ id: item.id, name: item.name, type: item.type })
   }
@@ -113,14 +126,18 @@ export function airtableFieldMappingAuthorized(
   statusField?: string,
 ): boolean {
   if (!table) return false
-  if (amountField && (entity !== 'opportunity' && entity !== 'order')) return false
-  if (statusField && !['opportunity', 'order', 'lead', 'booking', 'external_task'].includes(entity)) return false
+  if (amountField && entity !== 'opportunity' && entity !== 'order') return false
+  if (statusField && !['opportunity', 'order', 'lead', 'booking', 'external_task'].includes(entity))
+    return false
   if (amountField && statusField && amountField === statusField) return false
   const field = (id: string | undefined, allowed: readonly string[]) =>
-    !id || (AIRTABLE_FIELD_ID.test(id) && !!table.fields?.some((column) =>
-      column.id === id && allowed.includes(column.type)))
-  return field(amountField, ['currency', 'number']) &&
+    !id ||
+    (AIRTABLE_FIELD_ID.test(id) &&
+      !!table.fields?.some((column) => column.id === id && allowed.includes(column.type)))
+  return (
+    field(amountField, ['currency', 'number']) &&
     field(statusField, ['singleSelect', 'singleLineText'])
+  )
 }
 
 /** Airtable's server-declared primary field is the table's natural display label.
@@ -128,8 +145,9 @@ export function airtableFieldMappingAuthorized(
 export function airtablePrimaryLabelField(table: AirtableTable | undefined): string | undefined {
   const primary = table?.primaryFieldId
   if (!primary || !AIRTABLE_FIELD_ID.test(primary)) return undefined
-  return table.fields?.some((field) =>
-    field.id === primary && ['singleLineText', 'autoNumber'].includes(field.type))
+  return table.fields?.some(
+    (field) => field.id === primary && ['singleLineText', 'autoNumber'].includes(field.type),
+  )
     ? primary
     : undefined
 }
@@ -160,9 +178,11 @@ export async function listAirtableTables(
     // Inconsistent or unsupported types remain unlabelled instead of guessing fields.
     const primary = schema?.primaryFieldId
     return {
-      ...table, fields,
+      ...table,
+      fields,
       ...(typeof primary === 'string' && AIRTABLE_FIELD_ID.test(primary)
-        ? { primaryFieldId: primary } : {}),
+        ? { primaryFieldId: primary }
+        : {}),
     }
   })
 }

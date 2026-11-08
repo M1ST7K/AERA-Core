@@ -6,7 +6,12 @@ import type {
   AskAeraSourceDto,
   RevenueInvestigationDto,
 } from '@aera/contracts/ask-aera'
-import { workspaceRoleHasPermission, type WorkspaceRole, type AiRequestMeter, type AiRequestUsage } from '@aera/domain'
+import {
+  workspaceRoleHasPermission,
+  type WorkspaceRole,
+  type AiRequestMeter,
+  type AiRequestUsage,
+} from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { isMetricKey, siteTrafficForPeriod, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, insightFingerprint, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -27,8 +32,16 @@ import {
 } from './telegram-text'
 import { businessDetails } from './ask-aera-details'
 import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
-import { isProductSalesRankingQuestion, isConnectedMoysklad, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
-import { answerMoyskladScope, moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
+import {
+  isProductSalesRankingQuestion,
+  isConnectedMoysklad,
+  unverifiedProductSalesMessage,
+} from './ask-aera-product-coverage'
+import {
+  answerMoyskladScope,
+  moyskladScopeQuestion,
+  type AskMoyskladScopeReader,
+} from './ask-aera-moysklad-scope'
 import { investigateRevenue, investigationText } from './revenue-investigation'
 import { recordValueEvent } from './value-events'
 import {
@@ -193,35 +206,52 @@ export async function answerWorkspaceQuestion(input: {
   const scopeMode = !hasStructuredBind(bind) ? moyskladScopeQuestion(input.message) : null
   if (scopeMode) {
     if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
-    const permitted = input.actorRole === 'owner' &&
+    const permitted =
+      input.actorRole === 'owner' &&
       workspaceRoleHasPermission(input.actorRole, 'integrations.manage') &&
       workspaceRoleHasPermission(input.actorRole, 'integrations.read')
     const value = permitted
       ? await answerMoyskladScope({
-          repo: input.repo, mode: scopeMode, locale: input.locale, at: input.at,
+          repo: input.repo,
+          mode: scopeMode,
+          locale: input.locale,
+          at: input.at,
           ...(input.scopeReader ? { reader: input.scopeReader } : {}),
         })
       : {
-          answer: input.locale === 'ru'
-            ? 'Проверить разрешения МойСклад может только владелец этого рабочего пространства.'
-            : 'Only the workspace owner may inspect MoySklad archive permissions.',
+          answer:
+            input.locale === 'ru'
+              ? 'Проверить разрешения МойСклад может только владелец этого рабочего пространства.'
+              : 'Only the workspace owner may inspect MoySklad archive permissions.',
           source: null,
         }
     if (input.actorId) {
       await recordValueEvent(input.repo, {
-        actorId: input.actorId, kind: 'ASK_AERA', targetType: 'ask_aera',
-        targetId: input.repo.workspaceId, at: input.at,
-        details: { recognized: true, askKind: 'open',
-          readTool: scopeMode === 'permissions' ? 'moysklad.archive_grant' : 'moysklad.archive_coverage' },
+        actorId: input.actorId,
+        kind: 'ASK_AERA',
+        targetType: 'ask_aera',
+        targetId: input.repo.workspaceId,
+        at: input.at,
+        details: {
+          recognized: true,
+          askKind: 'open',
+          readTool:
+            scopeMode === 'permissions' ? 'moysklad.archive_grant' : 'moysklad.archive_coverage',
+        },
       })
     }
     return {
-      state: 'answered', telegramHtml: value.answer,
+      state: 'answered',
+      telegramHtml: value.answer,
       response: {
-        workspaceId: input.repo.workspaceId, recognized: true, kind: 'open',
-        answer: value.answer, periodDays: null,
+        workspaceId: input.repo.workspaceId,
+        recognized: true,
+        kind: 'open',
+        answer: value.answer,
+        periodDays: null,
         sources: value.source ? sourceDtos([value.source]) : [],
-        aiRequests: null, context: emptyContext(),
+        aiRequests: null,
+        context: emptyContext(),
       },
     }
   }
@@ -230,7 +260,8 @@ export async function answerWorkspaceQuestion(input: {
   // coverage gap to a model supplied only with totals and named customer records.
   if (isProductSalesRankingQuestion(input.message) && !hasStructuredBind(bind)) {
     if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
-    const permitted = input.actorRole !== undefined &&
+    const permitted =
+      input.actorRole !== undefined &&
       workspaceRoleHasPermission(input.actorRole, 'analytics.read') &&
       workspaceRoleHasPermission(input.actorRole, 'integrations.read')
     // No source/provider identities are disclosed without the caller's intersection of grants.
@@ -239,10 +270,17 @@ export async function answerWorkspaceQuestion(input: {
     const answer = unverifiedProductSalesMessage(moysklad.length > 0, input.locale)
     if (input.actorId) {
       await recordValueEvent(input.repo, {
-        actorId: input.actorId, kind: 'ASK_AERA', targetType: 'ask_aera',
-        targetId: input.repo.workspaceId, at: input.at,
-        details: { recognized: true, askKind: 'open', readTool: 'products.sales_coverage',
-          verified: false },
+        actorId: input.actorId,
+        kind: 'ASK_AERA',
+        targetType: 'ask_aera',
+        targetId: input.repo.workspaceId,
+        at: input.at,
+        details: {
+          recognized: true,
+          askKind: 'open',
+          readTool: 'products.sales_coverage',
+          verified: false,
+        },
       })
     }
     return {
@@ -250,9 +288,13 @@ export async function answerWorkspaceQuestion(input: {
       telegramHtml: answer,
       response: {
         workspaceId: input.repo.workspaceId,
-        recognized: true, kind: 'open', answer,
-        periodDays: null, sources: sourceDtos(moysklad),
-        aiRequests: null, context: emptyContext(),
+        recognized: true,
+        kind: 'open',
+        answer,
+        periodDays: null,
+        sources: sourceDtos(moysklad),
+        aiRequests: null,
+        context: emptyContext(),
       },
     }
   }
@@ -284,9 +326,10 @@ export async function answerWorkspaceQuestion(input: {
     // Connection names themselves are tenant-sensitive metadata. Members without
     // integrations.read must not enumerate configured providers or their counts.
     if (!input.actorRole || !workspaceRoleHasPermission(input.actorRole, 'integrations.read')) {
-      const denied = input.locale === 'ru'
-        ? 'Нет права просматривать подключённые системы этого рабочего пространства.'
-        : 'You do not have permission to view this workspace’s integrations.'
+      const denied =
+        input.locale === 'ru'
+          ? 'Нет права просматривать подключённые системы этого рабочего пространства.'
+          : 'You do not have permission to view this workspace’s integrations.'
       return {
         state: 'answered',
         telegramHtml: denied,
@@ -313,22 +356,28 @@ export async function answerWorkspaceQuestion(input: {
         const records = await input.repo.listRecords()
         const allFacts = sourceCoverageFacts(input.repo.workspaceId, connections, records)
         const factLines = allFacts.slice(3, 15)
-        const truncated = allFacts.length > 15
-          ? input.locale === 'ru' ? 'Остальные источники: откройте раздел «Источники».'
-            : 'For additional sources, open Connections.'
-          : ''
+        const truncated =
+          allFacts.length > 15
+            ? input.locale === 'ru'
+              ? 'Остальные источники: откройте раздел «Источники».'
+              : 'For additional sources, open Connections.'
+            : ''
         const escape = (value: string) =>
           value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-        telegramHtml += '\n\n' +
+        telegramHtml +=
+          '\n\n' +
           (input.locale === 'ru'
             ? '<b>Фактически сохранённые записи AERA (не полнота данных у провайдера)</b>'
             : '<b>Records stored by AERA (not verified provider completeness)</b>') +
-          '\n' + factLines.map(escape).join('\n') +
+          '\n' +
+          factLines.map(escape).join('\n') +
           (truncated ? '\n' + truncated : '')
       } catch {
-        telegramHtml += '\n\n' + (input.locale === 'ru'
-          ? 'Проверка сохранённых записей сейчас недоступна; статус подключения не доказывает полноту данных.'
-          : 'Stored-record verification is unavailable; connected status does not imply complete data.')
+        telegramHtml +=
+          '\n\n' +
+          (input.locale === 'ru'
+            ? 'Проверка сохранённых записей сейчас недоступна; статус подключения не доказывает полноту данных.'
+            : 'Stored-record verification is unavailable; connected status does not imply complete data.')
       }
     }
     return {
@@ -492,8 +541,10 @@ export async function openQuestionFacts(input: {
     // aggregated visitor counts or expose the provider token.
     const traffic = siteTrafficForPeriod(analysis.connections, records, analysis.current.period)
     if (traffic.connection && traffic.visits !== null) {
-      const pageViews = traffic.records.reduce((sum, record) =>
-        sum + (record.attributes.views ?? 0), 0)
+      const pageViews = traffic.records.reduce(
+        (sum, record) => sum + (record.attributes.views ?? 0),
+        0,
+      )
       const bySource = new Map<string, number>()
       for (const record of traffic.records) {
         const source = record.attributes.utm?.source || 'unspecified'
@@ -502,9 +553,13 @@ export async function openQuestionFacts(input: {
       lines.push(
         `Website analytics provider: ${traffic.connection.displayName} (source connection ID ${traffic.connection.id}).`,
         `Reported site visits in period: ${traffic.visits}; page views: ${pageViews}.`,
-        `Traffic sources (reported visits): ${[...bySource.entries()]
-          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-          .slice(0, 10).map(([source, visits]) => `${source}: ${visits}`).join('; ') || 'none'}.`,
+        `Traffic sources (reported visits): ${
+          [...bySource.entries()]
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .slice(0, 10)
+            .map(([source, visits]) => `${source}: ${visits}`)
+            .join('; ') || 'none'
+        }.`,
         'Unique visitors for the whole period are not available from summed daily/source-level unique user counts. Do not invent or sum them.',
       )
     }

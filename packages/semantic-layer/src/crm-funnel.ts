@@ -409,7 +409,14 @@ export async function crmFunnelWorkspace(
       const from = funnelStages[index - 1]!
       const to = funnelStages[index]!
       if (from.order === null || to.order === null) continue
-      const current = cohort(records, connectionId, pipelineId, from.stageId, to.stageId, selected.period)
+      const current = cohort(
+        records,
+        connectionId,
+        pipelineId,
+        from.stageId,
+        to.stageId,
+        selected.period,
+      )
       const baseline = cohort(
         records,
         connectionId,

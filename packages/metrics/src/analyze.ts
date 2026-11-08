@@ -361,8 +361,11 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const siteTraffic = siteTrafficForPeriod(connections, input.records, period)
   const useAggregateVisits = sessions.length === 0 && siteTraffic.connection !== null
   const sessionSource: Contributors = useAggregateVisits
-    ? { connections: [siteTraffic.connection!], capability: 'marketingPerformance',
-        sourceEntity: 'marketing_performance' }
+    ? {
+        connections: [siteTraffic.connection!],
+        capability: 'marketingPerformance',
+        sourceEntity: 'marketing_performance',
+      }
     : tracking
 
   const repeatRate = () => {
@@ -380,8 +383,9 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   const newPayingCustomers = acquisitionsIn(resolution, period).length
   const verifiedTotal = verifiedPaid
   const metrics: Record<MetricKey, MetricResult> = {
-    sessions: metric('sessions', 'count', [sessionSource], 'OBSERVED',
-      () => useAggregateVisits ? siteTraffic.visits : sessions.length),
+    sessions: metric('sessions', 'count', [sessionSource], 'OBSERVED', () =>
+      useAggregateVisits ? siteTraffic.visits : sessions.length,
+    ),
     new_intents: metric('new_intents', 'count', [intentSources], 'VERIFIED', () => intents, {
       outcomeBased: true,
     }),
@@ -625,8 +629,12 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   )
     metrics.romi = { ...metrics.romi, trust: 'DEGRADED', availability: 'degraded' }
 
-  const funnel = buildFunnel(metrics, outcomes, connections,
-    payments.filter((payment) => payment.clusterId === null).length)
+  const funnel = buildFunnel(
+    metrics,
+    outcomes,
+    connections,
+    payments.filter((payment) => payment.clusterId === null).length,
+  )
   const sources = buildSources(
     input,
     outcomes,
@@ -678,16 +686,20 @@ function buildFunnel(
       conversionFromPrevious: previous?.value && m.value !== null ? m.value / previous.value : null,
     })
   }
-  if (connections.some((c) => c.capabilities.webSessions) ||
-      metrics.sessions.availability !== 'unavailable') push('sessions', metrics.sessions)
+  if (
+    connections.some((c) => c.capabilities.webSessions) ||
+    metrics.sessions.availability !== 'unavailable'
+  )
+    push('sessions', metrics.sessions)
   if (metrics.new_intents.availability !== 'unavailable') push('intents', metrics.new_intents)
   if (metrics.committed_outcomes.availability !== 'unavailable')
     push('committed', metrics.committed_outcomes)
   if (metrics.completed_outcomes.availability !== 'unavailable')
     push('completed', metrics.completed_outcomes)
   if (metrics.verified_paid_revenue.availability !== 'unavailable') {
-    const linkedCompletedPaid = outcomes.filter((o) =>
-      o.state === 'completed' && o.payments.length > 0).length
+    const linkedCompletedPaid = outcomes.filter(
+      (o) => o.state === 'completed' && o.payments.length > 0,
+    ).length
     const paid = paidCompletedStageValue({
       linkedCompletedPaid,
       verifiedPaidRevenue: metrics.verified_paid_revenue.value,

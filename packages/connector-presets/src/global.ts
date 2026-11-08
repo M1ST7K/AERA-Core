@@ -1563,7 +1563,10 @@ const airtable: ApiPreset = {
           { value: 'customer', label: L('Клиенты', 'Customers') },
           { value: 'booking', label: L('Записи и встречи', 'Bookings and meetings') },
           { value: 'product_or_service', label: L('Товары и услуги', 'Products and services') },
-          { value: 'external_task', label: L('Задачи (только чтение)', 'External tasks (read-only)') },
+          {
+            value: 'external_task',
+            label: L('Задачи (только чтение)', 'External tasks (read-only)'),
+          },
         ],
       },
     ),
@@ -1585,7 +1588,10 @@ const airtable: ApiPreset = {
     text(
       'labelField',
       L('ID основного поля названия', 'Primary record name field ID'),
-      L('Необязательно. При OAuth AERA безопасно определяет основное поле из схемы Airtable.', 'Optional. With OAuth, AERA discovers this field from Airtable schema.'),
+      L(
+        'Необязательно. При OAuth AERA безопасно определяет основное поле из схемы Airtable.',
+        'Optional. With OAuth, AERA discovers this field from Airtable schema.',
+      ),
       { optional: true, pattern: /^fld[A-Za-z0-9]{14}$/ },
     ),
     currencyField('USD'),
@@ -1604,7 +1610,8 @@ const airtable: ApiPreset = {
             currency: { fixed: v['currency']! },
           }
         : {}),
-      ...(['opportunity', 'order', 'lead', 'booking', 'external_task'].includes(entity) && v['statusField']
+      ...(['opportunity', 'order', 'lead', 'booking', 'external_task'].includes(entity) &&
+      v['statusField']
         ? { status: { path: `fields.${v['statusField']}` } }
         : {}),
     }

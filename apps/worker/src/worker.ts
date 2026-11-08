@@ -45,8 +45,7 @@ export function syncHandlers(runtime: IntegrationRuntime): Record<string, JobHan
 export const syncable = (c: Connection) =>
   c.health.status !== 'disconnected' &&
   (c.health.status !== 'action_required' ||
-    (c.config?.['template'] === 'airtable' &&
-      c.health.lastErrorCode === 'MAPPING_REQUIRED')) &&
+    (c.config?.['template'] === 'airtable' && c.health.lastErrorCode === 'MAPPING_REQUIRED')) &&
   (c.capabilities.polling || c.capabilities.incrementalSync)
 
 /** Enqueues one incremental sync per syncable connection per interval bucket. */

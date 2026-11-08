@@ -28,37 +28,70 @@ describe('Airtable OAuth post-consent selection', () => {
     const primaryFieldId = 'fld11111111111111'
     const statusFieldId = 'fld22222222222222'
     const transport = async (_request: SafeRequest) => ({
-      status: 200, headers: {}, bytes: 10, durationMs: 1,
-      body: { tables: [{
-        id: TABLE, name: 'Клиенты', primaryFieldId,
-        fields: [
-          { id: primaryFieldId, name: 'Клиент', type: 'singleLineText' },
-          { id: statusFieldId, name: 'Статус', type: 'singleSelect' },
+      status: 200,
+      headers: {},
+      bytes: 10,
+      durationMs: 1,
+      body: {
+        tables: [
+          {
+            id: TABLE,
+            name: 'Клиенты',
+            primaryFieldId,
+            fields: [
+              { id: primaryFieldId, name: 'Клиент', type: 'singleLineText' },
+              { id: statusFieldId, name: 'Статус', type: 'singleSelect' },
+            ],
+          },
         ],
-      }] },
+      },
     })
-    const [table] = await listAirtableTables({
-      accessToken: 'synthetic', policy: {} as never, transport,
-    }, BASE)
+    const [table] = await listAirtableTables(
+      {
+        accessToken: 'synthetic',
+        policy: {} as never,
+        transport,
+      },
+      BASE,
+    )
     expect(table?.primaryFieldId).toBe(primaryFieldId)
     expect(airtablePrimaryLabelField(table)).toBe(primaryFieldId)
     expect(airtablePrimaryLabelField({ ...table!, primaryFieldId: statusFieldId })).toBeUndefined()
-    expect(airtablePrimaryLabelField({ ...table!, primaryFieldId: 'fld99999999999999' })).toBeUndefined()
+    expect(
+      airtablePrimaryLabelField({ ...table!, primaryFieldId: 'fld99999999999999' }),
+    ).toBeUndefined()
     expect(airtablePrimaryLabelField({ ...table!, fields: [] })).toBeUndefined()
     expect(airtablePrimaryLabelField(undefined)).toBeUndefined()
   })
 
   it('maps only field IDs granted by the selected table and rejects cross-table or wrong types', () => {
-    const schema = { id: TABLE, name: 'Встречи', fields: [
-      { id: 'fld11111111111111', name: 'Сумма / потенциал', type: 'currency' },
-      { id: 'fld22222222222222', name: 'Статус', type: 'singleSelect' },
-      { id: 'fld33333333333333', name: 'Комментарий', type: 'multilineText' },
-    ] }
-    expect(airtableFieldMappingAuthorized(schema, 'opportunity', 'fld11111111111111', 'fld22222222222222')).toBe(true)
+    const schema = {
+      id: TABLE,
+      name: 'Встречи',
+      fields: [
+        { id: 'fld11111111111111', name: 'Сумма / потенциал', type: 'currency' },
+        { id: 'fld22222222222222', name: 'Статус', type: 'singleSelect' },
+        { id: 'fld33333333333333', name: 'Комментарий', type: 'multilineText' },
+      ],
+    }
+    expect(
+      airtableFieldMappingAuthorized(
+        schema,
+        'opportunity',
+        'fld11111111111111',
+        'fld22222222222222',
+      ),
+    ).toBe(true)
     expect(airtableFieldMappingAuthorized(schema, 'customer', 'fld11111111111111')).toBe(false)
-    expect(airtableFieldMappingAuthorized(schema, 'product_or_service', undefined, 'fld22222222222222')).toBe(false)
-    expect(airtableFieldMappingAuthorized(schema, 'booking', undefined, 'fld22222222222222')).toBe(true)
-    expect(airtableFieldMappingAuthorized(schema, 'opportunity', undefined, 'fld33333333333333')).toBe(false)
+    expect(
+      airtableFieldMappingAuthorized(schema, 'product_or_service', undefined, 'fld22222222222222'),
+    ).toBe(false)
+    expect(airtableFieldMappingAuthorized(schema, 'booking', undefined, 'fld22222222222222')).toBe(
+      true,
+    )
+    expect(
+      airtableFieldMappingAuthorized(schema, 'opportunity', undefined, 'fld33333333333333'),
+    ).toBe(false)
     expect(airtableFieldMappingAuthorized(schema, 'opportunity', 'fld99999999999999')).toBe(false)
     expect(airtableFieldMappingAuthorized(undefined, 'opportunity')).toBe(false)
   })

@@ -27,25 +27,28 @@ export function siteTrafficForPeriod(
       connection.config?.['template'] === 'google-analytics')
   const candidates = connections.filter(supported).sort((a, b) => {
     // Prefer a healthy source, then Metrica; do not add independent analytics counters.
-    const healthRank = (c: Connection) => c.health.status === 'healthy' ? 0 : 1
-    return healthRank(a) - healthRank(b) ||
+    const healthRank = (c: Connection) => (c.health.status === 'healthy' ? 0 : 1)
+    return (
+      healthRank(a) - healthRank(b) ||
       Number(b.config?.['template'] === 'yandex_metrica') -
         Number(a.config?.['template'] === 'yandex_metrica') ||
       a.id.localeCompare(b.id)
+    )
   })
   let historicalConnection: Connection | null = null
   // Prefer a source with actual reporting rows in the requested period. A previously
   // synchronized but currently empty source must not mask another authorized source
   // with real visits; picking a historical source first previously returned a false zero.
   for (const connection of candidates) {
-    const all = records.filter((record) =>
-      !record.deleted &&
-      record.connectionId === connection.id &&
-      record.canonicalType === 'marketing_performance' &&
-      record.attributes.spend === undefined &&
-      typeof record.attributes.sessions === 'number' &&
-      Number.isSafeInteger(record.attributes.sessions) &&
-      record.attributes.sessions >= 0,
+    const all = records.filter(
+      (record) =>
+        !record.deleted &&
+        record.connectionId === connection.id &&
+        record.canonicalType === 'marketing_performance' &&
+        record.attributes.spend === undefined &&
+        typeof record.attributes.sessions === 'number' &&
+        Number.isSafeInteger(record.attributes.sessions) &&
+        record.attributes.sessions >= 0,
     )
     if (!all.length) continue
     historicalConnection ??= connection
