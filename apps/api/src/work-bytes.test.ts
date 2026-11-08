@@ -1,6 +1,6 @@
 import { deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { encodeTable, parseXlsx } from './work-bytes'
+import { encodeTable, MAX_WORK_IMPORT_ROWS, parseCsv, parseXlsx } from './work-bytes'
 
 type ZipItem = { name: string; payload: Buffer; compress?: boolean; descriptor?: boolean; advertisedSize?: number }
 function zip(items: ZipItem[]) {
@@ -112,5 +112,23 @@ describe('CSV export spreadsheet safety', () => {
     const exported = encodeTable('csv', ['name'], [['normal\rline\nnext']])
     const restored = parseCsv(exported.bytes.toString('utf8'))
     expect(restored).toEqual({ headers: ['name'], rows: [['normal\rline\nnext']] })
+  })
+})
+
+
+describe('bounded import parsing before allocation', () => {
+  it('rejects CSV row and column bombs before constructing unbounded arrays', () => {
+    expect(() => parseCsv('name\n' + 'Ada\n'.repeat(MAX_WORK_IMPORT_ROWS + 1))).toThrow('IMPORT_ROW_LIMIT')
+    expect(() => parseCsv('name,' + 'x,'.repeat(256))).toThrow('IMPORT_COLUMN_LIMIT')
+  })
+
+  it('rejects XLSX worksheet row bombs even with tiny compressed bodies', () => {
+    const payload = Buffer.from(
+      '<worksheet><sheetData>' +
+      '<row><c t="inlineStr"><is><t>x</t></is></c></row>'.repeat(MAX_WORK_IMPORT_ROWS + 1) +
+      '</sheetData></worksheet>',
+    )
+    const bytes = zip([{ name: 'xl/worksheets/sheet1.xml', payload, compress: true }])
+    expect(() => parseXlsx(bytes)).toThrow('IMPORT_ROW_LIMIT')
   })
 })

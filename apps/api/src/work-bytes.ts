@@ -5,6 +5,11 @@ export type ParsedTable = { headers: string[]; rows: string[][] }
 
 const XLS = [0xd0, 0xcf, 0x11, 0xe0]
 
+/** Imports are single-job, in-memory. Bound cardinality before allocating parsed rows. */
+export const MAX_WORK_IMPORT_ROWS = 50_000
+const MAX_IMPORT_COLUMNS = 256
+const MAX_XLSX_SHARED_STRINGS = 100_000
+
 export function isLegacyXls(bytes: Uint8Array) {
   return XLS.every((byte, index) => bytes[index] === byte)
 }
@@ -69,6 +74,16 @@ function parseDelimited(text: string, delimiter: string) {
   let row: string[] = []
   let cell = ''
   let quoted = false
+  const pushCell = () => {
+    if (row.length >= MAX_IMPORT_COLUMNS) throw new Error('IMPORT_COLUMN_LIMIT')
+    row.push(cell)
+    cell = ''
+  }
+  const pushRow = () => {
+    if (rows.length >= MAX_WORK_IMPORT_ROWS + 1) throw new Error('IMPORT_ROW_LIMIT')
+    rows.push(row)
+    row = []
+  }
   for (let i = 0; i < text.length; i += 1) {
     const char = text[i] ?? ''
     if (quoted) {
@@ -85,23 +100,20 @@ function parseDelimited(text: string, delimiter: string) {
       continue
     }
     if (char === delimiter) {
-      row.push(cell)
-      cell = ''
+      pushCell()
       continue
     }
     if (char === '\n' || char === '\r') {
       if (char === '\r' && text[i + 1] === '\n') i += 1
-      row.push(cell)
-      rows.push(row)
-      row = []
-      cell = ''
+      pushCell()
+      pushRow()
       continue
     }
     cell += char
   }
   if (cell.length > 0 || row.length > 0) {
-    row.push(cell)
-    rows.push(row)
+    pushCell()
+    pushRow()
   }
   return rows
 }
@@ -287,14 +299,16 @@ function readZip(bytes: Uint8Array) {
 }
 
 function sharedStrings(xmlText: string) {
-  return [...xmlText.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((item) =>
-    [...(item[1] ?? '').matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)]
-      .map((match) => unescape(match[1] ?? ''))
-      .join(''),
-  )
+  const strings: string[] = []
+  for (const item of xmlText.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
+    if (strings.length >= MAX_XLSX_SHARED_STRINGS) throw new Error('XLSX_SHARED_STRINGS_LIMIT')
+    const parts = [...(item[1] ?? '').matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)]
+    strings.push(parts.map((match) => unescape(match[1] ?? '')).join(''))
+  }
+  return strings
 }
 
-const MAX_SHEET_COLUMNS = 256
+const MAX_SHEET_COLUMNS = MAX_IMPORT_COLUMNS
 
 /** Excel omits empty cells: the OOXML "r" coordinate is authoritative for field alignment. */
 function sheetColumnIndex(attributes: string): number | null {
@@ -311,6 +325,7 @@ function sheetColumnIndex(attributes: string): number | null {
 function sheetRows(xmlText: string, strings: readonly string[]) {
   const rows: string[][] = []
   for (const row of xmlText.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+    if (rows.length >= MAX_WORK_IMPORT_ROWS + 1) throw new Error('IMPORT_ROW_LIMIT')
     const cells: string[] = []
     const used = new Set<number>()
     let nextColumn = 0
