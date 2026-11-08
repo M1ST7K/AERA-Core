@@ -699,11 +699,19 @@ export async function projectPendingNativeImports(
 ): Promise<number> {
   const pending = await repo.work().read((engine) => engine.pendingNativeImportProjections(limit, jobId))
   if (pending.length === 0) return 0
-  const pipeline = pending.some((item) => item.record.entityType === 'deal')
-    ? await defaultPipeline(records, workspaceId, pending[0]!.actorId, now)
+  // Authorization precedes *all* native commands, including default-pipeline creation.
+  // A revoked actor's outbox remains pending; it must not create an empty CRM pipeline.
+  const actionable: typeof pending = []
+  for (const item of pending) {
+    if (!actorAllowed || await actorAllowed(item.actorId)) actionable.push(item)
+  }
+  if (actionable.length === 0) return 0
+  const pipeline = actionable.some((item) => item.record.entityType === 'deal')
+    ? await defaultPipeline(records, workspaceId, actionable[0]!.actorId, now)
     : null
   let projected = 0
-  for (const { jobId: importId, record, actorId } of pending) {
+  for (const { jobId: importId, record, actorId } of actionable) {
+    // Revalidate after upstream pipeline discovery; owner access can change during I/O.
     if (actorAllowed && !(await actorAllowed(actorId))) continue
     const command = nativeCreate(record, pipeline)
     if (!command) continue
