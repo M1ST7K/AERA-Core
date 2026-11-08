@@ -499,7 +499,6 @@ function locationEvent(record: Record<string, unknown>, ctx: ConnectorContext): 
 
 function appointmentEvents(
   record: Record<string, unknown>,
-  ctx: ConnectorContext,
 ): { events: RawConnectorEvent[]; updatedAt: string; id: string } {
   const id = idOf(record['id'])
   if (!id) throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'Healthie appointment is missing id')
@@ -687,7 +686,7 @@ export function createHealthieConnector(options: HealthieConnectorOptions): Conn
         )
         let reachedWatermark = false
         for (const record of page.records) {
-          const projected = appointmentEvents(record, ctx)
+          const projected = appointmentEvents(record)
           if (passedWatermark(state, projected.updatedAt)) {
             reachedWatermark = true
             break
