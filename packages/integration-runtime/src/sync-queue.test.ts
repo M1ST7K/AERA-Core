@@ -123,7 +123,8 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
   it(
     'preserves a bounded scan cursor and degraded health until all remaining pages finish',
     withHarness(async (h) => {
-      h.script((cursor) => cursor === null
+      const startingCursor = await h.repo.getCursor(CRM, 'incremental')
+      h.script((cursor) => cursor === startingCursor
         ? page('resume-from-page-2', true)
         : page('fully-read', false))
       const source = await h.repo.getConnection(CRM)
@@ -216,6 +217,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
     'does not report healthy when a fetched row cannot be normalized, and recovers after a clean scan',
     withHarness(async (h) => {
       // Exactly the same upstream snapshot must be recovered after the mapper is fixed.
+      const startingCursor = await h.repo.getCursor(CRM, 'incremental')
       const event = {
         providerEntityType: 'contact', providerEntityId: 'recovered-contact-1',
         eventType: 'snapshot' as const, occurredAt: h.now().toISOString(),
@@ -242,7 +244,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
         lastApiSuccessAt: h.now().toISOString(),
       })
       // A bad page is never checkpointed beyond the failed record.
-      expect(await h.repo.getCursor(CRM, 'incremental')).toBeNull()
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe(startingCursor)
       expect((await h.repo.listDataQualityIssues()).some(
         (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
       )).toBe(true)
@@ -287,6 +289,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
     'replays a mixed page without duplicating good rows or skipping the corrected failed row',
     withHarness(async (h) => {
       const at = h.now().toISOString()
+      const startingCursor = await h.repo.getCursor(CRM, 'incremental')
       const events = [
         { providerEntityType: 'contact', providerEntityId: 'good-contact',
           eventType: 'snapshot' as const, occurredAt: at, payload: { label: 'Good contact' } },
@@ -310,7 +313,7 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       expect(await h.job('mixed-first')).toMatchObject({
         state: 'partial', recordsFetched: 2, recordsNormalized: 1,
       })
-      expect(await h.repo.getCursor(CRM, 'incremental')).toBeNull()
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe(startingCursor)
       expect((await h.repo.getConnection(CRM))?.health.status).toBe('degraded')
 
       h.script(() => ({ events, nextCursor: 'page-complete', hasMore: false }))
