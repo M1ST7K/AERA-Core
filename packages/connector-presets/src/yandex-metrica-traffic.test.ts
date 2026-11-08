@@ -28,6 +28,6 @@ describe('Yandex Metrica website analytics', () => {
       views: { path: 'metrics[2]' },
     })
     expect(config.resources.some((resource) => resource.key === 'purchases')).toBe(true)
-    expect(compilePreset(preset, { counterId: '113697362', token: 'secret', currency: 'RUB' }).ok).toBe(true)
+    expect(compilePreset(preset, { counterId: '113697362', token: 'secret', currency: 'RUB' }).config.resources).toHaveLength(2)
   })
 })
