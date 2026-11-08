@@ -1832,12 +1832,12 @@ const yandexMetrica: ApiPreset = {
   account: ['counterId'],
   docsUrl: 'https://yandex.ru/dev/metrika/ru/stat/',
   reads: L(
-    'Покупки электронной коммерции по ID покупки и доходу — как заказы с сайта (ожидаемая, не оплаченная выручка).',
-    'E-commerce purchases by purchase ID and revenue — as site-reported orders (expected, not paid revenue).',
+    'Посещения, посетители и просмотры сайта по дням и источникам трафика. Покупки электронной коммерции — отдельно, если настроены.',
+    'Site visits, visitors and page views by day and traffic source. E-commerce purchases separately when configured.',
   ),
   notes: L(
-    'Нужна настроенная электронная коммерция. Данные Метрики не подтверждают оплату.',
-    'E-commerce tracking must be set up. Metrica data never confirms a payment.',
+    'Для посещаемости электронная коммерция не нужна. Покупки Метрики не подтверждают оплату.',
+    'E-commerce is not required for traffic analytics. Metrica purchases do not confirm payment.',
   ),
   fields: [
     text(
@@ -1869,6 +1869,30 @@ const yandexMetrica: ApiPreset = {
       template: 'OAuth {{secret:token}}',
     },
     resources: [
+      // Website analytics is the primary purpose of Metrica. Do not gate it on an
+      // optional ecommerce implementation: even counters without purchases have visits.
+      // A daily traffic-source row has a stable compound identity for reconciliation.
+      {
+        key: 'traffic_by_source',
+        entityType: 'marketing_performance',
+        path: '/data',
+        query: {
+          ids: v['counterId']!,
+          metrics: 'ym:s:visits,ym:s:users,ym:s:pageviews',
+          dimensions: 'ym:s:date,ym:s:lastTrafficSource',
+          date2: 'today',
+          accuracy: 'full',
+        },
+        updatedSinceParam: 'date1',
+        dateFormat: 'date',
+        maxLookbackDays: 365,
+        responseRoot: 'data',
+        pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit', firstOffset: 1 },
+        pageSize: 200,
+        idPath: 'dimensions[0].name',
+        idSuffixPaths: ['dimensions[1].name'],
+        createdAtPath: 'dimensions[0].name',
+      },
       {
         key: 'purchases',
         entityType: 'order',
@@ -1896,6 +1920,14 @@ const yandexMetrica: ApiPreset = {
       },
     ],
     fieldMaps: {
+      traffic_by_source: {
+        sessions: { path: 'metrics[0]' },
+        activeUsers: { path: 'metrics[1]' },
+        views: { path: 'metrics[2]' },
+        campaignName: { path: 'dimensions[1].name' },
+        adAccountId: { fixed: v['counterId']! },
+        utm: { source: { path: 'dimensions[1].name' } },
+      },
       purchases: {
         amount: { path: 'metrics[0]', unit: 'major' },
         currency: { fixed: v['currency']! },
