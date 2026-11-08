@@ -168,13 +168,17 @@ export async function createAmoSource(
   // Their accountDescriptor/config is a canonical portal from the authenticated
   // amoCRM probe, so reject the same portal before a new secret or slot is created.
   const portal = `${draft.subdomain}.${draft.zone}`.toLowerCase()
-  if ((await repo.listConnections()).some((candidate) =>
-    candidate.providerKey === 'amocrm' &&
-    candidate.health.status !== 'disconnected' &&
-    (candidate.accountDescriptor.toLowerCase() === portal ||
-      (candidate.config?.['subdomain'] === draft.subdomain &&
-        candidate.config?.['zone'] === draft.zone)),
-  )) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+  if (
+    (await repo.listConnections()).some(
+      (candidate) =>
+        candidate.providerKey === 'amocrm' &&
+        candidate.health.status !== 'disconnected' &&
+        (candidate.accountDescriptor.toLowerCase() === portal ||
+          (candidate.config?.['subdomain'] === draft.subdomain &&
+            candidate.config?.['zone'] === draft.zone)),
+    )
+  )
+    throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
   let connection
   try {
     connection = await deps.runtime.addConnection(repo, {
