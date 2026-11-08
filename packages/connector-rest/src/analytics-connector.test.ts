@@ -86,7 +86,7 @@ describe('analytics-aware REST connector', () => {
         key: 'traffic_by_source', entityType: 'marketing_performance',
         path: '/data', idPath: 'dimensions[0].name',
         createdAtPath: 'dimensions[0].name',
-        idSuffixPaths: ['dimensions[1].name'],
+        idSuffixPaths: ['dimensions[1].id'],
       }],
     })
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
@@ -128,7 +128,7 @@ describe('analytics-aware REST connector', () => {
         updatedSinceParam: 'date1', dateFormat: 'date', maxLookbackDays: 365,
         responseRoot: 'data', pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit', firstOffset: 1 },
         pageSize: 200, idPath: 'dimensions[0].name',
-        idSuffixPaths: ['dimensions[1].name'], createdAtPath: 'dimensions[0].name',
+        idSuffixPaths: ['dimensions[1].id'], createdAtPath: 'dimensions[0].name',
       }],
     })
     if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
@@ -140,14 +140,14 @@ describe('analytics-aware REST connector', () => {
           sessions: { path: 'metrics[0]' }, activeUsers: { path: 'metrics[1]' },
           views: { path: 'metrics[2]' },
           adAccountId: { fixed: '113697362' },
-          utm: { source: { path: 'dimensions[1].name' } },
+          utm: { source: { path: 'dimensions[1].id' } },
         },
       },
       transport: async (request) => {
         requested.push(request.url)
         return {
           status: 200, headers: {}, bytes: 256, durationMs: 1,
-          body: { data: [{ dimensions: [{ name: '2026-11-07' }, { name: 'organic' }],
+          body: { data: [{ dimensions: [{ name: '2026-11-07' }, { id: 'organic', name: 'Traffic from search engines' }],
             metrics: [138, 91, 201] }], total_rows: 1 },
         }
       },
