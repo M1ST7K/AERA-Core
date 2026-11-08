@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseRestConfig, syncWindow } from '@aera/connector-rest'
-import { capLegacyMetricaLookback } from './registry'
+import { capLegacyMetricaLookback, verifiedMetricaTrafficCounter } from './registry'
 
 const now = new Date('2026-11-08T02:00:00.000Z')
 const ancient = '0001-01-01T00:00:00.000Z'
@@ -53,6 +53,33 @@ describe('Yandex Metrica legacy source compatibility', () => {
       },
     })
     expect(before.resources).toHaveLength(1)
+  })
+
+  it('uses trusted mapping defaults only for the exact official site-traffic report', () => {
+    const saved = config('yandex_metrica')
+    expect(verifiedMetricaTrafficCounter(saved)).toBeNull()
+    const augmented = capLegacyMetricaLookback(saved)
+    expect(verifiedMetricaTrafficCounter(augmented)).toBe('113697362')
+
+    const customMetric = {
+      ...augmented,
+      resources: augmented.resources.map((resource) =>
+        resource.key === 'traffic_by_source'
+          ? { ...resource, query: { ...resource.query, metrics: 'ym:s:pageviews' } }
+          : resource,
+      ),
+    }
+    expect(verifiedMetricaTrafficCounter(customMetric)).toBeNull()
+
+    const wrongAccount = {
+      ...augmented,
+      resources: augmented.resources.map((resource) =>
+        resource.key === 'traffic_by_source'
+          ? { ...resource, query: { ...resource.query, ids: 'not-an-id' } }
+          : resource,
+      ),
+    }
+    expect(verifiedMetricaTrafficCounter(wrongAccount)).toBeNull()
   })
 
   it('never changes unrelated providers or customized shorter lookback', () => {

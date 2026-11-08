@@ -226,6 +226,26 @@ export function appendLegacyGa4Traffic(config: RestConfig): RestConfig {
   return augmented.ok ? augmented.value : config
 }
 
+/** Only the official daily visits report may use a server-owned fallback map.
+ * A custom report on the same host must supply an explicit validated user mapping. */
+export function verifiedMetricaTrafficCounter(config: RestConfig): string | null {
+  if (config.template !== 'yandex_metrica' ||
+      config.baseUrl !== 'https://api-metrika.yandex.net/stat/v1')
+    return null
+  const resource = config.resources.find((r) => r.key === 'traffic_by_source')
+  if (!resource || resource.entityType !== 'marketing_performance' ||
+      resource.path !== '/data' ||
+      resource.query['metrics'] !== 'ym:s:visits,ym:s:users,ym:s:pageviews' ||
+      resource.query['dimensions'] !== 'ym:s:date,ym:s:lastTrafficSource' ||
+      resource.idPath !== 'dimensions[0].name' ||
+      resource.createdAtPath !== 'dimensions[0].name' ||
+      resource.idSuffixPaths?.length !== 1 ||
+      resource.idSuffixPaths[0] !== 'dimensions[1].id')
+    return null
+  const counter = resource.query['ids']
+  return counter && /^\\d{1,20}$/.test(counter) ? counter : null
+}
+
 export function createBuiltinConnectorRegistry(
   options: BuiltinRegistryOptions = {},
 ): ConnectorRegistry {
@@ -235,6 +255,7 @@ export function createBuiltinConnectorRegistry(
     if (!parsed.ok)
       throw new ConnectorError('VALIDATION_FAILED', 'Stored REST configuration is invalid')
     const metricaCompatible = capLegacyMetricaLookback(parsed.value)
+    const metricaCounter = verifiedMetricaTrafficCounter(metricaCompatible)
     const compatible = appendLegacyGa4Traffic(metricaCompatible)
     const recoveredGa4 = compatible !== metricaCompatible
     const purchaseBody = recoveredGa4 ? metricaCompatible.resources[0]?.body : undefined
@@ -246,21 +267,17 @@ export function createBuiltinConnectorRegistry(
     return createRestConnector({
       config: compatible,
       capabilities: connection.capabilities,
-      // The legacy saved mapping includes purchases only. Customer mappings win.
-      ...(parsed.value.template === 'yandex_metrica' &&
-      parsed.value.baseUrl === 'https://api-metrika.yandex.net/stat/v1'
-        ? { defaultFieldMaps: {
-            traffic_by_source: {
-              sessions: { path: 'metrics[0]' },
-              activeUsers: { path: 'metrics[1]' },
-              views: { path: 'metrics[2]' },
-              utm: { source: { path: 'dimensions[1].id' } },
-              ...(parsed.value.resources.find(r => r.key === 'purchases')?.query['ids']
-                ? { adAccountId: { fixed: parsed.value.resources.find(r => r.key === 'purchases')!.query['ids']! } }
-                : {}),
-            },
-          } }
-        : {}),
+      // A validated official visits report can recover a historical missing map.
+      // Never interpret a customized report with hard-coded metric positions.
+      ...(metricaCounter ? { defaultFieldMaps: {
+        traffic_by_source: {
+          sessions: { path: 'metrics[0]' },
+          activeUsers: { path: 'metrics[1]' },
+          views: { path: 'metrics[2]' },
+          adAccountId: { fixed: metricaCounter },
+          utm: { source: { path: 'dimensions[1].id' } },
+        },
+      } } : {}),
       // Fixed-origin Metrica and GA4 are disjoint templates; neither fallback
       // overrides an explicit saved connection mapping.
       ...(recoveredGa4 ? { defaultFieldMaps: {
