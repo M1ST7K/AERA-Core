@@ -1060,9 +1060,11 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       throw new HttpError(422, 'RESOURCE_IDENTITY_IMMUTABLE', 'errors.resourceIdentityImmutable')
     // A configuration editor can change filters/mapping without changing its account.
     // Compare immutable catalog scopes instead of serializing every query/header/body.
-    if (currentConfig.template !== parsedConfig.value.template ||
-        currentConfig.baseUrl !== parsedConfig.value.baseUrl ||
-        !sameCatalogDatasetScopes(currentConfig, parsedConfig.value))
+    if (
+      currentConfig.template !== parsedConfig.value.template ||
+      currentConfig.baseUrl !== parsedConfig.value.baseUrl ||
+      !sameCatalogDatasetScopes(currentConfig, parsedConfig.value)
+    )
       throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
     const displayName = typeof body['displayName'] === 'string' ? body['displayName'].trim() : ''
     if (!displayName || displayName.length > 80)
@@ -1106,13 +1108,19 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     // Client-Login header selects another advertiser using the same token).
     try {
       const verifiedNext = await verifiedRemoteAccountIdentity(
-        draft.config, effectiveCredentials, policy, deps.restTransport,
+        draft.config,
+        effectiveCredentials,
+        policy,
+        deps.restTransport,
       )
       const verifiedPrevious = connection.sourceIdentity?.startsWith('rest-api:account:')
         ? connection.sourceIdentity.slice('rest-api:'.length)
         : await verifiedRemoteAccountIdentity(
-          currentConfig, storedCredentials, policy, deps.restTransport,
-        )
+            currentConfig,
+            storedCredentials,
+            policy,
+            deps.restTransport,
+          )
       if (verifiedNext || verifiedPrevious) {
         if (!verifiedNext || verifiedPrevious !== verifiedNext)
           throw new HttpError(409, 'SOURCE_ACCOUNT_MISMATCH', 'errors.sourceAccountMismatch')
@@ -1142,11 +1150,16 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       // Connection and encrypted credentials must commit atomically. If the database
       // rejects credential rotation, the old config remains intact as well.
       await repo.saveConnectionWithCredential(updated, (previous) =>
-        runtime.vault.seal({
-          workspaceId: repo.workspaceId,
-          connectionId: connection.id,
-          providerKey: connection.providerKey,
-        }, effectiveCredentials, at, previous),
+        runtime.vault.seal(
+          {
+            workspaceId: repo.workspaceId,
+            connectionId: connection.id,
+            providerKey: connection.providerKey,
+          },
+          effectiveCredentials,
+          at,
+          previous,
+        ),
       )
     } else {
       await repo.saveConnection(updated)
