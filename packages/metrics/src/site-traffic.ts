@@ -20,7 +20,8 @@ export function siteTrafficForPeriod(
   period: Period,
 ): SiteTraffic {
   const supported = (connection: Connection) =>
-    connection.providerKey === 'rest' &&
+    // The persisted REST provider identity is 'rest-api', not the shorthand 'rest'.
+    connection.providerKey === 'rest-api' &&
     connection.health.status !== 'disconnected' &&
     (connection.config?.['template'] === 'yandex_metrica' ||
       connection.config?.['template'] === 'google-analytics')
