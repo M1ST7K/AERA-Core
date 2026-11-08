@@ -24,6 +24,7 @@ import {
 import type { IdentityGraph } from '@aera/identity'
 import { acquisitionsIn, buildCacBreakdown, type CacBreakdown } from './cac'
 import { projectedMonth, weightedPipeline } from './forecast'
+import { paidCompletedStageValue } from './paid-funnel'
 import { projectReconciliation, type ReconciliationProjection } from './reconciliation'
 import { resolve, type Resolution, type ResolvedOutcome } from './resolve'
 
@@ -613,7 +614,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   )
     metrics.romi = { ...metrics.romi, trust: 'DEGRADED', availability: 'degraded' }
 
-  const funnel = buildFunnel(metrics, outcomes, connections)
+  const funnel = buildFunnel(metrics, outcomes, connections,
+    payments.filter((payment) => payment.clusterId === null).length)
   const sources = buildSources(
     input,
     outcomes,
@@ -652,6 +654,7 @@ function buildFunnel(
   metrics: Record<MetricKey, MetricResult>,
   outcomes: ResolvedOutcome[],
   connections: Connection[],
+  unmatchedVerifiedPayments: number,
 ): FunnelStage[] {
   const stages: FunnelStage[] = []
   const push = (key: FunnelStage['key'], m: Pick<MetricResult, 'value' | 'trust'>) => {
@@ -670,8 +673,17 @@ function buildFunnel(
   if (metrics.completed_outcomes.availability !== 'unavailable')
     push('completed', metrics.completed_outcomes)
   if (metrics.verified_paid_revenue.availability !== 'unavailable') {
-    const paid = outcomes.filter((o) => o.state === 'completed' && o.payments.length > 0).length
-    push('paid', { value: paid, trust: metrics.verified_paid_revenue.trust })
+    const linkedCompletedPaid = outcomes.filter((o) =>
+      o.state === 'completed' && o.payments.length > 0).length
+    const paid = paidCompletedStageValue({
+      linkedCompletedPaid,
+      verifiedPaidRevenue: metrics.verified_paid_revenue.value,
+      unmatchedVerifiedPayments,
+    })
+    push('paid', {
+      value: paid,
+      trust: paid === null ? 'UNAVAILABLE' : metrics.verified_paid_revenue.trust,
+    })
   }
   return stages
 }
