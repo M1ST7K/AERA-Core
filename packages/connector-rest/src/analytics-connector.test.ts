@@ -2,8 +2,31 @@ import { createRawEnvelope } from '@aera/connector-sdk'
 import { describe, expect, it } from 'vitest'
 import { createRestConnector } from './analytics-connector'
 import { parseRestConfig } from './config'
+import { validateMapping } from './mapping'
 
 describe('analytics-aware REST connector', () => {
+  it('requires a campaign for mapped ad spend but not organic website counters', () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://api-metrika.yandex.net/stat/v1',
+      auth: { kind: 'bearer' },
+      resources: [{
+        key: 'daily', entityType: 'marketing_performance', path: '/data',
+        idPath: 'dimensions[0].name', createdAtPath: 'dimensions[0].name',
+      }],
+    })
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.errors))
+    const traffic = validateMapping(parsed.value, {
+      daily: { sessions: { path: 'metrics[0]' } },
+    }, {}, { daily: [] })
+    expect(traffic.issues.some((issue) => issue.code === 'CAMPAIGN_REQUIRED')).toBe(false)
+    const paid = validateMapping(parsed.value, {
+      daily: { amount: { path: 'cost' }, currency: { fixed: 'RUB' } },
+    }, {}, { daily: [] })
+    expect(paid.issues).toContainEqual(expect.objectContaining({
+      field: 'campaignId', code: 'CAMPAIGN_REQUIRED',
+    }))
+  })
+
   it('promotes minimized GA4 funnel fields into marketing performance attributes', async () => {
     const parsed = parseRestConfig({
       baseUrl: 'https://analyticsdata.googleapis.com/v1beta',

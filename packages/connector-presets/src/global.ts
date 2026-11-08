@@ -1123,8 +1123,8 @@ const stripe: ApiPreset = {
   // docs.stripe.com/keys: keys are created on the Dashboard API keys page.
   keyUrl: 'https://dashboard.stripe.com/apikeys',
   keySteps: L(
-    'API keys → Create restricted key: Charges, Refunds, Customers — Read.',
-    'API keys → Create restricted key: Charges, Refunds, Customers — Read.',
+    'API keys → Create restricted key: Charges, Refunds, Customers — Read, а также Connect → Accounts — Read, чтобы проверить ID аккаунта перед подключением и не создать дубль.',
+    'API keys → Create restricted key: Charges, Refunds, Customers — Read, plus Connect → Accounts — Read to verify the account ID before creating a duplicate.',
   ),
   reads: L(
     'Платежи (успешные — как подтверждённые), возвраты и клиентов.',

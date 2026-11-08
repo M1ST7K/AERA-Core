@@ -182,7 +182,7 @@ export function validateMapping(
     if (type === 'marketing_performance') {
       // Analytics counters report visits by source/date without an ad campaign.
       // Require a campaign only for campaign-specific spend rows, not site traffic.
-      if (map.spend && !map.campaignId) add(k, 'campaignId', 'CAMPAIGN_REQUIRED')
+      if (map.amount && !map.campaignId) add(k, 'campaignId', 'CAMPAIGN_REQUIRED')
       if (!resource.createdAtPath) add(k, 'createdAtPath', 'DATE_REQUIRED')
     }
     if ((map.messageDirection || map.messageClosed) && type !== 'communication')
