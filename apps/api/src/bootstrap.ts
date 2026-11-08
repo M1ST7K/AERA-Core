@@ -88,6 +88,7 @@ import {
 } from './automation'
 import { startAutomationEmailScheduler } from './automation-email-delivery'
 import { startAutomationResumeScheduler } from './automation-scheduler'
+import { startNativeImportProjectionScheduler } from './work-import-reconciler'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
@@ -934,6 +935,8 @@ export async function bootstrapProductionApi(
     })
   }
 
+  const nativeImportProjectionScheduler = startNativeImportProjectionScheduler(runtime.store, nativeRecords, now)
+
   return {
     app,
     runtime,
@@ -947,6 +950,7 @@ export async function bootstrapProductionApi(
       stopAppNotifications()
       await reportScheduler.stop()
       await automationResume.stop()
+      await nativeImportProjectionScheduler.stop()
       await pg.close()
     },
   }
