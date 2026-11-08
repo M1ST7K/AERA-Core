@@ -381,17 +381,26 @@ describe('api: connector presets', () => {
     const create = (flowKey: string) => call<ActivatedPresetSourceDto | ApiErrorDto>('POST', path, {
       values: { entityTypes: 'lead', flowKey },
     })
-    const first = await create('branch_north')
-    const second = await create('branch_south')
-    expect(first.status).toBe(201)
-    expect(second.status).toBe(201)
-    const duplicate = await create('branch_north')
-    expect(duplicate.status).toBe(409)
-    expect((duplicate.body as ApiErrorDto).error.code).toBe('SOURCE_ALREADY_CONNECTED')
-    const repo = await api.store.forWorkspace(workspaceId)
-    const rows = await repo.listConnections()
-    expect(rows.find((v) => v.config?.['flowKey'] === 'branch_north')?.sourceIdentity)
-      .toBe('generic-webhook:webhook-preset:generic_webhook:branch_north')
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const createdIds: string[] = []
+    try {
+      const first = await create('branch_north')
+      const second = await create('branch_south')
+      if (first.status === 201) createdIds.push((first.body as ActivatedPresetSourceDto).connection.id)
+      if (second.status === 201) createdIds.push((second.body as ActivatedPresetSourceDto).connection.id)
+      expect(first.status).toBe(201)
+      expect(second.status).toBe(201)
+      const duplicate = await create('branch_north')
+      expect(duplicate.status).toBe(409)
+      expect((duplicate.body as ApiErrorDto).error.code).toBe('SOURCE_ALREADY_CONNECTED')
+      const rows = await repo.listConnections()
+      expect(rows.find((v) => v.config?.['flowKey'] === 'branch_north')?.sourceIdentity)
+        .toBe('generic-webhook:webhook-preset:generic_webhook:branch_north')
+    } finally {
+      // This suite shares a workspace fixture: clean up only the streams created by
+      // this regression, or the later default-webhook scenario sees extra sources.
+      for (const id of createdIds) await repo.removeConnection(id)
+    }
   })
 
   it('declares only selected capabilities for the native generic webhook', async () => {

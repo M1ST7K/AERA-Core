@@ -305,7 +305,7 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
 
     if (preset.method === 'integrator')
       return c.json<ActivatedPresetSourceDto>(
-        await createIntegratorSource(repo, deps, preset, displayName, actorId, valuesOf(body)),
+        await createIntegratorSource(repo, deps, preset, displayName, actorId, body['values'] === undefined ? {} : valuesOf(body)),
         201,
       )
 
