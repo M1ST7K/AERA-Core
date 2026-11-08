@@ -11,6 +11,8 @@ import { describe, expect, it } from 'vitest'
 import { JobQueue } from './queue'
 import {
   syncableWorkspaces,
+  claimFairWorkspaces,
+  startWorkspaceIndex,
   DurableSyncWorker,
   JOB_TYPES,
   scheduleDurableSyncs,
@@ -67,6 +69,55 @@ describe('worker queue', () => {
       },
     }).tick()
     expect(q.stats().failed).toBe(1)
+  })
+})
+
+describe('durable worker cross-tenant fairness', () => {
+  it('shares four claims across tenants before taking a second job from any tenant', async () => {
+    const requests: string[] = []
+    const result = await claimFairWorkspaces(['ws_a', 'ws_b'], 4, 0, async (id) => {
+      requests.push(id)
+      return 1
+    })
+    expect(result.attempted).toBe(4)
+    expect(requests).toEqual(['ws_a', 'ws_b', 'ws_a', 'ws_b'])
+  })
+
+  it('rotates across more tenants than the concurrency budget on successive ticks', async () => {
+    const ids = ['ws_a', 'ws_b', 'ws_c', 'ws_d', 'ws_e', 'ws_f']
+    let cursor = 0
+    const attempted: string[] = []
+    for (let round = 0; round < 3; round += 1) {
+      const result = await claimFairWorkspaces(ids, 4, cursor, async (id) => {
+        attempted.push(id)
+        return 1
+      })
+      expect(result.attempted).toBe(4)
+      cursor = result.nextIndex
+    }
+    expect(attempted.slice(0, 6)).toEqual(ids)
+    expect(new Set(attempted)).toEqual(new Set(ids))
+  })
+
+  it('skips tenants without jobs, protects overall cap and rejects invalid claim counts', async () => {
+    const calls: string[] = []
+    const result = await claimFairWorkspaces(['empty', 'busy'], 3, 0, async (id) => {
+      calls.push(id)
+      return id === 'busy' ? 1 : 0
+    })
+    expect(result.attempted).toBe(3)
+    expect(calls.filter((id) => id === 'busy')).toHaveLength(3)
+    await expect(claimFairWorkspaces(['bad'], 4, 0, async () => 2))
+      .rejects.toThrow('SYNC_CLAIM_CONTRACT_VIOLATION')
+  })
+
+  it('uses a time-rotating initial tenant after restart without a durable process-local cursor', () => {
+    const ids = ['a', 'b', 'c']
+    expect(startWorkspaceIndex(ids, null, 0)).toBe(0)
+    expect(startWorkspaceIndex(ids, null, 30_000)).toBe(1)
+    expect(startWorkspaceIndex(ids, null, 60_000)).toBe(2)
+    expect(startWorkspaceIndex(ids, 'b', 60_000)).toBe(1)
+    expect(startWorkspaceIndex([], null, 30_000)).toBe(0)
   })
 })
 
