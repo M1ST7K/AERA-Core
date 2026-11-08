@@ -15,6 +15,19 @@ function safeLabel(value: string): string {
   )
 }
 
+/** Only UTC ISO timestamps from persisted health facts may enter the model. */
+function safeTimestamp(value: string | null | undefined): string {
+  if (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$/.test(value))
+    return 'unknown'
+  return Number.isFinite(Date.parse(value)) ? value : 'unknown'
+}
+
+/** Error is a diagnostic identifier, not a free-text provider response. */
+function safeErrorCode(value: string | null | undefined): string {
+  return typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value)
+    ? value : 'none_or_unverified'
+}
+
 /**
  * Describes only AERA's actually stored *canonical* rows, without disclosing source
  * payloads or pretending a technical OAuth connection grants the model all records.
@@ -58,7 +71,7 @@ export function sourceCoverageFacts(
        source.health.status === 'action_required')
       ? '; semantic_mapping=unverified' : ''
     lines.push(
-      `- source_id=${JSON.stringify(source.id)} source_name=${safeLabel(source.displayName)} status=${source.health.status} stored_active=${count} types=[${distribution || 'none'}]${mappingWarning}`,
+      `- source_id=${JSON.stringify(source.id)} source_name=${safeLabel(source.displayName)} status=${source.health.status} stored_active=${count} types=[${distribution || 'none'}]${mappingWarning} last_sync=${safeTimestamp(source.health.lastIncrementalSyncAt)} last_provider_read=${safeTimestamp(source.health.lastApiSuccessAt)} last_error=${safeErrorCode(source.health.lastErrorCode)}`,
     )
   }
   if (sources.length > visible.length)
