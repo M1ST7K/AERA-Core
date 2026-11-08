@@ -52,6 +52,9 @@ type IngestOptions = {
   connector: ConnectorDefinition
   now: () => Date
   newId: () => string
+  /** Only a leased poll/reconciliation may auto-retry a failed provider snapshot.
+   * Webhook delivery and ad-hoc event ingestion never retry earlier event IDs. */
+  retryFailedSnapshots?: boolean
 }
 
 /**
@@ -86,7 +89,8 @@ export async function ingestEvents(
       // An atomic store claim fences two workers; webhook/event replays remain immutable.
       // Provider event IDs can also come from webhook deliveries; those must never
       // be replayed automatically even when the eventType happens to say snapshot.
-      const claimed = event.eventType === 'snapshot' && !event.providerEventId
+      const claimed = options.retryFailedSnapshots === true &&
+        event.eventType === 'snapshot' && !event.providerEventId
         ? await repo.claimFailedRawEnvelope(
             raw.deduplicationKey, now().toISOString(), MAX_NORMALIZATION_ATTEMPTS,
             raw.payloadHash,
