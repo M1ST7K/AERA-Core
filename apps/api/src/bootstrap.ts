@@ -935,7 +935,10 @@ export async function bootstrapProductionApi(
     })
   }
 
-  const nativeImportProjectionScheduler = startNativeImportProjectionScheduler(runtime.store, nativeRecords, now)
+  const nativeImportProjectionScheduler = startNativeImportProjectionScheduler(
+    runtime.store, nativeRecords, now, 60_000,
+    async (workspaceId) => !(await isFrozen(workspaceId)),
+  )
 
   return {
     app,
