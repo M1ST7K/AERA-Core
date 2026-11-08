@@ -335,7 +335,7 @@ export interface WorkspaceRepository extends PlatformRepository {
   /** Atomic, tenant-scoped claim of an already failed snapshot. A dead-letter is never
    * automatically retried, and a pending claim needs a 30-minute stale lease to reclaim. */
   claimFailedRawEnvelope(
-    deduplicationKey: string, at: string, maxAttempts: number,
+    deduplicationKey: string, at: string, maxAttempts: number, expectedPayloadHash: string,
   ): Promise<RawIngestionEnvelope | undefined>
   /** Failed or dead-lettered rows must remain visible after a later HTTP-success sync. */
   hasUnprocessedRawEnvelopes(connectionId: string, mappingVersion: number | null): Promise<boolean>
@@ -870,9 +870,10 @@ export class MemoryTenantStore implements TenantStore {
       deletePaymentDecision: async (paymentId) => d.paymentDecisions.delete(paymentId),
 
       hasRawEnvelope: async (key) => d.raw.has(key),
-      claimFailedRawEnvelope: async (key, at, maxAttempts) => {
+      claimFailedRawEnvelope: async (key, at, maxAttempts, expectedPayloadHash) => {
         const previous = d.raw.get(key)
-        if (!previous || previous.processingAttempts >= maxAttempts) return undefined
+        if (!previous || previous.processingAttempts >= maxAttempts ||
+          previous.payloadHash !== expectedPayloadHash) return undefined
         const staleAt = Date.parse(at) - 30 * 60_000
         if (previous.processingStatus !== 'failed' &&
           !(previous.processingStatus === 'pending' &&
