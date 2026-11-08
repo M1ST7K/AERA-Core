@@ -23,7 +23,7 @@ import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HttpError, type Env } from './http'
-import { encodeTable, isLegacyXls, mapRows, parseCsv, parseXlsx } from './work-bytes'
+import { decodeImportBase64, encodeTable, isLegacyXls, mapRows, parseCsv, parseXlsx } from './work-bytes'
 
 type NativeRecords = {
   run(
@@ -566,15 +566,21 @@ function stringMap(value: unknown) {
 
 function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: string) {
   const format = typeof body.format === 'string' ? body.format : ''
+  if (format !== 'csv' && format !== 'xlsx' && format !== 'xls')
+    throw new WorkError('VALIDATION_FAILED', 'format')
   const fileName = typeof body.fileName === 'string' ? body.fileName : 'import'
-  const mode = body.mode === 'contact_and_deal' ? 'contact_and_deal' : 'entity'
+  if (body.mode !== 'entity' && body.mode !== 'contact_and_deal')
+    throw new WorkError('VALIDATION_FAILED', 'mode')
+  const mode = body.mode
   const entityType = mode === 'contact_and_deal' ? 'deal' : body.entityType
   if (typeof entityType !== 'string' || !RECORD.includes(entityType as RecordType))
     throw new WorkError('VALIDATION_FAILED', 'entityType')
-  const content = typeof body.contentBase64 === 'string' ? body.contentBase64 : ''
-  const bytes = Buffer.from(content, 'base64')
-  if (bytes.length < 1 || bytes.length > 5_000_000)
+  let bytes: Buffer
+  try {
+    bytes = decodeImportBase64(body.contentBase64)
+  } catch {
     throw new WorkError('VALIDATION_FAILED', 'contentBase64')
+  }
   if (format === 'xls' || isLegacyXls(bytes)) {
     return engine.failedImport({
       format: 'xls',
@@ -595,13 +601,16 @@ function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: s
   let table
   try {
     table = format === 'xlsx' ? parseXlsx(bytes) : parseCsv(new TextDecoder().decode(bytes))
-  } catch {
+  } catch (error) {
+    const code = error instanceof Error &&
+      /^(CSV_UNREADABLE|IMPORT_ROW_LIMIT|IMPORT_COLUMN_LIMIT|XLSX_COLUMN_LIMIT|XLSX_SHARED_STRINGS_LIMIT|HEADER_MISSING|HEADER_DUPLICATE)$/.test(error.message)
+      ? error.message : 'FILE_UNREADABLE'
     return engine.failedImport({
       format,
       fileName,
       entityType,
       mode,
-      code: 'FILE_UNREADABLE',
+      code,
       actorId,
     })
   }
