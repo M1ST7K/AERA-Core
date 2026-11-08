@@ -169,6 +169,48 @@ describe('MoySklad opt-in auto-sync boundary', () => {
     expect(paths[0]).not.toContain('order=')
   })
 
+  it('archives a consented MoySklad collection with the same Basic login credentials as its source', async () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad',
+      auth: { kind: 'basic' },
+      resources: [{ key: 'orders', entityType: 'order',
+        path: '/entity/customerorder', idPath: 'id' }],
+    })
+    if (!parsed.ok) throw new Error('Fixture REST config rejected')
+    const runtime = {
+      store: { forWorkspace: async () => ({
+        getConnection: async () => ({
+          providerKey: 'rest-api', health: { status: 'healthy' }, config: parsed.value,
+        }),
+        listConnectionPauses: async () => [],
+      }) },
+      vault: { get: async () => ({
+        username: 'test-user@example.invalid', password: 'test-password',
+      }) },
+    } as unknown as IntegrationRuntime
+    const headers: string[] = []
+    const transport: RestTransport = async (request) => {
+      expect(request.url.origin).toBe('https://api.moysklad.ru')
+      expect(request.url.pathname).toBe('/api/remap/1.2/entity/product')
+      headers.push(request.headers.authorization ?? '')
+      return {
+        status: 200, headers: {},
+        body: { meta: { size: 1 }, rows: [{ id: 'fixture-product', name: 'Fixture' }] },
+        bytes: 100, durationMs: 1,
+      }
+    }
+    const read = providerArchivePage(runtime,
+      { allowlist: ['api.moysklad.ru'] } as EgressPolicy, transport)
+    const result = await read({ ...pending, collection: 'product' }, at)
+    expect(result.rows).toHaveLength(1)
+    expect(result.rows[0]?.id).toBe('fixture-product')
+    expect(headers).toEqual([
+      `Basic ${Buffer.from('test-user@example.invalid:test-password').toString('base64')}`,
+    ])
+    expect(JSON.stringify(result)).not.toContain('test-password')
+  })
+
   it('backs off on provider 429 without immediately requesting the same credentials twice', async () => {
     const s = setup()
     s.readPage.mockRejectedValueOnce(new ConnectorError('RATE_LIMITED', 'rate', {
