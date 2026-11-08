@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { parseRestConfig } from '@aera/connector-rest'
+import { createRawEnvelope } from '@aera/connector-sdk'
+import { createRestConnector, parseRestConfig } from '@aera/connector-rest'
 import { googleAnalyticsTrafficMap } from '@aera/connector-presets'
 import { appendLegacyGa4Traffic } from './registry'
 
@@ -61,6 +62,59 @@ describe('GA4 purchases-only OAuth compatibility', () => {
     expect((withCurrency.resources[1]?.body as Record<string, unknown>)['currencyCode'])
       .toBe('RUB')
     expect(googleAnalyticsTrafficMap({ currency: 'RUB' })).toHaveProperty('currency.fixed', 'RUB')
+  })
+
+  it('normalizes historical GA4 organic visits without inventing an advertising campaign', async () => {
+    const legacy = appendLegacyGa4Traffic(savedGa4())
+    const connector = createRestConnector({
+      config: legacy,
+      defaultFieldMaps: { traffic: googleAnalyticsTrafficMap({}) },
+      transport: async () => ({
+        status: 200, headers: {}, bytes: 200, durationMs: 1,
+        body: { rows: [{
+          dimensionValues: [
+            { value: '20261107' }, { value: 'google' }, { value: 'organic' },
+            { value: 'google / organic' }, { value: '(not set)' },
+            { value: '(not set)' }, { value: '/home' },
+          ],
+          metricValues: [
+            { value: '13' }, { value: '9' }, { value: '8' },
+            { value: '21' }, { value: '2' }, { value: '1' },
+            { value: '0' }, { value: '0' },
+          ],
+        }] },
+      }),
+    })
+    const ctx = {
+      workspaceId: 'workspace', connectionId: 'ga4', credentials: { token: 'test-only' },
+      config: {}, historyFrom: '2026-11-01T00:00:00.000Z',
+      now: () => new Date('2026-11-08T00:00:00.000Z'),
+      logger: { info() {}, warn() {}, error() {} },
+    }
+    const cursor = JSON.stringify({ v: 1, r: 1, page: null, seen: 0, hw: {}, pending: {} })
+    const scanned = await connector.runIncrementalSync(ctx, cursor)
+    expect(scanned.events).toHaveLength(1)
+    const event = scanned.events[0]!
+    expect(event.payload).toMatchObject({
+      sessions: 13, active_users: 9, views: 21, utm_source: 'google',
+    })
+    const envelope = createRawEnvelope({
+      id: 'raw_ga4_traffic', workspaceId: 'workspace', connectionId: 'ga4',
+      providerKey: 'rest-api', providerVersion: '1', connectorVersion: '1.0.0',
+      mappingVersion: null, receivedAt: ctx.now().toISOString(), event,
+    })
+    const normalized = await connector.normalize({ envelope, payload: event.payload })
+    expect(normalized[0]).toMatchObject({
+      canonicalType: 'marketing_performance',
+      attributes: { sessions: 13, activeUsers: 9, views: 21 },
+    })
+    expect(normalized[0]?.attributes).not.toHaveProperty('spend')
+    // GA4 permits non-ad traffic where the campaign ID is absent altogether.
+    const missingCampaign = { ...event.payload }
+    delete missingCampaign['campaign_id']
+    const organic = await connector.normalize({ envelope, payload: missingCampaign })
+    expect(organic[0]?.attributes).not.toHaveProperty('campaignId')
+    expect(organic[0]?.attributes.sessions).toBe(13)
   })
 
   it('does not widen arbitrary REST origins, OAuth clients, or already upgraded sources', () => {

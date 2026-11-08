@@ -1052,10 +1052,16 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         }
         case 'marketing_performance': {
           const campaign = typeof payload['campaign_id'] === 'string' ? payload['campaign_id'] : ''
-          if (!campaign || (money && money.amountMinor < 0))
+          // Organic and direct GA4 traffic is reported without an ad campaign.
+          // A real, nonnegative visit/page-view counter is sufficient for a
+          // no-spend analytics row; advertising spend still needs its campaign ID.
+          const observedTraffic = !money && (['sessions', 'active_users', 'views'] as const)
+            .some((key) => typeof payload[key] === 'number' &&
+              Number.isSafeInteger(payload[key]) && (payload[key] as number) >= 0)
+          if ((!campaign && !observedTraffic) || (money && money.amountMinor < 0))
             throw new ConnectorError(
               'MAPPING_INVALID',
-              'Marketing row has no campaign or a negative cost',
+              'Marketing row has neither campaign nor valid traffic, or has negative spend',
             )
           const name = typeof payload['campaign_name'] === 'string' ? payload['campaign_name'] : ''
           const account =
@@ -1074,7 +1080,7 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
                 // An ad report row covers one calendar day: the row's business date.
                 periodStart: envelope.occurredAt.slice(0, 10),
                 periodEnd: envelope.occurredAt.slice(0, 10),
-                campaignId: campaign,
+                ...(campaign ? { campaignId: campaign } : {}),
                 ...(name ? { campaignName: name } : {}),
                 ...(account ? { adAccountId: account } : {}),
                 ...(money ? { spend: money } : {}),

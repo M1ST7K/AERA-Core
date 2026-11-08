@@ -180,7 +180,7 @@ export function validateMapping(
       if (map[field] && type !== 'marketing_performance')
         add(k, field, 'FIELD_NOT_ALLOWED_FOR_TYPE')
     if (type === 'marketing_performance') {
-      if (!map.campaignId) add(k, 'campaignId', 'CAMPAIGN_REQUIRED')
+      if (map.spend && !map.campaignId) add(k, 'campaignId', 'CAMPAIGN_REQUIRED')
       if (!resource.createdAtPath) add(k, 'createdAtPath', 'DATE_REQUIRED')
     }
     if ((map.messageDirection || map.messageClosed) && type !== 'communication')
