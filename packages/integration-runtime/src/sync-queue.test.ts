@@ -6,6 +6,7 @@ import {
   enqueueSyncJob,
   leaseHeartbeatMs,
   MemoryTenantStore,
+  runSync,
   SyncLeaseLostError,
   type SyncPolicy,
   type TenantStore,
@@ -118,6 +119,45 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       await h.close()
     }
   }
+
+  it(
+    'preserves a bounded scan cursor and degraded health until all remaining pages finish',
+    withHarness(async (h) => {
+      h.script((cursor) => cursor === null
+        ? page('resume-from-page-2', true)
+        : page('fully-read', false))
+      const source = await h.repo.getConnection(CRM)
+      if (!source) throw new Error('No fixture connection')
+      const credentials = await h.runtime.vault.get(h.repo, {
+        workspaceId: DEMO_WORKSPACE_ID, connectionId: CRM,
+      })
+      const syncDeps = {
+        repo: h.repo, connector: h.runtime.connectorFor(source),
+        credentials, now: h.now, newId: () => 'unused-empty-batch',
+        logger: { info() {}, warn() {}, error() {} },
+        policy: POLICY,
+        maxPages: 1,
+      }
+      const first = await runSync(syncDeps, CRM, 'incremental')
+      expect(first.job).toMatchObject({
+        state: 'partial', cursor: 'resume-from-page-2',
+      })
+      expect(first.job.warnings).toContain('SYNC_SCAN_INCOMPLETE')
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe('resume-from-page-2')
+      expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
+        status: 'degraded', lastErrorCode: 'SYNC_SCAN_INCOMPLETE',
+      })
+
+      const second = await runSync(syncDeps, CRM, 'incremental')
+      expect(second.job.state).toBe('succeeded')
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe('fully-read')
+      const healed = (await h.repo.getConnection(CRM))?.health
+      expect(healed?.status).toBe('healthy')
+      expect(healed?.lastErrorCode).toBeUndefined()
+      expect(healed?.errorCount).toBe(0)
+    }),
+    TIMEOUT,
+  )
 
   it(
     'atomically claims only identical failed snapshots and does not replay processed or dead letters',
