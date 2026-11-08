@@ -998,7 +998,7 @@ export class DrizzleTenantStore implements TenantStore {
           .limit(1)
         return row !== undefined
       },
-      async claimFailedRawEnvelope(key, at, maxAttempts) {
+      async claimFailedRawEnvelope(key, at, maxAttempts, expectedPayloadHash) {
         if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 10)
           throw new Error('Invalid retry limit')
         const staleBefore = new Date(Date.parse(at) - 30 * 60_000).toISOString()
@@ -1010,6 +1010,7 @@ export class DrizzleTenantStore implements TenantStore {
           .where(and(
             W(s.rawIngestionEnvelopes),
             eq(s.rawIngestionEnvelopes.deduplicationKey, key),
+            eq(s.rawIngestionEnvelopes.payloadHash, expectedPayloadHash),
             lt(s.rawIngestionEnvelopes.processingAttempts, maxAttempts),
             or(
               eq(s.rawIngestionEnvelopes.processingStatus, 'failed'),
