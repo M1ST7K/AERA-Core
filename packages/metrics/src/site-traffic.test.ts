@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest'
+import { NO_CAPABILITIES, type CanonicalRecord, type Connection } from '@aera/domain'
+import { siteTrafficForPeriod } from './site-traffic'
+
+const period = { from: '2026-10-10T00:00:00.000Z', to: '2026-11-09T00:00:00.000Z' }
+const connection = (id: string, template: string, health: Connection['health']['status'] = 'healthy'): Connection => ({
+  id, workspaceId: 'ws', kind: 'business', position: 1, providerKey: 'rest',
+  providerVersion: '1', displayName: id, accountDescriptor: id, category: 'analytics',
+  capabilities: { ...NO_CAPABILITIES, marketingPerformance: true },
+  health: { status: health, errorCount: 0 },
+  createdAt: period.from, config: { template },
+})
+const record = (connectionId: string, sessions: number, date = '2026-11-01T00:00:00.000Z',
+  extra: Partial<CanonicalRecord['attributes']> = {}): CanonicalRecord => ({
+  id: `${connectionId}:${date}:${sessions}`, workspaceId: 'ws', connectionId,
+  canonicalType: 'marketing_performance',
+  source: { providerEntityType: 'traffic_by_source', providerEntityId: `${date}:${sessions}` },
+  mappingVersion: 1, attributes: { sessions, ...extra }, relations: {}, identifiers: [],
+  crossReferences: [], presentFields: [], occurredAt: date, updatedAt: date, deleted: false,
+  provenance: { provider: 'rest', connectorVersion: '1' },
+})
+
+describe('site-traffic report selection', () => {
+  it('reads Metrica visits without counting daily rows as single sessions', () => {
+    const metrica = connection('metrica', 'yandex_metrica')
+    const answer = siteTrafficForPeriod([metrica], [record('metrica', 134),
+      record('metrica', 61, '2026-11-02T00:00:00.000Z')], period)
+    expect(answer.visits).toBe(195)
+    expect(answer.connection?.id).toBe('metrica')
+    expect(answer.records).toHaveLength(2)
+  })
+  it('selects one analytics source; GA4 plus Metrica must never double visits', () => {
+    const sources = [connection('ga', 'google-analytics'), connection('metrica', 'yandex_metrica')]
+    expect(siteTrafficForPeriod(sources, [record('ga', 100), record('metrica', 50)], period).visits).toBe(50)
+    expect(siteTrafficForPeriod(sources, [record('ga', 100)], period).visits).toBe(100)
+  })
+  it('does not mislabel ad spend or unrelated records as site visitors', () => {
+    const sources = [connection('ads', 'yandex-direct'), connection('metrica', 'yandex_metrica')]
+    const ads = record('ads', 500, undefined, { spend: { amountMinor: 300, currency: 'RUB' } })
+    expect(siteTrafficForPeriod(sources, [ads], period).visits).toBeNull()
+  })
+  it('returns zero visits in an empty period only when a source actually has traffic records', () => {
+    const metrica = connection('metrica', 'yandex_metrica')
+    const older = record('metrica', 130, '2026-10-01T00:00:00.000Z')
+    expect(siteTrafficForPeriod([metrica], [older], period).visits).toBe(0)
+    expect(siteTrafficForPeriod([metrica], [], period).visits).toBeNull()
+  })
+  it('prefers an available healthy GA4 source over stale Metrica, without merging both', () => {
+    const sources = [connection('metrica', 'yandex_metrica', 'degraded'), connection('ga', 'google-analytics')]
+    expect(siteTrafficForPeriod(sources, [record('metrica', 40), record('ga', 80)], period).visits).toBe(80)
+  })
+})

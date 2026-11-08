@@ -1,0 +1,54 @@
+import { isInPeriod, type CanonicalRecord, type Connection, type Period } from '@aera/domain'
+
+export type SiteTraffic = {
+  /** Exactly one source, so connecting both GA4 and Metrica never doubles visits. */
+  connection: Connection | null
+  /** Its daily/source-granular records inside the requested period. */
+  records: CanonicalRecord[]
+  /** A null value means that no usable site traffic source has reported any visits. */
+  visits: number | null
+}
+
+/**
+ * Deterministic fallback for traffic statistics without first-party event tracking.
+ * Only canonical, tenant-bound read-only reports from recognized analytics presets count.
+ * Advertising reports with clicks/impressions/spend are never visitor statistics.
+ */
+export function siteTrafficForPeriod(
+  connections: readonly Connection[],
+  records: readonly CanonicalRecord[],
+  period: Period,
+): SiteTraffic {
+  const supported = (connection: Connection) =>
+    connection.providerKey === 'rest' &&
+    connection.health.status !== 'disconnected' &&
+    (connection.config?.['template'] === 'yandex_metrica' ||
+      connection.config?.['template'] === 'google-analytics')
+  const candidates = connections.filter(supported).sort((a, b) => {
+    // Prefer a healthy source, then Metrica; do not add independent analytics counters.
+    const healthRank = (c: Connection) => c.health.status === 'healthy' ? 0 : 1
+    return healthRank(a) - healthRank(b) ||
+      Number(b.config?.['template'] === 'yandex_metrica') -
+        Number(a.config?.['template'] === 'yandex_metrica') ||
+      a.id.localeCompare(b.id)
+  })
+  for (const connection of candidates) {
+    const all = records.filter((record) =>
+      !record.deleted &&
+      record.connectionId === connection.id &&
+      record.canonicalType === 'marketing_performance' &&
+      record.attributes.spend === undefined &&
+      typeof record.attributes.sessions === 'number' &&
+      Number.isSafeInteger(record.attributes.sessions) &&
+      record.attributes.sessions >= 0,
+    )
+    if (!all.length) continue
+    const current = all.filter((record) => isInPeriod(record.occurredAt, period))
+    return {
+      connection,
+      records: current,
+      visits: current.reduce((sum, record) => sum + record.attributes.sessions!, 0),
+    }
+  }
+  return { connection: null, records: [], visits: null }
+}
