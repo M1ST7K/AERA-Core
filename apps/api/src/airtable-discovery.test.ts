@@ -5,6 +5,7 @@ import {
   listAirtableTables,
   PendingAirtableSelections,
   airtableFieldMappingAuthorized,
+  airtablePrimaryLabelField,
 } from './airtable-discovery'
 import type { SafeRequest } from '@aera/connector-rest'
 
@@ -23,6 +24,30 @@ function grant() {
 }
 
 describe('Airtable OAuth post-consent selection', () => {
+  it('chooses only the provider-declared authorized primary text field as a display label', async () => {
+    const primaryFieldId = 'fld11111111111111'
+    const statusFieldId = 'fld22222222222222'
+    const transport = async (_request: SafeRequest) => ({
+      status: 200, headers: {}, bytes: 10, durationMs: 1,
+      body: { tables: [{
+        id: TABLE, name: 'Клиенты', primaryFieldId,
+        fields: [
+          { id: primaryFieldId, name: 'Клиент', type: 'singleLineText' },
+          { id: statusFieldId, name: 'Статус', type: 'singleSelect' },
+        ],
+      }] },
+    })
+    const [table] = await listAirtableTables({
+      accessToken: 'synthetic', policy: {} as never, transport,
+    }, BASE)
+    expect(table?.primaryFieldId).toBe(primaryFieldId)
+    expect(airtablePrimaryLabelField(table)).toBe(primaryFieldId)
+    expect(airtablePrimaryLabelField({ ...table!, primaryFieldId: statusFieldId })).toBeUndefined()
+    expect(airtablePrimaryLabelField({ ...table!, primaryFieldId: 'fld99999999999999' })).toBeUndefined()
+    expect(airtablePrimaryLabelField({ ...table!, fields: [] })).toBeUndefined()
+    expect(airtablePrimaryLabelField(undefined)).toBeUndefined()
+  })
+
   it('maps only field IDs granted by the selected table and rejects cross-table or wrong types', () => {
     const schema = { id: TABLE, name: 'Встречи', fields: [
       { id: 'fld11111111111111', name: 'Сумма / потенциал', type: 'currency' },
