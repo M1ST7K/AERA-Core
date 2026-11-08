@@ -177,7 +177,10 @@ async function createWebhookSource(
       sourceIdentity: `webhook-preset:${input.preset.id}${input.flowKey ? `:${input.flowKey}` : ''}`,
       credentials: { webhookSecret: secret },
       actorId: input.actorId,
-      config: { verification: 'token', template: input.preset.id, entityTypes: input.entityTypes,
+      config: {
+        verification: 'token',
+        template: input.preset.id,
+        entityTypes: input.entityTypes,
         ...(input.flowKey ? { flowKey: input.flowKey } : {}),
       },
       mapping: {
@@ -305,7 +308,14 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
 
     if (preset.method === 'integrator')
       return c.json<ActivatedPresetSourceDto>(
-        await createIntegratorSource(repo, deps, preset, displayName, actorId, body['values'] === undefined ? {} : valuesOf(body)),
+        await createIntegratorSource(
+          repo,
+          deps,
+          preset,
+          displayName,
+          actorId,
+          body['values'] === undefined ? {} : valuesOf(body),
+        ),
         201,
       )
 
