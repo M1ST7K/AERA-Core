@@ -422,8 +422,7 @@ async function executeLeasedSync(
           reason: item.reason ?? 'switched_off',
         })
       const pageStats = await ingestEvents(
-        { repo, connection, connector, now, newId: deps.newId,
-          retryFailedSnapshots: true },
+        { repo, connection, connector, now, newId: deps.newId, retryFailedSnapshots: true },
         batch.events,
       )
       accumulate(stats, pageStats)
@@ -452,18 +451,28 @@ async function executeLeasedSync(
         break
       }
     }
-    if (!scanComplete && !haltedOnFailedPage && !haltedOnMissingExternalId &&
-      !job.warnings.includes('SYNC_SCAN_INCOMPLETE'))
+    if (
+      !scanComplete &&
+      !haltedOnFailedPage &&
+      !haltedOnMissingExternalId &&
+      !job.warnings.includes('SYNC_SCAN_INCOMPLETE')
+    )
       job.warnings.push('SYNC_SCAN_INCOMPLETE')
     const unresolvedRaw = await repo.hasUnprocessedRawEnvelopes(
-      connectionId, ctx.mapping?.version ?? null,
+      connectionId,
+      ctx.mapping?.version ?? null,
     )
     if (unresolvedRaw && !job.warnings.includes('UNRESOLVED_RAW_FAILURES'))
       job.warnings.push('UNRESOLVED_RAW_FAILURES')
     // 403 on one optional category is still a partial provider scan, never complete coverage.
-    job.state = stats.failed > 0 || !scanComplete || unavailable.size > 0 || unresolvedRaw ||
+    job.state =
+      stats.failed > 0 ||
+      !scanComplete ||
+      unavailable.size > 0 ||
+      unresolvedRaw ||
       haltedOnMissingExternalId
-      ? 'partial' : 'succeeded'
+        ? 'partial'
+        : 'succeeded'
     if (stats.unmappedStatuses > 0) job.warnings.push('UNMAPPED_STATUSES')
     // Provider access and a successful fetch do not make Airtable data analytics-ready.
     // Never mark its source healthy while its statuses remain unmapped.
@@ -477,15 +486,19 @@ async function executeLeasedSync(
     // records. A failed row, denied resource or unfinished bounded scan must be visible
     // as degraded rather than the misleading green "healthy" state.
     const incomplete = job.state === 'partial'
-    const failureObservedNow = stats.failed > 0 || unavailable.size > 0 ||
-      (!scanComplete && !haltedOnFailedPage) || haltedOnMissingExternalId
-    const incompleteCode = stats.failed > 0 || unresolvedRaw
-      ? 'NORMALIZATION_FAILED'
-      : haltedOnMissingExternalId
-        ? 'PROVIDER_SCHEMA_CHANGED'
-        : unavailable.size > 0
-          ? 'RESOURCE_UNAVAILABLE'
-          : 'SYNC_SCAN_INCOMPLETE'
+    const failureObservedNow =
+      stats.failed > 0 ||
+      unavailable.size > 0 ||
+      (!scanComplete && !haltedOnFailedPage) ||
+      haltedOnMissingExternalId
+    const incompleteCode =
+      stats.failed > 0 || unresolvedRaw
+        ? 'NORMALIZATION_FAILED'
+        : haltedOnMissingExternalId
+          ? 'PROVIDER_SCHEMA_CHANGED'
+          : unavailable.size > 0
+            ? 'RESOURCE_UNAVAILABLE'
+            : 'SYNC_SCAN_INCOMPLETE'
     // Clients read both source health and the latest sync-job DTO. A partial job
     // without errorCode used to look like a successful import in job history.
     if (job.state === 'partial') job.errorCode = incompleteCode
@@ -496,9 +509,11 @@ async function executeLeasedSync(
       return {
         ...corrected,
         status: airtableMappingRequired ? 'action_required' : incomplete ? 'degraded' : 'healthy',
-        ...((airtableMappingRequired || incomplete) ? {
-          lastErrorCode: airtableMappingRequired ? 'MAPPING_REQUIRED' : incompleteCode,
-        } : {}),
+        ...(airtableMappingRequired || incomplete
+          ? {
+              lastErrorCode: airtableMappingRequired ? 'MAPPING_REQUIRED' : incompleteCode,
+            }
+          : {}),
         lastApiSuccessAt: now().toISOString(),
         ...(kind === 'reconciliation'
           ? { lastReconciliationAt: now().toISOString() }
@@ -515,22 +530,27 @@ async function executeLeasedSync(
     // mapping remain. An HTTP-success scan with skipped duplicate failures cannot erase it.
     if (!unresolvedRaw && stats.failed === 0)
       await repo.clearDataQualityIssues(
-        (i) => i.connectionId === connectionId && i.section === 'sync_failures' &&
+        (i) =>
+          i.connectionId === connectionId &&
+          i.section === 'sync_failures' &&
           i.code === 'NORMALIZATION_FAILED',
       )
     // Rows without provider IDs have no canonical/raw envelope to retry. This issue remains
     // actionable until the source schema or its ID mapping is repaired and a full page reads.
     if (haltedOnMissingExternalId)
-      await repo.upsertDataQualityIssue({
-        section: 'connection_health',
-        code: 'PROVIDER_SCHEMA_CHANGED',
-        severity: 'high',
-        connectionId,
-        affectedMetrics: [],
-        messageKey: 'dq.connection.PROVIDER_SCHEMA_CHANGED',
-        messageParams: { connection: connection.displayName },
-        recommendedActionKey: 'dq.action.checkSourceSettings',
-      }, now().toISOString())
+      await repo.upsertDataQualityIssue(
+        {
+          section: 'connection_health',
+          code: 'PROVIDER_SCHEMA_CHANGED',
+          severity: 'high',
+          connectionId,
+          affectedMetrics: [],
+          messageKey: 'dq.connection.PROVIDER_SCHEMA_CHANGED',
+          messageParams: { connection: connection.displayName },
+          recommendedActionKey: 'dq.action.checkSourceSettings',
+        },
+        now().toISOString(),
+      )
     // Re-raised by every successful pass while the account keeps the resource switched off or
     // the connected user still lacks read rights on it.
     for (const [resource, { canonicalType, reason }] of unavailable)

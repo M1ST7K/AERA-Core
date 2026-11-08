@@ -1,4 +1,9 @@
-import { ConnectorError, createRawEnvelope, type ConnectorDefinition, type SyncBatch } from '@aera/connector-sdk'
+import {
+  ConnectorError,
+  createRawEnvelope,
+  type ConnectorDefinition,
+  type SyncBatch,
+} from '@aera/connector-sdk'
 import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
 import type { ErrorCode, SyncJob } from '@aera/domain'
 import {
@@ -125,41 +130,56 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
     withHarness(async (h) => {
       const original = await h.repo.getCursor(CRM, 'incremental')
       const event = {
-        providerEntityType: 'contact', providerEntityId: 'identified-customer',
-        eventType: 'snapshot' as const, occurredAt: h.now().toISOString(),
+        providerEntityType: 'contact',
+        providerEntityId: 'identified-customer',
+        eventType: 'snapshot' as const,
+        occurredAt: h.now().toISOString(),
         payload: { label: 'Identified customer' },
       }
       h.script(() => ({
-        events: [event], nextCursor: 'unsafe-after-dropped-record', hasMore: false,
+        events: [event],
+        nextCursor: 'unsafe-after-dropped-record',
+        hasMore: false,
         warnings: ['RECORD_WITHOUT_EXTERNAL_ID'],
       }))
       await h.enqueue('invalid-external-id')
       expect(await h.tick()).toBe(1)
       expect(await h.job('invalid-external-id')).toMatchObject({
-        state: 'partial', errorCode: 'PROVIDER_SCHEMA_CHANGED', recordsFetched: 1,
+        state: 'partial',
+        errorCode: 'PROVIDER_SCHEMA_CHANGED',
+        recordsFetched: 1,
       })
       expect(await h.repo.getCursor(CRM, 'incremental')).toBe(original)
       expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
-        status: 'degraded', lastErrorCode: 'PROVIDER_SCHEMA_CHANGED',
+        status: 'degraded',
+        lastErrorCode: 'PROVIDER_SCHEMA_CHANGED',
       })
-      expect((await h.repo.listDataQualityIssues()).some(
-        issue => issue.connectionId === CRM && issue.code === 'PROVIDER_SCHEMA_CHANGED',
-      )).toBe(true)
+      expect(
+        (await h.repo.listDataQualityIssues()).some(
+          (issue) => issue.connectionId === CRM && issue.code === 'PROVIDER_SCHEMA_CHANGED',
+        ),
+      ).toBe(true)
       // Once the upstream ID mapping is repaired, the same previously processed
       // row deduplicates; no duplicate customer and no lost page checkpoint.
       h.script(() => ({
-        events: [event], nextCursor: 'safe-after-repaired-id', hasMore: false,
+        events: [event],
+        nextCursor: 'safe-after-repaired-id',
+        hasMore: false,
       }))
       await h.enqueue('repaired-external-id')
       expect(await h.tick()).toBe(1)
       expect(await h.job('repaired-external-id')).toMatchObject({
-        state: 'succeeded', duplicates: 1, errorCode: null,
+        state: 'succeeded',
+        duplicates: 1,
+        errorCode: null,
       })
       expect(await h.repo.getCursor(CRM, 'incremental')).toBe('safe-after-repaired-id')
       expect((await h.repo.getConnection(CRM))?.health.status).toBe('healthy')
-      expect((await h.repo.listDataQualityIssues()).some(
-        issue => issue.connectionId === CRM && issue.code === 'PROVIDER_SCHEMA_CHANGED',
-      )).toBe(false)
+      expect(
+        (await h.repo.listDataQualityIssues()).some(
+          (issue) => issue.connectionId === CRM && issue.code === 'PROVIDER_SCHEMA_CHANGED',
+        ),
+      ).toBe(false)
     }),
     TIMEOUT,
   )
@@ -168,18 +188,22 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
     'preserves a bounded scan cursor and degraded health until all remaining pages finish',
     withHarness(async (h) => {
       const startingCursor = await h.repo.getCursor(CRM, 'incremental')
-      h.script((cursor) => cursor === startingCursor
-        ? page('resume-from-page-2', true)
-        : page('fully-read', false))
+      h.script((cursor) =>
+        cursor === startingCursor ? page('resume-from-page-2', true) : page('fully-read', false),
+      )
       const source = await h.repo.getConnection(CRM)
       if (!source) throw new Error('No fixture connection')
       const credentials = await h.runtime.vault.get(h.repo, {
-        workspaceId: DEMO_WORKSPACE_ID, connectionId: CRM,
+        workspaceId: DEMO_WORKSPACE_ID,
+        connectionId: CRM,
       })
       let jobSequence = 0
       const syncDeps = {
-        repo: h.repo, connector: h.runtime.connectorFor(source),
-        credentials, now: h.now, newId: () => `qa-sync-${++jobSequence}`,
+        repo: h.repo,
+        connector: h.runtime.connectorFor(source),
+        credentials,
+        now: h.now,
+        newId: () => `qa-sync-${++jobSequence}`,
         logger: { info() {}, warn() {}, error() {} },
         policy: POLICY,
         maxPages: 1,
@@ -190,7 +214,8 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       expect(first.job.warnings).toContain('SYNC_SCAN_INCOMPLETE')
       expect(await h.repo.getCursor(CRM, 'incremental')).toBe('resume-from-page-2')
       expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
-        status: 'degraded', lastErrorCode: 'SYNC_SCAN_INCOMPLETE',
+        status: 'degraded',
+        lastErrorCode: 'SYNC_SCAN_INCOMPLETE',
       })
 
       const second = await runSync(syncDeps, CRM, 'incremental')
@@ -209,19 +234,26 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
     withHarness(async (h) => {
       const initial = await h.repo.getCursor(CRM, 'incremental')
       h.script((cursor) =>
-        cursor === initial ? page('after-first-page', true) : page('complete', false))
+        cursor === initial ? page('after-first-page', true) : page('complete', false),
+      )
       const source = await h.repo.getConnection(CRM)
       if (!source) throw new Error('No fixture connection')
       const credentials = await h.runtime.vault.get(h.repo, {
-        workspaceId: DEMO_WORKSPACE_ID, connectionId: CRM,
+        workspaceId: DEMO_WORKSPACE_ID,
+        connectionId: CRM,
       })
       const enrichment = vi.fn(async () => {})
       let sequence = 0
       const syncDeps = {
-        repo: h.repo, connector: h.runtime.connectorFor(source),
-        credentials, now: h.now, newId: () => `qa-enrichment-${++sequence}`,
+        repo: h.repo,
+        connector: h.runtime.connectorFor(source),
+        credentials,
+        now: h.now,
+        newId: () => `qa-enrichment-${++sequence}`,
         logger: { info() {}, warn() {}, error() {} },
-        policy: POLICY, maxPages: 1, afterSuccessfulSync: enrichment,
+        policy: POLICY,
+        maxPages: 1,
+        afterSuccessfulSync: enrichment,
       }
       const partial = await runSync(syncDeps, CRM, 'incremental')
       expect(partial.job.state).toBe('partial')
@@ -243,51 +275,87 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
     withHarness(async (h) => {
       const at = h.now().toISOString()
       const raw = createRawEnvelope({
-        id: 'raw_claim_test', workspaceId: DEMO_WORKSPACE_ID, connectionId: CRM,
-        providerKey: 'mock-crm', providerVersion: '1',
-        connectorVersion: '1.0.0', mappingVersion: null,
+        id: 'raw_claim_test',
+        workspaceId: DEMO_WORKSPACE_ID,
+        connectionId: CRM,
+        providerKey: 'mock-crm',
+        providerVersion: '1',
+        connectorVersion: '1.0.0',
+        mappingVersion: null,
         receivedAt: at,
         event: {
-          providerEntityType: 'contact', providerEntityId: 'claim-example',
-          eventType: 'snapshot', occurredAt: at, payload: { label: 'safe-fixture' },
+          providerEntityType: 'contact',
+          providerEntityId: 'claim-example',
+          eventType: 'snapshot',
+          occurredAt: at,
+          payload: { label: 'safe-fixture' },
         },
       })
       await h.repo.saveRawEnvelope({
-        ...raw, processingStatus: 'failed', processingAttempts: 1,
+        ...raw,
+        processingStatus: 'failed',
+        processingAttempts: 1,
         lastError: 'SyntheticError',
       })
       expect(await h.repo.hasUnprocessedRawEnvelopes(CRM, null)).toBe(true)
-      const first = await h.repo.claimFailedRawEnvelope(raw.deduplicationKey, at, 3, raw.payloadHash)
+      const first = await h.repo.claimFailedRawEnvelope(
+        raw.deduplicationKey,
+        at,
+        3,
+        raw.payloadHash,
+      )
       expect(first).toMatchObject({
-        id: raw.id, processingStatus: 'pending', processingAttempts: 1,
+        id: raw.id,
+        processingStatus: 'pending',
+        processingAttempts: 1,
       })
       // A second worker cannot claim an in-progress row; wrong payload hashes cannot
       // take over even after a crashed claim becomes stale.
-      expect(await h.repo.claimFailedRawEnvelope(raw.deduplicationKey, at, 3, raw.payloadHash))
-        .toBeUndefined()
+      expect(
+        await h.repo.claimFailedRawEnvelope(raw.deduplicationKey, at, 3, raw.payloadHash),
+      ).toBeUndefined()
       const recoveredAt = new Date(h.clock.t + 31 * 60_000).toISOString()
-      expect(await h.repo.claimFailedRawEnvelope(raw.deduplicationKey, recoveredAt, 3,
-        'a'.repeat(64))).toBeUndefined()
+      expect(
+        await h.repo.claimFailedRawEnvelope(raw.deduplicationKey, recoveredAt, 3, 'a'.repeat(64)),
+      ).toBeUndefined()
       const reclaimed = await h.repo.claimFailedRawEnvelope(
-        raw.deduplicationKey, recoveredAt, 3, raw.payloadHash,
+        raw.deduplicationKey,
+        recoveredAt,
+        3,
+        raw.payloadHash,
       )
       expect(reclaimed?.processingStatus).toBe('pending')
       expect(reclaimed?.processingAttempts).toBe(1)
       await h.repo.saveRawEnvelope({
-        ...reclaimed!, processingStatus: 'processed', processingAttempts: 2,
-        processedAt: recoveredAt, lastError: null,
+        ...reclaimed!,
+        processingStatus: 'processed',
+        processingAttempts: 2,
+        processedAt: recoveredAt,
+        lastError: null,
       })
       expect(await h.repo.hasUnprocessedRawEnvelopes(CRM, null)).toBe(false)
-      expect(await h.repo.claimFailedRawEnvelope(raw.deduplicationKey,
-        new Date(h.clock.t + 2 * 3_600_000).toISOString(), 3, raw.payloadHash))
-        .toBeUndefined()
+      expect(
+        await h.repo.claimFailedRawEnvelope(
+          raw.deduplicationKey,
+          new Date(h.clock.t + 2 * 3_600_000).toISOString(),
+          3,
+          raw.payloadHash,
+        ),
+      ).toBeUndefined()
       await h.repo.saveRawEnvelope({
-        ...reclaimed!, processingStatus: 'dead_lettered', processingAttempts: 3,
+        ...reclaimed!,
+        processingStatus: 'dead_lettered',
+        processingAttempts: 3,
       })
       expect(await h.repo.hasUnprocessedRawEnvelopes(CRM, null)).toBe(true)
-      expect(await h.repo.claimFailedRawEnvelope(raw.deduplicationKey,
-        new Date(h.clock.t + 3 * 3_600_000).toISOString(), 3, raw.payloadHash))
-        .toBeUndefined()
+      expect(
+        await h.repo.claimFailedRawEnvelope(
+          raw.deduplicationKey,
+          new Date(h.clock.t + 3 * 3_600_000).toISOString(),
+          3,
+          raw.payloadHash,
+        ),
+      ).toBeUndefined()
     }),
     TIMEOUT,
   )
@@ -298,64 +366,88 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       // Exactly the same upstream snapshot must be recovered after the mapper is fixed.
       const startingCursor = await h.repo.getCursor(CRM, 'incremental')
       const event = {
-        providerEntityType: 'contact', providerEntityId: 'recovered-contact-1',
-        eventType: 'snapshot' as const, occurredAt: h.now().toISOString(),
+        providerEntityType: 'contact',
+        providerEntityId: 'recovered-contact-1',
+        eventType: 'snapshot' as const,
+        occurredAt: h.now().toISOString(),
         payload: { label: 'Recovered customer' },
       }
       h.script(() => ({
         events: [event],
-        nextCursor: 'after-partial', hasMore: false,
+        nextCursor: 'after-partial',
+        hasMore: false,
       }))
       const connection = await h.repo.getConnection(CRM)
       if (!connection) throw new Error('No fixture connection')
       const scripted = h.runtime.connectorFor(connection)
       h.runtime.bindConnector(CRM, {
         ...scripted,
-        normalize: async () => { throw new Error('synthetic malformed row') },
+        normalize: async () => {
+          throw new Error('synthetic malformed row')
+        },
       })
       await h.enqueue('partial-row')
       expect(await h.tick()).toBe(1)
       expect(await h.job('partial-row')).toMatchObject({
-        state: 'partial', errorCode: 'NORMALIZATION_FAILED', recordsFetched: 1, recordsNormalized: 0,
+        state: 'partial',
+        errorCode: 'NORMALIZATION_FAILED',
+        recordsFetched: 1,
+        recordsNormalized: 0,
       })
       expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
-        status: 'degraded', lastErrorCode: 'NORMALIZATION_FAILED', errorCount: 1,
+        status: 'degraded',
+        lastErrorCode: 'NORMALIZATION_FAILED',
+        errorCount: 1,
         lastApiSuccessAt: h.now().toISOString(),
       })
       // A bad page is never checkpointed beyond the failed record.
       expect(await h.repo.getCursor(CRM, 'incremental')).toBe(startingCursor)
-      expect((await h.repo.listDataQualityIssues()).some(
-        (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
-      )).toBe(true)
+      expect(
+        (await h.repo.listDataQualityIssues()).some(
+          (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
+        ),
+      ).toBe(true)
 
       // The next HTTP-success scan may contain no rows. It must NOT erase a
       // previously failed raw envelope or turn the source healthy.
       h.script(() => page('empty-but-still-broken'))
       await h.enqueue('empty-after-partial')
       expect(await h.tick()).toBe(1)
-      expect(await h.job('empty-after-partial')).toMatchObject({ state: 'partial', errorCode: 'NORMALIZATION_FAILED' })
+      expect(await h.job('empty-after-partial')).toMatchObject({
+        state: 'partial',
+        errorCode: 'NORMALIZATION_FAILED',
+      })
       expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
-        status: 'degraded', lastErrorCode: 'NORMALIZATION_FAILED',
+        status: 'degraded',
+        lastErrorCode: 'NORMALIZATION_FAILED',
       })
 
       // Re-read the previously failed snapshot with a working normalizer. The atomic
       // retry claim, not a mapping-version bump, must allow this to be ingested.
       h.script(() => ({
-        events: [event], nextCursor: 'after-recovery', hasMore: false,
+        events: [event],
+        nextCursor: 'after-recovery',
+        hasMore: false,
       }))
       await h.enqueue('clean-after-partial')
       expect(await h.tick()).toBe(1)
       expect(await h.job('clean-after-partial')).toMatchObject({
-        state: 'succeeded', recordsNormalized: 1,
+        state: 'succeeded',
+        recordsNormalized: 1,
       })
-      expect((await h.repo.listRecords()).some(
-        (record) => record.connectionId === CRM &&
-          record.source.providerEntityId === 'recovered-contact-1' &&
-          record.attributes.displayLabel === 'Recovered customer',
-      )).toBe(true)
-      expect((await h.repo.listDataQualityIssues()).some(
-        (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
-      )).toBe(false)
+      expect(
+        (await h.repo.listRecords()).some(
+          (record) =>
+            record.connectionId === CRM &&
+            record.source.providerEntityId === 'recovered-contact-1' &&
+            record.attributes.displayLabel === 'Recovered customer',
+        ),
+      ).toBe(true)
+      expect(
+        (await h.repo.listDataQualityIssues()).some(
+          (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
+        ),
+      ).toBe(false)
       const health = (await h.repo.getConnection(CRM))?.health
       expect(health?.status).toBe('healthy')
       expect(health?.errorCount).toBe(0)
@@ -370,10 +462,20 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       const at = h.now().toISOString()
       const startingCursor = await h.repo.getCursor(CRM, 'incremental')
       const events = [
-        { providerEntityType: 'contact', providerEntityId: 'good-contact',
-          eventType: 'snapshot' as const, occurredAt: at, payload: { label: 'Good contact' } },
-        { providerEntityType: 'contact', providerEntityId: 'failed-contact',
-          eventType: 'snapshot' as const, occurredAt: at, payload: { label: 'Recovered contact' } },
+        {
+          providerEntityType: 'contact',
+          providerEntityId: 'good-contact',
+          eventType: 'snapshot' as const,
+          occurredAt: at,
+          payload: { label: 'Good contact' },
+        },
+        {
+          providerEntityType: 'contact',
+          providerEntityId: 'failed-contact',
+          eventType: 'snapshot' as const,
+          occurredAt: at,
+          payload: { label: 'Recovered contact' },
+        },
       ]
       h.script(() => ({ events, nextCursor: 'page-complete', hasMore: false }))
       const source = await h.repo.getConnection(CRM)
@@ -390,7 +492,10 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       await h.enqueue('mixed-first')
       expect(await h.tick()).toBe(1)
       expect(await h.job('mixed-first')).toMatchObject({
-        state: 'partial', errorCode: 'NORMALIZATION_FAILED', recordsFetched: 2, recordsNormalized: 1,
+        state: 'partial',
+        errorCode: 'NORMALIZATION_FAILED',
+        recordsFetched: 2,
+        recordsNormalized: 1,
       })
       expect(await h.repo.getCursor(CRM, 'incremental')).toBe(startingCursor)
       expect((await h.repo.getConnection(CRM))?.health.status).toBe('degraded')
@@ -399,12 +504,17 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       await h.enqueue('mixed-recovery')
       expect(await h.tick()).toBe(1)
       expect(await h.job('mixed-recovery')).toMatchObject({
-        state: 'succeeded', recordsFetched: 2, recordsNormalized: 1, duplicates: 1,
+        state: 'succeeded',
+        recordsFetched: 2,
+        recordsNormalized: 1,
+        duplicates: 1,
       })
       expect(await h.repo.getCursor(CRM, 'incremental')).toBe('page-complete')
-      const stored = (await h.repo.listRecords()).filter((record) =>
-        record.connectionId === CRM && ['good-contact', 'failed-contact']
-          .includes(record.source.providerEntityId))
+      const stored = (await h.repo.listRecords()).filter(
+        (record) =>
+          record.connectionId === CRM &&
+          ['good-contact', 'failed-contact'].includes(record.source.providerEntityId),
+      )
       expect(stored).toHaveLength(2)
       expect((await h.repo.getConnection(CRM))?.health.status).toBe('healthy')
     }),
@@ -415,24 +525,35 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
     'marks the source degraded if a skippable provider category returns 403 despite HTTP success elsewhere',
     withHarness(async (h) => {
       h.script(() => ({
-        events: [], nextCursor: 'after-denied', hasMore: false,
-        unavailable: [{
-          providerEntityType: 'private_records',
-          canonicalType: 'customer',
-          reason: 'access_denied',
-        }],
+        events: [],
+        nextCursor: 'after-denied',
+        hasMore: false,
+        unavailable: [
+          {
+            providerEntityType: 'private_records',
+            canonicalType: 'customer',
+            reason: 'access_denied',
+          },
+        ],
       }))
       await h.enqueue('partial-rights')
       expect(await h.tick()).toBe(1)
-      expect(await h.job('partial-rights')).toMatchObject({ state: 'partial', errorCode: 'RESOURCE_UNAVAILABLE' })
+      expect(await h.job('partial-rights')).toMatchObject({
+        state: 'partial',
+        errorCode: 'RESOURCE_UNAVAILABLE',
+      })
       const health = (await h.repo.getConnection(CRM))?.health
       expect(health).toMatchObject({
-        status: 'degraded', lastErrorCode: 'RESOURCE_UNAVAILABLE',
-        errorCount: 1, lastApiSuccessAt: h.now().toISOString(),
+        status: 'degraded',
+        lastErrorCode: 'RESOURCE_UNAVAILABLE',
+        errorCount: 1,
+        lastApiSuccessAt: h.now().toISOString(),
       })
-      expect((await h.repo.listDataQualityIssues()).some(
-        (issue) => issue.connectionId === CRM && issue.code === 'RESOURCE_UNAVAILABLE',
-      )).toBe(true)
+      expect(
+        (await h.repo.listDataQualityIssues()).some(
+          (issue) => issue.connectionId === CRM && issue.code === 'RESOURCE_UNAVAILABLE',
+        ),
+      ).toBe(true)
     }),
     TIMEOUT,
   )
