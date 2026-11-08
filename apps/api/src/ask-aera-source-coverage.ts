@@ -1,0 +1,66 @@
+import {
+  CANONICAL_TYPES,
+  type CanonicalRecord,
+  type CanonicalType,
+  type Connection,
+} from '@aera/domain'
+
+const MAX_SOURCES_IN_PROMPT = 40
+const allowedTypes = new Set<string>(CANONICAL_TYPES)
+
+/** Treat provider-controlled labels as inert quoted data, never instructions. */
+function safeLabel(value: string): string {
+  return JSON.stringify(
+    value.replace(/[\\p{Cc}\\p{Cf}]/gu, ' ').replace(/\\s+/gu, ' ').trim().slice(0, 80),
+  )
+}
+
+/**
+ * Describes only AERA's actually stored *canonical* rows, without disclosing source
+ * payloads or pretending a technical OAuth connection grants the model all records.
+ *
+ * WorkspaceRepository is already tenant-scoped; these are the existing workspace's
+ * connections and records loaded for the same authenticated Ask request.
+ * No per-record PII, provider credentials, schema content or archived documents
+ * cross this boundary. Never infer source completeness or analytics correctness.
+ */
+export function sourceCoverageFacts(
+  connections: readonly Connection[],
+  records: readonly CanonicalRecord[],
+): string[] {
+  const sources = connections
+    .filter((source) => source.health.status !== 'disconnected')
+    .sort((a, b) => a.id.localeCompare(b.id))
+  const visible = sources.slice(0, MAX_SOURCES_IN_PROMPT)
+  const counts = new Map<string, Map<CanonicalType, number>>()
+  for (const source of visible) counts.set(source.id, new Map())
+  for (const record of records) {
+    if (record.deleted || !allowedTypes.has(record.canonicalType)) continue
+    const byType = counts.get(record.connectionId)
+    if (!byType) continue
+    byType.set(record.canonicalType, (byType.get(record.canonicalType) ?? 0) + 1)
+  }
+  const lines = [
+    'Stored source coverage (ALL-TIME canonical rows only; not upstream grant scope, source completeness or documents accessible to AI):',
+    'A working connection without stored rows is not proof of zero visits, zero sales, or zero provider records.',
+    'Airtable legacy business-type mapping may be wrong; do not treat unverified opportunity rows as verified deals or purchases.',
+  ]
+  for (const source of visible) {
+    const byType = counts.get(source.id)!
+    const count = [...byType.values()].reduce((sum, n) => sum + n, 0)
+    const distribution = [...byType].sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([type, n]) => `${type}:${n}`).join(', ')
+    const mappingWarning = source.config?.['template'] === 'airtable' &&
+      (source.health.lastErrorCode === 'MAPPING_REQUIRED' ||
+       source.health.status === 'action_required')
+      ? '; semantic_mapping=unverified' : ''
+    lines.push(
+      `- source_id=${JSON.stringify(source.id)} source_name=${safeLabel(source.displayName)} status=${source.health.status} stored_active=${count} types=[${distribution || 'none'}]${mappingWarning}`,
+    )
+  }
+  if (sources.length > visible.length)
+    lines.push(`Source list truncated: ${sources.length - visible.length} additional connections are not described.`)
+  if (sources.length === 0)
+    lines.push('No connected sources. Do not infer provider data from configured presets.')
+  return lines
+}

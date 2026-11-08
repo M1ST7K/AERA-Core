@@ -26,6 +26,7 @@ import {
   workspaceFrozen,
 } from './telegram-text'
 import { businessDetails } from './ask-aera-details'
+import { sourceCoverageFacts } from './ask-aera-source-coverage'
 import { isProductSalesRankingQuestion, isConnectedMoysklad, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
 import { answerMoyskladScope, moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import { investigateRevenue, investigationText } from './revenue-investigation'
@@ -433,6 +434,7 @@ export async function openQuestionFacts(input: {
       locale: input.locale,
     })
     if (details.length) lines.push('Details:', ...details)
+    lines.push(...sourceCoverageFacts(analysis.connections, records))
   } catch (error) {
     console.error('[ask-aera] details failed:', error instanceof Error ? error.message : error)
   }
