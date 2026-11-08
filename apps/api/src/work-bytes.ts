@@ -57,7 +57,9 @@ export function encodeTable(format: ExportFormat, columns: string[], rows: strin
   const sheet = sheetXml(columns, rows)
   const bytes = zipStored([
     ['[Content_Types].xml', contentTypes()],
+    ['_rels/.rels', packageRelationships()],
     ['xl/workbook.xml', workbookXml()],
+    ['xl/_rels/workbook.xml.rels', workbookRelationships()],
     ['xl/worksheets/sheet1.xml', sheet],
   ])
   return {
@@ -176,11 +178,32 @@ function columnName(index: number) {
 }
 
 function contentTypes() {
-  return `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`
+  return `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`
 }
 
 function workbookXml() {
   return `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Export" sheetId="1" r:id="rId1"/></sheets></workbook>`
+}
+
+/** An XLSX part must be discoverable through package and workbook relationships. */
+function packageRelationships() {
+  return '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'
+}
+
+function workbookRelationships() {
+  return '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'
+}
+
+/** ZIP stored records require the CRC32 of each uncompressed part in BOTH headers. */
+function zipCrc32(data: Uint8Array): number {
+  let crc = 0xffffffff
+  for (const byte of data) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0
 }
 
 function zipStored(files: Array<[string, string]>) {
@@ -190,10 +213,12 @@ function zipStored(files: Array<[string, string]>) {
   for (const [name, contents] of files) {
     const data = Buffer.from(contents, 'utf8')
     const nameBytes = Buffer.from(name, 'utf8')
+    const checksum = zipCrc32(data)
     const local = Buffer.alloc(30)
     local.writeUInt32LE(0x04034b50, 0)
     local.writeUInt16LE(20, 4)
     local.writeUInt16LE(0, 8)
+    local.writeUInt32LE(checksum, 14)
     local.writeUInt32LE(data.length, 18)
     local.writeUInt32LE(data.length, 22)
     local.writeUInt16LE(nameBytes.length, 26)
@@ -202,6 +227,7 @@ function zipStored(files: Array<[string, string]>) {
     dir.writeUInt32LE(0x02014b50, 0)
     dir.writeUInt16LE(20, 4)
     dir.writeUInt16LE(20, 6)
+    dir.writeUInt32LE(checksum, 16)
     dir.writeUInt32LE(data.length, 20)
     dir.writeUInt32LE(data.length, 24)
     dir.writeUInt16LE(nameBytes.length, 28)
