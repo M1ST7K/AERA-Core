@@ -94,3 +94,23 @@ describe('XLSX Core import ZIP boundary', () => {
     expect(parseXlsx(exported.bytes)).toEqual({ headers: ['name'], rows: [['Ada']] })
   })
 })
+
+
+describe('CSV export spreadsheet safety', () => {
+  it('neutralizes formula-looking values in headers and records without mutating stored data', () => {
+    const values = ['=1+1', '+SUM(A1:A2)', '-2+3', '@SUM(A1)', '  =HYPERLINK("https://invalid.test")', '\t=42', '\ufeff=3', '\u200b=4']
+    const columns = ['user supplied', '=unsafe_heading']
+    const exported = encodeTable('csv', columns, values.map((value) => [value, 'safe']))
+    const contents = exported.bytes.toString('utf8')
+    const restored = parseCsv(contents)
+    expect(restored.headers).toEqual(['user supplied', "'=unsafe_heading"])
+    expect(restored.rows).toEqual(values.map((value) => ["'"+value, 'safe']))
+    expect(values[0]).toBe('=1+1')
+  })
+
+  it('quotes carriage return and line break inside one CSV cell', () => {
+    const exported = encodeTable('csv', ['name'], [['normal\rline\nnext']])
+    const restored = parseCsv(exported.bytes.toString('utf8'))
+    expect(restored).toEqual({ headers: ['name'], rows: [['normal\rline\nnext']] })
+  })
+})

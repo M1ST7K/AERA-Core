@@ -106,8 +106,14 @@ function parseDelimited(text: string, delimiter: string) {
   return rows
 }
 
+/** Spreadsheet-safe CSV: external record values must never become formulas on opening export.
+ * Apostrophe is intentional and affects only the downloaded CSV, never canonical records.
+ */
 function csvCell(value: string) {
-  return /[",\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value
+  // A formula may be hidden behind leading whitespace, NUL, Unicode BOM or zero-width space.
+  const dangerous = /^[\u0000-\u0020\u007f\u00a0\u200b\u2028\u2029\ufeff]*[=+\-@]/u.test(value)
+  const safe = dangerous ? `'${value}` : value
+  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
 }
 
 function xml(value: string) {
