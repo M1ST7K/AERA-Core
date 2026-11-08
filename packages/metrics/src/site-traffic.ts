@@ -33,6 +33,10 @@ export function siteTrafficForPeriod(
         Number(a.config?.['template'] === 'yandex_metrica') ||
       a.id.localeCompare(b.id)
   })
+  let historicalConnection: Connection | null = null
+  // Prefer a source with actual reporting rows in the requested period. A previously
+  // synchronized but currently empty source must not mask another authorized source
+  // with real visits; picking a historical source first previously returned a false zero.
   for (const connection of candidates) {
     const all = records.filter((record) =>
       !record.deleted &&
@@ -44,12 +48,16 @@ export function siteTrafficForPeriod(
       record.attributes.sessions >= 0,
     )
     if (!all.length) continue
+    historicalConnection ??= connection
     const current = all.filter((record) => isInPeriod(record.occurredAt, period))
+    if (!current.length) continue
     return {
       connection,
       records: current,
       visits: current.reduce((sum, record) => sum + record.attributes.sessions!, 0),
     }
   }
-  return { connection: null, records: [], visits: null }
+  // A zero is defensible only after a source has reported some historical traffic.
+  // With no reports at all, availability stays unknown instead of claiming zero visits.
+  return { connection: historicalConnection, records: [], visits: historicalConnection ? 0 : null }
 }
