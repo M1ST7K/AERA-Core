@@ -1253,7 +1253,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
     )
     expect(done.status).toBe(201)
     const accountProbe = adsRequests.find(
-      (request) => request.url.host === 'api.direct.yandex.com' &&
+      (request) =>
+        request.url.host === 'api.direct.yandex.com' &&
         request.url.pathname === '/json/v501/clients',
     )
     expect(accountProbe?.method).toBe('POST')
