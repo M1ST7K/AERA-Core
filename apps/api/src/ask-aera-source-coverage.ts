@@ -11,7 +11,7 @@ const allowedTypes = new Set<string>(CANONICAL_TYPES)
 /** Treat provider-controlled labels as inert quoted data, never instructions. */
 function safeLabel(value: string): string {
   return JSON.stringify(
-    value.replace(/[\\p{Cc}\\p{Cf}]/gu, ' ').replace(/\\s+/gu, ' ').trim().slice(0, 80),
+    value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/gu, ' ').trim().slice(0, 80),
   )
 }
 
