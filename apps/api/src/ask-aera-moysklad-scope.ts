@@ -14,6 +14,10 @@ export function moyskladScopeQuestion(message: string): AskMoyskladScopeMode | n
   if (message.length > 500 ||
       !/(?:мой\s*склад|мое?го\s*склад|мо[её]м\s*склад|moysklad)/iu.test(message))
     return null
+  // MoySklad metadata is only one provider. A request about multiple integrations must
+  // continue through the general source router rather than returning only its archive grant.
+  if (/(?:airtable|айртейбл|аиртейбл|yandex|яндекс|metrica|метрик|директ|(?:^|\W)direct(?:\W|$)|ga4|google|гугл|bitrix|битрикс|amocrm|hubspot)/iu.test(message))
+    return null
   if (/(?:синхронизац|загруз|загруж|импорт|покрыти|полнот|progress|sync|import|stored)/iu.test(message))
     return 'coverage'
   if (/(?:разрешени|доступ|прав[ао]|согласи|grant|permissions?|access|что\s+(?:вид|мож)|какие\s+данные)/iu.test(message))

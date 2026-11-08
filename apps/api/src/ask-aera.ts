@@ -26,6 +26,7 @@ import {
   workspaceFrozen,
 } from './telegram-text'
 import { businessDetails } from './ask-aera-details'
+import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
 import { isProductSalesRankingQuestion, isConnectedMoysklad, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
 import { answerMoyskladScope, moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import { investigateRevenue, investigationText } from './revenue-investigation'
@@ -280,8 +281,54 @@ export async function answerWorkspaceQuestion(input: {
   if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
 
   if (intent?.kind === 'sources' && !structured) {
+    // Connection names themselves are tenant-sensitive metadata. Members without
+    // integrations.read must not enumerate configured providers or their counts.
+    if (!input.actorRole || !workspaceRoleHasPermission(input.actorRole, 'integrations.read')) {
+      const denied = input.locale === 'ru'
+        ? 'Нет права просматривать подключённые системы этого рабочего пространства.'
+        : 'You do not have permission to view this workspace’s integrations.'
+      return {
+        state: 'answered',
+        telegramHtml: denied,
+        response: {
+          workspaceId: input.repo.workspaceId,
+          recognized: true,
+          kind: 'sources',
+          answer: denied,
+          periodDays: null,
+          sources: [],
+          aiRequests: null,
+          context: emptyContext(),
+        },
+      }
+    }
     const connections = await input.repo.listConnections()
-    const telegramHtml = composeSources(connections, input.locale)
+    let telegramHtml = composeSources(connections, input.locale)
+    // Tenant-scoped canonical records are not equivalent to upstream completeness.
+    // Respect both integrations and analytics permissions before reporting counts.
+    if (canReadSourceCoverage(input.actorRole) && connections.length > 0) {
+      try {
+        const records = await input.repo.listRecords()
+        const allFacts = sourceCoverageFacts(input.repo.workspaceId, connections, records)
+        const factLines = allFacts.slice(3, 15)
+        const truncated = allFacts.length > 15
+          ? input.locale === 'ru' ? 'Остальные источники: откройте раздел «Источники».'
+            : 'For additional sources, open Connections.'
+          : ''
+        const escape = (value: string) =>
+          value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        telegramHtml += '\n\n' +
+          (input.locale === 'ru'
+            ? '<b>Фактически сохранённые записи AERA (не полнота данных у провайдера)</b>'
+            : '<b>Records stored by AERA (not verified provider completeness)</b>') +
+          '\n' + factLines.map(escape).join('\n') +
+          (truncated ? '\n' + truncated : '')
+      } catch {
+        telegramHtml += '\n\n' + (input.locale === 'ru'
+          ? 'Проверка сохранённых записей сейчас недоступна; статус подключения не доказывает полноту данных.'
+          : 'Stored-record verification is unavailable; connected status does not imply complete data.')
+      }
+    }
     return {
       state: 'answered',
       telegramHtml,
@@ -402,6 +449,8 @@ export async function openQuestionFacts(input: {
   repo: WorkspaceRepository
   at: Date
   locale: AskAeraLocale
+  /** Authenticated workspace role; never expose source inventory without both grants. */
+  actorRole?: WorkspaceRole
 }): Promise<{ facts: string; periodDays: number; sources: AskAeraSourceDto[] }> {
   const { analysis, days } = await windowAnalysis(input.repo, input.at, OPEN_QUESTION_DAYS)
   const lines = [`Period: last ${days} days compared with the previous ${days} days.`]
@@ -433,6 +482,9 @@ export async function openQuestionFacts(input: {
       locale: input.locale,
     })
     if (details.length) lines.push('Details:', ...details)
+    // The open-question path must enforce the same permission intersection as direct answers.
+    if (canReadSourceCoverage(input.actorRole))
+      lines.push(...sourceCoverageFacts(input.repo.workspaceId, analysis.connections, records))
     // The model receives observed website statistics only from the selected connected
     // analytics source. Never add GA4 and Metrica together, and never infer people from
     // aggregated visitor counts or expose the provider token.
