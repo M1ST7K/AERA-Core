@@ -67,6 +67,7 @@ import { createAmoSource, type AmoRouteDeps } from './amocrm'
 import {
   AIRTABLE_BASE_ID,
   AIRTABLE_TABLE_ID,
+  AIRTABLE_FIELD_ID,
   airtableFieldMappingAuthorized,
   listAirtableBases,
   listAirtableTables,
