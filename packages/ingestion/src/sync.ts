@@ -393,6 +393,9 @@ async function executeLeasedSync(
 
   let cursor = kind === 'reconciliation' ? null : job.cursor
   let pages = 0
+  // A bounded scan is not complete merely because this worker stopped iterating.
+  // Preserve the cursor and show partial coverage when the page budget is exhausted.
+  let scanComplete = false
   const unavailable = new Map<
     string,
     { canonicalType: CanonicalType; reason: 'switched_off' | 'access_denied' }
@@ -424,9 +427,14 @@ async function executeLeasedSync(
       cursor = batch.nextCursor
       assertLease()
       if (kind !== 'reconciliation') await repo.setCursor(connectionId, cursorKind, cursor)
-      if (!batch.hasMore) break
+      if (!batch.hasMore) {
+        scanComplete = true
+        break
+      }
     }
-    job.state = stats.failed > 0 ? 'partial' : 'succeeded'
+    if (!scanComplete && !job.warnings.includes('SYNC_SCAN_INCOMPLETE'))
+      job.warnings.push('SYNC_SCAN_INCOMPLETE')
+    job.state = stats.failed > 0 || !scanComplete ? 'partial' : 'succeeded'
     if (stats.unmappedStatuses > 0) job.warnings.push('UNMAPPED_STATUSES')
     // Provider access and a successful fetch do not make Airtable data analytics-ready.
     // Never mark its source healthy while its statuses remain unmapped.
@@ -436,23 +444,30 @@ async function executeLeasedSync(
         (await repo.listDataQualityIssues()).some(
           (issue) => issue.connectionId === connectionId && issue.code === 'MAPPING_REQUIRED',
         ))
+    // HTTP 200 and a fresh timestamp do not imply all provider rows became canonical
+    // records. A failed row, denied resource or unfinished bounded scan must be visible
+    // as degraded rather than the misleading green "healthy" state.
+    const incomplete = job.state === 'partial' || unavailable.size > 0
+    const incompleteCode = stats.failed > 0
+      ? 'NORMALIZATION_FAILED'
+      : unavailable.size > 0
+        ? 'RESOURCE_UNAVAILABLE'
+        : 'SYNC_SCAN_INCOMPLETE'
     await updateHealth(repo, connection, now, (h) => {
       const corrected = { ...h }
-      // Clearing an optional error removes its property instead of assigning undefined.
-      if (
-        connection.config?.['template'] === 'airtable' ||
-        (connection.config?.['template'] === 'yandex_metrica' && job.state === 'succeeded')
-      )
-        delete corrected.lastErrorCode
+      // Reset prior failures only after a complete ingest of all permitted resources.
+      delete corrected.lastErrorCode
       return {
         ...corrected,
-        status: airtableMappingRequired ? 'action_required' : 'healthy',
-        ...(airtableMappingRequired ? { lastErrorCode: 'MAPPING_REQUIRED' } : {}),
+        status: airtableMappingRequired ? 'action_required' : incomplete ? 'degraded' : 'healthy',
+        ...((airtableMappingRequired || incomplete) ? {
+          lastErrorCode: airtableMappingRequired ? 'MAPPING_REQUIRED' : incompleteCode,
+        } : {}),
         lastApiSuccessAt: now().toISOString(),
         ...(kind === 'reconciliation'
           ? { lastReconciliationAt: now().toISOString() }
           : { lastIncrementalSyncAt: now().toISOString() }),
-        errorCount: 0,
+        errorCount: incomplete ? h.errorCount + 1 : 0,
       }
     })
     await repo.clearDataQualityIssues(
