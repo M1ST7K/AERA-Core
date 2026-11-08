@@ -82,6 +82,7 @@ describe('automation webhook outbound SSRF boundary', () => {
       pinnedLookup('hooks.example.com', {}, (error, resolved, family) => {
         if (error) return reject(error)
         if (typeof resolved !== 'string') return reject(new Error('bad lookup result'))
+        if (typeof family !== 'number') return reject(new Error('missing IP family'))
         resolve({ address: resolved, family })
       })
     })
