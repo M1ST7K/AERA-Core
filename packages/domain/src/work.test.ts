@@ -15,6 +15,63 @@ function engine() {
 
 const confirmed = { acknowledged: true, consequence: 'Delete the selected task' }
 
+describe('durable native import outbox', () => {
+  it('never marks an unprojected CRM import successful and resumes after restart', () => {
+    const work = engine()
+    const result = work.importRows({
+      format: 'csv', fileName: 'people.csv', entityType: 'contact',
+      mode: 'entity', actorId: 'user_1', nativeProjection: true,
+      rows: [
+        { name: 'Ada', email: 'ada@example.com' },
+        { name: 'Grace', email: 'grace@example.com' },
+      ],
+    })
+    expect(result.job.status).toBe('partial')
+    expect(work.pendingNativeImportProjections()).toHaveLength(2)
+    const first = result.created[0]!
+    work.completeNativeImportProjection(result.job.id, first.id, 'cnt_ada')
+    expect(work.getImport(result.job.id)?.status).toBe('partial')
+    // New process, same durable WorkState: only the unfinished projection survives.
+    const recovered = new WorkEngine(work.snapshot(), ctx)
+    expect(recovered.pendingNativeImportProjections(50, result.job.id).map((x) => x.record.id))
+      .toEqual([result.created[1]!.id])
+    recovered.completeNativeImportProjection(result.job.id, result.created[1]!.id, 'cnt_grace')
+    expect(recovered.getImport(result.job.id)?.status).toBe('succeeded')
+    const version = recovered.snapshot().records[0]!.version
+    recovered.completeNativeImportProjection(result.job.id, first.id, 'cnt_ada')
+    expect(recovered.snapshot().records[0]?.version).toBe(version)
+  })
+
+  it('reports terminal native validation errors but preserves successful peer records', () => {
+    const work = engine()
+    const result = work.importRows({
+      format: 'csv', fileName: 'people.csv', entityType: 'contact',
+      mode: 'entity', actorId: 'user_1', nativeProjection: true,
+      rows: [
+        { name: 'Ada', email: 'ada@example.com' },
+        { name: 'Grace', email: 'grace@example.com' },
+      ],
+    })
+    work.rejectNativeImportProjection(result.job.id, result.created[0]!.id, 'NATIVE_VALIDATION_FAILED')
+    work.completeNativeImportProjection(result.job.id, result.created[1]!.id, 'cnt_grace')
+    expect(work.pendingNativeImportProjections()).toEqual([])
+    expect(work.getImport(result.job.id)?.status).toBe('partial')
+    expect(work.getImport(result.job.id)?.issues.map((x) => x.code))
+      .toEqual(['NATIVE_VALIDATION_FAILED'])
+  })
+
+  it('does not require native projection when no CRM adapter is configured', () => {
+    const work = engine()
+    const result = work.importRows({
+      format: 'csv', fileName: 'people.csv', entityType: 'contact',
+      mode: 'entity', actorId: 'user_1',
+      rows: [{ name: 'Ada', email: 'ada@example.com' }],
+    })
+    expect(result.job.status).toBe('succeeded')
+    expect(work.pendingNativeImportProjections()).toEqual([])
+  })
+})
+
 describe('work system of record', () => {
   it('refuses a destructive bulk action without confirmation and stores nothing', () => {
     const book = engine()
