@@ -39,11 +39,16 @@ describe('site-traffic report selection', () => {
     const ads = record('ads', 500, undefined, { spend: { amountMinor: 300, currency: 'RUB' } })
     expect(siteTrafficForPeriod(sources, [ads], period).visits).toBeNull()
   })
-  it('returns zero visits in an empty period only when a source actually has traffic records', () => {
+  it('does not turn historical traffic into an invented zero for an uncovered period', () => {
     const metrica = connection('metrica', 'yandex_metrica')
     const older = record('metrica', 130, '2026-10-01T00:00:00.000Z')
-    expect(siteTrafficForPeriod([metrica], [older], period).visits).toBe(0)
+    const uncovered = siteTrafficForPeriod([metrica], [older], period)
+    expect(uncovered.connection?.id).toBe('metrica')
+    expect(uncovered.records).toHaveLength(0)
+    expect(uncovered.visits).toBeNull()
     expect(siteTrafficForPeriod([metrica], [], period).visits).toBeNull()
+    // A zero row within the selected period is genuinely observed and remains zero.
+    expect(siteTrafficForPeriod([metrica], [record('metrica', 0)], period).visits).toBe(0)
   })
   it('does not let an old healthy Metrica period conceal current GA4 visits', () => {
     const sources = [connection('metrica', 'yandex_metrica'), connection('ga', 'google-analytics')]

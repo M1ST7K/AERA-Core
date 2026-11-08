@@ -57,7 +57,8 @@ export function siteTrafficForPeriod(
       visits: current.reduce((sum, record) => sum + record.attributes.sessions!, 0),
     }
   }
-  // A zero is defensible only after a source has reported some historical traffic.
-  // With no reports at all, availability stays unknown instead of claiming zero visits.
-  return { connection: historicalConnection, records: [], visits: historicalConnection ? 0 : null }
+  // Old traffic rows prove only past observations, not that the provider covered this
+  // requested period. An absent report must never be converted into a measured zero.
+  // Keep the historical source for honest provenance, but mark visits unavailable.
+  return { connection: historicalConnection, records: [], visits: null }
 }
