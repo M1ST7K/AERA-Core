@@ -475,10 +475,17 @@ export class AuthService {
     const byAccess = tokens.accessToken
       ? await this.store.findSessionByAccessHash(hashToken(tokens.accessToken))
       : undefined
-    const byRefresh = tokens.refreshToken
-      ? await this.store.findSessionByRefreshHash(hashToken(tokens.refreshToken))
+    const presentedRefresh = tokens.refreshToken ? hashToken(tokens.refreshToken) : undefined
+    const byRefresh = presentedRefresh
+      ? await this.store.findSessionByRefreshHash(presentedRefresh)
       : undefined
-    const live = [byAccess, byRefresh].filter(
+    // Refresh may have rotated both hashes while logout was in flight. A previously
+    // valid refresh token still identifies its immediate successor session: revoke it
+    // instead of acknowledging logout while leaving the new access token active.
+    const byPreviousRefresh = presentedRefresh && !byRefresh
+      ? await this.store.findSessionByPreviousRefreshHash(presentedRefresh)
+      : undefined
+    const live = [byAccess, byRefresh, byPreviousRefresh].filter(
       (session): session is StoredSession => !!session && !session.revokedAt,
     )
     for (const id of new Set(live.map((session) => session.id)))
