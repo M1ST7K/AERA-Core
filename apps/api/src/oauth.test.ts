@@ -1305,7 +1305,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(second.status).toBe(409)
     expect(second.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
     const repo = await api.runtime.store.forWorkspace(workspaceId)
-    expect((await repo.listConnections()).filter((source) => source.providerKey === 'rest-api')).toHaveLength(1)
+    expect(
+      (await repo.listConnections()).filter((source) => source.providerKey === 'rest-api'),
+    ).toHaveLength(1)
   })
 
   it('reconnects an OAuth source by new consent onto the same source and slot', async () => {
@@ -1784,13 +1786,11 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(rejected.status).toBeGreaterThanOrEqual(400)
     expect(await repo.listConnections()).toHaveLength(0)
     // An authorized table with no classification must never become a fabricated deal.
-    const missingEntity = await call<ApiErrorDto>(
-      owner, 'POST', '/sources/oauth/airtable/select', {
-        selectionId: done.body.selectionId,
-        baseId: 'app12345678901234',
-        tableId: 'tbl12345678901234',
-      },
-    )
+    const missingEntity = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/airtable/select', {
+      selectionId: done.body.selectionId,
+      baseId: 'app12345678901234',
+      tableId: 'tbl12345678901234',
+    })
     expect(missingEntity.status).toBe(400)
     expect(await repo.listConnections()).toHaveLength(0)
     const selected = await call<OAuthCompletedDto>(
