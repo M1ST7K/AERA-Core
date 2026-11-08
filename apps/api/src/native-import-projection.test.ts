@@ -1,4 +1,5 @@
-import { emptyWorkState, WorkEngine } from '@aera/domain'
+import { MVP_ENTITLEMENTS, emptyWorkState, WorkEngine } from '@aera/domain'
+import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
 import { describe, expect, it } from 'vitest'
 import { projectPendingNativeImports } from './work-routes'
 
@@ -89,4 +90,50 @@ describe('native import outbox actor permission boundary', () => {
     )).toBe(0)
     expect(commands).toEqual(['list', 'create'])
   })
+
+  it('persists and reconciles the native outbox after a PostgreSQL store restart', async () => {
+    const pg = await createPgliteDb()
+    try {
+      const workspaceId = 'ws_native_projection_qa'
+      const tenant = new DrizzleTenantStore(pg.db)
+      await tenant.createWorkspace({
+        id: workspaceId, name: 'Native projection QA', status: 'active',
+        baseCurrency: 'RUB', timezone: 'Europe/Amsterdam', locale: 'ru-RU',
+        isDemo: false, entitlements: MVP_ENTITLEMENTS,
+      })
+      const repository = await tenant.forWorkspace(workspaceId)
+      const created = await repository.work().commit(null, (work) => ({
+        status: 201,
+        body: work.importRows({
+          format: 'csv', fileName: 'people.csv', entityType: 'contact',
+          mode: 'entity', actorId: 'usr_importer', nativeProjection: true,
+          rows: [{ name: 'Ada', email: 'ada@example.com' }],
+        }),
+      }))
+      expect(created.body.job.status).toBe('partial')
+
+      const restarted = new DrizzleTenantStore(pg.db)
+      const reopened = await restarted.forWorkspace(workspaceId)
+      expect(await reopened.work().read((work) =>
+        work.pendingNativeImportProjections(10, created.body.job.id))).toHaveLength(1)
+      let commands = 0
+      const records = {
+        run: async () => { commands += 1; return { kind: 'entity', body: { id: 'contact_native_1' } } },
+      } as unknown as Parameters<typeof projectPendingNativeImports>[0]
+      expect(await projectPendingNativeImports(
+        records, workspaceId, reopened, () => new Date(), created.body.job.id, 10,
+      )).toBe(1)
+      const verified = await restarted.forWorkspace(workspaceId)
+      expect(await verified.work().read((work) =>
+        work.getImport(created.body.job.id)?.status)).toBe('succeeded')
+      expect(await verified.work().read((work) =>
+        work.pendingNativeImportProjections(10, created.body.job.id))).toHaveLength(0)
+      expect(await projectPendingNativeImports(
+        records, workspaceId, verified, () => new Date(), created.body.job.id, 10,
+      )).toBe(0)
+      expect(commands).toBe(1)
+    } finally {
+      await pg.close()
+    }
+  }, 60_000)
 })
