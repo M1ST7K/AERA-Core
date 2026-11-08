@@ -172,6 +172,14 @@ export type ReferenceEntity = EntityBase & {
   displayLabel: string
 }
 
+/** Read-only record from another provider. It is NOT an AERA-managed work task
+ * or a sales funnel outcome, and native status is not a financial stage. */
+export type ExternalTaskEntity = EntityBase & {
+  type: 'external_task'
+  displayLabel: string
+  nativeStatus?: string
+}
+
 export type CanonicalEntity =
   | CustomerEntity
   | LeadEntity
@@ -180,6 +188,7 @@ export type CanonicalEntity =
   | WebSessionEntity
   | MarketingPerformanceEntity
   | ReferenceEntity
+  | ExternalTaskEntity
 
 /** Blueprint §105: one provider record maps to exactly one canonical record per connection. */
 export type ExternalEntityReference = {
