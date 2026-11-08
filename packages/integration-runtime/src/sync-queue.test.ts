@@ -241,6 +241,8 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
         status: 'degraded', lastErrorCode: 'NORMALIZATION_FAILED', errorCount: 1,
         lastApiSuccessAt: h.now().toISOString(),
       })
+      // A bad page is never checkpointed beyond the failed record.
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBeNull()
       expect((await h.repo.listDataQualityIssues()).some(
         (issue) => issue.connectionId === CRM && issue.code === 'NORMALIZATION_FAILED',
       )).toBe(true)
@@ -277,6 +279,52 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       expect(health?.status).toBe('healthy')
       expect(health?.errorCount).toBe(0)
       expect(health?.lastErrorCode).toBeUndefined()
+    }),
+    TIMEOUT,
+  )
+
+  it(
+    'replays a mixed page without duplicating good rows or skipping the corrected failed row',
+    withHarness(async (h) => {
+      const at = h.now().toISOString()
+      const events = [
+        { providerEntityType: 'contact', providerEntityId: 'good-contact',
+          eventType: 'snapshot' as const, occurredAt: at, payload: { label: 'Good contact' } },
+        { providerEntityType: 'contact', providerEntityId: 'failed-contact',
+          eventType: 'snapshot' as const, occurredAt: at, payload: { label: 'Recovered contact' } },
+      ]
+      h.script(() => ({ events, nextCursor: 'page-complete', hasMore: false }))
+      const source = await h.repo.getConnection(CRM)
+      if (!source) throw new Error('No CRM fixture')
+      const original = h.runtime.connectorFor(source)
+      h.runtime.bindConnector(CRM, {
+        ...original,
+        normalize: async (input) => {
+          if (input.envelope.providerEntityId === 'failed-contact')
+            throw new Error('synthetic parser failure')
+          return original.normalize(input)
+        },
+      })
+      await h.enqueue('mixed-first')
+      expect(await h.tick()).toBe(1)
+      expect(await h.job('mixed-first')).toMatchObject({
+        state: 'partial', recordsFetched: 2, recordsNormalized: 1,
+      })
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBeNull()
+      expect((await h.repo.getConnection(CRM))?.health.status).toBe('degraded')
+
+      h.script(() => ({ events, nextCursor: 'page-complete', hasMore: false }))
+      await h.enqueue('mixed-recovery')
+      expect(await h.tick()).toBe(1)
+      expect(await h.job('mixed-recovery')).toMatchObject({
+        state: 'succeeded', recordsFetched: 2, recordsNormalized: 1, duplicates: 1,
+      })
+      expect(await h.repo.getCursor(CRM, 'incremental')).toBe('page-complete')
+      const stored = (await h.repo.listRecords()).filter((record) =>
+        record.connectionId === CRM && ['good-contact', 'failed-contact']
+          .includes(record.source.providerEntityId))
+      expect(stored).toHaveLength(2)
+      expect((await h.repo.getConnection(CRM))?.health.status).toBe('healthy')
     }),
     TIMEOUT,
   )
