@@ -1200,6 +1200,25 @@ it('Airtable OAuth supports explicitly classified bookings/products without sile
   }
 })
 
+it('Airtable OAuth imports authorized primary record names for customers and products', () => {
+  const preset = presetById('airtable')!
+  const labelField = 'fld11111111111111'
+  for (const entity of ['customer', 'product_or_service', 'booking']) {
+    const compiled = compileOAuthPreset(preset, {
+      baseId: 'appAAAAAAAAAAAAAA',
+      tableId: 'tblBBBBBBBBBBBBBB',
+      entity,
+      labelField,
+      currency: 'RUB',
+    })
+    expect(compiled.fieldMaps.records).toMatchObject({
+      label: { path: `fields.${labelField}` },
+    })
+    expect(compiled.fieldMaps.records).not.toHaveProperty('status')
+    expect(compiled.fieldMaps.records).not.toHaveProperty('amount')
+  }
+})
+
 it('discovers the Calendly organization with the customer token', async () => {
   const seen: string[] = []
   const values = await discoverPresetValues(
