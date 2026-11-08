@@ -431,11 +431,19 @@ async function executeLeasedSync(
     // Provider access and a successful fetch do not make Airtable data analytics-ready.
     // Never mark its source healthy while its statuses remain unmapped.
     const airtableMappingRequired =
-      connection.config?.['template'] === 'airtable' && stats.unmappedStatuses > 0
+      connection.config?.['template'] === 'airtable' &&
+      (stats.unmappedStatuses > 0 ||
+        (await repo.listDataQualityIssues()).some(
+          (issue) => issue.connectionId === connectionId && issue.code === 'MAPPING_REQUIRED',
+        ))
     await updateHealth(repo, connection, now, (h) => {
       const corrected = { ...h }
       // Clearing an optional error removes its property instead of assigning undefined.
-      if (connection.config?.['template'] === 'airtable') delete corrected.lastErrorCode
+      if (
+        connection.config?.['template'] === 'airtable' ||
+        (connection.config?.['template'] === 'yandex_metrica' && job.state === 'succeeded')
+      )
+        delete corrected.lastErrorCode
       return {
         ...corrected,
         status: airtableMappingRequired ? 'action_required' : 'healthy',

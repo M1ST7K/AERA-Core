@@ -1791,8 +1791,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const foreign = await user(`foreign-${Math.random()}@oauth.example`)
     expect((await call(foreign, 'GET', discovery)).status).toBeGreaterThanOrEqual(400)
     const tables = [
-      { baseId, tableId: 'tbl12345678901234', entity: 'order' },
-      { baseId, tableId: 'tbl98765432109876', entity: 'customer' },
+      { baseId, tableId: 'tbl12345678901234', entity: 'booking' },
+      { baseId, tableId: 'tbl98765432109876', entity: 'product_or_service' },
     ]
     expect(
       (

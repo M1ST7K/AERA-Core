@@ -926,7 +926,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       !tableId ||
       !AIRTABLE_BASE_ID.test(baseId) ||
       !AIRTABLE_TABLE_ID.test(tableId) ||
-      !['opportunity', 'order', 'lead', 'customer'].includes(entity)
+      !['opportunity', 'order', 'lead', 'customer', 'booking', 'product_or_service'].includes(
+        entity,
+      )
     )
       throw invalidSelection()
     const pending = airtableSelections.peek(selectionId, userId, deps.now())
@@ -1002,7 +1004,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           typeof table['tableId'] !== 'string' ||
           !AIRTABLE_TABLE_ID.test(table['tableId']) ||
           typeof table['entity'] !== 'string' ||
-          !['opportunity', 'order', 'lead', 'customer'].includes(table['entity'])
+          !['opportunity', 'order', 'lead', 'customer', 'booking', 'product_or_service'].includes(
+            table['entity'],
+          )
         )
           return null
         return { baseId: table['baseId'], tableId: table['tableId'], entity: table['entity'] }
