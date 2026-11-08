@@ -122,11 +122,13 @@ export class IntegrationRuntime {
     // the partial UNIQUE index in persistence remains the atomic race authority.
     if (
       verifiedIdentity &&
-      existing.some((connection) =>
-        connection.health.status !== 'disconnected' &&
-        connection.sourceIdentity === `${input.connector.key}:${verifiedIdentity}`,
+      existing.some(
+        (connection) =>
+          connection.health.status !== 'disconnected' &&
+          connection.sourceIdentity === `${input.connector.key}:${verifiedIdentity}`,
       )
-    ) throw new Error('Connection already exists')
+    )
+      throw new Error('Connection already exists')
     if (kind === 'business') assertCanAddBusinessConnection(workspace, existing)
     const at = this.now().toISOString()
     const connection: Connection = {

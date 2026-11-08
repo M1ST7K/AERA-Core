@@ -131,10 +131,14 @@ describe('catalog dataset identities', () => {
     ).toBeUndefined()
     const odooWithDatabase = (name: string) =>
       config('odoo', 'https://demo.odoo.com', '/jsonrpc', {
-        resources: [{
-          key: 'sales', path: '/jsonrpc', query: {},
-          body: { params: { args: [name, 7, '{{secret:apiKey}}'] } },
-        }],
+        resources: [
+          {
+            key: 'sales',
+            path: '/jsonrpc',
+            query: {},
+            body: { params: { args: [name, 7, '{{secret:apiKey}}'] } },
+          },
+        ],
       })
     expect(catalogDatasetIdentity(odooWithDatabase('companyA'))).toBe(
       'catalog:odoo:demo.odoo.com:companyA',
@@ -161,15 +165,14 @@ describe('all-resource catalog scope identity', () => {
     const filtered: RestConfig = {
       ...before,
       resources: before.resources.map((resource) => ({
-        ...resource, query: { ...resource.query, limit: '10' },
+        ...resource,
+        query: { ...resource.query, limit: '10' },
       })),
     }
     const mixed: RestConfig = {
       ...before,
       resources: before.resources.map((resource) =>
-        resource.key === 'second'
-          ? { ...resource, path: '/appAAAA/tblCCCC' }
-          : resource,
+        resource.key === 'second' ? { ...resource, path: '/appAAAA/tblCCCC' } : resource,
       ),
     }
     expect(sameCatalogDatasetScopes(before, filtered)).toBe(true)
@@ -187,15 +190,19 @@ describe('all-resource catalog scope identity', () => {
     }
     const different: RestConfig = {
       ...original,
-      resources: original.resources.map((resource) => resource.key === 'revenue'
-        ? { ...resource, query: { ids: '456', metrics: 'ym:s:visits' } }
-        : resource),
+      resources: original.resources.map((resource) =>
+        resource.key === 'revenue'
+          ? { ...resource, query: { ids: '456', metrics: 'ym:s:visits' } }
+          : resource,
+      ),
     }
     const filtered: RestConfig = {
       ...original,
-      resources: original.resources.map((resource) => resource.key === 'revenue'
-        ? { ...resource, query: { ids: '123', metrics: 'ym:s:pageviews' } }
-        : resource),
+      resources: original.resources.map((resource) =>
+        resource.key === 'revenue'
+          ? { ...resource, query: { ids: '123', metrics: 'ym:s:pageviews' } }
+          : resource,
+      ),
     }
     expect(sameCatalogDatasetScopes(original, different)).toBe(false)
     expect(sameCatalogDatasetScopes(original, filtered)).toBe(true)
@@ -338,9 +345,13 @@ describe('authenticated account verification', () => {
     const second = await verifiedRemoteAccountIdentity(c, { username: 'key-two' }, policy, response)
     expect(first).toBe('account:close:orga_RbREgmiiwcr1w2b4cOnCMQaQPSIFxMqAD2Dh243uxcH')
     expect(second).toBe(first)
-    const ambiguous = opts({ id: 'user_1', organizations: [{ id: 'orga_AAAAAAAAAAAAAA' }, { id: 'orga_BBBBBBBBBBBBBB' }] })
-    await expect(verifiedRemoteAccountIdentity(c, { username: 'key-one' }, policy, ambiguous))
-      .rejects.toBeInstanceOf(AccountIdentityVerificationError)
+    const ambiguous = opts({
+      id: 'user_1',
+      organizations: [{ id: 'orga_AAAAAAAAAAAAAA' }, { id: 'orga_BBBBBBBBBBBBBB' }],
+    })
+    await expect(
+      verifiedRemoteAccountIdentity(c, { username: 'key-one' }, policy, ambiguous),
+    ).rejects.toBeInstanceOf(AccountIdentityVerificationError)
   })
   it('identifies Copper by its authenticated Account id, not API key holder email', async () => {
     const c = config('copper', 'https://api.copper.com/developer_api/v1', '/opportunities/search', {
@@ -348,17 +359,26 @@ describe('authenticated account verification', () => {
       staticHeaders: { 'X-PW-Application': 'developer_api', 'X-PW-UserEmail': 'owner@example.com' },
     })
     const mock = opts({ id: 123, name: 'Company Name' })
-    expect(await verifiedRemoteAccountIdentity(c, { apiKey: 'synthetic' }, policy, mock))
-      .toBe('account:copper:123')
-    expect((mock as ReturnType<typeof vi.fn>).mock.calls[0]![0].headers['X-PW-UserEmail'])
-      .toBe('owner@example.com')
-    expect((mock as ReturnType<typeof vi.fn>).mock.calls[0]![0].url.pathname)
-      .toBe('/developer_api/v1/account')
-    const missing = config('copper', 'https://api.copper.com/developer_api/v1', '/opportunities/search', {
-      auth: { kind: 'api_key_header', headerName: 'X-PW-AccessToken' },
-    })
-    await expect(verifiedRemoteAccountIdentity(missing, { apiKey: 'synthetic' }, policy, mock))
-      .rejects.toBeInstanceOf(AccountIdentityVerificationError)
+    expect(await verifiedRemoteAccountIdentity(c, { apiKey: 'synthetic' }, policy, mock)).toBe(
+      'account:copper:123',
+    )
+    expect((mock as ReturnType<typeof vi.fn>).mock.calls[0]![0].headers['X-PW-UserEmail']).toBe(
+      'owner@example.com',
+    )
+    expect((mock as ReturnType<typeof vi.fn>).mock.calls[0]![0].url.pathname).toBe(
+      '/developer_api/v1/account',
+    )
+    const missing = config(
+      'copper',
+      'https://api.copper.com/developer_api/v1',
+      '/opportunities/search',
+      {
+        auth: { kind: 'api_key_header', headerName: 'X-PW-AccessToken' },
+      },
+    )
+    await expect(
+      verifiedRemoteAccountIdentity(missing, { apiKey: 'synthetic' }, policy, mock),
+    ).rejects.toBeInstanceOf(AccountIdentityVerificationError)
   })
 
   it('discovers HubSpot portalId rather than a shared API domain', async () => {

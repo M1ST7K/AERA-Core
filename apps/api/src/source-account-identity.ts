@@ -166,8 +166,12 @@ export function catalogDatasetIdentity(config: RestConfig): string | undefined {
  * to evolve without forcing a reconnect. First-resource-only checks are unsafe.
  */
 export function sameCatalogDatasetScopes(before: RestConfig, after: RestConfig): boolean {
-  if (before.template !== after.template || before.baseUrl !== after.baseUrl ||
-      before.resources.length !== after.resources.length) return false
+  if (
+    before.template !== after.template ||
+    before.baseUrl !== after.baseUrl ||
+    before.resources.length !== after.resources.length
+  )
+    return false
   const byKey = new Map(before.resources.map((resource) => [resource.key, resource]))
   const scoped = Boolean(catalogDatasetIdentity(before) || catalogDatasetIdentity(after))
   for (const next of after.resources) {
@@ -443,17 +447,18 @@ export async function verifiedRemoteAccountIdentity(
     closeOrg && typeof closeOrg === 'object' && !Array.isArray(closeOrg)
       ? (closeOrg as Record<string, unknown>)['id']
       : undefined
-  const value = provider === 'close' && closeId !== undefined
-    ? closeId
-    : probe.key
-    .split('.')
-    .reduce<unknown>(
-      (current, field) =>
-        current && typeof current === 'object' && !Array.isArray(current)
-          ? (current as Record<string, unknown>)[field]
-          : undefined,
-      response.body,
-    )
+  const value =
+    provider === 'close' && closeId !== undefined
+      ? closeId
+      : probe.key
+          .split('.')
+          .reduce<unknown>(
+            (current, field) =>
+              current && typeof current === 'object' && !Array.isArray(current)
+                ? (current as Record<string, unknown>)[field]
+                : undefined,
+            response.body,
+          )
   const canonical =
     typeof value === 'number' && Number.isSafeInteger(value)
       ? String(value)
