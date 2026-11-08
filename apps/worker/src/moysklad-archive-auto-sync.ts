@@ -46,12 +46,15 @@ export function providerArchivePage(
     const stored = parseRestConfig(connection.config ?? {})
     if (!stored.ok || stored.value.template !== 'moysklad' ||
         stored.value.baseUrl !== 'https://api.moysklad.ru/api/remap/1.2' ||
-        stored.value.auth.kind !== 'bearer')
+        (stored.value.auth.kind !== 'bearer' && stored.value.auth.kind !== 'basic'))
       throw new Error('MoySklad source mismatch')
 
     const parsed = parseRestConfig({
       baseUrl: stored.value.baseUrl,
-      auth: { kind: 'bearer' },
+      // Preserve only the already validated read-only source's authentication method.
+      // MoySklad supports both API Bearer keys and a separately authenticated
+      // username/password (Basic) login. Never translate one into the other.
+      auth: stored.value.auth,
       staticHeaders: { Accept: 'application/json;charset=utf-8' },
       resources: [{
         key: 'archive', entityType: 'product_or_service',
