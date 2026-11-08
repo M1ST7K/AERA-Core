@@ -45,6 +45,18 @@ describe('site-traffic report selection', () => {
     expect(siteTrafficForPeriod([metrica], [older], period).visits).toBe(0)
     expect(siteTrafficForPeriod([metrica], [], period).visits).toBeNull()
   })
+  it('does not let an old healthy Metrica period conceal current GA4 visits', () => {
+    const sources = [connection('metrica', 'yandex_metrica'), connection('ga', 'google-analytics')]
+    const oldMetrica = record('metrica', 150, '2026-10-01T00:00:00.000Z')
+    const currentGa = record('ga', 55)
+    const selected = siteTrafficForPeriod(sources, [oldMetrica, currentGa], period)
+    expect(selected.connection?.id).toBe('ga')
+    expect(selected.visits).toBe(55)
+    // Even a current-period zero row is observed data, unlike absent rows.
+    expect(siteTrafficForPeriod(sources, [oldMetrica, record('metrica', 0), currentGa], period).visits)
+      .toBe(0)
+  })
+
   it('prefers an available healthy GA4 source over stale Metrica, without merging both', () => {
     const sources = [connection('metrica', 'yandex_metrica', 'degraded'), connection('ga', 'google-analytics')]
     expect(siteTrafficForPeriod(sources, [record('metrica', 40), record('ga', 80)], period).visits).toBe(80)
