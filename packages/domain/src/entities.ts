@@ -8,6 +8,8 @@ export const CANONICAL_TYPES = [
   'order',
   'payment',
   'product_or_service',
+  /** External-provider task, read only and distinct from AERA-managed work. */
+  'external_task',
   'staff_member',
   'location',
   'web_session',
@@ -37,6 +39,7 @@ export const CAPABILITY_FOR_TYPE: Record<
   order: 'orders',
   payment: 'payments',
   product_or_service: 'products',
+  external_task: 'externalTasks',
   staff_member: 'staff',
   location: 'locations',
   web_session: 'webSessions',

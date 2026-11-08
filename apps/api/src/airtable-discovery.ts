@@ -114,7 +114,7 @@ export function airtableFieldMappingAuthorized(
 ): boolean {
   if (!table) return false
   if (amountField && (entity !== 'opportunity' && entity !== 'order')) return false
-  if (statusField && !['opportunity', 'order', 'lead', 'booking'].includes(entity)) return false
+  if (statusField && !['opportunity', 'order', 'lead', 'booking', 'external_task'].includes(entity)) return false
   if (amountField && statusField && amountField === statusField) return false
   const field = (id: string | undefined, allowed: readonly string[]) =>
     !id || (AIRTABLE_FIELD_ID.test(id) && !!table.fields?.some((column) =>

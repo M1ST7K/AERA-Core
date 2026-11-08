@@ -933,7 +933,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       !AIRTABLE_TABLE_ID.test(tableId) ||
       (body['amountField'] !== undefined && !amountField) ||
       (body['statusField'] !== undefined && !statusField) ||
-      !['opportunity', 'order', 'lead', 'customer', 'booking', 'product_or_service'].includes(
+      !['opportunity', 'order', 'lead', 'customer', 'booking', 'product_or_service', 'external_task'].includes(
         entity,
       )
     )
@@ -1022,7 +1022,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             !AIRTABLE_FIELD_ID.test(table['amountField']))) ||
           (table['statusField'] !== undefined && (typeof table['statusField'] !== 'string' ||
             !AIRTABLE_FIELD_ID.test(table['statusField']))) ||
-          !['opportunity', 'order', 'lead', 'customer', 'booking', 'product_or_service'].includes(
+          !['opportunity', 'order', 'lead', 'customer', 'booking', 'product_or_service', 'external_task'].includes(
             table['entity'],
           )
         )

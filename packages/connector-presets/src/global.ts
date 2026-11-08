@@ -1563,6 +1563,7 @@ const airtable: ApiPreset = {
           { value: 'customer', label: L('Клиенты', 'Customers') },
           { value: 'booking', label: L('Записи и встречи', 'Bookings and meetings') },
           { value: 'product_or_service', label: L('Товары и услуги', 'Products and services') },
+          { value: 'external_task', label: L('Задачи (только чтение)', 'External tasks (read-only)') },
         ],
       },
     ),
@@ -1603,7 +1604,7 @@ const airtable: ApiPreset = {
             currency: { fixed: v['currency']! },
           }
         : {}),
-      ...(['opportunity', 'order', 'lead', 'booking'].includes(entity) && v['statusField']
+      ...(['opportunity', 'order', 'lead', 'booking', 'external_task'].includes(entity) && v['statusField']
         ? { status: { path: `fields.${v['statusField']}` } }
         : {}),
     }
