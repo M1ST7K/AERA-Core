@@ -808,7 +808,8 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         continue
       }
       const { records, next } = fetched
-      const fieldMap = fieldMapFor(ctx.mapping, resource.key) ?? options.defaultFieldMaps?.[resource.key]
+      const fieldMap =
+        fieldMapFor(ctx.mapping, resource.key) ?? options.defaultFieldMaps?.[resource.key]
       const pending = state.pending[resource.key] ?? { at: '', ids: [] }
       for (const record of records) {
         const item = extractRecord(record, resource, fieldMap, config.timezone)
@@ -1055,9 +1056,14 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
           // Organic and direct GA4 traffic is reported without an ad campaign.
           // A real, nonnegative visit/page-view counter is sufficient for a
           // no-spend analytics row; advertising spend still needs its campaign ID.
-          const observedTraffic = !money && (['sessions', 'active_users', 'views'] as const)
-            .some((key) => typeof payload[key] === 'number' &&
-              Number.isSafeInteger(payload[key]) && (payload[key] as number) >= 0)
+          const observedTraffic =
+            !money &&
+            (['sessions', 'active_users', 'views'] as const).some(
+              (key) =>
+                typeof payload[key] === 'number' &&
+                Number.isSafeInteger(payload[key]) &&
+                (payload[key] as number) >= 0,
+            )
           if ((!campaign && !observedTraffic) || (money && money.amountMinor < 0))
             throw new ConnectorError(
               'MAPPING_INVALID',

@@ -66,10 +66,12 @@ export function googleAnalyticsTrafficMap(values: FieldValues) {
     addToCarts: { path: 'metricValues[4].value' },
     checkouts: { path: 'metricValues[5].value' },
     conversions: { path: 'metricValues[6].value' },
-    ...(values['currency'] ? {
-      conversionValue: { path: 'metricValues[7].value', unit: 'major' as const },
-      currency: { fixed: values['currency']! },
-    } : {}),
+    ...(values['currency']
+      ? {
+          conversionValue: { path: 'metricValues[7].value', unit: 'major' as const },
+          currency: { fixed: values['currency']! },
+        }
+      : {}),
     utm: {
       source: { path: 'dimensionValues[1].value' },
       medium: { path: 'dimensionValues[2].value' },
