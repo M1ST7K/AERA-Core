@@ -439,7 +439,10 @@ async function executeLeasedSync(
     await updateHealth(repo, connection, now, (h) => {
       const corrected = { ...h }
       // Clearing an optional error removes its property instead of assigning undefined.
-      if (connection.config?.['template'] === 'airtable') delete corrected.lastErrorCode
+      if (
+        connection.config?.['template'] === 'airtable' ||
+        (connection.config?.['template'] === 'yandex_metrica' && job.state === 'succeeded')
+      ) delete corrected.lastErrorCode
       return {
         ...corrected,
         status: airtableMappingRequired ? 'action_required' : 'healthy',
