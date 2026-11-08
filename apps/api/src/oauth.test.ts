@@ -311,6 +311,19 @@ function ads(request: SafeRequest): JsonResponse | null {
   }
   if (host === 'api.direct.yandex.com') {
     if (request.headers['authorization'] !== 'Bearer ya-access') return reply(401, null)
+    // #434 requires an authenticated advertiser ClientId before creating a source.
+    // This is a separate JSON endpoint; the reports endpoint below returns TSV.
+    if (request.url.pathname === '/json/v501/clients') {
+      if (request.method !== 'POST') return reply(405, null)
+      const payload = JSON.parse(request.body ?? '{}') as {
+        method?: string
+        params?: { FieldNames?: string[] }
+      }
+      if (payload.method !== 'get' || payload.params?.FieldNames?.join(',') !== 'ClientId')
+        return reply(400, { error: 'invalid_request' })
+      return reply(200, { result: { Clients: [{ ClientId: 219876543 }] } })
+    }
+    if (request.url.pathname !== '/json/v501/reports') return reply(404, null)
     const day = new Date(clock - 86_400_000).toISOString().slice(0, 10)
     return reply(
       200,
@@ -1247,6 +1260,13 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(connection).toMatchObject({ kind: 'auxiliary', category: 'advertising' })
     expect(connection?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'yandex-direct' })
     expect(connection?.config?.['template']).toBe('yandex-direct')
+    expect(connection?.sourceIdentity).toBe('rest-api:account:yandex-direct:219876543')
+    const identityProbe = adsRequests.find((r) => r.url.pathname === '/json/v501/clients')
+    expect(identityProbe?.headers['authorization']).toBe('Bearer ya-access')
+    expect(JSON.parse(identityProbe?.body ?? '{}')).toEqual({
+      method: 'get',
+      params: { FieldNames: ['ClientId'] },
+    })
     const stored = await api.runtime.vault.get(repo, {
       workspaceId,
       connectionId: done.body.source.id,
@@ -1260,6 +1280,32 @@ describe('api: generic oauth providers (ADR-018)', () => {
       spend: { amountMinor: 9_020, currency: 'RUB' },
       utm: { campaign: '10002' },
     })
+  })
+
+  it('rejects a second Yandex Direct consent for the same verified advertiser without a duplicate', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const connect = async () => {
+      const start = await call<OAuthStartDto>(
+        owner,
+        'POST',
+        `/workspaces/${workspaceId}/sources/oauth/yandex-direct/start`,
+        { values: {} },
+      )
+      expect(start.status).toBe(200)
+      return call<OAuthCompletedDto & ApiErrorDto>(
+        owner,
+        'POST',
+        '/sources/oauth/yandex-direct/complete',
+        { code: 'ya-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+      )
+    }
+    const first = await connect()
+    expect(first.status).toBe(201)
+    const second = await connect()
+    expect(second.status).toBe(409)
+    expect(second.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    expect((await repo.listConnections()).filter((source) => source.providerKey === 'rest-api')).toHaveLength(1)
   })
 
   it('reconnects an OAuth source by new consent onto the same source and slot', async () => {
