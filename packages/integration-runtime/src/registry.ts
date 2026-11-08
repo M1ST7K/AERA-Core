@@ -36,6 +36,7 @@ import {
   type HealthieTransport,
   type OpenDentalTransport,
   type RestTransport,
+  type RestConfig,
   type SembleTransport,
 } from '@aera/connector-rest'
 import {
@@ -114,6 +115,34 @@ export type BuiltinRegistryOptions = {
   oauthClients?: OAuthClients
 }
 
+/**
+ * Compatibility for Metrica connections issued before the preset capped date1.
+ * AERA test/workspaces may retain 1,000,000 days of history; sending a pre-Metrica
+ * year to the provider made every incremental sync fail with HTTP 400.
+ * This is a read-time shape correction, not a credential change or a DB rewrite.
+ * Only the exact official Metrica template/endpoint and known purchase resource qualify.
+ */
+export function capLegacyMetricaLookback(config: RestConfig): RestConfig {
+  if (
+    config.template !== 'yandex_metrica' ||
+    config.baseUrl !== 'https://api-metrika.yandex.net/stat/v1'
+  )
+    return config
+  let changed = false
+  const resources = config.resources.map((resource) => {
+    if (
+      resource.key !== 'purchases' ||
+      resource.path !== '/data' ||
+      resource.entityType !== 'order'
+    )
+      return resource
+    if (resource.maxLookbackDays && resource.maxLookbackDays <= 365) return resource
+    changed = true
+    return { ...resource, maxLookbackDays: 365 }
+  })
+  return changed ? { ...config, resources } : config
+}
+
 export function createBuiltinConnectorRegistry(
   options: BuiltinRegistryOptions = {},
 ): ConnectorRegistry {
@@ -123,7 +152,7 @@ export function createBuiltinConnectorRegistry(
     if (!parsed.ok)
       throw new ConnectorError('VALIDATION_FAILED', 'Stored REST configuration is invalid')
     return createRestConnector({
-      config: parsed.value,
+      config: capLegacyMetricaLookback(parsed.value),
       capabilities: connection.capabilities,
       policy: options.restEgress ?? DEFAULT_EGRESS_POLICY,
       ...(options.restTransport ? { transport: options.restTransport } : {}),

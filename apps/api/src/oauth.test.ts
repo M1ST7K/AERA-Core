@@ -1192,6 +1192,27 @@ describe('api: generic oauth providers (ADR-018)', () => {
     for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
   })
 
+  it('starts Yandex Direct without asking for optional UTM or currency fields', async () => {
+    const { call, owner, workspaceId } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/yandex-direct/start`,
+      { values: {} },
+    )
+    expect(start.status, start.text).toBe(200)
+    const url = new URL(start.body.authorizeUrl)
+    expect(url.origin).toBe('https://oauth.yandex.ru')
+    // Yandex defaults to the scopes granted to this registered OAuth client.
+    const done = await call<OAuthCompletedDto>(
+      owner,
+      'POST',
+      '/sources/oauth/yandex-direct/complete',
+      { code: 'ya-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(done.status, done.text).toBe(201)
+  })
+
   it('connects Yandex Direct by consent as an auxiliary source with tokens in the vault', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH)
     const start = await call<OAuthStartDto>(
@@ -1770,8 +1791,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const foreign = await user(`foreign-${Math.random()}@oauth.example`)
     expect((await call(foreign, 'GET', discovery)).status).toBeGreaterThanOrEqual(400)
     const tables = [
-      { baseId, tableId: 'tbl12345678901234', entity: 'order' },
-      { baseId, tableId: 'tbl98765432109876', entity: 'customer' },
+      { baseId, tableId: 'tbl12345678901234', entity: 'booking' },
+      { baseId, tableId: 'tbl98765432109876', entity: 'product_or_service' },
     ]
     expect(
       (

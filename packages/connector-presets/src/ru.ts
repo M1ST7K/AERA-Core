@@ -1875,6 +1875,9 @@ const yandexMetrica: ApiPreset = {
         path: '/data',
         query: {
           ids: v['counterId']!,
+          // Verified with the owner's consented counter via fixed-host read-only
+          // report: this official metric returns HTTP 200; the failure came from
+          // unbounded historical date1, not a missing revenue metric.
           metrics: 'ym:s:ecommerceRevenue',
           dimensions: 'ym:s:purchaseID,ym:s:date',
           date2: 'today',
@@ -1882,6 +1885,9 @@ const yandexMetrica: ApiPreset = {
         },
         updatedSinceParam: 'date1',
         dateFormat: 'date',
+        // Workspaces can have unlimited history; Metrica must never receive
+        // an impossible ancient date1 when first-syncing a new counter.
+        maxLookbackDays: 365,
         responseRoot: 'data',
         pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit', firstOffset: 1 },
         pageSize: 200,
