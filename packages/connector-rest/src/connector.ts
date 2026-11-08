@@ -809,7 +809,8 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         continue
       }
       const { records, next } = fetched
-      const fieldMap = fieldMapFor(ctx.mapping, resource.key) ?? options.defaultFieldMaps?.[resource.key]
+      const fieldMap =
+        fieldMapFor(ctx.mapping, resource.key) ?? options.defaultFieldMaps?.[resource.key]
       const pending = state.pending[resource.key] ?? { at: '', ids: [] }
       for (const record of records) {
         const item = extractRecord(record, resource, fieldMap, config.timezone)
@@ -1055,9 +1056,14 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
           const campaign = typeof payload['campaign_id'] === 'string' ? payload['campaign_id'] : ''
           // An analytics visit row has a day and traffic source, not an ad campaign.
           // Never relax the campaign invariant for advertising spend or empty rows.
-          const websiteTraffic = !money && (['sessions', 'active_users', 'views'] as const)
-            .some((key) => typeof payload[key] === 'number' &&
-              Number.isSafeInteger(payload[key]) && (payload[key] as number) >= 0)
+          const websiteTraffic =
+            !money &&
+            (['sessions', 'active_users', 'views'] as const).some(
+              (key) =>
+                typeof payload[key] === 'number' &&
+                Number.isSafeInteger(payload[key]) &&
+                (payload[key] as number) >= 0,
+            )
           if ((!campaign && !websiteTraffic) || (money && money.amountMinor < 0))
             throw new ConnectorError(
               'MAPPING_INVALID',
