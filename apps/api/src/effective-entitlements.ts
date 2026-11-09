@@ -39,6 +39,7 @@ import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
 import { canRunAskReadTool, isAskReadTool, permittedAskReadTools, runAskReadTool } from './ask-aera-tools'
 import { validAskRecordAggregateArgs, type AskRecordAggregateArgs } from './ask-aera-data-tools'
 import { validAskTimelineArgs, type AskTimelineArgs } from './ask-aera-timeline'
+import { validMoyskladNativeToolArgs, type AskMoyskladNativeToolArgs } from './ask-aera-moysklad-native'
 import {
   validAskFieldConsentBody,
   validAskFieldInspectArgs,
@@ -81,6 +82,8 @@ export type EffectiveEntitlementRouteDeps = {
   moyskladScopeReader?: AskMoyskladScopeReader
   /** First-party per-record field read with separate owner grant and audit. */
   askFieldReader?: AskFieldReadReader
+  /** OFF unless owner-consented encrypted MoySklad archive is enabled. */
+  askMoyskladNative?: Pick<import('@aera/db').DrizzleAskMoyskladNativeStore, 'inspect'>
   /** Authoritative Revenue Control checkout projection or server-owned per-workspace resolver. */
   checkout?: RevenueControlCheckoutSource
   /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
@@ -470,10 +473,14 @@ export function registerEffectiveEntitlementRoutes(
       validAskTimelineArgs(query) ? query : undefined
     const fieldArgs: AskFieldInspectArgs | undefined = tool === 'records.inspect' &&
       validAskFieldInspectArgs(query) ? query : undefined
+    const nativeMoyskladArgs: AskMoyskladNativeToolArgs | undefined =
+      tool === 'moysklad.native_inspect' &&
+      validMoyskladNativeToolArgs(query) ? query : undefined
     if (Object.keys(body).length > 9 ||
         (tool === 'records.aggregate' ? !args :
           tool === 'records.timeline' ? !timelineArgs :
           tool === 'records.inspect' ? !fieldArgs :
+          tool === 'moysklad.native_inspect' ? !nativeMoyskladArgs :
           tool === 'sources.capabilities' ? (Object.keys(query).length > 0 && !sourceAfter) :
           Object.keys(query).length !== 0))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { tool: 'INVALID' })
@@ -494,6 +501,8 @@ export function registerEffectiveEntitlementRoutes(
         ...(timelineArgs ? { timelineArgs } : {}),
         ...(fieldArgs ? { fieldArgs } : {}),
         ...(deps.askFieldReader ? { fieldReader: deps.askFieldReader } : {}),
+        ...(nativeMoyskladArgs ? { nativeMoyskladArgs } : {}),
+        ...(deps.askMoyskladNative ? { nativeMoyskladReader: deps.askMoyskladNative } : {}),
         ...(sourceAfter ? { sourceAfter } : {}),
         ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
       })

@@ -102,6 +102,43 @@ provider token/field reconciliation and legal acceptance. Do not deploy until
 separately authorized. Universal #402 and the provider-native adapters remain
 OPEN after this phase.
 
+## Follow-up: encrypted MoySklad provider-native scalar fields (2026-11-09)
+
+ASK's canonical 13-type model does not contain every original business field.
+The new **provider-specific** `moysklad.native_inspect` read tool and the
+archived-connection `/moysklad/archive/ask-fields` endpoints expose a bounded
+first-party *scalar* subset of the original encrypted archive for every
+fixed-catalogue MoySklad collection, including document positions by UUID.
+They do not issue an on-demand provider GET or infer net paid revenue, SKU
+sales rankings, stock correctness, currency, consent over nested arbitrary JSON,
+or read completeness.
+
+Reading requires **two independent owner grants**: the encrypted MoySklad
+archive's enabled, unexpired, collection-specific storage consent, and an
+ASK purpose `first_party_answer` per-collection native field grant (TTL ≤30
+days, restricted to the archive expiry, exact confirmation). Both are
+tenant/connection scoped; the ASK grant pins the archive consent generation.
+Reconsent, expiry, revoke, owner downgrade, disabled workspace or disconnected
+provider must result in no row. Each read decrypts just one AES-256-GCM
+record by a fixed UUID after an initial grant check, emits only separately
+approved, bounded top-level scalar fields plus a validated assortment UUID,
+and rechecks the grant/owner after opening. The API independently reconstructs
+the fixed output DTO to reject extra provider keys or accidental secrets.
+Creation, revoke and revision-CAS compensation are audited atomically in
+PostgreSQL; an invalid/expired session fails closed.
+
+The dedicated native endpoints exist only when
+`AERA_MOYSKLAD_ARCHIVE_ENABLED=true` (default **OFF**) and are covered by
+the existing subscription-frozen guard. Standard ASK
+`/workspaces/:id/ask-aera/tools` applies its usual session/role/product
+reauthorization to `moysklad.native_inspect`, and never forwards the
+decrypted result to Cloud.ru, MCP or an external write executor. Client
+application interfaces remain independent. Do not present this as
+"all native fields", "all connected providers", "provider permission verified"
+or complete #402/#368/#401 until explicit live owner/token/consent, 403/429,
+retention, data-reconciliation and legal/provider acceptance succeed.
+The new DB migration 0084 is code-only until separately authorized deployment.
+
 ## External model boundary
 
 Automatic fact enrichment for Cloud.ru supplies only labelled KPI metrics,

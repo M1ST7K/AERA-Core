@@ -10,6 +10,12 @@ import { metricsDto } from './present'
 import { windowFor } from './telegram-text'
 import { isConnectedMoysklad } from './ask-aera-product-coverage'
 import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
+import type { DrizzleAskMoyskladNativeStore, AskMoyskladNativeRow } from '@aera/db'
+import {
+  projectMoyskladNativeRow,
+  validMoyskladNativeToolArgs,
+  type AskMoyskladNativeToolArgs,
+} from './ask-aera-moysklad-native'
 import {
   aggregateAskCanonicalRecords,
   askSourceCapabilityInventory,
@@ -45,6 +51,7 @@ export const ASK_READ_TOOLS = {
   'records.aggregate': 'records.read',
   'records.timeline': 'records.read',
   'records.inspect': 'records.read',
+  'moysklad.native_inspect': 'records.read',
 } as const satisfies Record<string, WorkspacePermission>
 
 export type AskReadTool = keyof typeof ASK_READ_TOOLS
@@ -99,6 +106,7 @@ export type AskReadToolResult = {
   canonicalAggregate?: AskCanonicalAggregate
   canonicalTimeline?: AskTimelineResult
   fieldInspection?: AskFieldInspectionDto
+  nativeMoyskladRecord?: AskMoyskladNativeRow
   retailImportEvidence?: RetailImportEvidence[]
   metrics?: ReturnType<typeof metricsDto>
   period?: ReturnType<typeof windowFor>['period']
@@ -115,10 +123,10 @@ export function isAskReadTool(value: string): value is AskReadTool {
  */
 export function canRunAskReadTool(role: WorkspaceRole, tool: AskReadTool): boolean {
   return workspaceRoleHasPermission(role, ASK_READ_TOOLS[tool]) &&
-    (tool !== 'records.inspect' || (
+    (!['records.inspect', 'moysklad.native_inspect'].includes(tool) || (
       role === 'owner' &&
       workspaceRoleHasPermission(role, 'integrations.manage'))) &&
-    (!['records.aggregate', 'records.timeline', 'records.inspect'].includes(tool) || (
+    (!['records.aggregate', 'records.timeline', 'records.inspect', 'moysklad.native_inspect'].includes(tool) || (
       workspaceRoleHasPermission(role, 'analytics.read') &&
       workspaceRoleHasPermission(role, 'integrations.read')))
 }
@@ -134,7 +142,8 @@ export function permittedAskReadTools(role: WorkspaceRole): Array<{
       requiredPermission: ASK_READ_TOOLS[id],
       state: id === 'products.sales_coverage' || id === 'sources.capabilities' ||
         id === 'records.aggregate' || id === 'records.timeline' ||
-        id === 'records.inspect' ? 'unverified' : 'ready',
+        id === 'records.inspect' || id === 'moysklad.native_inspect'
+          ? 'unverified' : 'ready',
     }))
 }
 
@@ -172,6 +181,8 @@ export async function runAskReadTool(input: {
   timelineArgs?: AskTimelineArgs
   fieldArgs?: AskFieldInspectArgs
   fieldReader?: AskFieldReadReader
+  nativeMoyskladArgs?: AskMoyskladNativeToolArgs
+  nativeMoyskladReader?: Pick<DrizzleAskMoyskladNativeStore, 'inspect'>
   sourceAfter?: string
 }): Promise<AskReadToolResult> {
   if (!isAskReadTool(input.tool) || !canRunAskReadTool(input.role, input.tool))
@@ -182,6 +193,12 @@ export async function runAskReadTool(input: {
     throw new Error('ASK_TOOL_TIMELINE_ARGUMENTS_NOT_ALLOWED')
   if (input.tool !== 'records.inspect' && input.fieldArgs !== undefined)
     throw new Error('ASK_TOOL_FIELD_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool !== 'moysklad.native_inspect' &&
+      input.nativeMoyskladArgs !== undefined)
+    throw new Error('ASK_TOOL_MOYSKLAD_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool === 'moysklad.native_inspect' &&
+      !validMoyskladNativeToolArgs(input.nativeMoyskladArgs))
+    throw new Error('ASK_TOOL_MOYSKLAD_ARGUMENTS_INVALID')
   if (input.tool === 'records.inspect' &&
       !validAskFieldInspectArgs(input.fieldArgs))
     throw new Error('ASK_TOOL_FIELD_ARGUMENTS_INVALID')
@@ -268,6 +285,37 @@ export async function runAskReadTool(input: {
       sources: [],
       ...(fieldInspection ? {
         fieldInspection: projectAskFieldInspection(fieldInspection, input.fieldArgs!),
+      } : {}),
+    }
+  }
+
+  if (input.tool === 'moysklad.native_inspect') {
+    if (!input.actorId) throw new Error('ASK_NATIVE_ACTOR_MISSING')
+    if (!input.nativeMoyskladReader) return {
+      workspaceId: input.repo.workspaceId, tool: input.tool,
+      state: 'unverified', reason: 'MOYSKLAD_NATIVE_ARCHIVE_DISABLED', sources: [],
+    }
+    const args = input.nativeMoyskladArgs!
+    const row = await input.nativeMoyskladReader.inspect({
+      workspaceId: input.repo.workspaceId,
+      actorId: input.actorId,
+      connectionId: args.connectionId,
+      collection: args.collection,
+      providerId: args.providerId,
+      fields: args.fields,
+      ...(args.documentId ? { documentId: args.documentId } : {}),
+      at: (input.at ?? new Date()).toISOString(),
+    })
+    return {
+      workspaceId: input.repo.workspaceId,
+      tool: input.tool,
+      state: 'unverified',
+      reason: row
+        ? 'STORED_NATIVE_FIELDS_ONLY_PROVIDER_SCOPE_UNVERIFIED'
+        : 'CONSENT_OR_ARCHIVED_RECORD_UNAVAILABLE',
+      sources: [],
+      ...(row ? {
+        nativeMoyskladRecord: projectMoyskladNativeRow(row, args),
       } : {}),
     }
   }

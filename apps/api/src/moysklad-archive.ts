@@ -11,9 +11,11 @@ import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
 import { moyskladCollection, moyskladPositionsPath, normalizeMoyskladArchiveRow } from './moysklad-read'
 import { RateLimiter } from './rate-limit'
+import { registerAskMoyskladNativeRoutes } from './ask-aera-moysklad-native-routes'
 
 export type MoyskladArchiveRouteDeps = {
   store: DrizzleMoyskladReadStore
+  askNativeStore?: import('@aera/db').DrizzleAskMoyskladNativeStore
   runtime: IntegrationRuntime
   restEgress: EgressPolicy
   now: () => Date
@@ -299,4 +301,10 @@ export function registerMoyskladArchiveRoutes(app: Hono<Env>, deps: MoyskladArch
   // Position pages require the exact parent document's consent and a validated UUID.
   app.post(path + '/step/:collection/:documentId/positions', (c) => archiveStep(c, true))
   app.post(path + '/step/:collection', (c) => archiveStep(c, false))
+  if (deps.askNativeStore) registerAskMoyskladNativeRoutes(app, {
+    store: deps.askNativeStore,
+    now: deps.now,
+    owner,
+    reauthorize: (c) => deps.access(c, 'integrations.manage'),
+  })
 }
