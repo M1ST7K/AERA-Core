@@ -243,6 +243,45 @@ live 200/403/429/large-paging matrix, native-only adapter support, typed
 cursor/POST-report read adapters, privacy/retention acceptance, exact-SHA
 executed tests/migrations and a separately authorized deploy remain required.
 
+## First-party Ask chat for all supported REST resources (2026-11-09)
+
+The existing `sources.resource_page` typed tool now has a bounded **ordinary
+Ask AERA** text bridge for every validated REST integration, irrespective of
+provider brand/category. The owner explicitly supplies the immutable connection
+ID, saved resource key and selected scalar fields, e.g.
+`Покажи поля name, amount ресурса orders источника conn_shopify`
+(English: `show fields name, amount resource orders source conn_shopify page 2`).
+The parser cannot infer a provider identity from display labels, create grants,
+select a URL/method/SQL/unknown nested field, issue a write or follow a prompt.
+Maximum four fields in chat; typed REST tool retains its separately validated
+16-field max. Provider page results are rendered deterministically with only
+six displayed rows and 56 characters per value (remaining page rows via
+authenticated typed API), HTML escaping, source metadata, 403 vs 429 vs
+missing-grant explanations, no false source-completeness or paid-sales claims.
+
+A natural request is subject to **exactly the same** owner/RBAC intersection,
+active independent field/resource consent and revision checks inside the tool,
+then the authenticated HTTP path rechecks session/role/product. External LLM
+calls and model quota are bypassed. The `sourceNativeRead` implementation
+remains behind **OFF-by-default** `AERA_ASK_REST_NATIVE_ENABLED`; without an
+authorized release the chat explains that provider-native reading is disabled.
+
+**Separate history purpose:** `first_party_answer` authorizes immediate
+display, not storage in chat history. Responses to either this live REST field
+query or pre-existing `records.inspect` natural field queries are NOT
+automatically appended to `ask_aera_messages`, including the corresponding
+user text. The existing model-history filter also excludes source-kind
+answers. The audited business-access event records only tool/status/row count,
+never provider values or granted field names.
+
+Synthetic pure/HTTP regression fixtures added for parser safety, answer
+redaction, role/tenant/session downgrade, no model execution, truthful 403/429,
+history non-persistence and disabled-state behavior. **These fixtures are not
+executed exact-SHA Vitest, TypeScript build, PostgreSQL migration/provider E2E
+or security/legal acceptance.** Native-only providers and richer read modes
+remain explicitly unimplemented under #402, which stays OPEN. No release,
+client changes or VPS operations in this phase.
+
 ## External model boundary
 
 Automatic fact enrichment for Cloud.ru supplies only labelled KPI metrics,
