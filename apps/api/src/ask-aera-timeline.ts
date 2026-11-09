@@ -142,7 +142,29 @@ export async function askCanonicalTimeline(input: {
     typeof row.id !== 'string' || row.id.length === 0 || row.id.length > 256 ||
     (row.state !== null && !STATES.has(row.state))))
     throw new Error('ASK_TIMELINE_STORE_SCOPE_VIOLATION')
-  const last = page.rows.at(-1)
+  if (typeof page.hasMore !== 'boolean' ||
+      (page.hasMore && page.rows.length === 0))
+    throw new Error('ASK_TIMELINE_INVALID_PAGE')
+  for (let i = 0; i < page.rows.length; i++) {
+    const row = page.rows[i]!
+    const previous = page.rows[i - 1]
+    if ((previous &&
+          (row.occurredAt > previous.occurredAt ||
+           (row.occurredAt === previous.occurredAt && row.id >= previous.id))) ||
+        (input.args.beforeOccurredAt &&
+          (row.occurredAt > input.args.beforeOccurredAt ||
+           (row.occurredAt === input.args.beforeOccurredAt &&
+            row.id >= input.args.beforeId!))))
+      throw new Error('ASK_TIMELINE_INVALID_CURSOR_ORDER')
+  }
+  // A compromised/misconfigured store must not smuggle extra row fields such as
+  // customer name, email, provider payload, raw relations or API credentials.
+  const rows: CanonicalTimelineRow[] = page.rows.map((row) => ({
+    id: row.id, connectionId: row.connectionId,
+    canonicalType: row.canonicalType, state: row.state,
+    occurredAt: row.occurredAt, updatedAt: row.updatedAt,
+  }))
+  const last = rows.at(-1)
   return {
     workspaceId: input.repo.workspaceId,
     provenance: 'stored_canonical_records',
@@ -152,13 +174,13 @@ export async function askCanonicalTimeline(input: {
       ? 'SOURCE_NOT_FOUND_OR_DISCONNECTED' : 'STORED_RECORDS_ONLY',
     period: window.period,
     snapshotAt: snapshot,
-    returnedRows: page.rows.length,
+    returnedRows: rows.length,
     sourceBatchCount: ids.length,
     sourceBatchTruncated,
     nextSourceAfter: sourceBatchTruncated ? ids[ids.length - 1]! : null,
     nextRowCursor: page.hasMore && last
       ? { beforeOccurredAt: last.occurredAt, beforeId: last.id } : null,
-    rows: page.rows,
+    rows,
     sourceCompletenessVerified: false,
     providerTokenPermissionsVerified: false,
     rawProviderFieldsAvailable: false,
