@@ -434,7 +434,10 @@ export async function answerWorkspaceQuestion(input: {
     // owner/analyst requests. Permission to see source names alone does not grant
     // access to record counts or raw provider data. No LLM call or AI quota is needed.
     const mayReadCoverage = canReadSourceCoverage(input.actorRole)
-    if (mayReadCoverage && connections.length > 0) {
+    // A capability inventory is metadata-only: do not load all canonical
+    // records (and their identifiers) just to list every integration.
+    // Use records.aggregate for SQL-only, time-bounded stored-row counts.
+    if (mayReadCoverage && connections.length > 0 && !inventoryQuestion) {
       try {
         const records = await input.repo.listRecords()
         const allFacts = sourceCoverageFacts(input.repo.workspaceId, connections, records)
