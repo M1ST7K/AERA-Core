@@ -170,4 +170,34 @@ describe('native import outbox actor permission boundary', () => {
       await pg.close()
     }
   }, 60_000)
+  it('uses stable default-pipeline idempotency across an interrupted CRM import', async () => {
+    const { engine, repo, job } = pendingDeal()
+    const pipelineKeys: Array<string | null> = []
+    let dealAttempts = 0
+    const records = {
+      run: async (_workspace: string, command: { type: string; object: string },
+        ctx: { idempotencyKey: string | null }) => {
+        if (command.type === 'list') return { kind: 'list', body: { items: [] } }
+        if (command.object === 'pipeline') {
+          pipelineKeys.push(ctx.idempotencyKey)
+          return { kind: pipelineKeys.length === 1 ? 'entity' : 'replay',
+            body: { id: 'pipeline_1', stages: [{ id: 'stage_1' }] } }
+        }
+        dealAttempts += 1
+        if (dealAttempts === 1) throw new Error('simulated native row write timeout')
+        return { kind: 'entity', body: { id: 'native_deal_1' } }
+      },
+    } as unknown as Parameters<typeof projectPendingNativeImports>[0]
+    await expect(projectPendingNativeImports(
+      records, 'ws_1', repo, () => new Date(), job.id,
+    )).rejects.toThrow('simulated native row write timeout')
+    expect(await projectPendingNativeImports(
+      records, 'ws_1', repo, () => new Date(), job.id,
+    )).toBe(1)
+    expect(pipelineKeys).toEqual([
+      'native-import-default-pipeline', 'native-import-default-pipeline',
+    ])
+    expect(engine.getImport(job.id)?.status).toBe('succeeded')
+  })
+
 })

@@ -820,19 +820,23 @@ async function defaultPipeline(
       return { id, stageId }
     }
   }
+  // Multiple API workers may race to create the initial pipeline. Share a stable
+  // workspace-scoped native idempotency key, including after a crash/retry.
+  const defaultCommand: Extract<NativeCommand, { type: 'create' }> = {
+    type: 'create', object: 'pipeline',
+    body: { name: 'Основная', stages: [{ name: 'Новые' }] },
+  }
   const created = await records.run(
     workspaceId,
-    {
-      type: 'create',
-      object: 'pipeline',
-      body: { name: 'Основная', stages: [{ name: 'Новые' }] },
-    },
-    nativeContext(actorId, now, 'import:default-pipeline'),
+    defaultCommand,
+    nativeImportContext(workspaceId, 'default-pipeline', actorId, defaultCommand, now),
   )
-  const id = created.kind === 'entity' ? idOf(created.body) : null
+  const id = created.kind === 'entity' || created.kind === 'replay'
+    ? idOf(created.body) : null
   if (!id) throw new NativeRecordFailure('validation', 'PIPELINE_REQUIRED', {})
   const stages =
-    created.kind === 'entity' && created.body && typeof created.body === 'object'
+    (created.kind === 'entity' || created.kind === 'replay') &&
+    created.body && typeof created.body === 'object'
       ? (created.body as { stages?: unknown }).stages
       : null
   return { id, stageId: Array.isArray(stages) ? idOf(stages[0]) : null }
