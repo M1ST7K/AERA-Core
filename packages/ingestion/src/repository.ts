@@ -310,6 +310,52 @@ export function validateCanonicalCountQuery(query: CanonicalCountQuery): void {
     throw new Error('Invalid canonical count entity type')
 }
 
+/**
+ * Shared, source-agnostic, PII-free event timeline. Storage implementations
+ * MUST select only these columns (not raw canonical records/identifiers).
+ * Ordered DESC by (occurredAt, id) for deterministic keyset pagination.
+ */
+export const MAX_CANONICAL_TIMELINE_ROWS = 50
+export type CanonicalTimelineQuery = CanonicalCountQuery & {
+  limit: number
+  beforeOccurredAt?: string
+  beforeId?: string
+}
+export type CanonicalTimelineRow = {
+  id: string
+  connectionId: string
+  canonicalType: CanonicalType
+  state: OutcomeState | null
+  occurredAt: string
+  updatedAt: string
+}
+export type CanonicalTimelinePage = {
+  rows: CanonicalTimelineRow[]
+  hasMore: boolean
+}
+
+/** Fail closed at both SQL and in-memory storage boundaries. */
+export function validateCanonicalTimelineQuery(query: CanonicalTimelineQuery): void {
+  validateCanonicalCountQuery(query)
+  if (!Number.isInteger(query.limit) || query.limit < 1 ||
+      query.limit > MAX_CANONICAL_TIMELINE_ROWS)
+    throw new Error('Invalid canonical timeline page size')
+  const hasTime = query.beforeOccurredAt !== undefined
+  const hasId = query.beforeId !== undefined
+  if (hasTime !== hasId) throw new Error('Incomplete canonical timeline cursor')
+  if (hasTime) {
+    const cursor = query.beforeOccurredAt!
+    if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(cursor) ||
+        !Number.isFinite(Date.parse(cursor)) ||
+        Date.parse(cursor) < Date.parse(query.from) ||
+        Date.parse(cursor) >= Date.parse(query.to) ||
+        query.beforeId!.length > 256 ||
+        query.beforeId!.length < 1 ||
+        /[\\x00-\\x1f\\x7f]/.test(query.beforeId!))
+      throw new Error('Invalid canonical timeline cursor')
+  }
+}
+
 export interface WorkspaceRepository extends PlatformRepository {
   readonly workspaceId: string
   getWorkspace(): Promise<Workspace>
@@ -395,6 +441,8 @@ export interface WorkspaceRepository extends PlatformRepository {
    * caller never needs plaintext canonical rows to answer record counts.
    */
   aggregateCanonicalRecords(query: CanonicalCountQuery): Promise<CanonicalCountGroup[]>
+  /** A PII-free, DB-scoped event page; never return full CanonicalRecord objects. */
+  listCanonicalTimeline(query: CanonicalTimelineQuery): Promise<CanonicalTimelinePage>
 
   upsertDataQualityIssue(issue: DataQualityInput, at: string): Promise<DataQualityIssue>
   listDataQualityIssues(): Promise<DataQualityIssue[]>
@@ -999,6 +1047,39 @@ export class MemoryTenantStore implements TenantStore {
           })
         }
         return [...groups.values()]
+      },
+
+      listCanonicalTimeline: async (query) => {
+        validateCanonicalTimelineQuery(query)
+        const scope = new Set(query.connectionIds)
+        const from = Date.parse(query.from)
+        const to = Date.parse(query.to)
+        const candidates: CanonicalTimelineRow[] = []
+        for (const record of d.records.values()) {
+          if (record.workspaceId !== workspaceId || record.deleted ||
+              !scope.has(record.connectionId) ||
+              (query.canonicalType && record.canonicalType !== query.canonicalType))
+            continue
+          const occurred = Date.parse(record.occurredAt)
+          if (!Number.isFinite(occurred) || occurred < from || occurred >= to ||
+              (query.beforeOccurredAt &&
+                (record.occurredAt > query.beforeOccurredAt ||
+                  (record.occurredAt === query.beforeOccurredAt &&
+                    record.id >= query.beforeId!))))
+            continue
+          // Construct a fixed projection instead of cloning identifiers/relations.
+          candidates.push({
+            id: record.id, connectionId: record.connectionId,
+            canonicalType: record.canonicalType, state: record.state ?? null,
+            occurredAt: record.occurredAt, updatedAt: record.updatedAt,
+          })
+        }
+        candidates.sort((a, b) =>
+          b.occurredAt.localeCompare(a.occurredAt) || b.id.localeCompare(a.id))
+        return {
+          rows: candidates.slice(0, query.limit),
+          hasMore: candidates.length > query.limit,
+        }
       },
 
       upsertDataQualityIssue: async (input, at) => {
