@@ -40,6 +40,8 @@ import { canRunAskReadTool, isAskReadTool, permittedAskReadTools, runAskReadTool
 import { validAskRecordAggregateArgs, type AskRecordAggregateArgs } from './ask-aera-data-tools'
 import { validAskTimelineArgs, type AskTimelineArgs } from './ask-aera-timeline'
 import { validMoyskladNativeToolArgs, type AskMoyskladNativeToolArgs } from './ask-aera-moysklad-native'
+import { askRestNativeQuestion } from './ask-aera-source-native-question'
+import { askConsentedRecordDetailQuestion } from './ask-aera-consented-details'
 import {
   safeAskRestResource,
   validAskRestResourceArgs, validAskRestResourceConsent,
@@ -826,6 +828,13 @@ export function registerEffectiveEntitlementRoutes(
 
     const remember = async (response: AskAeraResponseDto): Promise<AskAeraResponseDto> => {
       await assertCurrentAskAccess()
+      // "first_party_answer" is NOT a grant for storing provider or
+      // individually inspected canonical values in persistent chat history.
+      // Do not even persist the user's field-selection request: history is a
+      // separate processing purpose and could later be queried or exported.
+      if (askRestNativeQuestion(message) ||
+          askConsentedRecordDetailQuestion(message))
+        return response
       if (!deps.askHistory) return response
       const at = now()
       try {
