@@ -1176,7 +1176,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
         fields: [],
       },
       { id: 'hubspot', configured: false, needsPortal: false, fields: ['currency'] },
-      { id: 'pipedrive', configured: true, needsPortal: false, fields: ['company'] },
+      { id: 'pipedrive', configured: true, needsPortal: false, fields: [] },
       { id: 'zendesk_sell', configured: false, needsPortal: false, fields: [] },
       { id: 'keap', configured: false, needsPortal: false, fields: ['currency'] },
       // The store id comes back with consent, so only the currency is asked.
@@ -1552,12 +1552,20 @@ describe('api: generic oauth providers (ADR-018)', () => {
       owner,
       'POST',
       `/workspaces/${workspaceId}/sources/oauth/pipedrive/start`,
-      { values: { company: 'acme' } },
+      {},
     )
     expect(start.status).toBe(200)
     const url = new URL(start.body.authorizeUrl)
     expect(url.origin + url.pathname).toBe('https://oauth.pipedrive.com/oauth/authorize')
     expect(url.searchParams.get('client_id')).toBe('pd-client')
+    // The returned token's api_domain identifies the company; an input domain is forbidden.
+    const forced = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/pipedrive/start`,
+      { values: { company: 'evil' } },
+    )
+    expect(forced.status).toBe(422)
     // Pipedrive scopes live on the app, so the consent URL carries none.
     expect(url.searchParams.has('scope')).toBe(false)
     const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/pipedrive/complete', {

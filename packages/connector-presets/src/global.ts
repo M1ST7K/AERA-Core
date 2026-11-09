@@ -117,7 +117,14 @@ const pipedrive: ApiPreset = {
       ),
     ),
   ],
-  oauth: { client: 'pipedrive' },
+  oauth: {
+    client: 'pipedrive',
+    // The token endpoint returns the authorized company's domain; no customer-entered
+    // domain is needed for OAuth. Manual API-token connections retain their company field.
+    tokenResponse: {
+      originSubdomains: { company: { path: 'api_domain', domain: 'pipedrive.com' } },
+    },
+  },
   build: (v) => {
     const list = (key: string, entityType: string, path: string) => ({
       key,
