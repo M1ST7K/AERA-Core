@@ -121,6 +121,16 @@ describe('ASK owner-consented MoySklad provider-native first-party reads', () =>
       expect(JSON.stringify(read)).not.toMatch(
         /PRIVATE|SECRET|meta|owner|credentials|accessToken/,
       )
+      const audited = await f.pg.db.select({
+        action: s.auditLog.action, details: s.auditLog.details,
+      }).from(s.auditLog).where(eq(s.auditLog.action, 'ASK_NATIVE_FIELD_READ'))
+      expect(audited).toHaveLength(1)
+      expect(audited[0]?.details).toEqual({
+        purpose: 'first_party_answer', fieldCount: 3, positions: true,
+      })
+      expect(JSON.stringify(audited)).not.toMatch(
+        /PRIVATE|SECRET|quantity|price|assortmentId|accessToken/,
+      )
       expect(await f.ask.inspect({
         ...identity, actorId: owner, providerId, documentId,
         fields: ['description'], at: f.at,
