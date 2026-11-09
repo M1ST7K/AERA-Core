@@ -114,6 +114,20 @@ describe('unknown monetary amounts are not zero', () => {
     expect(run([openDeal('known', 1250)]).metrics.committed_revenue.value).toBe(1250)
   })
 
+  it('does not publish nonfinite or overflowing minor-unit totals', () => {
+    const invalidDeal = run([openDeal('normal', 10), openDeal('nan', Number.NaN)])
+    expect(invalidDeal.metrics.expected_revenue.value).toBeNull()
+    expect(invalidDeal.metrics.committed_revenue.value).toBeNull()
+
+    const unsafePayment = run([payment('normal', 10), payment('infinite', Number.POSITIVE_INFINITY)])
+    expect(unsafePayment.metrics.verified_paid_revenue.value).toBeNull()
+    expect(unsafePayment.revenue.byConnection[0]?.verifiedPaid).toBeNull()
+
+    const overflow = run([payment('max', Number.MAX_SAFE_INTEGER), payment('one', 1)])
+    expect(overflow.metrics.verified_paid_revenue.value).toBeNull()
+    expect(overflow.revenue.byProduct[0]?.verifiedPaid).toBeNull()
+  })
+
   it('propagates unknown paid amounts through KPIs and breakdowns but keeps genuine zero', () => {
     const result = run([payment('known', 100), payment('missing')])
     for (const key of ['verified_paid_revenue', 'net_verified_revenue', 'projected_month_revenue'] as const)
