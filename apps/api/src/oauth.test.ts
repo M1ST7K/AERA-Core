@@ -283,6 +283,8 @@ function ads(request: SafeRequest): JsonResponse | null {
   }
   if (host === 'acme.pipedrive.com') {
     if (request.headers['authorization'] !== 'Bearer pd-access') return reply(401, null)
+    if (request.url.pathname === '/api/v1/users/me')
+      return reply(200, { success: true, data: { company_id: 12345, company_domain: 'acme' } })
     return reply(200, { success: true, data: [], additional_data: { next_cursor: null } })
   }
   if (host === 'oauth.yandex.ru') {

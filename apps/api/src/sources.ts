@@ -253,12 +253,17 @@ export async function replaceSourceCredentials(
   // hostname. Check the provider account BEFORE replacing anything in the vault.
   // Legacy NULL identities are compared against the old encrypted credential.
   try {
-    const oldCredentials = connection.sourceIdentity
-      ? undefined
-      : await deps.runtime.vault.get(repo, {
-          workspaceId: repo.workspaceId,
-          connectionId: connection.id,
-        })
+    const oldPipedriveCatalog =
+      config.template === 'pipedrive' &&
+      (connection.sourceIdentity?.startsWith('rest-api:catalog:pipedrive:') ||
+        connection.sourceIdentity?.startsWith('catalog:pipedrive:'))
+    const oldCredentials =
+      !connection.sourceIdentity || oldPipedriveCatalog
+        ? await deps.runtime.vault.get(repo, {
+            workspaceId: repo.workspaceId,
+            connectionId: connection.id,
+          })
+        : undefined
     if (
       !(await reconnectMatchesAccount(
         config,
