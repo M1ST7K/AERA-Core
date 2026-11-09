@@ -345,13 +345,13 @@ export function validateCanonicalTimelineQuery(query: CanonicalTimelineQuery): v
   if (hasTime !== hasId) throw new Error('Incomplete canonical timeline cursor')
   if (hasTime) {
     const cursor = query.beforeOccurredAt!
-    if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(cursor) ||
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(cursor) ||
         !Number.isFinite(Date.parse(cursor)) ||
         Date.parse(cursor) < Date.parse(query.from) ||
         Date.parse(cursor) >= Date.parse(query.to) ||
         query.beforeId!.length > 256 ||
         query.beforeId!.length < 1 ||
-        /[\\x00-\\x1f\\x7f]/.test(query.beforeId!))
+        /[\x00-\x1f\x7f]/.test(query.beforeId!))
       throw new Error('Invalid canonical timeline cursor')
   }
 }
