@@ -937,8 +937,19 @@ export async function bootstrapProductionApi(
   }
 
   const nativeImportProjectionScheduler = startNativeImportProjectionScheduler(
-    runtime.store, nativeRecords, now, 60_000,
-    async (workspaceId) => !(await isFrozen(workspaceId)),
+    runtime.store,
+    nativeRecords,
+    {
+      canProcess: async (workspaceId) => !(await isFrozen(workspaceId)),
+      // A membership alone never authorizes replay for disabled, deleted or
+      // mail-unverified users; match the authentication eligibility gate.
+      isActorEligible: async (actorId) => {
+        const user = await auth.store.getUser(actorId)
+        return Boolean(user && !user.disabledAt && user.emailVerifiedAt)
+      },
+    },
+    now,
+    60_000,
   )
 
   return {
