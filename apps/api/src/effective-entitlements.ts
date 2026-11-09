@@ -549,6 +549,9 @@ export function registerEffectiveEntitlementRoutes(
           }),
         )
       } catch (error) {
+        // Do not turn a revoked session/role or frozen subscription into a
+        // successful fallback response: the catch also covers security gates.
+        await assertCurrentAskAccess()
         console.error(
           '[ask-aera] Cloud.ru open answer failed; using semantic help:',
           error instanceof Error ? error.message : error,
