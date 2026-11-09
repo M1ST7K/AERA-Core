@@ -732,7 +732,7 @@ describe('ADR-024 permissioned ASK read tools (current-main HTTP boundary)', () 
     expect(body.version).toBe(1)
     expect(body.tools.map(x => x.id)).toEqual([
       'sources.status', 'metrics.snapshot', 'products.sales_coverage',
-      'sources.capabilities', 'records.aggregate',
+      'sources.capabilities', 'records.aggregate', 'records.timeline',
     ])
     expect(body.tools.map(x => x.id)).not.toContain('moysklad.sales_preview')
     expect((await app.request(url('ws_foreign', 'capabilities'), {
@@ -1188,4 +1188,171 @@ describe('Ask AERA all-connection canonical read tools (no raw data and no LLM)'
       expect((await response.text())).not.toContain('canonicalAggregate')
     } finally { spy.mockRestore() }
   })
+})
+
+
+describe('Ask AERA typed cross-provider timeline HTTP boundary', () => {
+  const path = (ws: string) => 'http://aera.test/v1/workspaces/' + ws + '/ask-aera/tools'
+  const post = (app: ReturnType<typeof createApp>, ws: string,
+    body: Record<string, unknown>) => app.request(path(ws), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + TOKEN },
+    body: JSON.stringify(body),
+  })
+  const item = (ws: string): Connection => ({
+    id: 'source_1', workspaceId: ws, providerKey: 'rest-api',
+    health: { status: 'healthy' }, capabilities: defineCapabilities({ orders: true }),
+  } as unknown as Connection)
+  const row = (id: string) => ({
+    id, connectionId: 'source_1', canonicalType: 'order' as const,
+    state: 'completed' as const,
+    occurredAt: '2026-10-17T09:00:00.000Z',
+    updatedAt: '2026-10-17T09:00:00.000Z',
+  })
+
+  it('returns no PII, source/provider payload or raw record read and pages chronologically', async () => {
+    const { app, workspaceId, store, meter } = await setup({ role: 'owner' })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([
+        item(workspaceId), item('ws_foreign'),
+      ])
+      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
+        throw new Error('The timeline MUST NOT materialize raw canonical records')
+      })
+      vi.spyOn(repo, 'listCanonicalTimeline').mockImplementation(async (query) => {
+        expect(query.connectionIds).toEqual(['source_1'])
+        expect(query.limit).toBe(1)
+        expect(query.from).toBe('2026-09-18T09:00:00.000Z')
+        if (query.beforeId === 'rec_2')
+          return { rows: [row('rec_1')], hasMore: false }
+        return { rows: [{
+          ...row('rec_2'),
+          identifiers: [{ value: 'SECRET_EMAIL@example.test' }],
+          attributes: { displayLabel: 'SECRET_NAME' },
+          providerToken: 'SECRET_TOKEN',
+        }], hasMore: true }
+      })
+      return repo
+    })
+    try {
+      expect((await post(app, workspaceId, {
+        tool: 'records.timeline', fields: ['email'],
+      })).status).toBe(400)
+      expect((await post(app, workspaceId, {
+        tool: 'records.timeline', url: 'https://evil.test',
+      })).status).toBe(400)
+      expect((await post(app, workspaceId, {
+        tool: 'records.timeline', limit: 1000,
+      })).status).toBe(400)
+      expect((await post(app, workspaceId, {
+        tool: 'records.timeline', beforeId: 'rec_2',
+      })).status).toBe(400)
+      const response = await post(app, workspaceId, {
+        tool: 'records.timeline', limit: 1, connectionId: 'source_1',
+      })
+      expect(response.status).toBe(200)
+      const first = await response.json() as {
+        canonicalTimeline: {
+          snapshotAt: string
+          nextRowCursor: { beforeOccurredAt: string; beforeId: string } | null
+          rows: Array<{ id: string }>
+          modelDisclosureAllowed: boolean
+          sourceCompletenessVerified: boolean
+        }
+      }
+      expect(first.canonicalTimeline.rows.map((value) => value.id)).toEqual(['rec_2'])
+      expect(first.canonicalTimeline.modelDisclosureAllowed).toBe(false)
+      expect(first.canonicalTimeline.sourceCompletenessVerified).toBe(false)
+      expect(JSON.stringify(first)).not.toMatch(/SECRET|identifiers|attributes|providerToken/)
+      const next = await post(app, workspaceId, {
+        tool: 'records.timeline', limit: 1, connectionId: 'source_1',
+        snapshotAt: first.canonicalTimeline.snapshotAt,
+        ...first.canonicalTimeline.nextRowCursor!,
+      })
+      expect(next.status).toBe(200)
+      const second = await next.json() as {
+        canonicalTimeline: {
+          rows: Array<{ id: string }>
+          nextRowCursor: unknown
+        }
+      }
+      expect(second.canonicalTimeline.rows.map((value) => value.id)).toEqual(['rec_1'])
+      expect(second.canonicalTimeline.nextRowCursor).toBeNull()
+      expect(meter.consumeCalls).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+
+  it('denies members BEFORE enumerating integrations or reading any record rows', async () => {
+    const { app, workspaceId, store } = await setup({ role: 'member' })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockImplementation(async () => {
+        throw new Error('Must not enumerate member sources')
+      })
+      vi.spyOn(repo, 'listCanonicalTimeline').mockImplementation(async () => {
+        throw new Error('Must not enumerate member records')
+      })
+      return repo
+    })
+    try {
+      expect((await post(app, workspaceId, { tool: 'records.timeline' })).status).toBe(403)
+      expect((await post(app, 'ws_foreign', { tool: 'records.timeline' })).status).toBe(404)
+    } finally { spy.mockRestore() }
+  })
+
+  it('denies a source timeline when session rotates during its SQL read', async () => {
+    const session = { id: 'before_timeline' }
+    const { app, workspaceId, store } = await setup({ role: 'owner', session })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([item(workspaceId)])
+      vi.spyOn(repo, 'listCanonicalTimeline').mockImplementation(async () => {
+        session.id = 'after_timeline'
+        return { rows: [row('rec_1')], hasMore: false }
+      })
+      return repo
+    })
+    try {
+      const response = await post(app, workspaceId, { tool: 'records.timeline' })
+      expect(response.status).toBe(403)
+      expect(await response.text()).not.toContain('canonicalTimeline')
+    } finally { spy.mockRestore() }
+  })
+
+  it('answers recent orders in natural language using only Core SQL facts, not Cloud.ru', async () => {
+    const { app, workspaceId, store, meter } = await setup({ role: 'owner', cloudRu: true })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([item(workspaceId)])
+      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
+        throw new Error('Natural-language timeline must not read PII')
+      })
+      vi.spyOn(repo, 'listCanonicalTimeline').mockResolvedValue({
+        rows: [row('rec_1')], hasMore: false,
+      })
+      return repo
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('Natural-language Core timeline must not access external AI')
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Покажи последние заказы за 7 дней', locale: 'ru',
+      })
+      expect(response.status).toBe(200)
+      const payload = await response.json() as { answer: string; kind: string }
+      expect(payload.kind).toBe('sources')
+      expect(payload.answer).toContain('source_1 / order / rec_1')
+      expect(payload.answer).toContain('Имена, ПДн, исходные документы')
+      expect(payload.answer).not.toContain('SECRET_')
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(meter.consumeCalls).toBe(0)
+    } finally { spy.mockRestore(); fetchSpy.mockRestore() }
+  })
+
 })
