@@ -1,0 +1,236 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { and, eq, gt, isNull, ne } from 'drizzle-orm'
+import {
+  ASK_SOURCE_NATIVE_MAX_DAYS,
+  ASK_SOURCE_NATIVE_PURPOSE,
+  isAskSourceNativeResourceKey,
+  validAskSourceNativeFields,
+} from '@aera/domain'
+import {
+  askSourceNativeConsents, auditLog, connections, workspaceMemberships, workspaces,
+} from './schema'
+import type { AeraDatabase } from './store'
+
+export type AskSourceNativeScope = {
+  workspaceId: string
+  connectionId: string
+  resourceKey: string
+}
+export type AskSourceNativeGrant = AskSourceNativeScope & {
+  fields: string[]
+  approvedAt: string
+  expiresAt: string
+  configDigest: string
+  revision: string
+  purpose: typeof ASK_SOURCE_NATIVE_PURPOSE
+}
+const eligibleResource = (config: unknown, resourceKey: string) => {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return false
+  const resources = (config as Record<string, unknown>)['resources']
+  if (!Array.isArray(resources)) return false
+  return resources.some((resource) => {
+    if (!resource || typeof resource !== 'object' || Array.isArray(resource)) return false
+    const row = resource as Record<string, unknown>
+    const pagination = row['pagination'] as Record<string, unknown> | undefined
+    return row['key'] === resourceKey &&
+      (row['method'] === undefined || row['method'] === 'GET') &&
+      row['window'] !== 'daily' &&
+      (!pagination || ['none', 'offset', 'page'].includes(String(pagination['kind'])))
+  })
+}
+const digest = (config: unknown) => createHash('sha256')
+  .update(JSON.stringify(config)).digest('hex')
+
+export class DrizzleAskSourceNativeStore {
+  constructor(private readonly db: AeraDatabase) {}
+
+  async grant(input: AskSourceNativeScope & {
+    approvedBy: string
+    approvedAt: string
+    expiresAt: string
+    fields: string[]
+  }): Promise<AskSourceNativeGrant> {
+    const issued = Date.parse(input.approvedAt)
+    const expires = Date.parse(input.expiresAt)
+    if (!isAskSourceNativeResourceKey(input.resourceKey) ||
+        !input.workspaceId || !input.connectionId ||
+        !input.approvedBy || input.approvedBy.length > 128 ||
+        !validAskSourceNativeFields(input.fields) ||
+        !Number.isFinite(issued) || !Number.isFinite(expires) ||
+        expires <= issued ||
+        expires - issued > ASK_SOURCE_NATIVE_MAX_DAYS * 86_400_000)
+      throw new Error('ASK_SOURCE_NATIVE_INVALID_CONSENT')
+    let configDigest: string | undefined
+    const revision = randomUUID()
+    await this.db.transaction(async (tx) => {
+      const [owner] = await tx.select().from(workspaceMemberships).where(and(
+        eq(workspaceMemberships.workspaceId, input.workspaceId),
+        eq(workspaceMemberships.userId, input.approvedBy),
+      )).for('update').limit(1)
+      if (!owner || owner.role !== 'owner' || owner.status !== 'active')
+        throw new Error('ASK_SOURCE_NATIVE_OWNER_DENIED')
+      const [workspace] = await tx.select({ status: workspaces.status })
+        .from(workspaces).where(eq(workspaces.id, input.workspaceId)).limit(1)
+      if (workspace?.status !== 'active')
+        throw new Error('ASK_SOURCE_NATIVE_WORKSPACE_INACTIVE')
+      const [connection] = await tx.select().from(connections).where(and(
+        eq(connections.workspaceId, input.workspaceId),
+        eq(connections.id, input.connectionId),
+        eq(connections.providerKey, 'rest-api'),
+        ne(connections.status, 'disconnected'),
+      )).limit(1)
+      if (!connection || !eligibleResource(connection.config, input.resourceKey))
+        throw new Error('ASK_SOURCE_NATIVE_RESOURCE_UNAVAILABLE')
+      const pinnedDigest = digest([connection.config, connection.sourceIdentity, connection.providerVersion])
+      configDigest = pinnedDigest
+      await tx.insert(askSourceNativeConsents).values({
+        workspaceId: input.workspaceId, connectionId: input.connectionId,
+        resourceKey: input.resourceKey,
+        purpose: ASK_SOURCE_NATIVE_PURPOSE,
+        fields: input.fields, configDigest: pinnedDigest,
+        approvedBy: input.approvedBy, approvedAt: input.approvedAt,
+        expiresAt: input.expiresAt, revision, enabled: true, revokedAt: null,
+      }).onConflictDoUpdate({
+        target: [
+          askSourceNativeConsents.workspaceId,
+          askSourceNativeConsents.connectionId,
+          askSourceNativeConsents.resourceKey,
+          askSourceNativeConsents.purpose,
+        ],
+        set: {
+          fields: input.fields, configDigest: pinnedDigest,
+          approvedBy: input.approvedBy,
+          approvedAt: input.approvedAt, expiresAt: input.expiresAt,
+          revision, enabled: true, revokedAt: null,
+        },
+      })
+      await tx.insert(auditLog).values({
+        id: 'audit_' + randomUUID(), workspaceId: input.workspaceId,
+        actorId: input.approvedBy, action: 'ASK_SOURCE_NATIVE_GRANT',
+        targetType: 'ask_source_native_resource',
+        targetId: input.connectionId + ':' + input.resourceKey,
+        at: input.approvedAt,
+        details: { purpose: ASK_SOURCE_NATIVE_PURPOSE, fieldCount: input.fields.length },
+      })
+    })
+    return {
+      workspaceId: input.workspaceId, connectionId: input.connectionId,
+      resourceKey: input.resourceKey, fields: [...input.fields],
+      configDigest: configDigest!, approvedAt: input.approvedAt,
+      expiresAt: input.expiresAt, revision, purpose: ASK_SOURCE_NATIVE_PURPOSE,
+    }
+  }
+
+  async grantSummary(input: AskSourceNativeScope & { at: string }):
+    Promise<AskSourceNativeGrant | null> {
+    if (!isAskSourceNativeResourceKey(input.resourceKey) ||
+        !Number.isFinite(Date.parse(input.at))) return null
+    const [row] = await this.db.select({
+      fields: askSourceNativeConsents.fields,
+      configDigest: askSourceNativeConsents.configDigest,
+      approvedAt: askSourceNativeConsents.approvedAt,
+      expiresAt: askSourceNativeConsents.expiresAt,
+      revision: askSourceNativeConsents.revision,
+      connectionConfig: connections.config,
+      connectionSourceIdentity: connections.sourceIdentity,
+      connectionProviderVersion: connections.providerVersion,
+    }).from(askSourceNativeConsents).innerJoin(connections, and(
+      eq(connections.id, askSourceNativeConsents.connectionId),
+      eq(connections.workspaceId, askSourceNativeConsents.workspaceId),
+      eq(connections.providerKey, 'rest-api'),
+      ne(connections.status, 'disconnected'),
+    )).innerJoin(workspaceMemberships, and(
+      eq(workspaceMemberships.workspaceId, askSourceNativeConsents.workspaceId),
+      eq(workspaceMemberships.userId, askSourceNativeConsents.approvedBy),
+      eq(workspaceMemberships.role, 'owner'),
+      eq(workspaceMemberships.status, 'active'),
+    )).innerJoin(workspaces, and(
+      eq(workspaces.id, askSourceNativeConsents.workspaceId),
+      eq(workspaces.status, 'active'),
+    )).where(and(
+      eq(askSourceNativeConsents.workspaceId, input.workspaceId),
+      eq(askSourceNativeConsents.connectionId, input.connectionId),
+      eq(askSourceNativeConsents.resourceKey, input.resourceKey),
+      eq(askSourceNativeConsents.purpose, ASK_SOURCE_NATIVE_PURPOSE),
+      eq(askSourceNativeConsents.enabled, true),
+      isNull(askSourceNativeConsents.revokedAt),
+      gt(askSourceNativeConsents.expiresAt, input.at),
+    )).limit(1)
+    if (!row || !validAskSourceNativeFields(row.fields) ||
+        !eligibleResource(row.connectionConfig, input.resourceKey) ||
+        digest([row.connectionConfig, row.connectionSourceIdentity,
+          row.connectionProviderVersion]) !== row.configDigest)
+      return null
+    return {
+      workspaceId: input.workspaceId, connectionId: input.connectionId,
+      resourceKey: input.resourceKey, fields: [...row.fields],
+      approvedAt: new Date(row.approvedAt).toISOString(),
+      expiresAt: new Date(row.expiresAt).toISOString(),
+      configDigest: row.configDigest, revision: row.revision,
+      purpose: ASK_SOURCE_NATIVE_PURPOSE,
+    }
+  }
+
+  async revoke(input: AskSourceNativeScope & {
+    revokedBy: string
+    at: string
+  }): Promise<void> {
+    if (!isAskSourceNativeResourceKey(input.resourceKey) ||
+        !Number.isFinite(Date.parse(input.at)))
+      throw new Error('ASK_SOURCE_NATIVE_INVALID_REVOKE')
+    await this.db.transaction(async (tx) => {
+      const [owner] = await tx.select().from(workspaceMemberships).where(and(
+        eq(workspaceMemberships.workspaceId, input.workspaceId),
+        eq(workspaceMemberships.userId, input.revokedBy),
+      )).for('update').limit(1)
+      if (!owner || owner.role !== 'owner' || owner.status !== 'active')
+        throw new Error('ASK_SOURCE_NATIVE_OWNER_DENIED')
+      await tx.update(askSourceNativeConsents).set({
+        enabled: false, revokedAt: input.at, revision: randomUUID(),
+      }).where(and(
+        eq(askSourceNativeConsents.workspaceId, input.workspaceId),
+        eq(askSourceNativeConsents.connectionId, input.connectionId),
+        eq(askSourceNativeConsents.resourceKey, input.resourceKey),
+        eq(askSourceNativeConsents.purpose, ASK_SOURCE_NATIVE_PURPOSE),
+      ))
+      await tx.insert(auditLog).values({
+        id: 'audit_' + randomUUID(), workspaceId: input.workspaceId,
+        actorId: input.revokedBy, action: 'ASK_SOURCE_NATIVE_REVOKE',
+        targetType: 'ask_source_native_resource',
+        targetId: input.connectionId + ':' + input.resourceKey,
+        at: input.at, details: { purpose: ASK_SOURCE_NATIVE_PURPOSE },
+      })
+    })
+  }
+
+  async invalidateRevision(input: AskSourceNativeScope & {
+    revision: string
+    at: string
+  }): Promise<boolean> {
+    if (!isAskSourceNativeResourceKey(input.resourceKey) ||
+        !/^[a-f0-9-]{36}$/i.test(input.revision) ||
+        !Number.isFinite(Date.parse(input.at)))
+      throw new Error('ASK_SOURCE_NATIVE_INVALID_REVISION')
+    return this.db.transaction(async (tx) => {
+      const affected = await tx.update(askSourceNativeConsents).set({
+        enabled: false, revokedAt: input.at, revision: randomUUID(),
+      }).where(and(
+        eq(askSourceNativeConsents.workspaceId, input.workspaceId),
+        eq(askSourceNativeConsents.connectionId, input.connectionId),
+        eq(askSourceNativeConsents.resourceKey, input.resourceKey),
+        eq(askSourceNativeConsents.purpose, ASK_SOURCE_NATIVE_PURPOSE),
+        eq(askSourceNativeConsents.revision, input.revision),
+        eq(askSourceNativeConsents.enabled, true),
+      )).returning({ revision: askSourceNativeConsents.revision })
+      if (affected.length)
+        await tx.insert(auditLog).values({
+          id: 'audit_' + randomUUID(), workspaceId: input.workspaceId,
+          actorId: 'system', action: 'ASK_SOURCE_NATIVE_INVALIDATED',
+          targetType: 'ask_source_native_resource',
+          targetId: input.connectionId + ':' + input.resourceKey,
+          at: input.at, details: { purpose: ASK_SOURCE_NATIVE_PURPOSE },
+        })
+      return affected.length > 0
+    })
+  }
+}
