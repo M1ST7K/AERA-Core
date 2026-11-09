@@ -357,7 +357,9 @@ export async function runAskReadTool(input: {
       throw new Error('ASK_SOURCE_RESOURCE_SCOPE_VIOLATION')
     return {
       workspaceId: input.repo.workspaceId, tool: input.tool,
-      state: liveRestResource.state,
+      // The common tool state expresses source truth, not provider HTTP codes.
+      // Detailed provider denial/rate/unknown lives in the typed live result.
+      state: 'unverified',
       reason: liveRestResource.reason,
       sources: [],
       liveRestResource,
