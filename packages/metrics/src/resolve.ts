@@ -152,9 +152,10 @@ export function resolve(
       })
     }
     // An unreported payment amount cannot establish a valid expected-vs-paid conflict.
-    const paidTotal = inc.some((payment) => payment.amountBase === null)
-      ? null
-      : inc.reduce((total, payment) => total + payment.amountBase!, 0)
+    const paidSum = inc.every((payment) =>
+      payment.amountBase !== null && Number.isSafeInteger(payment.amountBase),
+    ) ? inc.reduce((total, payment) => total + payment.amountBase!, 0) : null
+    const paidTotal = paidSum !== null && Number.isSafeInteger(paidSum) ? paidSum : null
     if (
       valueWinner &&
       expectedValueBase !== null &&
