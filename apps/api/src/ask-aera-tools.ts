@@ -20,10 +20,12 @@ import {
 } from './ask-aera-data-tools'
 import {
   validAskFieldInspectArgs,
+  projectAskFieldInspection,
   type AskFieldInspectArgs,
   type AskFieldReadReader,
+  type AskFieldInspectionDto,
 } from './ask-aera-field-read'
-import type { AskFieldReadResult } from '@aera/db'
+
 import {
   askCanonicalTimeline,
   validAskTimelineArgs,
@@ -96,7 +98,7 @@ export type AskReadToolResult = {
   capabilityInventory?: AskSourceCapabilityInventory
   canonicalAggregate?: AskCanonicalAggregate
   canonicalTimeline?: AskTimelineResult
-  fieldInspection?: AskFieldReadResult
+  fieldInspection?: AskFieldInspectionDto
   retailImportEvidence?: RetailImportEvidence[]
   metrics?: ReturnType<typeof metricsDto>
   period?: ReturnType<typeof windowFor>['period']
@@ -257,7 +259,9 @@ export async function runAskReadTool(input: {
         ? 'STORED_FIELDS_ONLY_PROVIDER_SCOPE_UNVERIFIED'
         : 'CONSENT_OR_RECORD_UNAVAILABLE',
       sources: [],
-      ...(fieldInspection ? { fieldInspection } : {}),
+      ...(fieldInspection ? {
+        fieldInspection: projectAskFieldInspection(fieldInspection, input.fieldArgs!),
+      } : {}),
     }
   }
 
