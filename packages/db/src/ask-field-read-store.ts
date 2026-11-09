@@ -1,0 +1,283 @@
+import { randomUUID } from 'node:crypto'
+import { and, eq, gt, isNull, ne } from 'drizzle-orm'
+import {
+  ASK_FIELD_GRANT_MAX_DAYS,
+  ASK_FIELD_PURPOSE,
+  CAPABILITY_FOR_TYPE,
+  isAskCanonicalFieldScope,
+  type AskCanonicalField,
+  type CanonicalType,
+} from '@aera/domain'
+import { askFieldReadConsents, canonicalRecords, connections } from './schema'
+import type { AeraDatabase } from './store'
+
+export type AskFieldReadIdentity = {
+  workspaceId: string
+  connectionId: string
+  canonicalType: CanonicalType
+}
+export type AskFieldReadGrant = AskFieldReadIdentity & {
+  fields: AskCanonicalField[]
+  approvedAt: string
+  expiresAt: string
+  revision: string
+  purpose: typeof ASK_FIELD_PURPOSE
+}
+export type AskFieldReadResult = {
+  recordId: string
+  connectionId: string
+  canonicalType: CanonicalType
+  state: string | null
+  occurredAt: string
+  updatedAt: string
+  fields: Partial<Record<AskCanonicalField, unknown>>
+  grantRevision: string
+  sourceCompletenessVerified: false
+  providerTokenPermissionsVerified: false
+  modelDisclosureAllowed: false
+  provenance: 'stored_canonical_record'
+}
+
+const MAX_TEXT = 200
+const safeText = (value: unknown): string | null =>
+  typeof value === 'string' && value.length > 0 && value.length <= MAX_TEXT &&
+  !/[\u0000-\u001f\u007f]/u.test(value) ? value : null
+const safeNumber = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) && Number.isSafeInteger(value) &&
+  value >= 0 ? value : null
+
+/** Trusted canonical money only: never infer currencies or reinterpret floats. */
+function safeMoney(amount: unknown, currency: unknown) {
+  return Number.isSafeInteger(amount) && typeof amount === 'number' &&
+    typeof currency === 'string' && /^[A-Z]{3}$/.test(currency)
+      ? { amountMinor: amount, currency } : null
+}
+function safeMoneyAttribute(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const amount = value as Record<string, unknown>
+  return safeMoney(amount['amountMinor'], amount['currency'])
+}
+function safeStage(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const stage = value as Record<string, unknown>
+  const pipelineId = safeText(stage['pipelineId'])
+  const stageId = safeText(stage['stageId'])
+  const observedAt = safeText(stage['observedAt'])
+  if (!pipelineId || !stageId || !observedAt || !Number.isFinite(Date.parse(observedAt)))
+    return null
+  return {
+    pipelineId, stageId, observedAt,
+    ...(safeText(stage['pipelineName']) ? { pipelineName: safeText(stage['pipelineName']) } : {}),
+    ...(safeText(stage['stageName']) ? { stageName: safeText(stage['stageName']) } : {}),
+  }
+}
+
+function selectedValue(
+  field: AskCanonicalField,
+  row: typeof canonicalRecords.$inferSelect,
+): unknown {
+  const attrs = row.attributes as Record<string, unknown>
+  switch (field) {
+    case 'nativeStatus': return safeText(row.nativeStatus)
+    case 'amount': return safeMoney(row.amountMinor, row.amountCurrency)
+    case 'expectedValue': return safeMoney(row.expectedValueMinor, row.expectedValueCurrency)
+    case 'direction':
+      return row.paymentDirection === 'incoming' || row.paymentDirection === 'refund'
+        ? row.paymentDirection : null
+    case 'confirmed': return typeof row.paymentConfirmed === 'boolean'
+      ? row.paymentConfirmed : null
+    case 'spend':
+    case 'conversionValue': return safeMoneyAttribute(attrs[field])
+    case 'funnelStage': return safeStage(attrs[field])
+    case 'impressions':
+    case 'clicks':
+    case 'conversions':
+    case 'sessions':
+    case 'activeUsers':
+    case 'engagedSessions':
+    case 'views':
+    case 'addToCarts':
+    case 'checkouts':
+    case 'transactions':
+    case 'eventCount': return safeNumber(attrs[field])
+    case 'closedWithoutReply': return typeof attrs[field] === 'boolean'
+      ? attrs[field] : null
+    case 'messageDirection':
+      return attrs[field] === 'incoming' || attrs[field] === 'outgoing'
+        ? attrs[field] : null
+    case 'channel': return attrs[field] === 'email' ? attrs[field] : null
+    case 'displayLabel':
+    case 'campaignName':
+    case 'campaignId':
+    case 'adAccountId':
+    case 'adGroupId':
+    case 'adId':
+    case 'eventType': return safeText(attrs[field])
+  }
+}
+
+/**
+ * Separate from provider archive read consent. Owner-authorized stored-field
+ * inspection is first-party ONLY; it never confers LLM, MCP, provider write or
+ * fresh provider GET privileges. Every read checks grant BEFORE and AFTER.
+ */
+export class DrizzleAskFieldReadStore {
+  constructor(private readonly db: AeraDatabase) {}
+
+  async grant(input: AskFieldReadIdentity & {
+    approvedBy: string
+    approvedAt: string
+    expiresAt: string
+    fields: AskCanonicalField[]
+  }): Promise<AskFieldReadGrant> {
+    const started = Date.parse(input.approvedAt)
+    const expires = Date.parse(input.expiresAt)
+    if (!input.approvedBy || input.approvedBy.length > 128 ||
+        !isAskCanonicalFieldScope(input.canonicalType, input.fields) ||
+        !Number.isFinite(started) || !Number.isFinite(expires) ||
+        expires <= started ||
+        expires - started > ASK_FIELD_GRANT_MAX_DAYS * 86_400_000)
+      throw new Error('Invalid owner ASK first-party field consent')
+    const [connection] = await this.db.select().from(connections).where(and(
+      eq(connections.id, input.connectionId),
+      eq(connections.workspaceId, input.workspaceId),
+      ne(connections.status, 'disconnected'),
+    )).limit(1)
+    if (!connection || connection.capabilities[CAPABILITY_FOR_TYPE[input.canonicalType]] !== true)
+      throw new Error('ASK field grant connection scope not supported')
+    const revision = randomUUID()
+    const grant = {
+      ...input,
+      purpose: ASK_FIELD_PURPOSE,
+      revision,
+    } satisfies AskFieldReadGrant & { approvedBy: string }
+    await this.db.insert(askFieldReadConsents).values({
+      ...grant, enabled: true, revokedAt: null,
+    }).onConflictDoUpdate({
+      target: [
+        askFieldReadConsents.workspaceId,
+        askFieldReadConsents.connectionId,
+        askFieldReadConsents.canonicalType,
+        askFieldReadConsents.purpose,
+      ],
+      set: {
+        fields: input.fields,
+        approvedBy: input.approvedBy,
+        approvedAt: input.approvedAt,
+        expiresAt: input.expiresAt,
+        revision,
+        enabled: true,
+        revokedAt: null,
+      },
+    })
+    return {
+      workspaceId: input.workspaceId,
+      connectionId: input.connectionId,
+      canonicalType: input.canonicalType,
+      fields: input.fields,
+      approvedAt: input.approvedAt,
+      expiresAt: input.expiresAt,
+      revision,
+      purpose: ASK_FIELD_PURPOSE,
+    }
+  }
+
+  async grantSummary(input: AskFieldReadIdentity & { at: string }):
+    Promise<AskFieldReadGrant | null> {
+    if (!Number.isFinite(Date.parse(input.at))) return null
+    const [grant] = await this.db.select({
+      fields: askFieldReadConsents.fields,
+      approvedAt: askFieldReadConsents.approvedAt,
+      expiresAt: askFieldReadConsents.expiresAt,
+      revision: askFieldReadConsents.revision,
+    }).from(askFieldReadConsents).where(and(
+      eq(askFieldReadConsents.workspaceId, input.workspaceId),
+      eq(askFieldReadConsents.connectionId, input.connectionId),
+      eq(askFieldReadConsents.canonicalType, input.canonicalType),
+      eq(askFieldReadConsents.purpose, ASK_FIELD_PURPOSE),
+      eq(askFieldReadConsents.enabled, true),
+      isNull(askFieldReadConsents.revokedAt),
+      gt(askFieldReadConsents.expiresAt, input.at),
+    )).limit(1)
+    if (!grant || !isAskCanonicalFieldScope(input.canonicalType, grant.fields)) return null
+    return {
+      workspaceId: input.workspaceId,
+      connectionId: input.connectionId,
+      canonicalType: input.canonicalType,
+      fields: grant.fields,
+      approvedAt: new Date(grant.approvedAt).toISOString(),
+      expiresAt: new Date(grant.expiresAt).toISOString(),
+      revision: grant.revision,
+      purpose: ASK_FIELD_PURPOSE,
+    }
+  }
+
+  async revoke(input: AskFieldReadIdentity & { at: string }): Promise<void> {
+    if (!Number.isFinite(Date.parse(input.at))) throw new Error('Invalid revoke time')
+    await this.db.update(askFieldReadConsents).set({
+      enabled: false, revokedAt: input.at, revision: randomUUID(),
+    }).where(and(
+      eq(askFieldReadConsents.workspaceId, input.workspaceId),
+      eq(askFieldReadConsents.connectionId, input.connectionId),
+      eq(askFieldReadConsents.canonicalType, input.canonicalType),
+      eq(askFieldReadConsents.purpose, ASK_FIELD_PURPOSE),
+    ))
+  }
+
+  async inspect(input: AskFieldReadIdentity & {
+    recordId: string
+    requestedFields: AskCanonicalField[]
+    at: string
+  }): Promise<AskFieldReadResult | null> {
+    if (input.recordId.length < 1 || input.recordId.length > 256 ||
+        /[\u0000-\u001f\u007f]/u.test(input.recordId) ||
+        !isAskCanonicalFieldScope(input.canonicalType, input.requestedFields))
+      return null
+    const original = await this.grantSummary(input)
+    if (!original ||
+        input.requestedFields.some((field) => !original.fields.includes(field)))
+      return null
+    const [row] = await this.db.select().from(canonicalRecords).innerJoin(
+      connections, and(
+        eq(connections.id, canonicalRecords.connectionId),
+        eq(connections.workspaceId, canonicalRecords.workspaceId),
+        ne(connections.status, 'disconnected'),
+      ),
+    ).where(and(
+      eq(canonicalRecords.id, input.recordId),
+      eq(canonicalRecords.workspaceId, input.workspaceId),
+      eq(canonicalRecords.connectionId, input.connectionId),
+      eq(canonicalRecords.canonicalType, input.canonicalType),
+      eq(canonicalRecords.deleted, false),
+    )).limit(1)
+    if (!row) return null
+    if (row.connections.capabilities[CAPABILITY_FOR_TYPE[input.canonicalType]] !== true)
+      return null
+    const data = row.canonical_records
+    const fields: Partial<Record<AskCanonicalField, unknown>> = {}
+    for (const field of input.requestedFields)
+      fields[field] = selectedValue(field, data)
+    const latest = await this.grantSummary({
+      ...input, at: new Date().toISOString(),
+    })
+    if (!latest || latest.revision !== original.revision ||
+        latest.expiresAt !== original.expiresAt ||
+        latest.fields.length !== original.fields.length ||
+        latest.fields.some((value, i) => value !== original.fields[i]))
+      return null
+    return {
+      recordId: data.id,
+      connectionId: input.connectionId,
+      canonicalType: input.canonicalType,
+      state: data.state,
+      occurredAt: new Date(data.occurredAt).toISOString(),
+      updatedAt: new Date(data.updatedAt).toISOString(),
+      fields,
+      grantRevision: original.revision,
+      sourceCompletenessVerified: false,
+      providerTokenPermissionsVerified: false,
+      modelDisclosureAllowed: false,
+      provenance: 'stored_canonical_record',
+    }
+  }
+}
