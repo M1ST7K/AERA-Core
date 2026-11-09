@@ -1,6 +1,6 @@
 import type { NativeRecordsStore } from '@aera/db'
 import type { TenantStore } from '@aera/ingestion'
-import { reconcilePendingNativeImports } from './work-routes'
+import { reconcilePendingNativeImports, type NativeImportReplayGuards } from './work-routes'
 
 /**
  * Recover native CRM projections after a crash between Work commit and CRM ACK.
@@ -10,15 +10,15 @@ import { reconcilePendingNativeImports } from './work-routes'
 export function startNativeImportProjectionScheduler(
   store: TenantStore,
   records: NativeRecordsStore,
+  guards: NativeImportReplayGuards,
   now: () => Date = () => new Date(),
   intervalMs = 60_000,
-  canProcess?: (workspaceId: string) => Promise<boolean>,
 ): { stop: () => Promise<void> } {
   let closed = false
   let inFlight: Promise<void> | null = null
   const sweep = () => {
     if (closed || inFlight) return
-    inFlight = reconcilePendingNativeImports(store, records, now, 20, canProcess)
+    inFlight = reconcilePendingNativeImports(store, records, now, guards, 20)
       .then(() => undefined)
       .catch((error: unknown) => {
         console.error('[work-import] outbox sweep failed',
