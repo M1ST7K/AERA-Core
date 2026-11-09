@@ -14,10 +14,10 @@ import {
 } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
-import { MemoryAskAeraHistoryStore, type DrizzleAskMoyskladNativeStore } from '@aera/db'
+import { MemoryAskAeraHistoryStore, type DrizzleAskMoyskladNativeStore, type DrizzleAskSourceNativeStore } from '@aera/db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
-import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
+import { registerEffectiveEntitlementRoutes, type EffectiveEntitlementRouteDeps } from './effective-entitlements'
 import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import type { AskFieldReadReader } from './ask-aera-field-read'
 import { askArchiveScopeHistoryFixture } from '../../../packages/connector-rest/src/ask-scope-history.fixture'
@@ -115,6 +115,8 @@ async function setup(
     moyskladScopeReader?: AskMoyskladScopeReader
     askFieldReader?: AskFieldReadReader
     askMoyskladNative?: Pick<DrizzleAskMoyskladNativeStore, 'inspect'>
+    sourceNativeGrants?: DrizzleAskSourceNativeStore
+    sourceNativeRead?: EffectiveEntitlementRouteDeps['sourceNativeRead']
     role?: WorkspaceRole
   } = {},
 ) {
@@ -151,6 +153,8 @@ async function setup(
     ...(input.moyskladScopeReader ? { moyskladScopeReader: input.moyskladScopeReader } : {}),
     ...(input.askFieldReader ? { askFieldReader: input.askFieldReader } : {}),
     ...(input.askMoyskladNative ? { askMoyskladNative: input.askMoyskladNative } : {}),
+    ...(input.sourceNativeGrants ? { sourceNativeGrants: input.sourceNativeGrants } : {}),
+    ...(input.sourceNativeRead ? { sourceNativeRead: input.sourceNativeRead } : {}),
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
@@ -738,7 +742,7 @@ describe('ADR-024 permissioned ASK read tools (current-main HTTP boundary)', () 
     expect(body.tools.map(x => x.id)).toEqual([
       'sources.status', 'metrics.snapshot', 'products.sales_coverage',
       'sources.capabilities', 'records.aggregate', 'records.timeline',
-      'records.inspect', 'moysklad.native_inspect',
+      'records.inspect', 'moysklad.native_inspect', 'sources.resource_page',
     ])
     expect(body.tools.map(x => x.id)).not.toContain('moysklad.sales_preview')
     expect((await app.request(url('ws_foreign', 'capabilities'), {
