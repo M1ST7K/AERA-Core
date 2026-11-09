@@ -141,8 +141,11 @@ export async function askCanonicalTimeline(input: {
     !scope.has(row.connectionId) || !CANONICAL.has(row.canonicalType) ||
     (input.args.canonicalType && row.canonicalType !== input.args.canonicalType) ||
     !ISO.test(row.occurredAt) || !ISO.test(row.updatedAt) ||
+    !Number.isFinite(Date.parse(row.occurredAt)) ||
+    !Number.isFinite(Date.parse(row.updatedAt)) ||
     row.occurredAt < window.period.from || row.occurredAt >= window.period.to ||
     typeof row.id !== 'string' || row.id.length === 0 || row.id.length > 256 ||
+    /[\x00-\x1f\x7f]/.test(row.id) ||
     (row.state !== null && !STATES.has(row.state))))
     throw new Error('ASK_TIMELINE_STORE_SCOPE_VIOLATION')
   if (typeof page.hasMore !== 'boolean' ||
