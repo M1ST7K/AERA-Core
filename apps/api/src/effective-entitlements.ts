@@ -36,7 +36,8 @@ import {
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
-import { ASK_READ_TOOLS, isAskReadTool, permittedAskReadTools, runAskReadTool } from './ask-aera-tools'
+import { canRunAskReadTool, isAskReadTool, permittedAskReadTools, runAskReadTool } from './ask-aera-tools'
+import { validAskRecordAggregateArgs, type AskRecordAggregateArgs } from './ask-aera-data-tools'
 import { recordValueEvent } from './value-events'
 import { RateLimiter } from './rate-limit'
 import { moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
@@ -295,16 +296,23 @@ export function registerEffectiveEntitlementRoutes(
     if (!askReadLimiter.allow(repo.workspaceId + ':' + userId))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const body = await jsonObject(c)
-    if (Object.keys(body).length !== 1 ||
-        typeof body['tool'] !== 'string' ||
-        !isAskReadTool(body['tool']))
+    if (typeof body['tool'] !== 'string' || !isAskReadTool(body['tool']))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { tool: 'INVALID' })
     const tool = body['tool']
-    if (!workspaceRoleHasPermission(actorRole, ASK_READ_TOOLS[tool]))
+    const query = Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'tool'))
+    // Arguments exist only for this fixed, canonical aggregate. Arbitrary URLs,
+    // fields, SQL, provider paths and unrecognized tool parameters fail closed.
+    const args: AskRecordAggregateArgs | undefined = tool === 'records.aggregate' &&
+      validAskRecordAggregateArgs(query) ? query : undefined
+    if (Object.keys(body).length > 4 ||
+        (tool === 'records.aggregate' ? !args : Object.keys(query).length !== 0))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { tool: 'INVALID' })
+    if (!canRunAskReadTool(actorRole, tool))
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
     const at = now()
     const result = await runAskReadTool({
       repo, role: actorRole, tool, at,
+      ...(args ? { args } : {}),
       ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
     })
     // Resolve session and membership once again after potentially slow analysis.
@@ -312,7 +320,7 @@ export function registerEffectiveEntitlementRoutes(
     const fresh = await requireWorkspaceRead(c)
     if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
         fresh.actorRole !== actorRole ||
-        !workspaceRoleHasPermission(fresh.actorRole, ASK_READ_TOOLS[tool]))
+        !canRunAskReadTool(fresh.actorRole, tool))
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
     await requireProductAccess(repo.workspaceId, 'read', {
       ...(deps.billing ? { billing: deps.billing } : {}), now,
