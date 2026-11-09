@@ -405,6 +405,17 @@ export class DrizzleAskMoyskladNativeStore {
         latest.archiveApprovedAt !== grant.archiveApprovedAt ||
         input.fields.some((field) => !latest.fields.includes(field)))
       return null
+    // A native plaintext field read must be durably audited BEFORE returning
+    // data. The audit never stores values, field names, secrets or raw JSON.
+    await this.db.insert(auditLog).values({
+      id: 'audit_' + randomUUID(), workspaceId: input.workspaceId,
+      actorId: input.actorId, action: 'ASK_NATIVE_FIELD_READ',
+      targetType: 'ask_native_moysklad_collection',
+      targetId: input.connectionId + ':' + input.collection,
+      at: new Date().toISOString(),
+      details: { purpose: PURPOSE, fieldCount: input.fields.length,
+        positions: input.documentId !== undefined },
+    })
     return {
       connectionId: input.connectionId,
       collection: input.collection,
