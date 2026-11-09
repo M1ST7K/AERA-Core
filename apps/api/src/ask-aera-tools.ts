@@ -145,17 +145,24 @@ export async function runAskReadTool(input: {
   at?: Date
   scopeReader?: AskMoyskladScopeReader
   args?: AskRecordAggregateArgs
+  sourceAfter?: string
 }): Promise<AskReadToolResult> {
   if (!isAskReadTool(input.tool) || !canRunAskReadTool(input.role, input.tool))
     throw new Error('ASK_TOOL_PERMISSION_DENIED')
   if (input.tool !== 'records.aggregate' && input.args !== undefined)
     throw new Error('ASK_TOOL_ARGUMENTS_NOT_ALLOWED')
+  if (input.sourceAfter !== undefined &&
+      (input.tool !== 'sources.capabilities' ||
+       !/^[A-Za-z0-9_-]{1,128}$/.test(input.sourceAfter)))
+    throw new Error('ASK_TOOL_SOURCE_CURSOR_INVALID')
   if (input.tool === 'records.aggregate' && !validAskRecordAggregateArgs(input.args ?? {}))
     throw new Error('ASK_TOOL_ARGUMENTS_INVALID')
 
   if (input.tool === 'sources.capabilities') {
     const connections = await input.repo.listConnections()
-    const capabilityInventory = askSourceCapabilityInventory(input.repo.workspaceId, connections)
+    const capabilityInventory = askSourceCapabilityInventory(
+      input.repo.workspaceId, connections, input.sourceAfter,
+    )
     return {
       workspaceId: input.repo.workspaceId,
       tool: input.tool,
