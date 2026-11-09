@@ -38,6 +38,7 @@ import {
   askSourceCapabilityInventory,
 } from './ask-aera-data-tools'
 import { canRunAskReadTool, runAskReadTool } from './ask-aera-tools'
+import { askTimelineQuestion } from './ask-aera-timeline'
 import {
   isProductSalesRankingQuestion,
   isConnectedMoysklad,
@@ -308,7 +309,8 @@ export async function answerWorkspaceQuestion(input: {
   const structured = hasStructuredBind(bind)
   const inventoryQuestion = !structured && asksForAskDataInventory(input.message)
   const recordCountQuestion = !structured && asksForAskRecordCounts(input.message)
-  const intent = inventoryQuestion || recordCountQuestion
+  const timelineQuestion = !structured ? askTimelineQuestion(input.message) : null
+  const intent = inventoryQuestion || recordCountQuestion || timelineQuestion
     ? { kind: 'sources' as const }
     : interpretQuestion(input.message.slice(0, 500))
 
@@ -331,6 +333,56 @@ export async function answerWorkspaceQuestion(input: {
   }
 
   if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+
+  if (timelineQuestion) {
+    // The first-party question has a fixed, PII-free SQL read plan. Do not send
+    // natural-language source requests or the resulting internal IDs to an LLM.
+    if (!input.actorRole || !canRunAskReadTool(input.actorRole, 'records.timeline')) {
+      const denied = input.locale === 'ru'
+        ? 'Нет прав на просмотр событий подключённых источников.'
+        : 'You lack permission to view connected-source records.'
+      return { state: 'answered', telegramHtml: denied, response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
+        answer: denied, periodDays: null, sources: [],
+        aiRequests: null, context: emptyContext(),
+      } }
+    }
+    const result = await runAskReadTool({
+      repo: input.repo, role: input.actorRole, tool: 'records.timeline',
+      at: input.at, timelineArgs: { ...timelineQuestion, limit: 10 },
+    })
+    const timeline = result.canonicalTimeline!
+    const rows = timeline.rows.map((record) =>
+      escapeHtml(record.connectionId) + ' / ' + escapeHtml(record.canonicalType) +
+      ' / ' + escapeHtml(record.id) + ' / ' + escapeHtml(record.occurredAt) +
+      ' / ' + escapeHtml(record.state ?? 'unknown'))
+    const heading = input.locale === 'ru'
+      ? '<b>Сохранённые события AERA по подключённым источникам</b>'
+      : '<b>Stored AERA events across connected sources</b>'
+    const warning = input.locale === 'ru'
+      ? 'Отображаются только идентификаторы AERA, тип, время и состояние. Имена, ПДн, исходные документы и поля провайдеров скрыты. Пустой список не означает отсутствие данных у провайдера.'
+      : 'Only AERA record IDs, types, times and states are shown. Names, personal data, raw documents and provider fields are withheld. An empty list is not evidence of no provider records.'
+    const truncated = timeline.nextRowCursor || timeline.nextSourceAfter
+      ? (input.locale === 'ru'
+        ? 'Есть продолжение: постраничный просмотр доступен через Core records.timeline.'
+        : 'Further pages are available through Core records.timeline.')
+      : ''
+    const telegramHtml = [
+      heading,
+      escapeHtml(timeline.period.from) + ' — ' + escapeHtml(timeline.period.to),
+      ...(rows.length > 0 ? rows : [input.locale === 'ru'
+        ? 'За выбранный период сохранённые события не найдены.'
+        : 'No stored events found for the selected period.']),
+      warning,
+      ...(truncated ? [truncated] : []),
+    ].join('\n')
+    return { state: 'answered', telegramHtml, response: {
+      workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
+      answer: telegramHtmlToPlainText(telegramHtml),
+      periodDays: timelineQuestion.days, sources: [], aiRequests: null,
+      context: emptyContext(),
+    } }
+  }
 
   if (recordCountQuestion) {
     // Deterministic first-party query across all canonical source types. No model
