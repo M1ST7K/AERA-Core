@@ -10,6 +10,7 @@ import {
 import { MAX_CANONICAL_AGGREGATE_SOURCES, type WorkspaceRepository } from '@aera/ingestion'
 import { parseRestConfig, REST_CONNECTOR_KEY } from '@aera/connector-rest'
 import { windowFor } from './telegram-text'
+import { safeAskRestResource } from './ask-aera-source-native'
 
 /**
  * A generic Ask data plane over the existing canonical read model. It covers
@@ -46,6 +47,16 @@ export type AskConnectionCapability = {
     modelDisclosureAllowed: false
   }>
   declaredResources: Array<{ resource: string; canonicalType: CanonicalType }>
+  nativeReadCandidates: Array<{
+    resourceKey: string
+    canonicalType: CanonicalType
+    execution: 'owner_consented_get_page' | 'adapter_needed'
+    ownerConsentRequired: true
+    providerTokenPermission: 'unknown'
+    featureEnabled: 'not_verified'
+    modelDisclosureAllowed: false
+  }>
+  nativeProviderStrategy: 'declared_rest_resources' | 'canonical_only_native_adapter'
   resourceConfig: 'validated' | 'invalid' | 'not_applicable'
   providerTokenPermissions: 'not_verified'
   fieldPermissions: 'not_verified'
@@ -99,6 +110,7 @@ export function askSourceCapabilityInventory(
         (type) => connection.capabilities?.[CAPABILITY_FOR_TYPE[type]] === true,
       )
       let declaredResources: AskConnectionCapability['declaredResources'] = []
+      let nativeReadCandidates: AskConnectionCapability['nativeReadCandidates'] = []
       let resourceConfig: AskConnectionCapability['resourceConfig'] = 'not_applicable'
       if (connection.providerKey === REST_CONNECTOR_KEY) {
         const parsed = parseRestConfig(connection.config ?? {})
@@ -107,6 +119,18 @@ export function askSourceCapabilityInventory(
           declaredResources = parsed.value.resources.map((resource) => ({
             resource: resource.key,
             canonicalType: resource.entityType,
+          }))
+          nativeReadCandidates = parsed.value.resources.map((resource) => ({
+            resourceKey: resource.key,
+            canonicalType: resource.entityType,
+            execution: safeAskRestResource(resource) &&
+              !['token_exchange', 'body_template'].includes(parsed.value.auth.kind)
+              ? 'owner_consented_get_page' as const
+              : 'adapter_needed' as const,
+            ownerConsentRequired: true as const,
+            providerTokenPermission: 'unknown' as const,
+            featureEnabled: 'not_verified' as const,
+            modelDisclosureAllowed: false as const,
           }))
         } else resourceConfig = 'invalid'
       }
@@ -127,6 +151,9 @@ export function askSourceCapabilityInventory(
           modelDisclosureAllowed: false as const,
         })),
         declaredResources,
+        nativeReadCandidates,
+        nativeProviderStrategy: connection.providerKey === REST_CONNECTOR_KEY
+          ? 'declared_rest_resources' as const : 'canonical_only_native_adapter' as const,
         resourceConfig,
         providerTokenPermissions: 'not_verified' as const,
         fieldPermissions: 'not_verified' as const,
