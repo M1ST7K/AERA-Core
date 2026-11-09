@@ -21,6 +21,7 @@ import {
   answerMetric,
   composeSources,
   describeInsight,
+  escapeHtml,
   formatValue,
   interpretQuestion,
   METRIC_LABELS,
@@ -30,6 +31,13 @@ import {
   workspaceFrozen,
 } from './telegram-text'
 import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
+import {
+  asksForAskDataInventory,
+  asksForAskRecordCounts,
+  askRecordCountDays,
+  askSourceCapabilityInventory,
+} from './ask-aera-data-tools'
+import { canRunAskReadTool, runAskReadTool } from './ask-aera-tools'
 import {
   isProductSalesRankingQuestion,
   isConnectedMoysklad,
@@ -297,8 +305,12 @@ export async function answerWorkspaceQuestion(input: {
     }
   }
 
-  const intent = interpretQuestion(input.message.slice(0, 500))
   const structured = hasStructuredBind(bind)
+  const inventoryQuestion = !structured && asksForAskDataInventory(input.message)
+  const recordCountQuestion = !structured && asksForAskRecordCounts(input.message)
+  const intent = inventoryQuestion || recordCountQuestion
+    ? { kind: 'sources' as const }
+    : interpretQuestion(input.message.slice(0, 500))
 
   if (!intent && !structured) {
     const telegramHtml = questionHelp(input.locale)
@@ -319,6 +331,52 @@ export async function answerWorkspaceQuestion(input: {
   }
 
   if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+
+  if (recordCountQuestion) {
+    // Deterministic first-party query across all canonical source types. No model
+    // can choose arbitrary record fields, provider endpoints, SQL or row exports.
+    if (!input.actorRole || !canRunAskReadTool(input.actorRole, 'records.aggregate')) {
+      const denied = input.locale === 'ru'
+        ? 'Нет прав на анализ записей подключённых источников.'
+        : 'You lack permission to analyze records from connected sources.'
+      return { state: 'answered', telegramHtml: denied, response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
+        answer: denied, periodDays: null, sources: [], aiRequests: null,
+        context: emptyContext(),
+      } }
+    }
+    const result = await runAskReadTool({
+      repo: input.repo, role: input.actorRole, tool: 'records.aggregate',
+      at: input.at, args: { days: askRecordCountDays(input.message) },
+    })
+    const aggregate = result.canonicalAggregate!
+    const visible = aggregate.rows.slice(0, 25)
+    const title = input.locale === 'ru'
+      ? '<b>Фактически сохранённые записи AERA по источникам и типам</b>'
+      : '<b>Stored AERA records by source and type</b>'
+    const detail = visible.map((item) =>
+      escapeHtml(item.connectionId) + ' / ' + escapeHtml(item.canonicalType) +
+      ': ' + item.observedRecords).join('\n')
+    const warning = input.locale === 'ru'
+      ? 'Это количество наблюдаемых канонических записей по времени события, не количество записей у провайдера и не подтверждённая выручка. Доступ к исходным документам и полнота источника не доказаны.'
+      : 'These are observed canonical record counts by event time, not upstream provider totals or verified revenue. Raw access and source completeness remain unverified.'
+    const cut = aggregate.connectionsTruncated ||
+      aggregate.rows.length > visible.length
+    const telegramHtml = title + '\n' +
+      escapeHtml(aggregate.period.from) + ' — ' + escapeHtml(aggregate.period.to) +
+      '\n' + (detail || (input.locale === 'ru'
+        ? 'Нет сохранённых записей за период; это не означает ноль данных у провайдера.'
+        : 'No stored records in this period; this does not mean the provider has no data.')) +
+      '\n' + (cut ? (input.locale === 'ru'
+        ? 'Результат неполный: достигнут лимит выборки или отображения.\n'
+        : 'Partial result: scan or display limit reached.\n') : '') + warning
+    return { state: 'answered', telegramHtml, response: {
+      workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
+      answer: telegramHtmlToPlainText(telegramHtml),
+      periodDays: askRecordCountDays(input.message), sources: [],
+      aiRequests: null, context: emptyContext(),
+    } }
+  }
 
   if (intent?.kind === 'sources' && !structured) {
     // Connection names themselves are tenant-sensitive metadata. Members without
@@ -345,11 +403,41 @@ export async function answerWorkspaceQuestion(input: {
     }
     const connections = await input.repo.listConnections()
     let telegramHtml = composeSources(connections, input.locale)
+    if (inventoryQuestion) {
+      const inventory = askSourceCapabilityInventory(input.repo.workspaceId, connections)
+      const preview = inventory.connections.slice(0, 12).map((entry) => {
+        const categories = entry.declaredCanonicalTypes.length
+          ? entry.declaredCanonicalTypes.join(', ') : 'unknown'
+        const resources = entry.declaredResources.length
+          ? entry.declaredResources.slice(0, 8).map((resource) =>
+              resource.resource + ':' + resource.canonicalType).join(', ')
+          : 'not declared'
+        return escapeHtml(entry.connectionId) + ': ' +
+          escapeHtml(categories) + '; ' + escapeHtml(resources)
+      }).join('\n')
+      telegramHtml += '\n\n' +
+        (input.locale === 'ru'
+          ? '<b>Заявленные категории чтения по интеграциям (не проверенные права)</b>'
+          : '<b>Declared integration data categories (rights unverified)</b>') +
+        '\n' + (preview || (input.locale === 'ru'
+          ? 'Нет подключённых источников.' : 'No connected sources.')) +
+        '\n' + (input.locale === 'ru'
+          ? 'Статус подключения не подтверждает права токена, содержимое, полноту загрузки или доступ к данным для ИИ.'
+          : 'Connection status does not prove token permissions, actual records, ingestion completeness or model disclosure rights.') +
+        (inventory.truncated || inventory.connections.length > 12
+          ? '\n' + (input.locale === 'ru'
+            ? 'Список сокращён; полный технический каталог доступен через Core API.'
+            : 'List shortened; the full technical catalog is available via the Core API.')
+          : '')
+    }
     // Show *actual stored* canonical coverage alongside connected status for authorized
     // owner/analyst requests. Permission to see source names alone does not grant
     // access to record counts or raw provider data. No LLM call or AI quota is needed.
     const mayReadCoverage = canReadSourceCoverage(input.actorRole)
-    if (mayReadCoverage && connections.length > 0) {
+    // A capability inventory is metadata-only: do not load all canonical
+    // records (and their identifiers) just to list every integration.
+    // Use records.aggregate for SQL-only, time-bounded stored-row counts.
+    if (mayReadCoverage && connections.length > 0 && !inventoryQuestion) {
       try {
         const records = await input.repo.listRecords()
         const allFacts = sourceCoverageFacts(input.repo.workspaceId, connections, records)

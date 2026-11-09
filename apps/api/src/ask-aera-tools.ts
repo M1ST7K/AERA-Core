@@ -10,6 +10,14 @@ import { metricsDto } from './present'
 import { windowFor } from './telegram-text'
 import { isConnectedMoysklad } from './ask-aera-product-coverage'
 import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
+import {
+  aggregateAskCanonicalRecords,
+  askSourceCapabilityInventory,
+  validAskRecordAggregateArgs,
+  type AskCanonicalAggregate,
+  type AskRecordAggregateArgs,
+  type AskSourceCapabilityInventory,
+} from './ask-aera-data-tools'
 
 /**
  * ADR-024, current-main phase 0: server-owned read-only tools, not a dynamic
@@ -19,6 +27,8 @@ export const ASK_READ_TOOLS = {
   'sources.status': 'integrations.read',
   'metrics.snapshot': 'analytics.read',
   'products.sales_coverage': 'analytics.read',
+  'sources.capabilities': 'integrations.read',
+  'records.aggregate': 'records.read',
 } as const satisfies Record<string, WorkspacePermission>
 
 export type AskReadTool = keyof typeof ASK_READ_TOOLS
@@ -69,6 +79,8 @@ export type AskReadToolResult = {
   sources: SourceSummary[]
   sourceList?: { activeTotal: number; returned: number; truncated: boolean }
   hasMoysklad?: boolean
+  capabilityInventory?: AskSourceCapabilityInventory
+  canonicalAggregate?: AskCanonicalAggregate
   retailImportEvidence?: RetailImportEvidence[]
   metrics?: ReturnType<typeof metricsDto>
   period?: ReturnType<typeof windowFor>['period']
@@ -79,16 +91,28 @@ export function isAskReadTool(value: string): value is AskReadTool {
   return Object.prototype.hasOwnProperty.call(ASK_READ_TOOLS, value)
 }
 
+/**
+ * Compound permissions cannot be reduced to a single role permission.
+ * In particular, records.read alone must never enumerate integration data.
+ */
+export function canRunAskReadTool(role: WorkspaceRole, tool: AskReadTool): boolean {
+  return workspaceRoleHasPermission(role, ASK_READ_TOOLS[tool]) &&
+    (tool !== 'records.aggregate' || (
+      workspaceRoleHasPermission(role, 'analytics.read') &&
+      workspaceRoleHasPermission(role, 'integrations.read')))
+}
+
 export function permittedAskReadTools(role: WorkspaceRole): Array<{
   id: AskReadTool
   requiredPermission: WorkspacePermission
   state: 'ready' | 'unverified'
 }> {
-  return names.filter((name) => workspaceRoleHasPermission(role, ASK_READ_TOOLS[name]))
+  return names.filter((name) => canRunAskReadTool(role, name))
     .map((id) => ({
       id,
       requiredPermission: ASK_READ_TOOLS[id],
-      state: id === 'products.sales_coverage' ? 'unverified' : 'ready',
+      state: id === 'products.sales_coverage' || id === 'sources.capabilities' ||
+        id === 'records.aggregate' ? 'unverified' : 'ready',
     }))
 }
 
@@ -120,10 +144,50 @@ export async function runAskReadTool(input: {
   tool: AskReadTool
   at?: Date
   scopeReader?: AskMoyskladScopeReader
+  args?: AskRecordAggregateArgs
+  sourceAfter?: string
 }): Promise<AskReadToolResult> {
-  if (!isAskReadTool(input.tool) ||
-      !workspaceRoleHasPermission(input.role, ASK_READ_TOOLS[input.tool]))
+  if (!isAskReadTool(input.tool) || !canRunAskReadTool(input.role, input.tool))
     throw new Error('ASK_TOOL_PERMISSION_DENIED')
+  if (input.tool !== 'records.aggregate' && input.args !== undefined)
+    throw new Error('ASK_TOOL_ARGUMENTS_NOT_ALLOWED')
+  if (input.sourceAfter !== undefined &&
+      (input.tool !== 'sources.capabilities' ||
+       !/^[A-Za-z0-9_-]{1,128}$/.test(input.sourceAfter)))
+    throw new Error('ASK_TOOL_SOURCE_CURSOR_INVALID')
+  if (input.tool === 'records.aggregate' && !validAskRecordAggregateArgs(input.args ?? {}))
+    throw new Error('ASK_TOOL_ARGUMENTS_INVALID')
+
+  if (input.tool === 'sources.capabilities') {
+    const connections = await input.repo.listConnections()
+    const capabilityInventory = askSourceCapabilityInventory(
+      input.repo.workspaceId, connections, input.sourceAfter,
+    )
+    return {
+      workspaceId: input.repo.workspaceId,
+      tool: input.tool,
+      state: capabilityInventory.state,
+      reason: 'PROVIDER_AND_FIELD_RIGHTS_NOT_VERIFIED',
+      sources: [],
+      capabilityInventory,
+    }
+  }
+
+  if (input.tool === 'records.aggregate') {
+    const canonicalAggregate = await aggregateAskCanonicalRecords({
+      repo: input.repo,
+      at: input.at ?? new Date(),
+      args: input.args ?? {},
+    })
+    return {
+      workspaceId: input.repo.workspaceId,
+      tool: input.tool,
+      state: canonicalAggregate.state,
+      reason: canonicalAggregate.reason,
+      sources: [],
+      canonicalAggregate,
+    }
+  }
 
   if (input.tool === 'metrics.snapshot') {
     const at = input.at ?? new Date()
