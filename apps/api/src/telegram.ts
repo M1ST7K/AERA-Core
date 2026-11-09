@@ -399,8 +399,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     return { account: { ...account, workspaceId: membership.workspaceId }, membership, memberships }
   }
 
+  // Platform authority is revocable only by changing the trusted deployment allowlist.
+  // Historical DB isPlatformAdmin flags and leaked /claim codes never authorize access.
   const isAdmin = (telegramUserId: string, account?: TelegramAccount) =>
-    Boolean(account && (configuredAdmins.has(telegramUserId) || account.isPlatformAdmin))
+    Boolean(account && configuredAdmins.has(telegramUserId))
 
   const requireTelegramAccount = async (header: string | undefined) => {
     const init = initFromHeader(header)
@@ -430,7 +432,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       digestEnabled: true,
       criticalAlertsEnabled: true,
       language: previous?.language ?? languageFromCode(init.user.language_code),
-      isPlatformAdmin: configuredAdmins.has(String(init.user.id)),
+      // Legacy persistence field only: never cache platform authority in the user row.
+      isPlatformAdmin: false,
       lastSeenAt: now().toISOString(),
     })
     if (linked === 'conflict') throw new Error('TELEGRAM_ACCOUNT_ALREADY_LINKED')
@@ -441,9 +444,12 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   const sendAdminAlert = async (text: (lang: Lang) => string) => {
     const accounts = await options.telegramStore.listAccounts()
     const recipients = new Map<string, Lang>([...configuredAdmins].map((id) => [id, 'ru']))
-    for (const item of accounts)
-      if (item.isPlatformAdmin || recipients.has(item.telegramUserId))
-        recipients.set(item.telegramUserId, item.language)
+    for (const item of accounts) {
+      if (!recipients.has(item.telegramUserId)) continue
+      // Disabled AERA users must not receive support-ticket PII through an old chat.
+      if (!(await options.auth.isUserActive(item.userId))) recipients.delete(item.telegramUserId)
+      else recipients.set(item.telegramUserId, item.language)
+    }
     await Promise.allSettled([...recipients].map(([id, lang]) => bot.sendMessage(id, text(lang))))
   }
 
@@ -908,23 +914,12 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const t = BOT_TEXT[lang]
 
       if (command === '/claim') {
-        const code = text.slice(text.indexOf(' ') + 1).trim()
-        if (!resolved) {
-          await bot.sendMessage(message.chat.id, t.signInFirst, mainKeyboard(options.config, lang))
-        } else if (
-          !options.config.adminBootstrapCode ||
-          code !== options.config.adminBootstrapCode
-        ) {
-          await bot.sendMessage(message.chat.id, t.wrongAdminCode)
-        } else if (
-          (await options.telegramStore.countPlatformAdmins()) > 0 &&
-          !resolved.account.isPlatformAdmin
-        ) {
-          await bot.sendMessage(message.chat.id, t.adminTaken)
-        } else {
-          await options.telegramStore.setPlatformAdmin(tgId, true, now().toISOString())
+        // Legacy bootstrap command is display-only for explicitly configured admins.
+        // Neither a retained code nor the absence of an old admin link can grant rights.
+        if (!isAdmin(tgId, resolved?.account))
+          await bot.sendMessage(message.chat.id, t.adminOnly)
+        else
           await bot.sendMessage(message.chat.id, t.adminOn, mainKeyboard(options.config, lang))
-        }
         return c.json({ ok: true })
       }
 

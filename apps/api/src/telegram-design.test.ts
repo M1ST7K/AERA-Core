@@ -296,6 +296,35 @@ describe('Mini App state', () => {
   })
 })
 
+describe('platform admin authority', () => {
+  it('does not grant admin to a linked user when an old bootstrap code is presented', async () => {
+    const before = await api.telegramStore!.getAccount('4242')
+    expect(before?.isPlatformAdmin).toBe(false)
+    const original = config.adminBootstrapCode
+    config.adminBootstrapCode = 'legacy-claim-code'
+    try {
+      const reply = await webhook({
+        update_id: 3191,
+        message: {
+          message_id: 3191,
+          chat: { id: 4242, type: 'private' },
+          from: { id: 4242, first_name: 'Анна' },
+          text: '/claim legacy-claim-code',
+        },
+      })
+      expect(reply.status).toBe(200)
+      expect((await api.telegramStore!.getAccount('4242'))?.isPlatformAdmin).toBe(false)
+      expect(sent.some((item) => String(item.payload['text']).includes('только администратору'))).toBe(true)
+      const admin = await api.app.request('/v1/telegram/api/admin', {
+        headers: { 'x-telegram-init-data': initData() },
+      })
+      expect(admin.status).toBe(403)
+    } finally {
+      config.adminBootstrapCode = original
+    }
+  })
+})
+
 describe('chat menu', () => {
   it('leaves buttons it does not own to the main handler', async () => {
     await webhook({
