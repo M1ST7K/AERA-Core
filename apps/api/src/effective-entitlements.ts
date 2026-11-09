@@ -38,6 +38,9 @@ import {
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
+import { ASK_READ_TOOLS, isAskReadTool, permittedAskReadTools, runAskReadTool } from './ask-aera-tools'
+import { recordValueEvent } from './value-events'
+import { RateLimiter } from './rate-limit'
 import { moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import { bearer, HttpError, jsonObject, stringField, type Env } from './http'
 import { requireProductAccess } from './product-access'
@@ -148,6 +151,7 @@ export function registerEffectiveEntitlementRoutes(
 ): void {
   const now = deps.now ?? (() => new Date())
   const cloudRu = deps.cloudRu ?? cloudRuFoundationModelsConfigFromEnv(process.env)
+  const askReadLimiter = new RateLimiter(now, 30, 60_000)
 
   registerRevenueControlRoutes(app, {
     auth: deps.auth,
@@ -268,6 +272,60 @@ export function registerEffectiveEntitlementRoutes(
       checkout: resolveRevenueControlCheckout(deps.checkout, workspace),
       paymentsEnabled: deps.paymentsEnabled === true,
     })
+  })
+
+  // ADR-024. The registry contains no raw-archive or provider-write operations.
+  // Per-token connection/provider capability is explicitly NOT verified.
+  app.get('/workspaces/:workspaceId/ask-aera/capabilities', async (c) => {
+    const { repo, actorRole } = await requireWorkspaceRead(c)
+    await requireProductAccess(repo.workspaceId, 'read', {
+      ...(deps.billing ? { billing: deps.billing } : {}), now,
+    })
+    c.header('Cache-Control', 'no-store, private')
+    return c.json({
+      workspaceId: repo.workspaceId,
+      version: 1,
+      tools: permittedAskReadTools(actorRole),
+    })
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera/tools', async (c) => {
+    const { repo, actorRole, userId, sessionId } = await requireWorkspaceRead(c)
+    await requireProductAccess(repo.workspaceId, 'read', {
+      ...(deps.billing ? { billing: deps.billing } : {}), now,
+    })
+    if (!askReadLimiter.allow(repo.workspaceId + ':' + userId))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    if (Object.keys(body).length !== 1 ||
+        typeof body['tool'] !== 'string' ||
+        !isAskReadTool(body['tool']))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { tool: 'INVALID' })
+    const tool = body['tool']
+    if (!workspaceRoleHasPermission(actorRole, ASK_READ_TOOLS[tool]))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const at = now()
+    const result = await runAskReadTool({ repo, role: actorRole, tool, at })
+    // Resolve session and membership once again after potentially slow analysis.
+    // A revoked user, downgraded member or rotated login must get no result.
+    const fresh = await requireWorkspaceRead(c)
+    if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
+        fresh.actorRole !== actorRole ||
+        !workspaceRoleHasPermission(fresh.actorRole, ASK_READ_TOOLS[tool]))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    await requireProductAccess(repo.workspaceId, 'read', {
+      ...(deps.billing ? { billing: deps.billing } : {}), now,
+    })
+    await recordValueEvent(repo, {
+      actorId: userId,
+      kind: 'ASK_AERA',
+      targetType: 'ask_aera_tool',
+      targetId: tool,
+      at,
+      details: { tool, resultState: result.state },
+    })
+    c.header('Cache-Control', 'no-store, private')
+    return c.json(result)
   })
 
   app.get('/workspaces/:workspaceId/ask-aera/history', async (c) => {
