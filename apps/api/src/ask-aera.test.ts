@@ -1714,3 +1714,120 @@ describe('Ask AERA MoySklad provider-native first-party tool', () => {
     expect(await res.text()).not.toMatch(/nativeMoyskladRecord|19500/)
   })
 })
+
+
+describe('ASK natural questions use only the owner-consented per-field reader', () => {
+  const question = 'Покажи сумму платежа записи rec_valid из источника conn_test'
+  const consentReader = () => ({
+    inspect: vi.fn(async () => ({
+      recordId: 'rec_valid', connectionId: 'conn_test',
+      canonicalType: 'payment' as const, state: 'completed',
+      occurredAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+      fields: {
+        amount: { amountMinor: 15237, currency: 'RUB' },
+        displayLabel: 'PRIVATE_LABEL_NOT_REQUESTED',
+        identifiers: [{ value: 'PRIVATE_EMAIL@example.test' }],
+      },
+      grantRevision: 'private_version',
+      sourceCompletenessVerified: false as const,
+      providerTokenPermissionsVerified: false as const,
+      modelDisclosureAllowed: false as const,
+      provenance: 'stored_canonical_record' as const,
+    })),
+    grant: vi.fn(), revoke: vi.fn(), grantSummary: vi.fn(),
+    invalidateRevision: vi.fn(),
+  })
+
+  it('answers an exact saved payment amount from selected fields, not through model or raw records', async () => {
+    const reader = consentReader()
+    const { app, workspaceId, meter, store } = await setup({
+      role: 'owner', cloudRu: true,
+      askFieldReader: reader as unknown as AskFieldReadReader,
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('Model/provider network must not be reached')
+    })
+    const original = store.forWorkspace.bind(store)
+    const storeSpy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
+        throw new Error('Raw PII-bearing canonical rows must not be loaded')
+      })
+      return repo
+    })
+    try {
+      const response = await ask(app, workspaceId, { message: question, locale: 'ru' })
+      expect(response.status).toBe(200)
+      const payload = await response.json() as { kind: string; answer: string }
+      expect(payload.kind).toBe('sources')
+      expect(payload.answer).toContain('amount: 15237 RUB')
+      expect(payload.answer).toContain('в минимальных единицах')
+      expect(payload.answer).toContain('не установлены')
+      expect(JSON.stringify(payload)).not.toMatch(
+        /PRIVATE_LABEL_NOT_REQUESTED|PRIVATE_EMAIL|private_version|identifiers|displayLabel/,
+      )
+      expect(reader.inspect).toHaveBeenCalledWith(expect.objectContaining({
+        workspaceId, actorId: USER_ID, connectionId: 'conn_test',
+        recordId: 'rec_valid', canonicalType: 'payment',
+        requestedFields: ['amount'],
+      }))
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(meter.consumeCalls).toBe(0)
+    } finally { fetchSpy.mockRestore(); storeSpy.mockRestore() }
+  })
+
+  it('does not guess the value when the field grant is absent or has been revoked', async () => {
+    const reader = consentReader()
+    reader.inspect.mockResolvedValueOnce(null as never)
+    const { app, workspaceId, meter } = await setup({
+      role: 'owner', cloudRu: true,
+      askFieldReader: reader as unknown as AskFieldReadReader,
+    })
+    const response = await ask(app, workspaceId, { message: question, locale: 'ru' })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as { kind: string; answer: string }
+    expect(payload.kind).toBe('sources')
+    expect(payload.answer).toContain('нет действующего разрешения')
+    expect(payload.answer).not.toContain('15237')
+    expect(meter.consumeCalls).toBe(0)
+  })
+
+  it('denies members before any per-field DB inspection', async () => {
+    const reader = consentReader()
+    const { app, workspaceId } = await setup({
+      role: 'member', askFieldReader: reader as unknown as AskFieldReadReader,
+    })
+    const response = await ask(app, workspaceId, { message: question, locale: 'ru' })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as { answer: string; kind: string }
+    expect(payload.kind).toBe('sources')
+    expect(payload.answer).toContain('права владельца')
+    expect(reader.inspect).not.toHaveBeenCalled()
+  })
+
+  it('drops an already opened amount if the login changes while the read is in flight', async () => {
+    const session = { id: 'initial_session' }
+    const reader = consentReader()
+    reader.inspect.mockImplementation(async () => {
+      session.id = 'revoked_session'
+      return {
+        recordId: 'rec_valid', connectionId: 'conn_test',
+        canonicalType: 'payment', state: 'completed',
+        occurredAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+        fields: { amount: { amountMinor: 15237, currency: 'RUB' } },
+        grantRevision: 'private_version',
+        sourceCompletenessVerified: false,
+        providerTokenPermissionsVerified: false,
+        modelDisclosureAllowed: false,
+        provenance: 'stored_canonical_record',
+      }
+    })
+    const { app, workspaceId } = await setup({
+      role: 'owner', session,
+      askFieldReader: reader as unknown as AskFieldReadReader,
+    })
+    const response = await ask(app, workspaceId, { message: question, locale: 'ru' })
+    expect(response.status).toBe(403)
+    expect(await response.text()).not.toMatch(/15237|amountMinor|rec_valid/)
+  })
+})
