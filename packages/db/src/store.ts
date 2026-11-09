@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
+  CANONICAL_TYPES,
   dataQualityIssueKey,
   assertBusinessSourceSlotAvailable,
   nextBusinessConnectionPosition,
@@ -1192,6 +1193,7 @@ export class DrizzleTenantStore implements TenantStore {
           W(s.canonicalRecords),
           eq(s.canonicalRecords.deleted, false),
           inArray(s.canonicalRecords.connectionId, query.connectionIds),
+          inArray(s.canonicalRecords.canonicalType, CANONICAL_TYPES),
           gte(s.canonicalRecords.occurredAt, query.from),
           lt(s.canonicalRecords.occurredAt, query.to),
           ...(query.canonicalType ? [
