@@ -2056,3 +2056,154 @@ describe('Ask AERA universal REST source fields across provider integrations', (
     expect(await res.text()).not.toContain('Sensitive')
   })
 })
+
+
+describe('Ask AERA ordinary cross-provider REST records chat', () => {
+  const prompt = 'Покажи поля name, amount ресурса orders источника conn_shopify'
+  const reply = (app: ReturnType<typeof createApp>, ws: string,
+    question = prompt) => ask(app, ws, { message: question, locale: 'ru' })
+  const native = {
+    workspaceId: 'ws_ask_aera', connectionId: 'conn_shopify',
+    resourceKey: 'orders', providerKey: 'rest-api' as const,
+    provenance: 'live_declared_rest_resource' as const,
+    state: 'unverified' as const,
+    reason: 'LIVE_PAGE_READ_NO_SOURCE_COMPLETENESS_PROOF',
+    fetchedAt: NOW.toISOString(), returnedRows: 1,
+    rows: [{ fields: { name: 'Утверждённое название',
+      amount: 540, password: 'PRIVATE_TOKEN_NEVER_EXPOSE' },
+      credentials: 'HIDDEN_CREDENTIALS' }],
+    rawProviderData: { cookie: 'NEVER_LOG_THIS' },
+    nextPage: null,
+    fieldPresenceVerified: false as const,
+    sourceCompletenessVerified: false as const,
+    providerTokenScopesVerified: false as const,
+    modelDisclosureAllowed: false as const,
+    rawDocumentsReturned: false as const,
+  }
+
+  it('answers owner-approved multi-provider fields without model, token or extra provider keys', async () => {
+    const nativeRead = vi.fn(async () => native)
+    const { app, workspaceId, meter } = await setup({
+      role: 'owner', cloudRu: true,
+      sourceNativeRead: nativeRead as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+    })
+    const external = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('Provider values may not go to a model')
+    })
+    try {
+      const res = await reply(app, workspaceId)
+      expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toContain('no-store')
+      const body = await res.json() as {
+        kind: string; recognized: boolean; answer: string
+        aiRequests: unknown
+      }
+      expect(body).toMatchObject({
+        kind: 'sources', recognized: true, aiRequests: null,
+      })
+      expect(body.answer).toContain('Утверждённое название')
+      expect(body.answer).toContain('amount: 540')
+      expect(body.answer).toContain('conn_shopify / orders')
+      expect(body.answer).toContain('не подтверждены')
+      expect(JSON.stringify(body)).not.toMatch(
+        /PRIVATE_TOKEN|HIDDEN_CREDENTIALS|NEVER_LOG_THIS|rawProviderData|password:/,
+      )
+      expect(nativeRead).toHaveBeenCalledWith(expect.objectContaining({
+        actorId: USER_ID,
+        args: {
+          connectionId: 'conn_shopify', resourceKey: 'orders',
+          fields: ['name', 'amount'],
+        },
+      }))
+      expect(external).not.toHaveBeenCalled()
+      expect(meter.consumeCalls).toBe(0)
+    } finally { external.mockRestore() }
+  })
+
+  it('cannot grant a native read merely by asking when the feature is OFF', async () => {
+    const { app, workspaceId, meter } = await setup({
+      role: 'owner', cloudRu: true,
+    })
+    const response = await reply(app, workspaceId)
+    expect(response.status).toBe(200)
+    const body = await response.json() as { answer: string; kind: string }
+    expect(body.kind).toBe('sources')
+    expect(body.answer).toContain('пока выключено')
+    expect(body.answer).not.toContain('Утверждённое название')
+    expect(meter.consumeCalls).toBe(0)
+  })
+
+  it('requires the workspace owner and never touches a provider for members or other tenants', async () => {
+    const nativeRead = vi.fn(async () => native)
+    const { app, workspaceId } = await setup({
+      role: 'member',
+      sourceNativeRead: nativeRead as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+    })
+    const member = await reply(app, workspaceId)
+    expect(member.status).toBe(200)
+    expect((await member.json() as { answer: string }).answer)
+      .toContain('права владельца')
+    expect((await reply(app, 'ws_foreign')).status).toBe(404)
+    expect(nativeRead).not.toHaveBeenCalled()
+  })
+
+  it('returns a correct provider 403/429 explanation, never "zero orders"', async () => {
+    for (const [state, pattern] of [
+      ['permission_denied', /403/], ['rate_limited', /429/],
+      ['not_consented', /разрешения владельца/],
+    ] as const) {
+      const nativeRead = vi.fn(async () => ({
+        ...native, state, rows: [], returnedRows: 0, nextPage: null,
+      }))
+      const { app, workspaceId } = await setup({
+        role: 'owner',
+        sourceNativeRead: nativeRead as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+      })
+      const response = await reply(app, workspaceId)
+      expect(response.status).toBe(200)
+      const text = (await response.json() as { answer: string }).answer
+      expect(text).toMatch(pattern)
+      expect(text).not.toMatch(/заказов нет|данных нет|0 записей/)
+    }
+  })
+
+  it('does not persist individual consented source or canonical fields in chat history', async () => {
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const sourceNativeRead = vi.fn(async () => native)
+    const { app, workspaceId } = await setup({
+      role: 'owner', askHistory,
+      sourceNativeRead: sourceNativeRead as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+    })
+    const response = await reply(app, workspaceId)
+    expect(response.status).toBe(200)
+    expect((await response.json() as { answer: string }).answer)
+      .toContain('Утверждённое название')
+    expect(await askHistory.listSession(
+      workspaceId, USER_ID, 'session_ask_aera', 20,
+    )).toEqual([])
+
+    const canonical = await reply(app, workspaceId,
+      'Покажи сумму платежа запись rec_safe источника conn_safe')
+    expect(canonical.status).toBe(200)
+    const answer = (await canonical.json()) as { kind: string }
+    expect(answer.kind).toBe('sources')
+    expect(await askHistory.listSession(
+      workspaceId, USER_ID, 'session_ask_aera', 20,
+    )).toEqual([])
+  })
+
+  it('drops native results if the caller session rotates during a provider read', async () => {
+    const session = { id: 'before_native_chat' }
+    const nativeRead = vi.fn(async () => {
+      session.id = 'after_native_chat'
+      return native
+    })
+    const { app, workspaceId } = await setup({
+      role: 'owner', session,
+      sourceNativeRead: nativeRead as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+    })
+    const response = await reply(app, workspaceId)
+    expect(response.status).toBe(403)
+    expect(await response.text()).not.toMatch(/Утверждённое название|540|PRIVATE_TOKEN/)
+  })
+})

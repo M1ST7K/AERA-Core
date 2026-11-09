@@ -44,6 +44,8 @@ import {
   renderConsentedFieldValue,
 } from './ask-aera-consented-details'
 import { askTimelineQuestion } from './ask-aera-timeline'
+import { askRestNativeQuestion, renderAskRestNativeAnswer } from './ask-aera-source-native-question'
+import type { AskRestResourceArgs, AskRestResourceResult } from './ask-aera-source-native'
 import {
   isProductSalesRankingQuestion,
   isConnectedMoysklad,
@@ -191,6 +193,12 @@ export async function answerWorkspaceQuestion(input: {
   actorRole?: WorkspaceRole
   scopeReader?: AskMoyskladScopeReader
   fieldReader?: AskFieldReadReader
+  /** Safe resource lookups from any REST integration, never raw provider proxy. */
+  liveRestReader?: (input: {
+    repo: WorkspaceRepository
+    actorId: string
+    args: AskRestResourceArgs
+  }) => Promise<AskRestResourceResult>
   context?: AskAeraQuestionContext
 }): Promise<WorkspaceQuestionResult> {
   const bind = input.context ?? {}
@@ -317,8 +325,9 @@ export async function answerWorkspaceQuestion(input: {
   const recordCountQuestion = !structured && asksForAskRecordCounts(input.message)
   const timelineQuestion = !structured ? askTimelineQuestion(input.message) : null
   const detailQuestion = !structured ? askConsentedRecordDetailQuestion(input.message) : null
+  const liveRestQuestion = !structured ? askRestNativeQuestion(input.message) : null
   const intent = inventoryQuestion || recordCountQuestion || timelineQuestion ||
-    detailQuestion ? { kind: 'sources' as const }
+    detailQuestion || liveRestQuestion ? { kind: 'sources' as const }
     : interpretQuestion(input.message.slice(0, 500))
 
   if (!intent && !structured) {
@@ -340,6 +349,50 @@ export async function answerWorkspaceQuestion(input: {
   }
 
   if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+
+  if (liveRestQuestion) {
+    // A user can request only a declared source/resource and explicit fields,
+    // never authorize or widen a grant through a natural-language message.
+    if (!input.actorId || !input.actorRole ||
+        !canRunAskReadTool(input.actorRole, 'sources.resource_page')) {
+      const denied = input.locale === 'ru'
+        ? 'Для чтения полей подключённой системы необходимы права владельца рабочего пространства.'
+        : 'Only an authorized workspace owner can inspect connected-source fields.'
+      return { state: 'answered', telegramHtml: denied, response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
+        answer: denied, periodDays: null, sources: [], aiRequests: null,
+        context: emptyContext(),
+      } }
+    }
+    const tool = await runAskReadTool({
+      repo: input.repo, role: input.actorRole,
+      actorId: input.actorId,
+      tool: 'sources.resource_page', at: input.at,
+      liveRestArgs: liveRestQuestion,
+      ...(input.liveRestReader ? { liveRestReader: input.liveRestReader } : {}),
+    })
+    const html = tool.liveRestResource
+      ? renderAskRestNativeAnswer(liveRestQuestion, tool.liveRestResource, input.locale)
+      : input.locale === 'ru'
+        ? 'Чтение полей провайдеров пока выключено. Подключение источника не означает согласия на доступ Ask AERA к его данным.'
+        : 'Provider-native field reads are currently disabled. Connecting a source does not grant Ask AERA access to its data.'
+    await recordValueEvent(input.repo, {
+      actorId: input.actorId, kind: 'ASK_AERA',
+      targetType: 'ask_aera',
+      targetId: input.repo.workspaceId, at: input.at,
+      details: { recognized: true, askKind: 'open',
+        readTool: 'sources.resource_page',
+        resultState: tool.liveRestResource?.state ?? 'disabled',
+        rowsReturned: tool.liveRestResource?.returnedRows ?? 0,
+      },
+    })
+    return { state: 'answered', telegramHtml: html, response: {
+      workspaceId: input.repo.workspaceId, recognized: true,
+      kind: 'sources', answer: telegramHtmlToPlainText(html),
+      periodDays: null, sources: [], aiRequests: null,
+      context: emptyContext(),
+    } }
+  }
 
   if (detailQuestion) {
     // A natural-language request cannot create, widen or renew any field grant.

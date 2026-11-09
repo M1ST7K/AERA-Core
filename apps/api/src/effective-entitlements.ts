@@ -40,6 +40,8 @@ import { canRunAskReadTool, isAskReadTool, permittedAskReadTools, runAskReadTool
 import { validAskRecordAggregateArgs, type AskRecordAggregateArgs } from './ask-aera-data-tools'
 import { validAskTimelineArgs, type AskTimelineArgs } from './ask-aera-timeline'
 import { validMoyskladNativeToolArgs, type AskMoyskladNativeToolArgs } from './ask-aera-moysklad-native'
+import { askRestNativeQuestion } from './ask-aera-source-native-question'
+import { askConsentedRecordDetailQuestion } from './ask-aera-consented-details'
 import {
   safeAskRestResource,
   validAskRestResourceArgs, validAskRestResourceConsent,
@@ -728,6 +730,9 @@ export function registerEffectiveEntitlementRoutes(
   })
 
   app.post('/workspaces/:workspaceId/ask-aera', async (c) => {
+    // Chat may contain customer-specific financial or explicitly consented
+    // provider fields. HTTP intermediaries and browsers must not cache it.
+    c.header('Cache-Control', 'no-store, private')
     const { repo, workspace, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
     await requireProductAccess(workspace.id, 'write', {
       ...(deps.billing ? { billing: deps.billing } : {}),
@@ -756,6 +761,7 @@ export function registerEffectiveEntitlementRoutes(
       actorRole,
       ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
       ...(deps.askFieldReader ? { fieldReader: deps.askFieldReader } : {}),
+      ...(deps.sourceNativeRead ? { liveRestReader: deps.sourceNativeRead } : {}),
       ...(Object.keys(askContext).length > 0 ? { context: askContext } : {}),
     })
     // A long semantic-layer query cannot authorize a response using a role or
@@ -825,6 +831,13 @@ export function registerEffectiveEntitlementRoutes(
 
     const remember = async (response: AskAeraResponseDto): Promise<AskAeraResponseDto> => {
       await assertCurrentAskAccess()
+      // "first_party_answer" is NOT a grant for storing provider or
+      // individually inspected canonical values in persistent chat history.
+      // Do not even persist the user's field-selection request: history is a
+      // separate processing purpose and could later be queried or exported.
+      if (askRestNativeQuestion(message) ||
+          askConsentedRecordDetailQuestion(message))
+        return response
       if (!deps.askHistory) return response
       const at = now()
       try {
