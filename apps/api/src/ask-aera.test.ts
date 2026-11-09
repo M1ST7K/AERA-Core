@@ -2166,6 +2166,31 @@ describe('Ask AERA ordinary cross-provider REST records chat', () => {
     }
   })
 
+  it('does not persist individual consented source or canonical fields in chat history', async () => {
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const sourceNativeRead = vi.fn(async () => native)
+    const { app, workspaceId } = await setup({
+      role: 'owner', askHistory,
+      sourceNativeRead: sourceNativeRead as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+    })
+    const response = await reply(app, workspaceId)
+    expect(response.status).toBe(200)
+    expect((await response.json() as { answer: string }).answer)
+      .toContain('Утверждённое название')
+    expect(await askHistory.listSession(
+      workspaceId, USER_ID, 'session_ask_aera', 20,
+    )).toEqual([])
+
+    const canonical = await reply(app, workspaceId,
+      'Покажи сумму платежа запись rec_safe источника conn_safe')
+    expect(canonical.status).toBe(200)
+    const answer = (await canonical.json()) as { kind: string }
+    expect(answer.kind).toBe('sources')
+    expect(await askHistory.listSession(
+      workspaceId, USER_ID, 'session_ask_aera', 20,
+    )).toEqual([])
+  })
+
   it('drops native results if the caller session rotates during a provider read', async () => {
     const session = { id: 'before_native_chat' }
     const nativeRead = vi.fn(async () => {
