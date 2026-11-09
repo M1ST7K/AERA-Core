@@ -643,6 +643,7 @@ describe('Ask Aera open questions and history', () => {
 
     expect(calls[0]!.messages[0]!.content).toContain('you are AERA')
     expect(calls[0]!.messages[0]!.content).toContain('Never name, confirm, deny or hint')
+    expect(calls[0]!.messages[0]!.content).toContain('Never tell the user to reconnect an already-connected source')
   })
 })
 
