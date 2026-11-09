@@ -114,3 +114,18 @@ export async function askCanonicalBusinessFact(input: {
     fact,
   }
 }
+
+
+/** Explicit AERA IDs only; never infer a raw provider URL from chat text. */
+export function askBusinessFactQuestion(message: string): AskBusinessFactArgs | null {
+  if (message.length > 500) return null
+  const normalized = message.toLocaleLowerCase()
+  if (!/(?:сумм|статус|сведени|данны|детал|финанс|amount|status|details|payment)/iu
+      .test(normalized)) return null
+  const recordId = /(?:запис[ьи]|record)\s+([A-Za-z0-9_:-]{1,256})(?![A-Za-z0-9_:-])/iu
+    .exec(message)?.[1]
+  const connectionId = /(?:источника?|source|интеграции?)\s+([A-Za-z0-9_:-]{1,128})(?![A-Za-z0-9_:-])/iu
+    .exec(message)?.[1]
+  const args = { connectionId, recordId }
+  return validAskBusinessFactArgs(args) ? args : null
+}
