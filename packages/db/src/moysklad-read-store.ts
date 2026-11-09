@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
-import { and, asc, count, eq, gt, inArray, isNotNull, isNull, like, lt, lte, or } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, like, lt, lte, or, sql } from 'drizzle-orm'
 import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -256,6 +256,25 @@ export class DrizzleMoyskladReadStore {
           (connection.config as Record<string, unknown>)['template'] !== 'moysklad')
         return false
 
+      // Never let a delayed document-position response resurrect rows belonging
+      // to a parent removed by a newer stable rescan. Both parent and nested
+      // commits lock the same consent row; the additional parent row lock makes
+      // this safe if archive locking is later refactored. A missing parent is
+      // allowed for explicit manual import, but a tombstoned one is not.
+      const nestedParent = ARCHIVE_POSITION_SCOPE.exec(page.collection)
+      if (nestedParent) {
+        const [parent] = await tx.select({
+          deletedAt: moyskladReadObjects.deletedAt,
+        }).from(moyskladReadObjects).where(and(
+          eq(moyskladReadObjects.workspaceId, page.workspaceId),
+          eq(moyskladReadObjects.connectionId, page.connectionId),
+          eq(moyskladReadObjects.collection, nestedParent[1]!),
+          eq(sql<string>`lower(${moyskladReadObjects.providerId})`,
+            nestedParent[2]!.toLowerCase()),
+        )).for('update').limit(1)
+        if (parent?.deletedAt) return false
+      }
+
       await tx.insert(moyskladReadProgress).values({
         workspaceId: page.workspaceId, connectionId: page.connectionId,
         collection: page.collection, nextOffset: 0, fetchedCount: 0,
@@ -321,6 +340,44 @@ export class DrizzleMoyskladReadStore {
             ))
             .returning({ providerId: moyskladReadObjects.providerId })
           tombstoned = gone.length
+
+          // A stable full pass also cleans *legacy* nested scopes whose parent
+          // was tombstoned in a prior run (before this fix). Only provider IDs
+          // are selected, using keyset batches to avoid unbounded loading and
+          // PostgreSQL bind limits. This is transactionally serialized by consent.
+          if (POSITION_DOCUMENT_COLLECTIONS.has(page.collection)) {
+            let afterId: string | null = null
+            while (true) {
+              const parents = await tx.select({
+                providerId: moyskladReadObjects.providerId,
+              }).from(moyskladReadObjects).where(and(
+                eq(moyskladReadObjects.workspaceId, page.workspaceId),
+                eq(moyskladReadObjects.connectionId, page.connectionId),
+                eq(moyskladReadObjects.collection, page.collection),
+                isNotNull(moyskladReadObjects.deletedAt),
+                ...(afterId ? [gt(moyskladReadObjects.providerId, afterId)] : []),
+              )).orderBy(asc(moyskladReadObjects.providerId)).limit(100)
+              if (!parents.length) break
+              const nestedKeys = parents.flatMap(({ providerId }) => {
+                const key = moyskladArchivePositionsKey(page.collection, providerId)
+                return key ? [key] : []
+              })
+              if (nestedKeys.length) {
+                await tx.delete(moyskladReadObjects).where(and(
+                  eq(moyskladReadObjects.workspaceId, page.workspaceId),
+                  eq(moyskladReadObjects.connectionId, page.connectionId),
+                  inArray(moyskladReadObjects.collection, nestedKeys),
+                ))
+                await tx.delete(moyskladReadProgress).where(and(
+                  eq(moyskladReadProgress.workspaceId, page.workspaceId),
+                  eq(moyskladReadProgress.connectionId, page.connectionId),
+                  inArray(moyskladReadProgress.collection, nestedKeys),
+                ))
+              }
+              if (parents.length < 100) break
+              afterId = parents[parents.length - 1]!.providerId
+            }
+          }
         }
         completion = {
           lastCompletedAt: page.checkedAt,
