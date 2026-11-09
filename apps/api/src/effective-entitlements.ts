@@ -304,8 +304,15 @@ export function registerEffectiveEntitlementRoutes(
     // fields, SQL, provider paths and unrecognized tool parameters fail closed.
     const args: AskRecordAggregateArgs | undefined = tool === 'records.aggregate' &&
       validAskRecordAggregateArgs(query) ? query : undefined
-    if (Object.keys(body).length > 4 ||
-        (tool === 'records.aggregate' ? !args : Object.keys(query).length !== 0))
+    const sourceAfter = tool === 'sources.capabilities' &&
+      Object.keys(query).length === 1 &&
+      typeof query['after'] === 'string' &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(query['after'])
+        ? query['after'] : undefined
+    if (Object.keys(body).length > 5 ||
+        (tool === 'records.aggregate' ? !args :
+          tool === 'sources.capabilities' ? (Object.keys(query).length > 0 && !sourceAfter) :
+          Object.keys(query).length !== 0))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { tool: 'INVALID' })
     if (!canRunAskReadTool(actorRole, tool))
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
@@ -313,6 +320,7 @@ export function registerEffectiveEntitlementRoutes(
     const result = await runAskReadTool({
       repo, role: actorRole, tool, at,
       ...(args ? { args } : {}),
+      ...(sourceAfter ? { sourceAfter } : {}),
       ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
     })
     // Resolve session and membership once again after potentially slow analysis.
