@@ -206,7 +206,11 @@ A separate `ask_source_native_consents` grant (migration **0085**, not yet
 deployed) requires a current owner + active workspace, exact connection,
 saved REST resource key, top-level scalar fields, first-party purpose
 `first_party_answer`, ≤30-day expiry, immutable config/source-identity digest,
-versioned consent and transactional audit. Reconnecting or changing a
+versioned consent and transactional audit. Where a legacy connection lacks a
+verified source identity, the grant also pins the ciphertext IV/authentication
+tag/key version and credential rotation epoch; replacing or refreshing those
+credentials requires re-consent rather than silently switching accounts.
+Reconnecting or changing a
 resource, downgrading the owner, deleting/disconnecting the source, revoking
 the grant or rotating authorization invalidates access; mid-request grant
 revocation discards fetched rows. Consent POST/GET/DELETE never exposes
