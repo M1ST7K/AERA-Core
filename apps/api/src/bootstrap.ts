@@ -802,6 +802,7 @@ export async function bootstrapProductionApi(
     forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db),
     askHistory: new DrizzleAskAeraHistoryStore(pg.db),
     askFieldReader: new DrizzleAskFieldReadStore(pg.db),
+    ...(askMoyskladNative ? { askMoyskladNative } : {}),
     ...(moyskladArchive ? { moyskladScopeReader: moyskladArchive } : {}),
     checkout,
     paymentsEnabled: options.yookassa !== undefined,
