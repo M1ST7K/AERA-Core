@@ -733,6 +733,7 @@ describe('ADR-024 permissioned ASK read tools (current-main HTTP boundary)', () 
     expect(body.tools.map(x => x.id)).toEqual([
       'sources.status', 'metrics.snapshot', 'products.sales_coverage',
       'sources.capabilities', 'records.aggregate', 'records.timeline',
+      'records.business_facts',
     ])
     expect(body.tools.map(x => x.id)).not.toContain('moysklad.sales_preview')
     expect((await app.request(url('ws_foreign', 'capabilities'), {
@@ -1355,4 +1356,120 @@ describe('Ask AERA typed cross-provider timeline HTTP boundary', () => {
     } finally { spy.mockRestore(); fetchSpy.mockRestore() }
   })
 
+})
+
+
+describe('Ask AERA typed canonical business fact HTTP tool', () => {
+  const endpoint = (ws: string) => 'http://aera.test/v1/workspaces/' + ws + '/ask-aera/tools'
+  const request = (app: ReturnType<typeof createApp>, ws: string, body: object) =>
+    app.request(endpoint(ws), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: 'Bearer ' + TOKEN,
+      },
+      body: JSON.stringify(body),
+    })
+
+  it('reads only mapped financial facts from connected sources, without provider raw data or AI', async () => {
+    const { app, workspaceId, store, meter } = await setup({ role: 'owner' })
+    const base = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await base(id)
+      vi.spyOn(repo, 'getConnection').mockResolvedValue({
+        id: 'conn_facts', workspaceId, health: { status: 'healthy' },
+      } as Connection)
+      vi.spyOn(repo, 'getCanonicalBusinessFact').mockImplementation(async (connectionId, recordId) => {
+        expect(connectionId).toBe('conn_facts')
+        expect(recordId).toBe('rec_1')
+        return {
+          id: 'rec_1', connectionId: 'conn_facts', canonicalType: 'payment',
+          occurredAt: '2026-10-17T08:00:00.000Z',
+          updatedAt: '2026-10-17T09:00:00.000Z',
+          state: 'completed',
+          amount: { amountMinor: 15500, currency: 'RUB' },
+          expectedValue: null,
+          paymentDirection: 'incoming', paymentConfirmed: true,
+          identifiers: [{ value: 'PRIVATE_USER_EMAIL' }],
+          credentials: 'PRIVATE_API_TOKEN',
+          displayLabel: 'PRIVATE_CUSTOMER',
+        } as never
+      })
+      return repo
+    })
+    try {
+      for (const payload of [
+        { tool: 'records.business_facts', recordId: 'rec_1' },
+        { tool: 'records.business_facts', connectionId: 'conn_facts', recordId: 'rec_1', fields: ['email'] },
+        { tool: 'records.business_facts', connectionId: 'conn_facts', recordId: 'https://provider.test/row' },
+        { tool: 'records.business_facts', connectionId: 'conn_facts', recordId: 'rec_1', sql: 'SELECT *' },
+      ]) expect((await request(app, workspaceId, payload)).status).toBe(400)
+
+      const response = await request(app, workspaceId, {
+        tool: 'records.business_facts', connectionId: 'conn_facts', recordId: 'rec_1',
+      })
+      expect(response.status).toBe(200)
+      const payload = await response.json() as {
+        businessFact: { found: boolean; modelDisclosureAllowed: boolean;
+          fact: { amount: { amountMinor: number; currency: string } } }
+      }
+      expect(payload.businessFact.found).toBe(true)
+      expect(payload.businessFact.modelDisclosureAllowed).toBe(false)
+      expect(payload.businessFact.fact.amount).toEqual({ amountMinor: 15500, currency: 'RUB' })
+      expect(JSON.stringify(payload)).not.toMatch(/PRIVATE_|identifiers|credentials|displayLabel/)
+      expect(meter.consumeCalls).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+
+  it('rejects insufficient role and cross-workspace attempts without source reads', async () => {
+    const { app, workspaceId, store } = await setup({ role: 'member' })
+    const base = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await base(id)
+      vi.spyOn(repo, 'getConnection').mockImplementation(async () => {
+        throw new Error('member cannot inspect source')
+      })
+      vi.spyOn(repo, 'getCanonicalBusinessFact').mockImplementation(async () => {
+        throw new Error('member cannot inspect record')
+      })
+      return repo
+    })
+    try {
+      expect((await request(app, workspaceId, {
+        tool: 'records.business_facts', connectionId: 'conn_facts', recordId: 'rec_1',
+      })).status).toBe(403)
+      expect((await request(app, 'ws_other', {
+        tool: 'records.business_facts', connectionId: 'conn_facts', recordId: 'rec_1',
+      })).status).toBe(404)
+    } finally { spy.mockRestore() }
+  })
+
+  it('drops a financial fact when login is rotated during lookup', async () => {
+    const session = { id: 'before_facts' }
+    const { app, workspaceId, store } = await setup({ role: 'owner', session })
+    const base = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await base(id)
+      vi.spyOn(repo, 'getConnection').mockResolvedValue({
+        id: 'conn_facts', workspaceId, health: { status: 'healthy' },
+      } as Connection)
+      vi.spyOn(repo, 'getCanonicalBusinessFact').mockImplementation(async () => {
+        session.id = 'after_facts'
+        return {
+          id: 'rec_1', connectionId: 'conn_facts', canonicalType: 'order',
+          occurredAt: '2026-10-17T08:00:00.000Z', updatedAt: '2026-10-17T09:00:00.000Z',
+          state: null, amount: null, expectedValue: null,
+          paymentDirection: null, paymentConfirmed: null,
+        }
+      })
+      return repo
+    })
+    try {
+      const response = await request(app, workspaceId, {
+        tool: 'records.business_facts', connectionId: 'conn_facts', recordId: 'rec_1',
+      })
+      expect(response.status).toBe(403)
+      expect(await response.text()).not.toContain('businessFact')
+    } finally { spy.mockRestore() }
+  })
 })
