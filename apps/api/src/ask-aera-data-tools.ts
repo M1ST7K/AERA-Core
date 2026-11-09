@@ -84,9 +84,8 @@ export function askSourceCapabilityInventory(
     truncated,
     nextAfter: truncated ? visible[visible.length - 1]!.id : null,
     connections: visible.map((connection) => {
-      const capabilities = connection.capabilities ?? {}
       const declaredCanonicalTypes = CANONICAL_TYPES.filter(
-        (type) => capabilities[CAPABILITY_FOR_TYPE[type]] === true,
+        (type) => connection.capabilities?.[CAPABILITY_FOR_TYPE[type]] === true,
       )
       let declaredResources: AskConnectionCapability['declaredResources'] = []
       let resourceConfig: AskConnectionCapability['resourceConfig'] = 'not_applicable'
