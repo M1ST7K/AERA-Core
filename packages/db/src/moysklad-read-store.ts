@@ -600,6 +600,59 @@ export class DrizzleMoyskladReadStore {
     }
   }
 
+  /**
+   * Metadata-only evidence for retail document positions. Every returned count is
+   * scoped to a current owner-granted document collection; encrypted rows are
+   * never opened or returned. Page exhaustion is NOT financial reconciliation.
+   *
+   * Callers must separately authorize the active workspace actor before invoking
+   * this store method. Rechecking consent after the queries handles revocation
+   * during a potentially slow aggregate.
+   */
+  async retailPositionCoverage(input: MoyskladReadIdentity & {
+    collection: 'retaildemand' | 'retailsalesreturn'
+    at: string
+  }): Promise<{
+    documentsScheduled: number
+    documentsReadToEnd: number
+    documentsPending: number
+    storedPositionRows: number
+    providerPositionsReconciled: false
+  } | null> {
+    if (!(await this.isAuthorized(input))) return null
+    // Fixed collection union above: LIKE cannot be influenced by a user path,
+    // provider response, wildcard or arbitrary URL.
+    const prefix = `positions:${input.collection}:%`
+    const progressScope = and(
+      eq(moyskladReadProgress.workspaceId, input.workspaceId),
+      eq(moyskladReadProgress.connectionId, input.connectionId),
+      like(moyskladReadProgress.collection, prefix),
+    )
+    const rowScope = and(
+      eq(moyskladReadObjects.workspaceId, input.workspaceId),
+      eq(moyskladReadObjects.connectionId, input.connectionId),
+      like(moyskladReadObjects.collection, prefix),
+      isNull(moyskladReadObjects.deletedAt),
+    )
+    const [scheduled] = await this.db.select({ value: count() })
+      .from(moyskladReadProgress).where(progressScope)
+    const [exhausted] = await this.db.select({ value: count() })
+      .from(moyskladReadProgress)
+      .where(and(progressScope, eq(moyskladReadProgress.state, 'page_exhausted_unverified')))
+    const [stored] = await this.db.select({ value: count() })
+      .from(moyskladReadObjects).where(rowScope)
+    if (!(await this.isAuthorized(input))) return null
+    const documentsScheduled = scheduled?.value ?? 0
+    const documentsReadToEnd = exhausted?.value ?? 0
+    return {
+      documentsScheduled,
+      documentsReadToEnd,
+      documentsPending: Math.max(0, documentsScheduled - documentsReadToEnd),
+      storedPositionRows: stored?.value ?? 0,
+      providerPositionsReconciled: false,
+    }
+  }
+
   /** Revocation purges raw PII immediately; expiry also requires scheduled cleanup. */
   async revoke(identity: MoyskladReadIdentity & { at: string }): Promise<void> {
     await this.db.transaction(async (tx) => {
