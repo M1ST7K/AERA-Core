@@ -66,7 +66,19 @@ async function run(
   prepare?: (repo: WorkspaceRepository) => Promise<void>,
 ) {
   const api = await bootstrapDemoApi()
-  for (const membership of extraMemberships) await api.runtime.store.addMembership(membership)
+  for (const membership of extraMemberships) {
+    // Integration fixture must include a real active AERA identity. Membership alone
+    // no longer authorizes Telegram deliveries; the absence of a user is deny-by-default.
+    await api.auth.store.ensureUser({
+      id: membership.userId,
+      email: `${membership.userId}@example.com`,
+      displayName: membership.userId,
+      createdAt: '2026-10-01T00:00:00.000Z',
+      emailVerifiedAt: '2026-10-01T00:00:00.000Z',
+      disabledAt: null,
+    })
+    await api.runtime.store.addMembership(membership)
+  }
   const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
   await prepare?.(repo)
   const at = nineAm((await repo.getWorkspace()).timezone)
