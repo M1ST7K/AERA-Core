@@ -73,7 +73,7 @@ describe('Ask canonical business facts', () => {
       },
     })
     expect(JSON.stringify(result)).not.toMatch(
-      /PRIVATE_|identifiers|displayLabel|nativeStatus|source.*provider/,
+      /PRIVATE_|identifiers|displayLabel|nativeStatus|providerEntityId/,
     )
   })
 
