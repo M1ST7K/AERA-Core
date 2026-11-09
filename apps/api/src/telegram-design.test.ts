@@ -198,13 +198,21 @@ describe('cabinet inside Telegram', () => {
         headers: { 'x-telegram-init-data': init, authorization: `Bearer ${token}` },
       })
     expect(await (await link(initData())).json()).toMatchObject({ linked: 'existing' })
-    expect(await (await link(initData({ id: 5151 }))).json()).toMatchObject({ linked: 'new' })
+    const secondLink = await link(initData({ id: 5151 }))
+    expect(secondLink.status).toBe(409)
+    expect(await secondLink.json()).toMatchObject({ error: 'TELEGRAM_ACCOUNT_ALREADY_LINKED' })
     expect((await link(initData({ id: 5252 }), 'aat_wrong')).status).toBe(401)
     const session = await api.app.request('/v1/telegram/api/session', {
       method: 'POST',
       headers: { 'x-telegram-init-data': initData({ id: 5151 }) },
     })
-    expect(session.status).toBe(200)
+    expect(session.status).toBe(404)
+    // The original Telegram identity must still own the active AERA binding.
+    const original = await api.app.request('/v1/telegram/api/session', {
+      method: 'POST',
+      headers: { 'x-telegram-init-data': initData() },
+    })
+    expect(original.status).toBe(200)
   })
 
   it('hands the Mini App over to the website cabinet only when one is configured', async () => {

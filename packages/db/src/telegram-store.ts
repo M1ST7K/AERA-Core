@@ -46,6 +46,12 @@ export interface TelegramStore {
   upsertAccount(
     input: Omit<TelegramAccount, 'linkedAt'> & { linkedAt?: string },
   ): Promise<TelegramAccount>
+  /** Atomic first-bind: never change another person's Telegram or create a second Telegram
+   * link for the same AERA user. Backed by BOTH PostgreSQL unique constraints.
+   */
+  linkAccountOnce(
+    input: Omit<TelegramAccount, 'linkedAt'> & { linkedAt?: string },
+  ): Promise<'new' | 'existing' | 'conflict'>
   listAccounts(): Promise<TelegramAccount[]>
   /** The Telegram account linked to an AERA user; at most one (`telegram_accounts_user_uq`). */
   getAccountByUserId(userId: string): Promise<TelegramAccount | undefined>
@@ -134,6 +140,26 @@ export class DrizzleTelegramStore implements TelegramStore {
       .returning()
     if (!row) throw new Error('Telegram account upsert failed')
     return account(row)
+  }
+
+  async linkAccountOnce(input: Omit<TelegramAccount, 'linkedAt'> & { linkedAt?: string }) {
+    const values = { ...input, linkedAt: input.linkedAt ?? input.lastSeenAt }
+    // Never UPSERT a foreign account: a conflicting Telegram ID must not change
+    // its userId, while the unique(user_id) index prevents a second Telegram ID.
+    const [inserted] = await this.db
+      .insert(telegramAccounts)
+      .values(values)
+      .onConflictDoNothing()
+      .returning({ telegramUserId: telegramAccounts.telegramUserId })
+    if (inserted) return 'new' as const
+    const [byTelegram, byUser] = await Promise.all([
+      this.getAccount(input.telegramUserId),
+      this.getAccountByUserId(input.userId),
+    ])
+    return byTelegram?.userId === input.userId &&
+      byUser?.telegramUserId === input.telegramUserId
+      ? 'existing' as const
+      : 'conflict' as const
   }
 
   async listAccounts() {
@@ -239,6 +265,23 @@ export class MemoryTelegramStore implements TelegramStore {
     }
     this.accounts.set(input.telegramUserId, value)
     return structuredClone(value)
+  }
+  async linkAccountOnce(input: Omit<TelegramAccount, 'linkedAt'> & { linkedAt?: string }) {
+    const existing = this.accounts.get(input.telegramUserId)
+    const sameUser = [...this.accounts.values()].find((row) => row.userId === input.userId)
+    if (existing || sameUser) {
+      return existing?.userId === input.userId &&
+        sameUser?.telegramUserId === input.telegramUserId
+        ? 'existing' as const
+        : 'conflict' as const
+    }
+    // All checks and the write run synchronously before the first await, matching
+    // the uniqueness behavior of the production store.
+    this.accounts.set(input.telegramUserId, {
+      ...input,
+      linkedAt: input.linkedAt ?? input.lastSeenAt,
+    })
+    return 'new' as const
   }
   async listAccounts() {
     return [...this.accounts.values()].map((x) => structuredClone(x))

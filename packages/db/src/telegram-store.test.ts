@@ -32,6 +32,23 @@ async function expectLanguageContract(store: TelegramStore, id: string, at: stri
 }
 
 describe('MemoryTelegramStore', () => {
+  it('atomically rejects binding a second Telegram ID or taking a foreign ID', async () => {
+    const telegram = new MemoryTelegramStore()
+    const at = '2026-11-09T00:00:00.000Z'
+    const value = {
+      telegramUserId: '1001', workspaceId: 'ws_one', userId: 'user_one',
+      username: null, firstName: 'One', lastName: null,
+      notificationsEnabled: true, digestEnabled: true, criticalAlertsEnabled: true,
+      language: 'ru' as const, isPlatformAdmin: false, lastSeenAt: at,
+    }
+    expect(await telegram.linkAccountOnce(value)).toBe('new')
+    expect(await telegram.linkAccountOnce(value)).toBe('existing')
+    expect(await telegram.linkAccountOnce({ ...value, telegramUserId: '1002' })).toBe('conflict')
+    expect(await telegram.linkAccountOnce({ ...value, userId: 'user_two' })).toBe('conflict')
+    expect((await telegram.getAccount('1001'))?.userId).toBe('user_one')
+    expect(await telegram.getAccount('1002')).toBeUndefined()
+  })
+
   it('persists the language preference like the PostgreSQL store', async () => {
     const telegram = new MemoryTelegramStore()
     const at = '2026-10-08T12:00:00.000Z'
@@ -99,6 +116,19 @@ describe('DrizzleTelegramStore', () => {
       lastSeenAt: at,
     })
     expect((await telegram.getAccount('42424242'))?.language).toBe('en')
+    const original = (await telegram.getAccount('42424242'))!
+    expect(await telegram.linkAccountOnce(original)).toBe('existing')
+    expect(await telegram.linkAccountOnce({ ...original, telegramUserId: '51515151' })).toBe('conflict')
+    await auth.ensureUser({
+      id: 'usr_second_telegram_test',
+      email: 'second-telegram-test@aera.invalid',
+      displayName: 'Another user',
+      createdAt: at,
+      disabledAt: null,
+    })
+    expect(await telegram.linkAccountOnce({ ...original, userId: 'usr_second_telegram_test' })).toBe('conflict')
+    expect((await telegram.getAccount('42424242'))?.userId).toBe('usr_telegram_test')
+    expect(await telegram.getAccount('51515151')).toBeUndefined()
     await telegram.setPreferences('42424242', { digestEnabled: false }, at)
     expect((await telegram.getAccount('42424242'))?.digestEnabled).toBe(false)
     await expectLanguageContract(telegram, '42424242', at)
