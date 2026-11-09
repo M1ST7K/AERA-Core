@@ -136,6 +136,34 @@ describe('Tenant- and resource-scoped REST native first-party consent', () => {
     } finally { await pg.close() }
   })
 
+  it('rejects mixed-owner reads after the approving owner loses permission', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      await pg.db.insert(s.workspaceMemberships).values({
+        id: 'membership_second_rest_owner', workspaceId,
+        userId: 'second_rest_owner', role: 'owner', status: 'active',
+      })
+      const grant = await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name'],
+      })
+      const request = {
+        ...scope, actorId: 'second_rest_owner',
+        revision: grant.revision, configDigest: grant.configDigest,
+        requestedFields: ['name'], returnedRows: 1,
+      }
+      expect(await store.actorCanRead({
+        workspaceId, actorId: 'second_rest_owner',
+      })).toBe(true)
+      expect(await store.auditRead(request)).toBe(true)
+      await pg.db.update(s.workspaceMemberships).set({ role: 'admin' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      expect(await store.auditRead(request)).toBe(false)
+      expect((await pg.db.select().from(s.auditLog))
+        .filter((row) => row.action === 'ASK_SOURCE_NATIVE_READ')).toHaveLength(1)
+    } finally { await pg.close() }
+  })
+
   it('refuses to audit a stale revision, changed source, or downgraded owner', async () => {
     const { pg, store, at, expiresAt } = await fixture()
     try {
