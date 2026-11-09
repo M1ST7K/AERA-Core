@@ -483,7 +483,7 @@ export function registerEffectiveEntitlementRoutes(
     let result: Awaited<ReturnType<typeof runAskReadTool>>
     try {
       result = await runAskReadTool({
-        repo, role: actorRole, tool, at,
+        repo, role: actorRole, tool, actorId: userId, at,
         ...(args ? { args } : {}),
         ...(timelineArgs ? { timelineArgs } : {}),
         ...(fieldArgs ? { fieldArgs } : {}),
