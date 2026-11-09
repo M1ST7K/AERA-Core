@@ -1109,6 +1109,67 @@ describe('Ask AERA all-connection canonical read tools (no raw data and no LLM)'
     } finally { spy.mockRestore() }
   })
 
+  it('supports natural-language inventory without any provider/model or raw-record read', async () => {
+    const { app, workspaceId, store, meter } = await setup({ role: 'owner', cloudRu: true })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([sourceOf(workspaceId)])
+      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
+        throw new Error('Inventory must not materialize sensitive records')
+      })
+      return repo
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('External model/provider must not receive the inventory')
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Какие данные ты можешь читать из интеграций?', locale: 'ru',
+      })
+      const payload = await response.json() as { kind: string; answer: string }
+      expect(response.status).toBe(200)
+      expect(payload.kind).toBe('sources')
+      expect(payload.answer).toContain('Заявленные категории чтения')
+      expect(payload.answer).toContain('orders:order')
+      expect(payload.answer).toContain('не проверенные права')
+      expect(meter.consumeCalls).toBe(0)
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally { spy.mockRestore(); fetchSpy.mockRestore() }
+  })
+
+  it('pages all sources instead of silently excluding those after the first 50', async () => {
+    const { app, workspaceId, store } = await setup({ role: 'owner' })
+    const sources = Array.from({ length: 51 }, (_, i) => ({
+      ...sourceOf(workspaceId), id: 'conn_' + String(i).padStart(3, '0'),
+    }))
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue(sources)
+      return repo
+    })
+    try {
+      const first = await invoke(app, workspaceId, { tool: 'sources.capabilities' })
+      const pageOne = await first.json() as { capabilityInventory: {
+        returnedConnections: number; nextAfter: string | null } }
+      expect(first.status).toBe(200)
+      expect(pageOne.capabilityInventory.returnedConnections).toBe(50)
+      expect(pageOne.capabilityInventory.nextAfter).toBe('conn_049')
+      const second = await invoke(app, workspaceId, {
+        tool: 'sources.capabilities', after: pageOne.capabilityInventory.nextAfter,
+      })
+      const pageTwo = await second.json() as { capabilityInventory: {
+        returnedConnections: number; nextAfter: string | null } }
+      expect(second.status).toBe(200)
+      expect(pageTwo.capabilityInventory.returnedConnections).toBe(1)
+      expect(pageTwo.capabilityInventory.nextAfter).toBeNull()
+      expect((await invoke(app, workspaceId, {
+        tool: 'sources.capabilities', after: '../../escape',
+      })).status).toBe(400)
+    } finally { spy.mockRestore() }
+  })
+
   it('drops aggregate result when session changes while records are being read', async () => {
     const session = { id: 'session_before' }
     const { app, workspaceId, store } = await setup({ role: 'owner', session })
