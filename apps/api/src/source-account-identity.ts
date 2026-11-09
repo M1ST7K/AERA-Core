@@ -316,6 +316,81 @@ export async function verifiedRemoteAccountIdentity(
       throw new AccountIdentityVerificationError()
     return 'account:uis:' + appId
   }
+
+  if (provider === 'pipedrive') {
+    // The hostname can change when a Pipedrive company is renamed. Never use it,
+    // the OAuth user id or an access token as the durable source identity.
+    // GET /api/v1/users/me returns the authenticated, company-bound company_id.
+    const origin = new URL(config.baseUrl)
+    const accountHost = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.pipedrive\.com$/.test(
+      origin.hostname,
+    )
+    const apiKey =
+      config.auth.kind === 'api_key_header' &&
+      config.auth.headerName.toLowerCase() === 'x-api-token'
+    if (
+      origin.protocol !== 'https:' ||
+      origin.username ||
+      origin.password ||
+      origin.port ||
+      origin.pathname !== '/api/v2' ||
+      origin.search ||
+      origin.hash ||
+      !accountHost ||
+      (config.auth.kind !== 'oauth2' && !apiKey)
+    )
+      throw new AccountIdentityVerificationError()
+    const token =
+      config.auth.kind === 'oauth2' ? credentials['accessToken'] : credentials['apiKey']
+    if (!token) throw new AccountIdentityVerificationError()
+    let response: Awaited<ReturnType<RestTransport>>
+    try {
+      response = await transport({
+        url: new URL('/api/v1/users/me', origin.origin),
+        headers: {
+          accept: 'application/json',
+          ...authHeaders(
+            config.auth,
+            credentials,
+            config.auth.kind === 'oauth2' ? token : undefined,
+          ),
+        },
+        timeoutMs: 8_000,
+        policy,
+      })
+    } catch {
+      throw new AccountIdentityVerificationError()
+    }
+    const body =
+      response.body && typeof response.body === 'object' && !Array.isArray(response.body)
+        ? (response.body as Record<string, unknown>)
+        : {}
+    const data =
+      body['data'] && typeof body['data'] === 'object' && !Array.isArray(body['data'])
+        ? (body['data'] as Record<string, unknown>)
+        : {}
+    const rawId = data['company_id']
+    const companyId =
+      typeof rawId === 'number' && Number.isSafeInteger(rawId)
+        ? String(rawId)
+        : typeof rawId === 'string'
+          ? rawId
+          : ''
+    const reportedDomain =
+      typeof data['company_domain'] === 'string'
+        ? data['company_domain'].toLowerCase()
+        : ''
+    const expectedAccount = origin.hostname.slice(0, -'.pipedrive.com'.length)
+    if (
+      response.status !== 200 ||
+      body['success'] !== true ||
+      !/^[1-9]\d{0,19}$/.test(companyId) ||
+      (reportedDomain !== expectedAccount && reportedDomain !== origin.hostname)
+    )
+      throw new AccountIdentityVerificationError()
+    return `account:pipedrive:${companyId}`
+  }
+
   if (provider === 'yandex-direct') {
     if (
       config.baseUrl !== 'https://api.direct.yandex.com/json/v501' ||
@@ -493,17 +568,24 @@ export async function hasActiveLegacySourceDuplicate(
   transport?: RestTransport,
 ): Promise<boolean> {
   for (const existing of connections) {
+    // Older Pipedrive rows already have a hostname-based source_identity. They
+    // must be rechecked against the authenticated company_id before a different
+    // hostname or a different OAuth user silently creates the same source twice.
+    const oldPipedriveIdentity =
+      newConfig.template === 'pipedrive' &&
+      existing.config?.['template'] === 'pipedrive' &&
+      !existing.sourceIdentity?.startsWith('rest-api:account:pipedrive:')
     if (
       existing.providerKey !== REST_CONNECTOR_KEY ||
       existing.health.status === 'disconnected' ||
-      existing.sourceIdentity ||
+      (existing.sourceIdentity && !oldPipedriveIdentity) ||
       existing.config?.['template'] !== newConfig.template
     )
       continue
     const parsed = parseRestConfig(existing.config)
     if (!parsed.ok) throw new AccountIdentityVerificationError()
 
-    let oldIdentity = catalogDatasetIdentity(parsed.value)
+    let oldIdentity = oldPipedriveIdentity ? undefined : catalogDatasetIdentity(parsed.value)
     if (!oldIdentity) {
       try {
         const credentials = await readLegacyCredentials(existing.id)
@@ -540,11 +622,19 @@ export async function reconnectMatchesAccount(
 ): Promise<boolean> {
   const next = await verifiedRemoteAccountIdentity(config, nextCredentials, policy, transport)
   if (!next) return true
-  const previous = storedIdentity?.startsWith('rest-api:')
-    ? storedIdentity.slice('rest-api:'.length)
-    : (storedIdentity ??
-      (oldCredentials
-        ? await verifiedRemoteAccountIdentity(config, oldCredentials, policy, transport)
-        : undefined))
+  const legacyPipedrive =
+    config.template === 'pipedrive' &&
+    (storedIdentity?.startsWith('rest-api:catalog:pipedrive:') ||
+      storedIdentity?.startsWith('catalog:pipedrive:'))
+  const previous = legacyPipedrive
+    ? oldCredentials
+      ? await verifiedRemoteAccountIdentity(config, oldCredentials, policy, transport)
+      : undefined
+    : storedIdentity?.startsWith('rest-api:')
+      ? storedIdentity.slice('rest-api:'.length)
+      : (storedIdentity ??
+        (oldCredentials
+          ? await verifiedRemoteAccountIdentity(config, oldCredentials, policy, transport)
+          : undefined))
   return previous === next
 }

@@ -210,6 +210,75 @@ describe('all-resource catalog scope identity', () => {
 })
 
 describe('authenticated account verification', () => {
+  it('binds Pipedrive OAuth and API-key users to the verified company ID, not a mutable host', async () => {
+    const policy = {} as never
+    const seen: Array<{ url: URL; headers: Readonly<Record<string, string>> }> = []
+    const transport: RestTransport = async (req) => {
+      seen.push(req)
+      return {
+        status: 200,
+        body: { success: true, data: { company_id: 12345, company_domain: 'acme' } },
+        headers: {},
+        bytes: 0,
+        durationMs: 0,
+      }
+    }
+    const oauth = config('pipedrive', 'https://acme.pipedrive.com/api/v2', '/deals', {
+      auth: { kind: 'oauth2', client: 'pipedrive' },
+    })
+    expect(catalogDatasetIdentity(oauth)).toBe('catalog:pipedrive:acme.pipedrive.com')
+    expect(
+      await verifiedRemoteAccountIdentity(oauth, { accessToken: 'pd-fixture' }, policy, transport),
+    ).toBe('account:pipedrive:12345')
+    expect(seen[0]?.url.toString()).toBe('https://acme.pipedrive.com/api/v1/users/me')
+    expect(seen[0]?.headers['authorization']).toBe('Bearer pd-fixture')
+
+    const key = config('pipedrive', 'https://acme.pipedrive.com/api/v2', '/deals', {
+      auth: { kind: 'api_key_header', headerName: 'x-api-token' },
+    })
+    expect(await verifiedRemoteAccountIdentity(key, { apiKey: 'key' }, policy, transport)).toBe(
+      'account:pipedrive:12345',
+    )
+    expect(seen[1]?.headers['x-api-token']).toBe('key')
+  })
+
+  it('rejects unverified Pipedrive company IDs, account hosts and provider errors', async () => {
+    const policy = {} as never
+    const oauth = config('pipedrive', 'https://acme.pipedrive.com/api/v2', '/deals', {
+      auth: { kind: 'oauth2', client: 'pipedrive' },
+    })
+    const transport = (company_id: unknown, domain: unknown, status = 200): RestTransport =>
+      async () => ({
+        status,
+        body: { success: true, data: { company_id, company_domain: domain } },
+        headers: {},
+        bytes: 0,
+        durationMs: 0,
+      })
+    for (const [id, domain, status] of [
+      [undefined, 'acme', 200],
+      [0, 'acme', 200],
+      [12345, 'other', 200],
+      [12345, 'acme', 403],
+    ] as const)
+      await expect(
+        verifiedRemoteAccountIdentity(
+          oauth,
+          { accessToken: 'fixture' },
+          policy,
+          transport(id, domain, status),
+        ),
+      ).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+    await expect(
+      verifiedRemoteAccountIdentity(
+        { ...oauth, baseUrl: 'https://acme.pipedrive.com.evil.test/api/v2' },
+        { accessToken: 'fixture' },
+        policy,
+        transport(12345, 'acme'),
+      ),
+    ).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+  })
+
   it('verifies the Direct advertiser ID for owner and agency tokens, not OAuth user/login', async () => {
     const policy = {} as never
     const requested: Array<{
@@ -603,6 +672,101 @@ describe('legacy active connection dedup preflight', () => {
       ),
     ).toBe(false)
     expect(vault).toHaveBeenCalledWith('old_moysklad')
+  })
+
+  it('checks historical Pipedrive hostname identities against a stable company ID', async () => {
+    const incoming = config('pipedrive', 'https://newname.pipedrive.com/api/v2', '/deals', {
+      auth: { kind: 'oauth2', client: 'pipedrive' },
+    })
+    const previous = old('legacy', 'pipedrive', 'https://acme.pipedrive.com/api/v2', '/deals', 'connected', {
+      sourceIdentity: 'rest-api:catalog:pipedrive:acme.pipedrive.com',
+      auth: { kind: 'api_key_header', headerName: 'x-api-token' },
+    })
+    const vault = vi.fn(async () => ({ apiKey: 'old-fixture' }))
+    const transport: RestTransport = async (req) => ({
+      status: 200,
+      body: {
+        success: true,
+        data: { company_id: 12345, company_domain: req.url.hostname.split('.')[0] },
+      },
+      headers: {},
+      bytes: 0,
+      durationMs: 0,
+    })
+    expect(
+      await hasActiveLegacySourceDuplicate(
+        [previous],
+        incoming,
+        'account:pipedrive:12345',
+        vault,
+        policy,
+        transport,
+      ),
+    ).toBe(true)
+    expect(vault).toHaveBeenCalledWith('legacy')
+    expect(
+      await hasActiveLegacySourceDuplicate(
+        [previous],
+        incoming,
+        'account:pipedrive:98765',
+        vault,
+        policy,
+        transport,
+      ),
+    ).toBe(false)
+    const modern = {
+      ...previous,
+      sourceIdentity: 'rest-api:account:pipedrive:12345',
+    }
+    vault.mockClear()
+    expect(
+      await hasActiveLegacySourceDuplicate(
+        [modern],
+        incoming,
+        'account:pipedrive:12345',
+        vault,
+        policy,
+        transport,
+      ),
+    ).toBe(false)
+    expect(vault).not.toHaveBeenCalled()
+  })
+
+  it('allows legacy Pipedrive reconnect only after both grants prove the same company ID', async () => {
+    const policy = {} as never
+    const configFor = config('pipedrive', 'https://acme.pipedrive.com/api/v2', '/deals', {
+      auth: { kind: 'oauth2', client: 'pipedrive' },
+    })
+    const transport: RestTransport = async (req) => ({
+      status: 200,
+      body: {
+        success: true,
+        data: { company_id: req.headers['authorization'] === 'Bearer different' ? 67890 : 12345, company_domain: 'acme' },
+      },
+      headers: {},
+      bytes: 0,
+      durationMs: 0,
+    })
+    expect(
+      await reconnectMatchesAccount(
+        configFor,
+        'rest-api:catalog:pipedrive:acme.pipedrive.com',
+        { accessToken: 'old' },
+        { accessToken: 'new' },
+        policy,
+        transport,
+      ),
+    ).toBe(true)
+    expect(
+      await reconnectMatchesAccount(
+        configFor,
+        'rest-api:catalog:pipedrive:acme.pipedrive.com',
+        { accessToken: 'old' },
+        { accessToken: 'different' },
+        policy,
+        transport,
+      ),
+    ).toBe(false)
   })
 
   it('never lets malformed same-provider legacy sources bypass dedup', async () => {
