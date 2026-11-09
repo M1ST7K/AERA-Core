@@ -1588,3 +1588,129 @@ describe('ASK first-party, owner-consented record fields (no model disclosure)',
     expect(await result.text()).not.toContain('amountMinor')
   })
 })
+
+
+describe('Ask AERA MoySklad provider-native first-party tool', () => {
+  const url = (workspaceId: string) =>
+    'http://aera.test/v1/workspaces/' + workspaceId + '/ask-aera/tools'
+  const request = (app: ReturnType<typeof createApp>, workspaceId: string,
+    body: Record<string, unknown>) => app.request(url(workspaceId), {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: 'Bearer ' + TOKEN,
+    },
+    body: JSON.stringify(body),
+  })
+  const id = '11111111-1111-4111-8111-111111111111'
+  const parameters = {
+    tool: 'moysklad.native_inspect',
+    connectionId: 'conn_a', collection: 'retaildemand',
+    providerId: id,
+    fields: ['quantity', 'price'],
+  }
+  const nativeResult = {
+    connectionId: 'conn_a', collection: 'retaildemand',
+    providerId: id, documentId: null,
+    storedSeenAt: NOW.toISOString(),
+    fields: { quantity: 3, price: 19500 },
+    unavailableFields: [],
+    provenance: 'encrypted_moysklad_archive' as const,
+    providerPermissionsVerified: false as const,
+    providerSnapshotComplete: false as const,
+    modelDisclosureAllowed: false as const,
+    outputLimitedToFirstPartyOwner: true as const,
+  }
+
+  it('reads approved archived fields without calling provider or Cloud.ru', async () => {
+    const inspect = vi.fn(async () => ({
+      ...nativeResult,
+      fields: {
+        quantity: 3, price: 19500, name: 'PRIVATE_PROVIDER_NAME',
+      },
+      secret: 'LEAK_THIS_NOT',
+    }))
+    const { app, workspaceId, meter } = await setup({
+      role: 'owner', cloudRu: true,
+      askMoyskladNative: { inspect } as unknown as Pick<DrizzleAskMoyskladNativeStore, 'inspect'>,
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('Tool should never invoke external model or provider')
+    })
+    try {
+      expect((await request(app, workspaceId, {
+        ...parameters, fields: ['meta'],
+      })).status).toBe(400)
+      expect((await request(app, workspaceId, {
+        ...parameters, fields: ['quantity'], url: 'https://evil.test',
+      })).status).toBe(400)
+      expect((await request(app, workspaceId, {
+        ...parameters, collection: 'invented_document',
+      })).status).toBe(400)
+      expect((await request(app, workspaceId, {
+        ...parameters, documentId: '../other',
+      })).status).toBe(400)
+      const res = await request(app, workspaceId, parameters)
+      expect(res.status).toBe(200)
+      const body = await res.json() as {
+        nativeMoyskladRecord: { fields: Record<string, unknown>;
+          modelDisclosureAllowed: boolean; providerSnapshotComplete: boolean }
+        reason: string
+      }
+      expect(body.nativeMoyskladRecord.fields).toEqual({
+        quantity: 3, price: 19500,
+      })
+      expect(body.reason).toBe('STORED_NATIVE_FIELDS_ONLY_PROVIDER_SCOPE_UNVERIFIED')
+      expect(body.nativeMoyskladRecord.modelDisclosureAllowed).toBe(false)
+      expect(body.nativeMoyskladRecord.providerSnapshotComplete).toBe(false)
+      expect(JSON.stringify(body)).not.toMatch(
+        /PRIVATE_PROVIDER_NAME|LEAK_THIS_NOT|secret|model.*true/i,
+      )
+      expect(inspect).toHaveBeenCalledWith(expect.objectContaining({
+        workspaceId, actorId: USER_ID, connectionId: 'conn_a',
+        collection: 'retaildemand', providerId: id,
+        fields: ['quantity', 'price'],
+      }))
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(meter.consumeCalls).toBe(0)
+    } finally { fetchSpy.mockRestore() }
+  })
+
+  it('returns an explicit unavailable result when the encrypted archive feature is OFF', async () => {
+    const { app, workspaceId } = await setup({ role: 'owner' })
+    const res = await request(app, workspaceId, parameters)
+    expect(res.status).toBe(200)
+    const body = await res.json() as {
+      reason: string
+      nativeMoyskladRecord?: unknown
+    }
+    expect(body.reason).toBe('MOYSKLAD_NATIVE_ARCHIVE_DISABLED')
+    expect(body.nativeMoyskladRecord).toBeUndefined()
+  })
+
+  it('denies non-owner tools and foreign workspaces before reading ciphertext', async () => {
+    const inspect = vi.fn(async () => nativeResult)
+    const { app, workspaceId } = await setup({
+      role: 'member',
+      askMoyskladNative: { inspect } as unknown as Pick<DrizzleAskMoyskladNativeStore, 'inspect'>,
+    })
+    expect((await request(app, workspaceId, parameters)).status).toBe(403)
+    expect((await request(app, 'ws_foreign', parameters)).status).toBe(404)
+    expect(inspect).not.toHaveBeenCalled()
+  })
+
+  it('drops native results when a session rotates while archived data is opened', async () => {
+    const session = { id: 'session_before' }
+    const inspect = vi.fn(async () => {
+      session.id = 'session_after'
+      return nativeResult
+    })
+    const { app, workspaceId } = await setup({
+      role: 'owner', session,
+      askMoyskladNative: { inspect } as unknown as Pick<DrizzleAskMoyskladNativeStore, 'inspect'>,
+    })
+    const res = await request(app, workspaceId, parameters)
+    expect(res.status).toBe(403)
+    expect(await res.text()).not.toMatch(/nativeMoyskladRecord|19500/)
+  })
+})
