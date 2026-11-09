@@ -753,13 +753,19 @@ export async function projectPendingNativeImports(
   return projected
 }
 
+/** Every timer-driven native CRM write requires fresh, mandatory authorization. */
+export type NativeImportReplayGuards = {
+  canProcess: (workspaceId: string) => Promise<boolean>
+  isActorEligible: (actorId: string) => Promise<boolean>
+}
+
 /** Reconcile a bounded number of persisted imports each sweep. */
 export async function reconcilePendingNativeImports(
   store: TenantStore,
   records: NativeRecords,
   now: () => Date,
+  guards: NativeImportReplayGuards,
   maxWorkspaces = 20,
-  canProcess?: (workspaceId: string) => Promise<boolean>,
 ): Promise<number> {
   const workspaceIds = await store.listWorkspaceIds()
   if (!workspaceIds.length || maxWorkspaces <= 0) return 0
@@ -772,10 +778,11 @@ export async function reconcilePendingNativeImports(
       const repo = await store.forWorkspace(workspaceId)
       const workspace = await repo.getWorkspace()
       if ((workspace.status ?? 'active') !== 'active' ||
-          (canProcess && !(await canProcess(workspaceId)))) continue
+          !(await guards.canProcess(workspaceId))) continue
       total += await projectPendingNativeImports(
         records, workspaceId, repo, now, undefined, 50,
-        async (actorId) => (await store.listMemberships(actorId)).some(
+        async (actorId) => (await guards.isActorEligible(actorId)) &&
+          (await store.listMemberships(actorId)).some(
           (membership) =>
             membership.workspaceId === workspaceId &&
             membership.status === 'active' &&
