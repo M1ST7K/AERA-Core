@@ -170,8 +170,14 @@ function csvCell(value: string) {
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
 }
 
+/** XML 1.0 forbids C0 controls (except tab/LF/CR), lone surrogates and FFFE/FFFF.
+ * Replace invalid code points before writing OOXML; retain valid astral Unicode.
+ */
+const INVALID_XML_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/gu
+
 function xml(value: string) {
   return value
+    .replace(INVALID_XML_CHAR, '\uFFFD')
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')

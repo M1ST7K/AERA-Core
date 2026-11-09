@@ -150,6 +150,15 @@ describe('XLSX Core import ZIP boundary', () => {
     const result = encodeTable('xlsx', columns, [values])
     expect(parseXlsx(result.bytes)).toEqual({ headers: columns, rows: [values] })
   })
+  it('emits valid XML 1.0 characters for user-controlled labels and keeps astral Unicode', () => {
+    const dirty = 'A\\u0000\\u000b\\ud800😀\\uffff & <ok>'
+    const clean = 'A\\ufffd\\ufffd\\ufffd😀\\ufffd & <ok>'
+    const exported = encodeTable('xlsx', ['name'], [[dirty]])
+    const sheet = independentlyVerifyStoredZip(exported.bytes).get('xl/worksheets/sheet1.xml') ?? ''
+    expect(sheet).toContain('A\\ufffd\\ufffd\\ufffd😀\\ufffd &amp; &lt;ok&gt;')
+    expect(sheet).not.toMatch(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\ud800-\\udfff\\ufffe\\uffff]/gu)
+    expect(parseXlsx(exported.bytes).rows).toEqual([[clean]])
+  })
   it('preserves Core-generated XLSX round trip', () => {
     const exported = encodeTable('xlsx', ['name'], [['Ada']])
     expect(parseXlsx(exported.bytes)).toEqual({ headers: ['name'], rows: [['Ada']] })
