@@ -76,6 +76,12 @@ describe('ASK first-party field consent persistence', () => {
         fields: ['amount', 'displayLabel', 'direction'], expiresAt,
       })
       expect(grant.revision).toMatch(/^[0-9a-f-]{36}$/i)
+      const auditRows = await pg.db.select().from(s.auditLog)
+      expect(auditRows).toEqual([expect.objectContaining({
+        workspaceId, actorId: ownerId,
+        action: 'ASK_FIELD_GRANT', targetType: 'ask_field_consent',
+      })])
+      expect(JSON.stringify(auditRows)).not.toMatch(/PRIVATE CLIENT|PRIVATE_NATIVE/)
       const result = await store.inspect({
         ...identity, actorId: ownerId, recordId: 'rec_allowed',
         requestedFields: ['amount', 'direction'], at,
@@ -211,6 +217,9 @@ describe('ASK first-party field consent persistence', () => {
         ...identity, revision: second.revision, at,
       })).toBe(true)
       expect(await store.grantSummary({ ...identity, at })).toBeNull()
+      const actions = (await pg.db.select({ action: s.auditLog.action })
+        .from(s.auditLog)).map((row) => row.action)
+      expect(actions).toContain('ASK_FIELD_GRANT_INVALIDATED')
     } finally { await pg.close() }
   })
 
@@ -224,6 +233,10 @@ describe('ASK first-party field consent persistence', () => {
         ...identity, at: new Date(Date.parse(expiresAt) + 10).toISOString(),
       })).toBeNull()
       await store.revoke({ ...identity, at, revokedBy: ownerId })
+      const actions = (await pg.db.select({ action: s.auditLog.action })
+        .from(s.auditLog)).map((row) => row.action)
+      expect(actions).toContain('ASK_FIELD_GRANT')
+      expect(actions).toContain('ASK_FIELD_REVOKE')
       expect(await store.inspect({
         ...identity, actorId: ownerId, recordId: 'rec_allowed', requestedFields: ['amount'], at,
       })).toBeNull()
