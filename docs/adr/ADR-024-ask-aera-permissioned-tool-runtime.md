@@ -6,7 +6,7 @@ Owner: AERA-Core only. Related: #402, #401, #368, original #403.
 
 ## Current-main decision
 
-A new allowlisted, read-only HTTP surface exposes exactly three typed tools:
+The original Phase 0 allowlisted, read-only HTTP surface exposed three typed tools:
 `sources.status` (integrations.read), `metrics.snapshot` (analytics.read) and
 `products.sales_coverage` (analytics.read, explicitly unverified).
 The server enforces a live authenticated session, active workspace membership,
@@ -22,6 +22,44 @@ Source identities are validated against the current tenant. The catalog caps at
 50 items, signals truncation, and detects ERP presence across the full
 authorized set. The API uses no-store responses, actor/workspace throttling,
 and a minimal audit with tool name and status, not payload.
+
+## Follow-up: multi-source canonical discovery and aggregation (2026-11-09)
+
+Core adds `sources.capabilities` (integrations.read) and `records.aggregate`
+(records.read **AND** integrations.read **AND** analytics.read). These are
+first-party, server-owned tools in addition to the Phase 0 three. The source
+catalog enumerates every active configured connection using paginated,
+connection-ID keyset reads. It enumerates supported canonical types for all
+connector families and validated REST resource identifiers without returning
+base URLs, headers, credentials or raw payloads. Both provider-token
+permissions and field permissions remain **not_verified**: connection flags
+and presets are NOT an effective grant or evidence of complete provider reads.
+
+`records.aggregate` groups already-persisted canonical facts by connection,
+canonical type and normalized outcome state. A validated 7/30/90-day window is
+clamped to the customer's history entitlement, and optional canonical type,
+connection ID or after-cursor filters are strictly typed. Both PostgreSQL and
+the test memory repository implement the same tenant/source/type/time-scoped
+count-only contract. PostgreSQL uses `GROUP BY` over filtered canonical rows
+and never materializes canonical identifiers, free text, customer labels or
+money in the Ask process. No arbitrary SQL, JSON field paths, network URLs or
+provider REST calls are accepted. A 50-source per-page limit has an explicit
+resume cursor; last-page exhaustion does NOT prove provider completeness.
+
+The main Ask dialogue can answer narrowly recognized "which data/integrations
+are available" and "record counts by source/type" questions **deterministically
+inside Core** without a model call or AI quota. Backend HTTP post-read
+session/role/product-entitlement re-authorization remains mandatory. This
+read expansion neither proves source/field-specific token rights nor permits
+raw document/PII exposure to an external LLM or any source mutation.
+
+**Incomplete:** the full #402 capability/field authorization lattice, each
+provider's native historical and on-demand read adapters, per-purpose
+disclosure consent, verified sales/returns reconciliation (#401/#368),
+confirmed external write proposals (ADR-023), live provider 200/403/429
+acceptance, and executed exact-head Vitest/TS/build/DB E2E. Do not call the
+new tools "all provider records available", turn unverified into verified,
+or deploy without separate signoff.
 
 ## External model boundary
 
