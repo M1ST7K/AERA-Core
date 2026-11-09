@@ -214,7 +214,7 @@ export function validateTelegramInitData(
   try { user = JSON.parse(rawUser) } catch { throw new Error('TELEGRAM_INIT_INVALID') }
   if (!user || typeof user !== 'object' || Array.isArray(user)) throw new Error('TELEGRAM_INIT_INVALID')
   const parsed = user as Partial<TgUser>
-  if (!Number.isSafeInteger(parsed.id) || (parsed.id ?? 0) <= 0 ||
+  if (typeof parsed.id !== 'number' || !Number.isSafeInteger(parsed.id) || parsed.id <= 0 ||
       typeof parsed.first_name !== 'string' || !parsed.first_name.trim())
     throw new Error('TELEGRAM_INIT_INVALID')
   return { user: parsed as TgUser, authDate, queryId: params.get('query_id') }
