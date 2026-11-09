@@ -383,3 +383,112 @@ describe('retail position import coverage without decrypting provider records', 
     } finally { await pg.close() }
   })
 })
+
+
+describe('MoySklad stable parent rescan purges orphaned nested documents', () => {
+  const doc = '12345678-1234-1234-1234-123456789abc'
+  const nested = moyskladArchivePositionsKey('retaildemand', doc)!
+  const initial = '2026-11-06T10:00:00.000Z'
+  const scanned = '2026-11-08T10:01:00.000Z'
+  const consent = async (store: DrizzleMoyskladReadStore) =>
+    store.grant({ ...identity, approvedBy: initial,
+      approvedAt: initial, expiresAt: '2026-12-01T10:00:00.000Z',
+      collections: ['retaildemand'] })
+
+  const parentPage = (checkedAt: string, rows: Array<{ id: string; value: Record<string, unknown> }>,
+    reportedTotal: number, expectedOffset = 0, nextOffset: number | null = null) => ({
+    ...identity, collection: 'retaildemand', expectedOffset, nextOffset,
+    reportedTotal, checkedAt, rows,
+  })
+  const positionPage = (checkedAt: string) => ({
+    ...identity, collection: nested, expectedOffset: 0, nextOffset: null,
+    reportedTotal: 1, checkedAt,
+    rows: [{ id: 'pos-1', value: { id: 'pos-1', quantity: 2,
+      agent: { name: 'PRIVATE CUSTOMER NAME' } } }],
+  })
+
+  it('atomically removes stored positions and progress after a stable provider deletion and refuses delayed pages', async () => {
+    const { pg, store } = await initialized()
+    try {
+      await consent(store)
+      expect(await store.commitPage(parentPage(initial, [
+        { id: doc, value: { id: doc, name: 'PRIVATE ORDER NAME' } },
+      ], 1))).toBe(true)
+      expect(await store.commitPage(positionPage(initial))).toBe(true)
+      expect((await store.coverage({ ...identity, collection: nested })).storedCount).toBe(1)
+      expect((await store.retailPositionCoverage({
+        ...identity, collection: 'retaildemand', at: initial,
+      }))?.documentsReadToEnd).toBe(1)
+
+      expect(await store.startRescans('2026-11-08T10:00:00.000Z', 60_000)).toBeGreaterThanOrEqual(1)
+      expect((await store.coverage({ ...identity, collection: 'retaildemand' })).pass).toBe(2)
+      expect(await store.commitPage(parentPage(scanned, [], 0))).toBe(true)
+      expect(await store.coverage({ ...identity, collection: 'retaildemand' })).toMatchObject({
+        storedCount: 0, deletedCount: 1, lastTombstoned: 1,
+        state: 'page_exhausted_unverified', complete: false,
+      })
+      expect((await store.coverage({ ...identity, collection: nested })).storedCount).toBe(0)
+      const after = await store.retailPositionCoverage({
+        ...identity, collection: 'retaildemand', at: scanned,
+      })
+      expect(after).toMatchObject({
+        documentsScheduled: 0, documentsReadToEnd: 0,
+        storedPositionRows: 0, providerPositionsReconciled: false,
+      })
+      // The parent tombstone makes the old in-flight page invalid even after
+      // cleanup removed its progress row.
+      expect(await store.commitPage(positionPage('2026-11-08T10:02:00.000Z'))).toBe(false)
+      expect((await store.coverage({ ...identity, collection: nested })).storedCount).toBe(0)
+      const existing = await pg.db.select().from(s.moyskladReadObjects)
+      expect(existing.some((row) => row.collection === nested)).toBe(false)
+      expect(JSON.stringify(existing)).not.toContain('PRIVATE CUSTOMER NAME')
+    } finally { await pg.close() }
+  })
+
+  it('re-queues positions when the removed document returns in a later full stable pass', async () => {
+    const { pg, store } = await initialized()
+    try {
+      await consent(store)
+      expect(await store.commitPage(parentPage(initial, [
+        { id: doc, value: { id: doc } },
+      ], 1))).toBe(true)
+      expect(await store.commitPage(positionPage(initial))).toBe(true)
+      await store.startRescans('2026-11-08T10:00:00.000Z', 60_000)
+      expect(await store.commitPage(parentPage(scanned, [], 0))).toBe(true)
+      expect((await store.coverage({ ...identity, collection: nested })).storedCount).toBe(0)
+
+      await store.startRescans('2026-11-10T10:00:00.000Z', 60_000)
+      expect(await store.commitPage(parentPage('2026-11-10T10:01:00.000Z', [
+        { id: doc, value: { id: doc } },
+      ], 1))).toBe(true)
+      expect((await store.coverage({ ...identity, collection: 'retaildemand' })).storedCount).toBe(1)
+      expect((await store.retailPositionCoverage({
+        ...identity, collection: 'retaildemand', at: '2026-11-10T10:01:00.000Z',
+      }))?.documentsScheduled).toBe(1)
+      expect(await store.commitPage(positionPage('2026-11-10T10:02:00.000Z'))).toBe(true)
+      expect((await store.coverage({ ...identity, collection: nested })).storedCount).toBe(1)
+    } finally { await pg.close() }
+  })
+
+  it('never deletes positions on an unstable provider-total pass', async () => {
+    const { pg, store } = await initialized()
+    try {
+      await consent(store)
+      expect(await store.commitPage(parentPage(initial, [
+        { id: doc, value: { id: doc } },
+      ], 1))).toBe(true)
+      expect(await store.commitPage(positionPage(initial))).toBe(true)
+      await store.startRescans('2026-11-08T10:00:00.000Z', 60_000)
+      // Total moved during the same pass. Any missing document is UNKNOWN,
+      // not proven deleted. Keep its encrypted positions intact.
+      expect(await store.commitPage(parentPage('2026-11-08T10:01:00.000Z',
+        [], 1, 0, 1))).toBe(true)
+      expect(await store.commitPage(parentPage('2026-11-08T10:02:00.000Z',
+        [], 2, 1, null))).toBe(true)
+      expect((await store.coverage({ ...identity, collection: 'retaildemand' })).state)
+        .toBe('provider_total_changed')
+      expect((await store.coverage({ ...identity, collection: nested })).storedCount).toBe(1)
+      expect((await store.coverage({ ...identity, collection: 'retaildemand' })).storedCount).toBe(1)
+    } finally { await pg.close() }
+  })
+})
