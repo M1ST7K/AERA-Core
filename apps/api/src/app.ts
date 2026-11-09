@@ -298,6 +298,8 @@ export type ApiOptions = {
   restTransport?: RestTransport
   /** Owner-approved encrypted MoySklad archive; absent means every archive route is disabled. */
   moyskladArchive?: import('@aera/db').DrizzleMoyskladReadStore
+  /** Separate owner consent for first-party reads of encrypted MoySklad native fields. */
+  askMoyskladNative?: import('@aera/db').DrizzleAskMoyskladNativeStore
   /**
    * Core #348 reviewed CRM actions. Absent unless the server enables CRM writes
    * (`AERA_CRM_WRITES_ENABLED`); the routes then answer 503 CRM_ACTIONS_DISABLED.
@@ -1209,6 +1211,7 @@ export function createApp(options: ApiOptions) {
   if (options.moyskladArchive) {
     registerMoyskladArchiveRoutes(app, {
       store: options.moyskladArchive,
+      ...(options.askMoyskladNative ? { askNativeStore: options.askMoyskladNative } : {}),
       runtime: options.runtime,
       restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
       now, access,
