@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sumKnownAmounts } from './analyze'
+import { addKnownAmount, sumKnownAmounts } from './analyze'
 
 describe('CRM money integrity: unknown is not zero', () => {
   it('preserves a genuine zero and an empty fully-read cohort', () => {
@@ -12,6 +12,13 @@ describe('CRM money integrity: unknown is not zero', () => {
     expect(sumKnownAmounts([null])).toBeNull()
     expect(sumKnownAmounts([12500, null])).toBeNull()
     expect(sumKnownAmounts([null, 0])).toBeNull()
+  })
+
+  it('makes source and campaign totals unknown once a participating payment is unknown', () => {
+    expect(addKnownAmount(400, null)).toBeNull()
+    expect(addKnownAmount(null, 100)).toBeNull()
+    expect(addKnownAmount(0, 0)).toBe(0)
+    expect(addKnownAmount(300, 200)).toBe(500)
   })
 
   it('refuses nonfinite money values rather than presenting NaN/Infinity to customers', () => {

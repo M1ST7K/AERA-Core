@@ -72,9 +72,15 @@ export type MetricKey = (typeof METRIC_KEYS)[number]
  * An empty cohort is genuinely zero after the source readiness gate.
  * Do not use this for partial payment ledgers without their own coverage policy.
  */
+export function addKnownAmount(total: number | null, value: number | null): number | null {
+  return total === null || value === null ||
+    !Number.isFinite(total) || !Number.isFinite(value)
+    ? null
+    : total + value
+}
+
 export function sumKnownAmounts(values: readonly (number | null)[]): number | null {
-  if (values.some((value) => value === null || !Number.isFinite(value))) return null
-  return values.reduce<number>((total, value) => total + (value ?? 0), 0)
+  return values.reduce<number | null>((total, value) => addKnownAmount(total, value), 0)
 }
 
 export function isMetricKey(value: string): value is MetricKey {
@@ -776,7 +782,7 @@ function buildSources(
   for (const p of payments) {
     const channel = isAttributed(p.attribution) ? p.attribution!.channel.key : UNATTRIBUTED_CHANNEL
     const r = row(channel)
-    r.verifiedRevenue = (r.verifiedRevenue ?? 0) + (p.amountBase ?? 0)
+    r.verifiedRevenue = addKnownAmount(r.verifiedRevenue, p.amountBase)
   }
   for (const r of rows.values()) {
     r.leadToCompletedRate = r.intents ? r.completed / r.intents : null
@@ -918,17 +924,17 @@ function buildCampaigns(
     if (row.utmCampaign) claims.set(row.utmCampaign, (claims.get(row.utmCampaign) ?? 0) + 1)
   for (const row of rows.values()) {
     if (!row.utmCampaign || claims.get(row.utmCampaign) !== 1) continue
-    let revenue = 0
+    let revenue: number | null = 0
     for (const p of payments) {
       if (!isAttributed(p.attribution) || !p.attribution?.sessionId) continue
       const session = input.graph.records.get(p.attribution.sessionId)
       const utm = session?.attributes.utm ?? {}
       if (utmKey(utm.campaign) !== row.utmCampaign) continue
       if (row.utmSource && utmKey(utm.source) !== row.utmSource) continue
-      revenue += p.amountBase ?? 0
+      revenue = addKnownAmount(revenue, p.amountBase)
     }
     row.attributedRevenue = revenue
-    row.romi = row.spend > 0 ? (revenue - row.spend) / row.spend : null
+    row.romi = row.spend > 0 && revenue !== null ? (revenue - row.spend) / row.spend : null
   }
   return [...rows.values()]
     .map(({ utmSource: _utmSource, ...row }) => row)
