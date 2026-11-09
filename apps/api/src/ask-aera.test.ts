@@ -1039,15 +1039,15 @@ describe('Ask AERA all-connection canonical read tools (no raw data and no LLM)'
     const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
       const repo = await original(id)
       vi.spyOn(repo, 'listConnections').mockResolvedValue([sourceOf(workspaceId)])
-      vi.spyOn(repo, 'listRecords').mockResolvedValue([
-        { workspaceId, connectionId: 'conn_a', canonicalType: 'order',
-          occurredAt: '2026-10-17T12:00:00.000Z', deleted: false,
-          state: 'completed', identifiers: [{ value: 'CLIENT_PRIVATE_INFO' }],
-          attributes: { displayLabel: 'CLIENT_PRIVATE_INFO' } },
-        { workspaceId: 'ws_foreign', connectionId: 'conn_a', canonicalType: 'order',
-          occurredAt: '2026-10-17T12:00:00.000Z', deleted: false,
-          identifiers: [{ value: 'FOREIGN_PRIVATE_INFO' }] },
-      ] as never)
+      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
+        throw new Error('Ask aggregate MUST NOT materialize raw records')
+      })
+      vi.spyOn(repo, 'aggregateCanonicalRecords').mockImplementation(async (query) => {
+        expect(query.connectionIds).toEqual(['conn_a'])
+        expect(query.from).toBe('2026-09-18T09:00:00.000Z')
+        return [{ connectionId: 'conn_a', canonicalType: 'order',
+          state: 'completed', observedRecords: 1 }]
+      })
       return repo
     })
     try {
@@ -1093,8 +1093,8 @@ describe('Ask AERA all-connection canonical read tools (no raw data and no LLM)'
       vi.spyOn(repo, 'listConnections').mockImplementation(async () => {
         throw new Error('must not enumerate unauthorized sources')
       })
-      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
-        throw new Error('must not read unauthorized records')
+      vi.spyOn(repo, 'aggregateCanonicalRecords').mockImplementation(async () => {
+        throw new Error('must not query unauthorized records')
       })
       return repo
     })
@@ -1115,7 +1115,7 @@ describe('Ask AERA all-connection canonical read tools (no raw data and no LLM)'
     const original = store.forWorkspace.bind(store)
     const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
       const repo = await original(id)
-      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
+      vi.spyOn(repo, 'aggregateCanonicalRecords').mockImplementation(async () => {
         session.id = 'session_after'
         return []
       })
