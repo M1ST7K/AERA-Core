@@ -342,6 +342,9 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
     /^\/(custom-objects|permission-sets|datasets|dataset-exports|extensions|sso|automations|content)(\/.*)?$/,
   ],
   ['GET', /^\/connections\/[^/]+$/],
+  // Stored native provider fields remain a product feature even for an owner;
+  // frozen subscriptions must not bypass the same read/write entitlement gate.
+  ['*', /^\/connections\/[^/]+\/moysklad\/archive\/ask-fields(?:\/.*)?$/],
   ['*', /^\/connections\/[^/]+\/(sync|recover|credentials|config|mapping|mapping\/preview)$/],
   [
     'POST',
