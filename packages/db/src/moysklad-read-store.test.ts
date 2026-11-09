@@ -470,6 +470,44 @@ describe('MoySklad stable parent rescan purges orphaned nested documents', () =>
     } finally { await pg.close() }
   })
 
+  it('removes encrypted orphan rows left behind by an older archive version', async () => {
+    const { pg, store, cipher } = await initialized()
+    try {
+      await consent(store)
+      expect(await store.commitPage(parentPage(initial, [
+        { id: doc, value: { id: doc } },
+      ], 1))).toBe(true)
+      expect(await store.commitPage(positionPage(initial))).toBe(true)
+      await store.startRescans('2026-11-08T10:00:00.000Z', 60_000)
+      expect(await store.commitPage(parentPage(scanned, [], 0))).toBe(true)
+
+      // Simulate a stored orphan from a previous software version. A later
+      // stable pass must purge it even though this parent is ALREADY tombstoned.
+      const id = { ...identity, collection: nested, providerId: 'legacy-position' }
+      await pg.db.insert(s.moyskladReadObjects).values({
+        ...id, ...cipher.seal(id, { id: 'legacy-position',
+          privateCustomer: 'SENSITIVE OLD DOCUMENT' }),
+        seenAt: scanned, lastSeenPass: 1, deletedAt: null,
+      })
+      await pg.db.insert(s.moyskladReadProgress).values({
+        ...identity, collection: nested, checkedAt: scanned,
+        state: 'page_exhausted_unverified',
+      })
+      expect((await store.coverage({ ...identity, collection: nested })).storedCount).toBe(1)
+      await store.startRescans('2026-11-10T10:00:00.000Z', 60_000)
+      expect(await store.commitPage(parentPage('2026-11-10T10:01:00.000Z', [], 0)))
+        .toBe(true)
+      expect((await store.coverage({ ...identity, collection: nested })).storedCount).toBe(0)
+      const encrypted = await pg.db.select().from(s.moyskladReadObjects)
+      expect(encrypted.some((row) => row.collection === nested)).toBe(false)
+      const coverage = await store.retailPositionCoverage({
+        ...identity, collection: 'retaildemand', at: '2026-11-10T10:02:00.000Z',
+      })
+      expect(coverage?.storedPositionRows).toBe(0)
+      expect(coverage?.documentsScheduled).toBe(0)
+    } finally { await pg.close() }
+  })
+
   it('never deletes positions on an unstable provider-total pass', async () => {
     const { pg, store } = await initialized()
     try {
