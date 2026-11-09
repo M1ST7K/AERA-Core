@@ -23,7 +23,13 @@ import {
   validAskTimelineArgs,
   type AskTimelineArgs,
   type AskTimelineResult,
-} from './ask-aera-timeline'
+ } from './ask-aera-timeline'
+import {
+  askCanonicalBusinessFact,
+  validAskBusinessFactArgs,
+  type AskBusinessFactArgs,
+  type AskBusinessFactResult,
+} from './ask-aera-business-facts'
 
 /**
  * ADR-024, current-main phase 0: server-owned read-only tools, not a dynamic
@@ -36,6 +42,7 @@ export const ASK_READ_TOOLS = {
   'sources.capabilities': 'integrations.read',
   'records.aggregate': 'records.read',
   'records.timeline': 'records.read',
+  'records.business_facts': 'records.read', 
 } as const satisfies Record<string, WorkspacePermission>
 
 export type AskReadTool = keyof typeof ASK_READ_TOOLS
@@ -89,6 +96,7 @@ export type AskReadToolResult = {
   capabilityInventory?: AskSourceCapabilityInventory
   canonicalAggregate?: AskCanonicalAggregate
   canonicalTimeline?: AskTimelineResult
+  businessFact?: AskBusinessFactResult
   retailImportEvidence?: RetailImportEvidence[]
   metrics?: ReturnType<typeof metricsDto>
   period?: ReturnType<typeof windowFor>['period']
@@ -105,7 +113,7 @@ export function isAskReadTool(value: string): value is AskReadTool {
  */
 export function canRunAskReadTool(role: WorkspaceRole, tool: AskReadTool): boolean {
   return workspaceRoleHasPermission(role, ASK_READ_TOOLS[tool]) &&
-    (!['records.aggregate', 'records.timeline'].includes(tool) || (
+    (!['records.aggregate', 'records.timeline', 'records.business_facts'].includes(tool) || (
       workspaceRoleHasPermission(role, 'analytics.read') &&
       workspaceRoleHasPermission(role, 'integrations.read')))
 }
@@ -120,7 +128,8 @@ export function permittedAskReadTools(role: WorkspaceRole): Array<{
       id,
       requiredPermission: ASK_READ_TOOLS[id],
       state: id === 'products.sales_coverage' || id === 'sources.capabilities' ||
-        id === 'records.aggregate' || id === 'records.timeline' ? 'unverified' : 'ready',
+        id === 'records.aggregate' || id === 'records.timeline' ||
+        id === 'records.business_facts' ? 'unverified' : 'ready',
     }))
 }
 
@@ -154,6 +163,7 @@ export async function runAskReadTool(input: {
   scopeReader?: AskMoyskladScopeReader
   args?: AskRecordAggregateArgs
   timelineArgs?: AskTimelineArgs
+  businessFactArgs?: AskBusinessFactArgs
   sourceAfter?: string
 }): Promise<AskReadToolResult> {
   if (!isAskReadTool(input.tool) || !canRunAskReadTool(input.role, input.tool))
@@ -162,6 +172,11 @@ export async function runAskReadTool(input: {
     throw new Error('ASK_TOOL_ARGUMENTS_NOT_ALLOWED')
   if (input.tool !== 'records.timeline' && input.timelineArgs !== undefined)
     throw new Error('ASK_TOOL_TIMELINE_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool !== 'records.business_facts' && input.businessFactArgs !== undefined)
+    throw new Error('ASK_TOOL_FACT_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool === 'records.business_facts' &&
+      !validAskBusinessFactArgs(input.businessFactArgs))
+    throw new Error('ASK_TOOL_FACT_ARGUMENTS_INVALID')
   if (input.tool === 'records.timeline' &&
       !validAskTimelineArgs(input.timelineArgs ?? {}))
     throw new Error('ASK_TOOL_TIMELINE_ARGUMENTS_INVALID')
@@ -215,6 +230,20 @@ export async function runAskReadTool(input: {
       reason: canonicalTimeline.reason,
       sources: [],
       canonicalTimeline,
+    }
+  }
+
+  if (input.tool === 'records.business_facts') {
+    const businessFact = await askCanonicalBusinessFact({
+      repo: input.repo, args: input.businessFactArgs!,
+    })
+    return {
+      workspaceId: input.repo.workspaceId,
+      tool: input.tool,
+      state: businessFact.state,
+      reason: businessFact.reason,
+      sources: [],
+      businessFact,
     }
   }
 
