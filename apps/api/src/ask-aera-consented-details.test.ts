@@ -28,7 +28,7 @@ describe('Ask first-party owner-consented record questions', () => {
       'Покажи клики и расходы рекламы записи rec_12 из источника conn_abc',
     )).toEqual({
       connectionId: 'conn_abc', recordId: 'rec_12',
-      canonicalType: 'marketing_performance', fields: ['clicks', 'spend'],
+      canonicalType: 'marketing_performance', fields: ['spend', 'clicks'],
     })
   })
 
