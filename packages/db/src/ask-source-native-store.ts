@@ -81,7 +81,7 @@ export class DrizzleAskSourceNativeStore {
       )).limit(1)
       if (!connection || !eligibleResource(connection.config, input.resourceKey))
         throw new Error('ASK_SOURCE_NATIVE_RESOURCE_UNAVAILABLE')
-      const pinnedDigest = digest(connection.config)
+      const pinnedDigest = digest([connection.config, connection.sourceIdentity, connection.providerVersion])
       configDigest = pinnedDigest
       await tx.insert(askSourceNativeConsents).values({
         workspaceId: input.workspaceId, connectionId: input.connectionId,
@@ -132,6 +132,8 @@ export class DrizzleAskSourceNativeStore {
       expiresAt: askSourceNativeConsents.expiresAt,
       revision: askSourceNativeConsents.revision,
       connectionConfig: connections.config,
+      connectionSourceIdentity: connections.sourceIdentity,
+      connectionProviderVersion: connections.providerVersion,
     }).from(askSourceNativeConsents).innerJoin(connections, and(
       eq(connections.id, askSourceNativeConsents.connectionId),
       eq(connections.workspaceId, askSourceNativeConsents.workspaceId),
@@ -156,10 +158,12 @@ export class DrizzleAskSourceNativeStore {
     )).limit(1)
     if (!row || !validAskSourceNativeFields(row.fields) ||
         !eligibleResource(row.connectionConfig, input.resourceKey) ||
-        digest(row.connectionConfig) !== row.configDigest)
+        digest([row.connectionConfig, row.connectionSourceIdentity,
+          row.connectionProviderVersion]) !== row.configDigest)
       return null
     return {
-      ...input, fields: [...row.fields],
+      workspaceId: input.workspaceId, connectionId: input.connectionId,
+      resourceKey: input.resourceKey, fields: [...row.fields],
       approvedAt: new Date(row.approvedAt).toISOString(),
       expiresAt: new Date(row.expiresAt).toISOString(),
       configDigest: row.configDigest, revision: row.revision,
