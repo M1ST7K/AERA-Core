@@ -53,6 +53,8 @@ export type AskSourceCapabilityInventory = {
   connectionCount: number
   returnedConnections: number
   truncated: boolean
+  /** Use this ID as 'after' to read the next page; null is end-of-list. */
+  nextAfter: string | null
   connections: AskConnectionCapability[]
 }
 
@@ -67,16 +69,20 @@ function activeConnections(workspaceId: string, sources: readonly Connection[]):
 export function askSourceCapabilityInventory(
   workspaceId: string,
   connections: readonly Connection[],
+  after?: string,
 ): AskSourceCapabilityInventory {
   const active = activeConnections(workspaceId, connections)
-  const visible = active.slice(0, ASK_SOURCE_LIMIT)
+  const remaining = after ? active.filter((source) => source.id > after) : active
+  const visible = remaining.slice(0, ASK_SOURCE_LIMIT)
+  const truncated = remaining.length > visible.length
   return {
     provenance: 'connection_registry_not_live_provider',
     workspaceId,
-    state: active.length > visible.length ? 'partial' : 'unverified',
+    state: truncated ? 'partial' : 'unverified',
     connectionCount: active.length,
     returnedConnections: visible.length,
-    truncated: active.length > visible.length,
+    truncated,
+    nextAfter: truncated ? visible[visible.length - 1]!.id : null,
     connections: visible.map((connection) => {
       const capabilities = connection.capabilities ?? {}
       const declaredCanonicalTypes = CANONICAL_TYPES.filter(
@@ -120,6 +126,8 @@ export type AskRecordAggregateArgs = {
   days?: 7 | 30 | 90
   connectionId?: string
   canonicalType?: CanonicalType
+  /** Keyset cursor over active source IDs for multi-page coverage. */
+  after?: string
 }
 
 export type AskCanonicalAggregate = {
@@ -134,6 +142,7 @@ export type AskCanonicalAggregate = {
   providerScopesVerified: false
   countedRecords: number
   connectionsTruncated: boolean
+  nextAfter: string | null
   rows: Array<{
     connectionId: string
     canonicalType: CanonicalType
@@ -147,8 +156,8 @@ export type AskCanonicalAggregate = {
 export function validAskRecordAggregateArgs(value: unknown): value is AskRecordAggregateArgs {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const entries = Object.entries(value)
-  if (entries.length > 3 ||
-      entries.some(([key]) => !['days', 'connectionId', 'canonicalType'].includes(key)))
+  if (entries.length > 4 ||
+      entries.some(([key]) => !['days', 'connectionId', 'canonicalType', 'after'].includes(key)))
     return false
   const o = value as Record<string, unknown>
   return (o['days'] === undefined || o['days'] === 7 ||
@@ -159,7 +168,12 @@ export function validAskRecordAggregateArgs(value: unknown): value is AskRecordA
       /^[A-Za-z0-9_-]+$/.test(o['connectionId']))) &&
     (o['canonicalType'] === undefined || (
       typeof o['canonicalType'] === 'string' &&
-      CANONICAL_SET.has(o['canonicalType'])))
+      CANONICAL_SET.has(o['canonicalType']))) &&
+    (o['after'] === undefined || (
+      typeof o['after'] === 'string' &&
+      o['after'].length > 0 && o['after'].length <= 128 &&
+      /^[A-Za-z0-9_-]+$/.test(o['after']))) &&
+    !(o['after'] !== undefined && o['connectionId'] !== undefined)
 }
 
 /**
@@ -181,7 +195,9 @@ export async function aggregateAskCanonicalRecords(input: {
   )
   const selected = input.args.connectionId
     ? allActive.filter((connection) => connection.id === input.args.connectionId)
-    : allActive
+    : input.args.after
+      ? allActive.filter((connection) => connection.id > input.args.after!)
+      : allActive
   const connectionsTruncated = selected.length > ASK_SOURCE_LIMIT
   const visible = selected.slice(0, ASK_SOURCE_LIMIT)
   const ids = new Set(visible.map((connection) => connection.id))
@@ -232,6 +248,7 @@ export async function aggregateAskCanonicalRecords(input: {
     providerScopesVerified: false,
     countedRecords,
     connectionsTruncated,
+    nextAfter: connectionsTruncated ? visible[visible.length - 1]!.id : null,
     rows,
     reason: 'STORED_ROWS_ONLY_NOT_PROVIDER_COMPLETENESS',
   }
