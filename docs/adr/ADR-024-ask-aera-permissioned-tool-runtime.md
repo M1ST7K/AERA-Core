@@ -272,7 +272,9 @@ query or pre-existing `records.inspect` natural field queries are NOT
 automatically appended to `ask_aera_messages`, including the corresponding
 user text. The existing model-history filter also excludes source-kind
 answers. The audited business-access event records only tool/status/row count,
-never provider values or granted field names.
+never provider values or granted field names. Every Ask HTTP chat response
+explicitly sets `Cache-Control: no-store, private` to prevent caching of
+sensitive first-party provider fields by browser or intermediary.
 
 Synthetic pure/HTTP regression fixtures added for parser safety, answer
 redaction, role/tenant/session downgrade, no model execution, truthful 403/429,
