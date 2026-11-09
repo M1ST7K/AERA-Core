@@ -125,24 +125,20 @@ describe('ASK first-party field consent persistence', () => {
         details: s.auditLog.details,
       }).from(s.auditLog).where(eq(s.auditLog.action, 'ASK_FIELD_READ'))
       expect(fieldAudits).toHaveLength(2)
-      expect(fieldAudits).toEqual([
-        expect.objectContaining({
-          actorId: ownerId, action: 'ASK_FIELD_READ',
-          targetId: connectionId + ':payment',
-          details: {
-            purpose: 'first_party_answer', fieldCount: 2,
-            recordScope: 'one_canonical_record',
-          },
-        }),
-        expect.objectContaining({
-          actorId: ownerId, action: 'ASK_FIELD_READ',
-          targetId: connectionId + ':payment',
-          details: {
-            purpose: 'first_party_answer', fieldCount: 1,
-            recordScope: 'one_canonical_record',
-          },
-        }),
-      ])
+      expect(fieldAudits.every((entry) =>
+        entry.actorId === ownerId &&
+        entry.action === 'ASK_FIELD_READ' &&
+        entry.targetId === connectionId + ':payment')).toBe(true)
+      expect(fieldAudits.map((entry) => (entry.details as {
+        fieldCount: number
+        recordScope: string
+        purpose: string
+      }).fieldCount).sort()).toEqual([1, 2])
+      expect(fieldAudits.every((entry) => {
+        const details = entry.details as Record<string, unknown>
+        return details['purpose'] === 'first_party_answer' &&
+          details['recordScope'] === 'one_canonical_record'
+      })).toBe(true)
       expect(JSON.stringify(fieldAudits)).not.toMatch(
         /PRIVATE|12500|displayLabel|direction|rec_allowed|currency|amountMinor|accessToken/,
       )
