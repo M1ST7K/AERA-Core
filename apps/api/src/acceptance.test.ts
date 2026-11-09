@@ -343,7 +343,7 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
         body: { ...draftA(), displayName: 'CRM' },
       },
     )
-    expect(activated.status).toBe(201)
+    expect(activated.status, JSON.stringify(activated.body)).toBe(201)
     sourceA = activated.body
     expect(sourceA.jobState).toBe('queued')
     const before = await call<ConnectionsDto>(
