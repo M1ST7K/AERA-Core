@@ -320,7 +320,9 @@ describe('platform admin authority', () => {
       })
       expect(admin.status).toBe(403)
     } finally {
-      config.adminBootstrapCode = original
+      // An omitted bootstrap code is different from a configured empty value.
+      if (original === undefined) delete config.adminBootstrapCode
+      else config.adminBootstrapCode = original
     }
   })
 })
