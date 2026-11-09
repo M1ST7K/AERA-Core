@@ -38,6 +38,11 @@ import {
   askSourceCapabilityInventory,
 } from './ask-aera-data-tools'
 import { canRunAskReadTool, runAskReadTool } from './ask-aera-tools'
+import type { AskFieldReadReader } from './ask-aera-field-read'
+import {
+  askConsentedRecordDetailQuestion,
+  renderConsentedFieldValue,
+} from './ask-aera-consented-details'
 import { askTimelineQuestion } from './ask-aera-timeline'
 import {
   isProductSalesRankingQuestion,
@@ -185,6 +190,7 @@ export async function answerWorkspaceQuestion(input: {
   actorId?: string
   actorRole?: WorkspaceRole
   scopeReader?: AskMoyskladScopeReader
+  fieldReader?: AskFieldReadReader
   context?: AskAeraQuestionContext
 }): Promise<WorkspaceQuestionResult> {
   const bind = input.context ?? {}
@@ -310,8 +316,9 @@ export async function answerWorkspaceQuestion(input: {
   const inventoryQuestion = !structured && asksForAskDataInventory(input.message)
   const recordCountQuestion = !structured && asksForAskRecordCounts(input.message)
   const timelineQuestion = !structured ? askTimelineQuestion(input.message) : null
-  const intent = inventoryQuestion || recordCountQuestion || timelineQuestion
-    ? { kind: 'sources' as const }
+  const detailQuestion = !structured ? askConsentedRecordDetailQuestion(input.message) : null
+  const intent = inventoryQuestion || recordCountQuestion || timelineQuestion ||
+    detailQuestion ? { kind: 'sources' as const }
     : interpretQuestion(input.message.slice(0, 500))
 
   if (!intent && !structured) {
@@ -333,6 +340,54 @@ export async function answerWorkspaceQuestion(input: {
   }
 
   if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+
+  if (detailQuestion) {
+    // A natural-language request cannot create, widen or renew any field grant.
+    // The existing records.inspect tool checks current workspace owner,
+    // entity field scope, consent revision and token before/after the read.
+    if (!input.actorRole || !input.actorId ||
+        !canRunAskReadTool(input.actorRole, 'records.inspect')) {
+      const denied = input.locale === 'ru'
+        ? 'Для чтения полей записи необходимы права владельца рабочего пространства.'
+        : 'Only an authorized workspace owner can inspect record fields.'
+      return { state: 'answered', telegramHtml: denied, response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
+        answer: denied, periodDays: null, sources: [], aiRequests: null,
+        context: emptyContext(),
+      } }
+    }
+    const result = await runAskReadTool({
+      repo: input.repo, role: input.actorRole, actorId: input.actorId,
+      tool: 'records.inspect', at: input.at, fieldArgs: detailQuestion,
+      ...(input.fieldReader ? { fieldReader: input.fieldReader } : {}),
+    })
+    const record = result.fieldInspection
+    const title = input.locale === 'ru'
+      ? '<b>Сохранённые поля AERA по разрешению владельца</b>'
+      : '<b>Owner-consented stored AERA fields</b>'
+    const lines = record
+      ? detailQuestion.fields.map((field) =>
+          escapeHtml(field) + ': ' + escapeHtml(renderConsentedFieldValue(
+            field, record.fields[field], input.locale)))
+      : [input.locale === 'ru'
+          ? 'Поля не доступны: нет действующего разрешения на этот тип/поля, запись или источник недоступны, либо чтение отключено.'
+          : 'Fields unavailable: no active authorization for this type/fields, record/source unavailable, or read disabled.']
+    const caveat = input.locale === 'ru'
+      ? 'Это только сохранённые данные AERA. Полнота провайдера, подтверждённая выручка и доступ для ИИ не установлены.'
+      : 'Stored AERA data only. Provider completeness, verified revenue, and permission to disclose to AI are not established.'
+    const telegramHtml = [
+      title,
+      escapeHtml(detailQuestion.connectionId) + ' / ' + escapeHtml(detailQuestion.recordId),
+      ...lines,
+      caveat,
+    ].join('\n')
+    return { state: 'answered', telegramHtml, response: {
+      workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
+      answer: telegramHtmlToPlainText(telegramHtml),
+      periodDays: null, sources: [], aiRequests: null,
+      context: emptyContext(),
+    } }
+  }
 
   if (timelineQuestion) {
     // The first-party question has a fixed, PII-free SQL read plan. Do not send
