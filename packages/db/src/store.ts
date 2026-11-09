@@ -9,6 +9,8 @@ import {
   type SavedChart,
   type AnalyticsView,
   type CanonicalRecord,
+  type CanonicalType,
+  type OutcomeState,
   type Connection,
   type CrossConnectionLinkRule,
   type PaymentDecision,
@@ -39,12 +41,14 @@ import {
   ConnectionUpdateError,
   validOAuthStateConsumption,
   PENDING_SYNC_STATES,
+  validateCanonicalCountQuery,
+  type CanonicalCountGroup,
   type DataQualityInput,
   type StoredConnectorCredential,
   type TenantStore,
   type WorkspaceRepository,
 } from '@aera/ingestion'
-import { and, asc, desc, eq, inArray, isNull, lt, lte, max, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import { inheritRegistrationTrial } from './grant-registration-trial'
 import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
@@ -1135,6 +1139,36 @@ export class DrizzleTenantStore implements TenantStore {
           identifiersFor(),
         ])
         return rows.map((row) => toRecord(row, identifiers.get(row.id) ?? []))
+      },
+      async aggregateCanonicalRecords(query) {
+        validateCanonicalCountQuery(query)
+        // This SELECT never loads canonical attributes, identifiers, relations,
+        // provider texts, payment amounts or ciphertext. Filter in PostgreSQL
+        // before grouping; do not materialize all records in the API process.
+        const rows = await db.select({
+          connectionId: s.canonicalRecords.connectionId,
+          canonicalType: s.canonicalRecords.canonicalType,
+          state: s.canonicalRecords.state,
+          observedRecords: count(),
+        }).from(s.canonicalRecords).where(and(
+          W(s.canonicalRecords),
+          eq(s.canonicalRecords.deleted, false),
+          inArray(s.canonicalRecords.connectionId, query.connectionIds),
+          gte(s.canonicalRecords.occurredAt, query.from),
+          lt(s.canonicalRecords.occurredAt, query.to),
+          ...(query.canonicalType ? [eq(s.canonicalRecords.canonicalType,
+            query.canonicalType)] : []),
+        )).groupBy(
+          s.canonicalRecords.connectionId,
+          s.canonicalRecords.canonicalType,
+          s.canonicalRecords.state,
+        )
+        return rows.map((row): CanonicalCountGroup => ({
+          connectionId: row.connectionId,
+          canonicalType: row.canonicalType as CanonicalType,
+          state: row.state as OutcomeState | null,
+          observedRecords: Number(row.observedRecords),
+        }))
       },
 
       async upsertDataQualityIssue(input: DataQualityInput, at: string) {
