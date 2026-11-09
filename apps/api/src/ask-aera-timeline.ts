@@ -35,6 +35,7 @@ export type AskTimelineResult = {
   state: 'unverified' | 'partial'
   reason: 'STORED_RECORDS_ONLY' | 'SOURCE_NOT_FOUND_OR_DISCONNECTED'
   period: { from: string; to: string }
+  effectiveDays: number
   snapshotAt: string
   returnedRows: number
   sourceBatchCount: number
@@ -110,7 +111,7 @@ export async function askCanonicalTimeline(input: {
     .filter((connection: Connection) =>
       connection.workspaceId === input.repo.workspaceId &&
       connection.health.status !== 'disconnected')
-    .sort((a, b) => a.id.localeCompare(b.id))
+    .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const selected = input.args.connectionId
     ? active.filter((source) => source.id === input.args.connectionId)
     : input.args.after
@@ -175,6 +176,7 @@ export async function askCanonicalTimeline(input: {
     reason: input.args.connectionId && ids.length === 0
       ? 'SOURCE_NOT_FOUND_OR_DISCONNECTED' : 'STORED_RECORDS_ONLY',
     period: window.period,
+    effectiveDays: window.days,
     snapshotAt: snapshot,
     returnedRows: rows.length,
     sourceBatchCount: ids.length,
