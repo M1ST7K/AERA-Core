@@ -360,7 +360,7 @@ export async function answerWorkspaceQuestion(input: {
     const warning = input.locale === 'ru'
       ? 'Это количество наблюдаемых канонических записей по времени события, не количество записей у провайдера и не подтверждённая выручка. Доступ к исходным документам и полнота источника не доказаны.'
       : 'These are observed canonical record counts by event time, not upstream provider totals or verified revenue. Raw access and source completeness remain unverified.'
-    const cut = aggregate.scanTruncated || aggregate.connectionsTruncated ||
+    const cut = aggregate.connectionsTruncated ||
       aggregate.rows.length > visible.length
     const telegramHtml = title + '\n' +
       escapeHtml(aggregate.period.from) + ' — ' + escapeHtml(aggregate.period.to) +
