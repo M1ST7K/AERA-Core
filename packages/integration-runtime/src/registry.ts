@@ -525,11 +525,13 @@ const OAUTH_PROVIDERS = {
     scope: 'metrika:read',
     needsPortal: false,
   },
-  // HubSpot public app (developers.hubspot.com/docs/guides/apps/authentication/working-with-oauth).
+  // New HubSpot Projects-based apps/listings must use versioned OAuth token endpoints;
+  // v1 is deprecated (2026-03 token release; v1 sunsets 2027-02-16).
+  // AERA does not mark HubSpot production ready until the provider app is approved.
   hubspot: {
     prefix: 'HUBSPOT',
     authorizeUrl: 'https://app.hubspot.com/oauth/authorize',
-    tokenUrl: 'https://api.hubapi.com/oauth/v1/token',
+    tokenUrl: 'https://api.hubapi.com/oauth/2026-03/token',
     tokenRequest: 'form',
     scope: 'crm.objects.deals.read crm.objects.contacts.read',
     needsPortal: false,
