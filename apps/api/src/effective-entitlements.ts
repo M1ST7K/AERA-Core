@@ -756,6 +756,7 @@ export function registerEffectiveEntitlementRoutes(
       actorRole,
       ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
       ...(deps.askFieldReader ? { fieldReader: deps.askFieldReader } : {}),
+      ...(deps.sourceNativeRead ? { liveRestReader: deps.sourceNativeRead } : {}),
       ...(Object.keys(askContext).length > 0 ? { context: askContext } : {}),
     })
     // A long semantic-layer query cannot authorize a response using a role or
