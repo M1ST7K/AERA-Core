@@ -10,6 +10,7 @@ import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   assertBusinessSourceSlotAvailable,
   CANONICAL_TYPES,
+  OUTCOME_STATES,
   dataQualityIssueKey,
   externalReferenceKey,
   nextBusinessConnectionPosition,
@@ -17,6 +18,8 @@ import {
   type CanonicalRecord,
   type CanonicalType,
   type OutcomeState,
+  type Money,
+  type PaymentDirection,
   type ClientRiskRules,
   type Connection,
   type CrossConnectionLinkRule,
@@ -356,6 +359,53 @@ export function validateCanonicalTimelineQuery(query: CanonicalTimelineQuery): v
   }
 }
 
+/**
+ * Exact canonical record lookup of *existing first-party business fields*.
+ * Not raw documents, provider credentials, customer names or model disclosure.
+ * A null field is UNKNOWN, not zero and not an explicit provider denial.
+ */
+export type CanonicalBusinessFact = {
+  id: string
+  connectionId: string
+  canonicalType: CanonicalType
+  occurredAt: string
+  updatedAt: string
+  state: OutcomeState | null
+  amount: Money | null
+  expectedValue: Money | null
+  paymentDirection: PaymentDirection | null
+  paymentConfirmed: boolean | null
+}
+
+/** Reject unsafe amounts, currency-missing values and untrusted native status text. */
+export function safeCanonicalMoney(value: unknown): Money | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const item = value as Record<string, unknown>
+  return Number.isSafeInteger(item['amountMinor']) &&
+    typeof item['currency'] === 'string' && /^[A-Z]{3}$/.test(item['currency'])
+      ? { amountMinor: item['amountMinor'] as number, currency: item['currency'] } : null
+}
+
+export function canonicalBusinessFactOf(row: CanonicalRecord): CanonicalBusinessFact {
+  return {
+    id: row.id,
+    connectionId: row.connectionId,
+    canonicalType: row.canonicalType,
+    occurredAt: row.occurredAt,
+    updatedAt: row.updatedAt,
+    state: row.state && (OUTCOME_STATES as readonly string[]).includes(row.state)
+      ? row.state : null,
+    amount: safeCanonicalMoney(row.attributes.amount),
+    expectedValue: safeCanonicalMoney(row.attributes.expectedValue),
+    paymentDirection: row.canonicalType === 'payment' &&
+      (row.attributes.direction === 'incoming' || row.attributes.direction === 'refund')
+        ? row.attributes.direction : null,
+    paymentConfirmed: row.canonicalType === 'payment' &&
+      typeof row.attributes.confirmed === 'boolean'
+        ? row.attributes.confirmed : null,
+  }
+}
+
 export interface WorkspaceRepository extends PlatformRepository {
   readonly workspaceId: string
   getWorkspace(): Promise<Workspace>
@@ -443,6 +493,9 @@ export interface WorkspaceRepository extends PlatformRepository {
   aggregateCanonicalRecords(query: CanonicalCountQuery): Promise<CanonicalCountGroup[]>
   /** A PII-free, DB-scoped event page; never return full CanonicalRecord objects. */
   listCanonicalTimeline(query: CanonicalTimelineQuery): Promise<CanonicalTimelinePage>
+  /** Lookup one existing non-deleted canonical record by two scoped AERA IDs. */
+  getCanonicalBusinessFact(connectionId: string, recordId: string):
+    Promise<CanonicalBusinessFact | null>
 
   upsertDataQualityIssue(issue: DataQualityInput, at: string): Promise<DataQualityIssue>
   listDataQualityIssues(): Promise<DataQualityIssue[]>
@@ -1085,6 +1138,18 @@ export class MemoryTenantStore implements TenantStore {
           rows: candidates.slice(0, query.limit),
           hasMore: candidates.length > query.limit,
         }
+      },
+
+      getCanonicalBusinessFact: async (connectionId, recordId) => {
+        if (!connectionId || !recordId || connectionId.length > 128 ||
+            recordId.length > 256)
+          throw new Error('Invalid canonical business fact identity')
+        for (const record of d.records.values()) {
+          if (record.workspaceId === workspaceId && !record.deleted &&
+              record.connectionId === connectionId && record.id === recordId)
+            return canonicalBusinessFactOf(record)
+        }
+        return null
       },
 
       upsertDataQualityIssue: async (input, at) => {
