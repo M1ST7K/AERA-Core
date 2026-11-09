@@ -71,6 +71,10 @@ or financial values. It is not provider-native live read or proof of completenes
 The next scoped Core phase adds `records.inspect` for an **explicitly
 owner-authorized list of canonical fields on one existing stored record**.
 Its catalog is defined in `@aera/domain`, not dynamically by prompts; the
+`sources.capabilities` inventory lists per-canonical-type **candidate**
+first-party fields (owner consent required, upstream field presence and token
+rights unverified), so consumers can render honest coverage rather than infer
+a permission from connector metadata. The
 actor must be the current workspace owner with
 `records.read ∩ analytics.read ∩ integrations.read ∩ integrations.manage`.
 A separate authenticated `POST /ask-aera/field-consents` requires exact
