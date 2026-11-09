@@ -116,10 +116,11 @@ function outputField(field: AskCanonicalField, value: unknown): unknown {
  * storage implementation must not return extra raw attributes, credentials,
  * other record identity or an LLM disclosure grant to the client.
  */
+export type AskFieldInspectionDto = Omit<AskFieldReadResult, 'grantRevision'>
 export function projectAskFieldInspection(
   input: AskFieldReadResult,
   args: AskFieldInspectArgs,
-): AskFieldReadResult {
+): AskFieldInspectionDto {
   const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
   if (input.connectionId !== args.connectionId ||
       input.canonicalType !== args.canonicalType ||
@@ -147,8 +148,6 @@ export function projectAskFieldInspection(
     occurredAt: input.occurredAt,
     updatedAt: input.updatedAt,
     fields,
-    // The revision is a server-internal grant check, not client business data.
-    grantRevision: '',
     provenance: 'stored_canonical_record',
     sourceCompletenessVerified: false,
     providerTokenPermissionsVerified: false,
