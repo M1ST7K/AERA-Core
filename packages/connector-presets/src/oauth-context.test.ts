@@ -52,5 +52,4 @@ describe('OAuth preset server context', () => {
     expect(compiled.config.baseUrl).toBe('https://acme.pipedrive.com/api/v2')
     expect(compiled.config.auth).toEqual({ kind: 'oauth2', client: 'pipedrive' })
   })
-
 })
