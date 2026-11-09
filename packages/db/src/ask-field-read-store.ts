@@ -8,7 +8,7 @@ import {
   type AskCanonicalField,
   type CanonicalType,
 } from '@aera/domain'
-import { askFieldReadConsents, canonicalRecords, connections } from './schema'
+import { askFieldReadConsents, canonicalRecords, connections, workspaceMemberships, workspaces } from './schema'
 import type { AeraDatabase } from './store'
 
 export type AskFieldReadIdentity = {
@@ -138,38 +138,48 @@ export class DrizzleAskFieldReadStore {
         expires <= started ||
         expires - started > ASK_FIELD_GRANT_MAX_DAYS * 86_400_000)
       throw new Error('Invalid owner ASK first-party field consent')
-    const [connection] = await this.db.select().from(connections).where(and(
-      eq(connections.id, input.connectionId),
-      eq(connections.workspaceId, input.workspaceId),
-      ne(connections.status, 'disconnected'),
-    )).limit(1)
-    if (!connection ||
-        ((connection.capabilities ?? {}) as Record<string, unknown>)[CAPABILITY_FOR_TYPE[input.canonicalType]] !== true)
-      throw new Error('ASK field grant connection scope not supported')
     const revision = randomUUID()
-    const grant = {
-      ...input,
-      purpose: ASK_FIELD_PURPOSE,
-      revision,
-    } satisfies AskFieldReadGrant & { approvedBy: string }
-    await this.db.insert(askFieldReadConsents).values({
-      ...grant, enabled: true, revokedAt: null,
-    }).onConflictDoUpdate({
-      target: [
-        askFieldReadConsents.workspaceId,
-        askFieldReadConsents.connectionId,
-        askFieldReadConsents.canonicalType,
-        askFieldReadConsents.purpose,
-      ],
-      set: {
-        fields: input.fields,
-        approvedBy: input.approvedBy,
-        approvedAt: input.approvedAt,
-        expiresAt: input.expiresAt,
-        revision,
-        enabled: true,
-        revokedAt: null,
-      },
+    // Member revocation/downgrade and the grant commit share a row lock.
+    // A stale API request may not create a grant after its owner lost access.
+    await this.db.transaction(async (tx) => {
+      const [owner] = await tx.select().from(workspaceMemberships).where(and(
+        eq(workspaceMemberships.workspaceId, input.workspaceId),
+        eq(workspaceMemberships.userId, input.approvedBy),
+      )).for('update').limit(1)
+      if (!owner || owner.role !== 'owner' || owner.status !== 'active')
+        throw new Error('ASK_FIELD_OWNER_PERMISSION_DENIED')
+      const [workspace] = await tx.select({ status: workspaces.status })
+        .from(workspaces).where(eq(workspaces.id, input.workspaceId)).limit(1)
+      if (!workspace || workspace.status !== 'active')
+        throw new Error('ASK_FIELD_WORKSPACE_INACTIVE')
+      const [connection] = await tx.select().from(connections).where(and(
+        eq(connections.id, input.connectionId),
+        eq(connections.workspaceId, input.workspaceId),
+        ne(connections.status, 'disconnected'),
+      )).limit(1)
+      if (!connection ||
+          ((connection.capabilities ?? {}) as Record<string, unknown>)[CAPABILITY_FOR_TYPE[input.canonicalType]] !== true)
+        throw new Error('ASK field grant connection scope not supported')
+      await tx.insert(askFieldReadConsents).values({
+        ...input, purpose: ASK_FIELD_PURPOSE, revision,
+        enabled: true, revokedAt: null,
+      }).onConflictDoUpdate({
+        target: [
+          askFieldReadConsents.workspaceId,
+          askFieldReadConsents.connectionId,
+          askFieldReadConsents.canonicalType,
+          askFieldReadConsents.purpose,
+        ],
+        set: {
+          fields: input.fields,
+          approvedBy: input.approvedBy,
+          approvedAt: input.approvedAt,
+          expiresAt: input.expiresAt,
+          revision,
+          enabled: true,
+          revokedAt: null,
+        },
+      })
     })
     return {
       workspaceId: input.workspaceId,
@@ -213,16 +223,27 @@ export class DrizzleAskFieldReadStore {
     }
   }
 
-  async revoke(input: AskFieldReadIdentity & { at: string }): Promise<void> {
+  async revoke(input: AskFieldReadIdentity & {
+    at: string
+    revokedBy: string
+  }): Promise<void> {
     if (!Number.isFinite(Date.parse(input.at))) throw new Error('Invalid revoke time')
-    await this.db.update(askFieldReadConsents).set({
-      enabled: false, revokedAt: input.at, revision: randomUUID(),
-    }).where(and(
-      eq(askFieldReadConsents.workspaceId, input.workspaceId),
-      eq(askFieldReadConsents.connectionId, input.connectionId),
-      eq(askFieldReadConsents.canonicalType, input.canonicalType),
-      eq(askFieldReadConsents.purpose, ASK_FIELD_PURPOSE),
-    ))
+    await this.db.transaction(async (tx) => {
+      const [owner] = await tx.select().from(workspaceMemberships).where(and(
+        eq(workspaceMemberships.workspaceId, input.workspaceId),
+        eq(workspaceMemberships.userId, input.revokedBy),
+      )).for('update').limit(1)
+      if (!owner || owner.role !== 'owner' || owner.status !== 'active')
+        throw new Error('ASK_FIELD_OWNER_PERMISSION_DENIED')
+      await tx.update(askFieldReadConsents).set({
+        enabled: false, revokedAt: input.at, revision: randomUUID(),
+      }).where(and(
+        eq(askFieldReadConsents.workspaceId, input.workspaceId),
+        eq(askFieldReadConsents.connectionId, input.connectionId),
+        eq(askFieldReadConsents.canonicalType, input.canonicalType),
+        eq(askFieldReadConsents.purpose, ASK_FIELD_PURPOSE),
+      ))
+    })
   }
 
   async inspect(input: AskFieldReadIdentity & {
