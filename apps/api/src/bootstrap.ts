@@ -922,6 +922,7 @@ export async function bootstrapProductionApi(
     stopTelegramNotifications = startTelegramNotificationScheduler({
       tenantStore: runtime.store,
       telegramStore,
+      isUserActive: (userId) => auth.isUserActive(userId),
       deliveryStore: new DrizzleTelegramDeliveryStore(pg.db),
       config: options.telegram,
       now,
