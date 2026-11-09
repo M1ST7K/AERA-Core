@@ -379,7 +379,7 @@ export async function answerWorkspaceQuestion(input: {
     return { state: 'answered', telegramHtml, response: {
       workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
       answer: telegramHtmlToPlainText(telegramHtml),
-      periodDays: timelineQuestion.days, sources: [], aiRequests: null,
+      periodDays: timeline.effectiveDays, sources: [], aiRequests: null,
       context: emptyContext(),
     } }
   }
@@ -425,7 +425,8 @@ export async function answerWorkspaceQuestion(input: {
     return { state: 'answered', telegramHtml, response: {
       workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
       answer: telegramHtmlToPlainText(telegramHtml),
-      periodDays: askRecordCountDays(input.message), sources: [],
+      periodDays: Math.round((Date.parse(aggregate.period.to) -
+        Date.parse(aggregate.period.from)) / 86_400_000), sources: [],
       aiRequests: null, context: emptyContext(),
     } }
   }
