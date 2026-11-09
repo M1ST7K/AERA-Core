@@ -23,7 +23,7 @@ import {
   validAskTimelineArgs,
   type AskTimelineArgs,
   type AskTimelineResult,
- } from './ask-aera-timeline'
+} from './ask-aera-timeline'
 import {
   askCanonicalBusinessFact,
   validAskBusinessFactArgs,
@@ -42,7 +42,7 @@ export const ASK_READ_TOOLS = {
   'sources.capabilities': 'integrations.read',
   'records.aggregate': 'records.read',
   'records.timeline': 'records.read',
-  'records.business_facts': 'records.read', 
+  'records.business_facts': 'records.read',
 } as const satisfies Record<string, WorkspacePermission>
 
 export type AskReadTool = keyof typeof ASK_READ_TOOLS
