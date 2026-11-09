@@ -2052,6 +2052,37 @@ export const askFieldReadConsents = pgTable(
  * provider-native MoySklad rows. It is not the archive ingestion consent.
  * Model use and external actions have no implied authority here.
  */
+/**
+ * Provider-neutral first-party ASK authorization for the saved REST integration
+ * resource. Grants are bound to the complete server-validated resource digest,
+ * so any endpoint/auth/source mapping change invalidates prior permission.
+ */
+export const askSourceNativeConsents = pgTable(
+  'ask_source_native_consents',
+  {
+    workspaceId: text('workspace_id')
+      .notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id')
+      .notNull().references(() => connections.id, { onDelete: 'cascade' }),
+    resourceKey: text('resource_key').notNull(),
+    purpose: text('purpose').notNull(),
+    fields: jsonb('fields').$type<string[]>().notNull(),
+    configDigest: text('config_digest').notNull(),
+    approvedBy: text('approved_by').notNull(),
+    approvedAt: tstz('approved_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    revision: text('revision').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    revokedAt: tstz('revoked_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.connectionId, t.resourceKey, t.purpose] }),
+    index('ask_source_native_expiry_idx').on(t.expiresAt),
+    check('ask_source_native_first_party_only',
+      sql`${t.purpose} = 'first_party_answer'`),
+  ],
+)
+
 export const askMoyskladNativeConsents = pgTable(
   'ask_moysklad_native_consents',
   {
