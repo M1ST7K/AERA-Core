@@ -1162,6 +1162,10 @@ export class DrizzleTenantStore implements TenantStore {
           s.canonicalRecords.connectionId,
           s.canonicalRecords.canonicalType,
           s.canonicalRecords.state,
+        ).orderBy(
+          asc(s.canonicalRecords.connectionId),
+          asc(s.canonicalRecords.canonicalType),
+          asc(s.canonicalRecords.state),
         )
         return rows.map((row): CanonicalCountGroup => ({
           connectionId: row.connectionId,
