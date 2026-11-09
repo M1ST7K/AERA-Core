@@ -295,17 +295,30 @@ export class DrizzleAskFieldReadStore {
     if (!/^[0-9a-f-]{36}$/i.test(input.revision) ||
         !Number.isFinite(Date.parse(input.at)))
       throw new Error('Invalid Ask grant revision')
-    const changed = await this.db.update(askFieldReadConsents).set({
-      enabled: false, revokedAt: input.at, revision: randomUUID(),
-    }).where(and(
-      eq(askFieldReadConsents.workspaceId, input.workspaceId),
-      eq(askFieldReadConsents.connectionId, input.connectionId),
-      eq(askFieldReadConsents.canonicalType, input.canonicalType),
-      eq(askFieldReadConsents.purpose, ASK_FIELD_PURPOSE),
-      eq(askFieldReadConsents.revision, input.revision),
-      eq(askFieldReadConsents.enabled, true),
-    )).returning({ revision: askFieldReadConsents.revision })
-    return changed.length > 0
+    return this.db.transaction(async (tx) => {
+      const changed = await tx.update(askFieldReadConsents).set({
+        enabled: false, revokedAt: input.at, revision: randomUUID(),
+      }).where(and(
+        eq(askFieldReadConsents.workspaceId, input.workspaceId),
+        eq(askFieldReadConsents.connectionId, input.connectionId),
+        eq(askFieldReadConsents.canonicalType, input.canonicalType),
+        eq(askFieldReadConsents.purpose, ASK_FIELD_PURPOSE),
+        eq(askFieldReadConsents.revision, input.revision),
+        eq(askFieldReadConsents.enabled, true),
+      )).returning({ revision: askFieldReadConsents.revision })
+      if (changed.length > 0)
+        await tx.insert(auditLog).values({
+          id: 'audit_' + randomUUID(),
+          workspaceId: input.workspaceId,
+          actorId: 'system',
+          action: 'ASK_FIELD_GRANT_INVALIDATED',
+          targetType: 'ask_field_consent',
+          targetId: input.connectionId + ':' + input.canonicalType,
+          at: input.at,
+          details: { purpose: ASK_FIELD_PURPOSE, priorRevision: input.revision },
+        })
+      return changed.length > 0
+    })
   }
 
   async inspect(input: AskFieldReadIdentity & {
