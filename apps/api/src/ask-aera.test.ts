@@ -1431,11 +1431,13 @@ describe('ASK first-party, owner-consented record fields (no model disclosure)',
     expect(mock.grant).not.toHaveBeenCalled()
     const answer = await req(app, workspaceId, path, 'POST', consent)
     expect(answer.status).toBe(200)
-    expect(await answer.json()).toMatchObject({
+    const authorizedGrant = await answer.json()
+    expect(authorizedGrant).toMatchObject({
       purpose: 'first_party_answer',
       modelDisclosureAllowed: false,
       providerTokenPermissionsVerified: false,
     })
+    expect(JSON.stringify(authorizedGrant)).not.toContain('rev_1')
     expect(mock.grant).toHaveBeenCalledWith(expect.objectContaining({
       connectionId: 'conn_safe', canonicalType: 'payment',
       fields: ['amount', 'displayLabel'], approvedBy: USER_ID,
@@ -1443,9 +1445,11 @@ describe('ASK first-party, owner-consented record fields (no model disclosure)',
     const grant = await req(app, workspaceId,
       path + '/conn_safe/payment', 'GET')
     expect(grant.status).toBe(200)
-    expect(await grant.json()).toMatchObject({
+    const readGrant = await grant.json()
+    expect(readGrant).toMatchObject({
       state: 'consented', modelDisclosureAllowed: false,
     })
+    expect(JSON.stringify(readGrant)).not.toContain('rev_1')
     const remove = await req(app, workspaceId,
       path + '/conn_safe/payment', 'DELETE')
     expect(remove.status).toBe(200)
