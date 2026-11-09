@@ -71,16 +71,66 @@ describe('native import outbox actor permission boundary', () => {
       },
     } as unknown as Parameters<typeof reconcilePendingNativeImports>[1]
     const clock = () => new Date('2026-11-09T12:00:00.000Z')
-    expect(await reconcilePendingNativeImports(store, records, clock)).toBe(0)
+    const guards = {
+      canProcess: async () => true,
+      isActorEligible: async () => true,
+    }
+    expect(await reconcilePendingNativeImports(store, records, clock, guards)).toBe(0)
     expect(commands).toEqual([])
     expect(engine.getImport(job.id)?.status).toBe('partial')
     expect(engine.pendingNativeImportProjections()).toHaveLength(1)
 
     role = 'owner'
-    expect(await reconcilePendingNativeImports(store, records, clock)).toBe(1)
+    expect(await reconcilePendingNativeImports(store, records, clock, guards)).toBe(1)
     expect(commands).toEqual(['list', 'create'])
     expect(engine.getImport(job.id)?.status).toBe('succeeded')
-    expect(await reconcilePendingNativeImports(store, records, clock)).toBe(0)
+    expect(await reconcilePendingNativeImports(store, records, clock, guards)).toBe(0)
+    expect(commands).toEqual(['list', 'create'])
+  })
+
+  it('blocks a disabled, missing or unverified import actor until the identity is eligible again', async () => {
+    const { engine, repo, job } = pendingDeal()
+    const store = {
+      listWorkspaceIds: async () => ['ws_1'],
+      forWorkspace: async () => ({ ...repo, getWorkspace: async () => ({ status: 'active' }) }),
+      listMemberships: async (actorId: string) => {
+        expect(actorId).toBe('user_revocable')
+        return [{ workspaceId: 'ws_1', status: 'active', role: 'owner' }]
+      },
+    } as unknown as Parameters<typeof reconcilePendingNativeImports>[0]
+    const commands: string[] = []
+    const records = {
+      run: async (_id: unknown, command: { type: string }) => {
+        commands.push(command.type)
+        return command.type === 'list'
+          ? { kind: 'list', body: { items: [{ id: 'pipeline_1', stages: [] }] } }
+          : { kind: 'entity', body: { id: 'native_deal_1' } }
+      },
+    } as unknown as Parameters<typeof reconcilePendingNativeImports>[1]
+    const calls: string[] = []
+    let eligible = false
+    const guards = {
+      canProcess: async () => true,
+      isActorEligible: async (actorId: string) => {
+        expect(actorId).toBe('user_revocable')
+        calls.push('checked')
+        return eligible
+      },
+    }
+    const clock = () => new Date('2026-11-09T12:00:00.000Z')
+    for (const identityState of ['deleted', 'disabled', 'email-unverified']) {
+      expect(await reconcilePendingNativeImports(store, records, clock, guards), identityState).toBe(0)
+      expect(calls.at(-1)).toBe('checked')
+      expect(commands).toEqual([])
+      expect(engine.getImport(job.id)?.status).toBe('partial')
+      expect(engine.pendingNativeImportProjections()).toHaveLength(1)
+    }
+    expect(calls).toHaveLength(3)
+    eligible = true
+    expect(await reconcilePendingNativeImports(store, records, clock, guards)).toBe(1)
+    expect(commands).toEqual(['list', 'create'])
+    expect(engine.getImport(job.id)?.status).toBe('succeeded')
+    expect(await reconcilePendingNativeImports(store, records, clock, guards)).toBe(0)
     expect(commands).toEqual(['list', 'create'])
   })
 
