@@ -196,18 +196,44 @@ export class DrizzleAuthStore implements AuthStore {
     tokenHash: string,
     at: string,
   ): Promise<AuthUser | undefined> {
-    const rows = await this.db
-      .update(emailVerificationState)
-      .set({ verifiedAt: at, tokenHash: null, challengeCreatedAt: null, expiresAt: null })
-      .where(
-        and(
+    // Verify and invalidate pre-verification sessions in the SAME transaction.
+    // A two-step service-level revoke leaves a window where old tokens can be used
+    // after verifiedAt becomes visible on a different API instance.
+    const userId = await this.db.transaction(async (tx) => {
+      const [challenge] = await tx
+        .select({ userId: emailVerificationState.userId })
+        .from(emailVerificationState)
+        .where(and(
           eq(emailVerificationState.tokenHash, tokenHash),
           gt(emailVerificationState.expiresAt, at),
-        ),
-      )
-      .returning({ userId: emailVerificationState.userId })
-    if (rows.length !== 1) return undefined
-    return this.getUser(rows[0]!.userId)
+          isNull(emailVerificationState.verifiedAt),
+        ))
+        .limit(1)
+      if (!challenge) return undefined
+      const [user] = await tx
+        .select({ disabledAt: s.users.disabledAt })
+        .from(s.users)
+        .where(eq(s.users.id, challenge.userId))
+        .limit(1)
+      if (!user || user.disabledAt) return undefined
+      const rows = await tx
+        .update(emailVerificationState)
+        .set({ verifiedAt: at, tokenHash: null, challengeCreatedAt: null, expiresAt: null })
+        .where(and(
+          eq(emailVerificationState.userId, challenge.userId),
+          eq(emailVerificationState.tokenHash, tokenHash),
+          gt(emailVerificationState.expiresAt, at),
+          isNull(emailVerificationState.verifiedAt),
+        ))
+        .returning({ userId: emailVerificationState.userId })
+      if (rows.length !== 1) return undefined
+      await tx
+        .update(s.authSessions)
+        .set({ revokedAt: at, revokedReason: 'email_verified' })
+        .where(and(eq(s.authSessions.userId, challenge.userId), isNull(s.authSessions.revokedAt)))
+      return challenge.userId
+    })
+    return userId ? this.getUser(userId) : undefined
   }
 
   async putPasswordResetChallenge(challenge: PasswordResetChallenge): Promise<void> {

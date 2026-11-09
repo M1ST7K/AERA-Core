@@ -84,9 +84,17 @@ export class MemoryAuthStore implements AuthStore {
     )
     if (!challenge || challenge.expiresAt <= at) return undefined
     const user = this.users.get(challenge.userId)
-    if (!user || user.disabledAt) return undefined
+    if (!user || user.disabledAt || user.emailVerifiedAt) return undefined
     this.verificationChallenges.delete(challenge.userId)
     user.emailVerifiedAt = at
+    // The original registration tokens must never become an authenticated session
+    // when the mailbox owner later verifies the account.
+    for (const session of this.sessions.values()) {
+      if (session.userId === user.id && !session.revokedAt) {
+        session.revokedAt = at
+        session.revokedReason = 'email_verified'
+      }
+    }
     return { ...user }
   }
 
