@@ -362,8 +362,17 @@ export function registerEffectiveEntitlementRoutes(
       throw error
     }
     c.header('Cache-Control', 'no-store, private')
-    return c.json({ ...grant, modelDisclosureAllowed: false,
-      providerTokenPermissionsVerified: false })
+    return c.json({
+      workspaceId: grant.workspaceId,
+      connectionId: grant.connectionId,
+      canonicalType: grant.canonicalType,
+      fields: grant.fields,
+      approvedAt: grant.approvedAt,
+      expiresAt: grant.expiresAt,
+      purpose: 'first_party_answer',
+      modelDisclosureAllowed: false,
+      providerTokenPermissionsVerified: false,
+    })
   })
 
   app.get('/workspaces/:workspaceId/ask-aera/field-consents/:connectionId/:canonicalType',
@@ -398,7 +407,15 @@ export function registerEffectiveEntitlementRoutes(
       c.header('Cache-Control', 'no-store, private')
       return c.json({
         state: grant ? 'consented' : 'not_consented',
-        grant, modelDisclosureAllowed: false,
+        grant: grant ? {
+          connectionId: grant.connectionId,
+          canonicalType: grant.canonicalType,
+          fields: grant.fields,
+          approvedAt: grant.approvedAt,
+          expiresAt: grant.expiresAt,
+          purpose: 'first_party_answer',
+        } : null,
+        modelDisclosureAllowed: false,
       })
     })
 
