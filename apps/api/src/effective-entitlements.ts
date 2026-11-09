@@ -522,7 +522,6 @@ export function registerEffectiveEntitlementRoutes(
           ? await deps.askHistory.listSession(workspace.id, userId, sessionId, ASK_CONTEXT_TURNS)
           : []
         // Do not send generated facts to an external model after role loss.
-        await requireFreshAskAccess()
         await assertCurrentAskAccess()
         const answer = await answerOpenWithCloudRu({
           question: message,
