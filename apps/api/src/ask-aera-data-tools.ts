@@ -248,3 +248,21 @@ export async function aggregateAskCanonicalRecords(input: {
       'STORED_ROWS_ONLY_NOT_PROVIDER_COMPLETENESS',
   }
 }
+
+
+/** Explicit metadata questions stay server-side; never turn an arbitrary prompt into SQL. */
+export function asksForAskDataInventory(message: string): boolean {
+  if (message.length > 500) return false
+  return /(?:какие|какую|каковы|все|что).*?(?:данные|возможности).*?(?:доступ|чита|вид|интеграц|источник|систем)|(?:что|какие).*?(?:умеешь|можешь).*?(?:читать|видеть)|(?:what|which|all).*?(?:data|capabilit).*?(?:read|access|available|connect)|(?:what|which).*?(?:can you|can aera).*?(?:read|access)/iu.test(message)
+}
+
+export function asksForAskRecordCounts(message: string): boolean {
+  if (message.length > 500) return false
+  return /(?:сколько|количество|число|сводк|разбивк).*?(?:записей|записи|сущност|объектов|данных).*?(?:источник|интеграц|тип|систем|всех)|(?:record\s+counts?|count\s+(?:of\s+)?records?|records?\s+by\s+(?:type|source))/iu.test(message)
+}
+
+/** An explicitly supported period only, never an unbounded scan request. */
+export function askRecordCountDays(message: string): 7 | 30 | 90 {
+  const match = message.match(/(?:^|\D)(7|30|90)\s*(?:дн|день|дней|days?)/iu)
+  return match?.[1] === '7' ? 7 : match?.[1] === '90' ? 90 : 30
+}
