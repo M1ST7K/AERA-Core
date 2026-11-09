@@ -143,7 +143,8 @@ export class DrizzleAskFieldReadStore {
       eq(connections.workspaceId, input.workspaceId),
       ne(connections.status, 'disconnected'),
     )).limit(1)
-    if (!connection || connection.capabilities[CAPABILITY_FOR_TYPE[input.canonicalType]] !== true)
+    if (!connection ||
+        ((connection.capabilities ?? {}) as Record<string, unknown>)[CAPABILITY_FOR_TYPE[input.canonicalType]] !== true)
       throw new Error('ASK field grant connection scope not supported')
     const revision = randomUUID()
     const grant = {
@@ -237,23 +238,24 @@ export class DrizzleAskFieldReadStore {
     if (!original ||
         input.requestedFields.some((field) => !original.fields.includes(field)))
       return null
-    const [row] = await this.db.select().from(canonicalRecords).innerJoin(
-      connections, and(
-        eq(connections.id, canonicalRecords.connectionId),
-        eq(connections.workspaceId, canonicalRecords.workspaceId),
-        ne(connections.status, 'disconnected'),
-      ),
-    ).where(and(
+    const [connected] = await this.db.select({
+      capabilities: connections.capabilities,
+    }).from(connections).where(and(
+      eq(connections.id, input.connectionId),
+      eq(connections.workspaceId, input.workspaceId),
+      ne(connections.status, 'disconnected'),
+    )).limit(1)
+    if (!connected ||
+        ((connected.capabilities ?? {}) as Record<string, unknown>)[CAPABILITY_FOR_TYPE[input.canonicalType]] !== true)
+      return null
+    const [data] = await this.db.select().from(canonicalRecords).where(and(
       eq(canonicalRecords.id, input.recordId),
       eq(canonicalRecords.workspaceId, input.workspaceId),
       eq(canonicalRecords.connectionId, input.connectionId),
       eq(canonicalRecords.canonicalType, input.canonicalType),
       eq(canonicalRecords.deleted, false),
     )).limit(1)
-    if (!row) return null
-    if (row.connections.capabilities[CAPABILITY_FOR_TYPE[input.canonicalType]] !== true)
-      return null
-    const data = row.canonical_records
+    if (!data) return null
     const fields: Partial<Record<AskCanonicalField, unknown>> = {}
     for (const field of input.requestedFields)
       fields[field] = selectedValue(field, data)
