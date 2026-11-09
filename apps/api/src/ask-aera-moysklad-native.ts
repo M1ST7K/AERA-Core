@@ -114,3 +114,33 @@ export const askNativeMoyskladPublicFieldCatalog = () => ({
   providerPermissionsVerified: false as const,
   modelDisclosureAllowed: false as const,
 })
+
+
+export type AskMoyskladNativeToolArgs = {
+  connectionId: string
+  collection: string
+  providerId: string
+  fields: AskMoyskladNativeField[]
+  documentId?: string
+}
+
+/** A native record must be selected by fixed resource and UUID, not a URL. */
+export function validMoyskladNativeToolArgs(
+  value: unknown,
+): value is AskMoyskladNativeToolArgs {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const obj = value as Record<string, unknown>
+  const keys = Object.keys(obj)
+  if (keys.length < 4 || keys.length > 5 ||
+      keys.some((key) =>
+        !['connectionId', 'collection', 'providerId', 'fields', 'documentId'].includes(key)) ||
+      typeof obj['connectionId'] !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(obj['connectionId']) ||
+      typeof obj['providerId'] !== 'string' || !UUID.test(obj['providerId']) ||
+      typeof obj['collection'] !== 'string')
+    return false
+  return validMoyskladNativeInspectBody(obj['collection'], {
+    fields: obj['fields'],
+    ...(obj['documentId'] !== undefined ? { documentId: obj['documentId'] } : {}),
+  })
+}
