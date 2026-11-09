@@ -150,6 +150,7 @@ function oauthPreset(provider: OAuthProviderId): ApiPreset | undefined {
 function oauthContextKeys(preset: ApiPreset | undefined): Set<string> {
   return new Set([
     ...Object.keys(preset?.oauth?.tokenResponse?.values ?? {}),
+    ...Object.keys(preset?.oauth?.tokenResponse?.originSubdomains ?? {}),
     ...Object.keys(preset?.oauth?.callback?.values ?? {}),
   ])
 }

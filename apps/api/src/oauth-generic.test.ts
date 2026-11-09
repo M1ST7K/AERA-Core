@@ -86,4 +86,32 @@ describe('generic OAuth provider variations', () => {
       apiBaseUrl: 'https://tenant.example.com',
     })
   })
+  it('extracts only a single account label from a trusted Pipedrive OAuth domain', () => {
+    const config: OAuthPresetConfig = {
+      client: 'pipedrive',
+      tokenResponse: {
+        originSubdomains: { company: { path: 'api_domain', domain: 'pipedrive.com' } },
+      },
+    }
+    expect(oauthTokenResponseValues(config, { api_domain: 'https://acme.pipedrive.com' })).toEqual({
+      company: 'acme',
+    })
+    for (const api_domain of [
+      'http://acme.pipedrive.com',
+      'https://acme.pipedrive.com.evil.example',
+      'https://acme.pipedrive.com@evil.example',
+      'https://team.eu.pipedrive.com',
+      'https://pipedrive.com',
+      'https://acme.pipedrive.com:8443',
+      'https://acme.pipedrive.com/v1',
+      'https://acme.pipedrive.com?destination=evil',
+      'https://acme.pipedrive.com#fragment',
+      'https://-bad.pipedrive.com',
+    ]) {
+      expect(() => oauthTokenResponseValues(config, { api_domain })).toThrow(
+        'OAuth account origin is invalid',
+      )
+    }
+    expect(() => oauthTokenResponseValues(config, {})).toThrow()
+  })
 })

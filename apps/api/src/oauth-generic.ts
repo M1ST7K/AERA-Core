@@ -226,5 +226,29 @@ export function oauthTokenResponseValues(
   const values: Record<string, string> = {}
   for (const [target, path] of Object.entries(oauth?.tokenResponse?.values ?? {}))
     values[target] = checkedContext(readPath(body, path), `token response value ${path}`)
+  for (const [target, rule] of Object.entries(oauth?.tokenResponse?.originSubdomains ?? {})) {
+    const origin = checkedContext(readPath(body, rule.path), `token response origin ${rule.path}`)
+    let parsed: URL
+    try {
+      parsed = new URL(origin)
+    } catch {
+      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth account origin is invalid')
+    }
+    const suffix = `.${rule.domain}`
+    const hostname = parsed.hostname.toLowerCase()
+    const account = hostname.endsWith(suffix) ? hostname.slice(0, -suffix.length) : ''
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port ||
+      parsed.pathname !== '/' ||
+      parsed.search ||
+      parsed.hash ||
+      !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(account)
+    )
+      throw new ConnectorError('PROVIDER_SCHEMA_CHANGED', 'OAuth account origin is invalid')
+    values[target] = account
+  }
   return values
 }

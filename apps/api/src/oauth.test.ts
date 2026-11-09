@@ -459,13 +459,22 @@ async function setup(oauth?: OAuthRuntimeConfig) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email, password: 'long enough password', displayName: 'Owner' }),
     })
-    const token = ((await reg.json()) as AuthSessionDto).accessToken
-    await api.app.request('/v1/auth/email-verification/verify', {
+    if (reg.status !== 201) throw new Error('Synthetic OAuth test registration failed')
+    const verified = await api.app.request('/v1/auth/email-verification/verify', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ token: verification.get(email) }),
     })
-    return token
+    if (verified.status !== 200) throw new Error('Synthetic OAuth test verification failed')
+    // Registration sessions are revoked by email verification; use a newly authenticated
+    // session, just as the real website does. Never weaken that security property.
+    const login = await api.app.request('/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: 'long enough password' }),
+    })
+    if (login.status !== 200) throw new Error('Synthetic OAuth test login failed')
+    return ((await login.json()) as AuthSessionDto).accessToken
   }
   const call = async <T>(token: string, method: string, path: string, body?: unknown) => {
     const res = await api.app.request(`/v1${path}`, {
@@ -1176,7 +1185,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
         fields: [],
       },
       { id: 'hubspot', configured: false, needsPortal: false, fields: ['currency'] },
-      { id: 'pipedrive', configured: true, needsPortal: false, fields: ['company'] },
+      { id: 'pipedrive', configured: true, needsPortal: false, fields: [] },
       { id: 'zendesk_sell', configured: false, needsPortal: false, fields: [] },
       { id: 'keap', configured: false, needsPortal: false, fields: ['currency'] },
       // The store id comes back with consent, so only the currency is asked.
@@ -1552,12 +1561,20 @@ describe('api: generic oauth providers (ADR-018)', () => {
       owner,
       'POST',
       `/workspaces/${workspaceId}/sources/oauth/pipedrive/start`,
-      { values: { company: 'acme' } },
+      {},
     )
     expect(start.status).toBe(200)
     const url = new URL(start.body.authorizeUrl)
     expect(url.origin + url.pathname).toBe('https://oauth.pipedrive.com/oauth/authorize')
     expect(url.searchParams.get('client_id')).toBe('pd-client')
+    // The returned token's api_domain identifies the company; an input domain is forbidden.
+    const forced = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/pipedrive/start`,
+      { values: { company: 'evil' } },
+    )
+    expect(forced.status).toBe(422)
     // Pipedrive scopes live on the app, so the consent URL carries none.
     expect(url.searchParams.has('scope')).toBe(false)
     const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/pipedrive/complete', {

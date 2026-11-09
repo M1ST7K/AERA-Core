@@ -153,6 +153,12 @@ export type OAuthPresetConfig = {
     expiresInPath?: string | false
     /** Preset value key → token-response path (for example `apiBaseUrl: instance_url`). */
     values?: Readonly<Record<string, string>>
+    /**
+     * One HTTPS provider-owned account origin (e.g. `https://acme.pipedrive.com`) can
+     * yield a validated, single-label subdomain. Never trust an arbitrary response host
+     * as a REST base URL or accept a multi-label account supplied by the browser.
+     */
+    originSubdomains?: Readonly<Record<string, { path: string; domain: string }>>
   }
 }
 
