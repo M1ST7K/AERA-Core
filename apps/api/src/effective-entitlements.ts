@@ -303,7 +303,10 @@ export function registerEffectiveEntitlementRoutes(
     if (!workspaceRoleHasPermission(actorRole, ASK_READ_TOOLS[tool]))
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
     const at = now()
-    const result = await runAskReadTool({ repo, role: actorRole, tool, at })
+    const result = await runAskReadTool({
+      repo, role: actorRole, tool, at,
+      ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
+    })
     // Resolve session and membership once again after potentially slow analysis.
     // A revoked user, downgraded member or rotated login must get no result.
     const fresh = await requireWorkspaceRead(c)
