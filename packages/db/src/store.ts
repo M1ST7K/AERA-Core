@@ -42,7 +42,9 @@ import {
   validOAuthStateConsumption,
   PENDING_SYNC_STATES,
   validateCanonicalCountQuery,
+  validateCanonicalTimelineQuery,
   type CanonicalCountGroup,
+  type CanonicalTimelineRow,
   type DataQualityInput,
   type StoredConnectorCredential,
   type TenantStore,
@@ -1173,6 +1175,50 @@ export class DrizzleTenantStore implements TenantStore {
           state: row.state as OutcomeState | null,
           observedRecords: Number(row.observedRecords),
         }))
+      },
+
+      async listCanonicalTimeline(query) {
+        validateCanonicalTimelineQuery(query)
+        // Select only the fixed six unidentifiable evidence columns: no
+        // attributes, identifiers, provider refs, names, relations or amounts.
+        const rows = await db.select({
+          id: s.canonicalRecords.id,
+          connectionId: s.canonicalRecords.connectionId,
+          canonicalType: s.canonicalRecords.canonicalType,
+          state: s.canonicalRecords.state,
+          occurredAt: s.canonicalRecords.occurredAt,
+          updatedAt: s.canonicalRecords.updatedAt,
+        }).from(s.canonicalRecords).where(and(
+          W(s.canonicalRecords),
+          eq(s.canonicalRecords.deleted, false),
+          inArray(s.canonicalRecords.connectionId, query.connectionIds),
+          gte(s.canonicalRecords.occurredAt, query.from),
+          lt(s.canonicalRecords.occurredAt, query.to),
+          ...(query.canonicalType ? [
+            eq(s.canonicalRecords.canonicalType, query.canonicalType),
+          ] : []),
+          ...(query.beforeOccurredAt ? [or(
+            lt(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
+            and(
+              eq(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
+              lt(s.canonicalRecords.id, query.beforeId!),
+            ),
+          )] : []),
+        )).orderBy(
+          desc(s.canonicalRecords.occurredAt),
+          desc(s.canonicalRecords.id),
+        ).limit(query.limit + 1)
+        return {
+          rows: rows.slice(0, query.limit).map((row): CanonicalTimelineRow => ({
+            id: row.id,
+            connectionId: row.connectionId,
+            canonicalType: row.canonicalType as CanonicalType,
+            state: row.state as OutcomeState | null,
+            occurredAt: iso(row.occurredAt),
+            updatedAt: iso(row.updatedAt),
+          })),
+          hasMore: rows.length > query.limit,
+        }
       },
 
       async upsertDataQualityIssue(input: DataQualityInput, at: string) {
