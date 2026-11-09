@@ -163,6 +163,34 @@ describe('ASK first-party field consent persistence', () => {
     } finally { await pg.close() }
   })
 
+  it('automatically rejects a live consent after owner downgrade or provider disconnection', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      await store.grant({
+        ...identity, fields: ['amount'], approvedBy: ownerId,
+        approvedAt: at, expiresAt,
+      })
+      expect(await store.grantSummary({ ...identity, at })).not.toBeNull()
+      await pg.db.update(s.workspaceMemberships).set({ role: 'member' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      expect(await store.grantSummary({ ...identity, at })).toBeNull()
+      expect(await store.inspect({
+        ...identity, recordId: 'rec_allowed',
+        requestedFields: ['amount'], at,
+      })).toBeNull()
+      await pg.db.update(s.workspaceMemberships).set({ role: 'owner' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      expect(await store.grantSummary({ ...identity, at })).not.toBeNull()
+      await pg.db.update(s.connections).set({ status: 'disconnected' })
+        .where(eq(s.connections.id, connectionId))
+      expect(await store.grantSummary({ ...identity, at })).toBeNull()
+      expect(await store.inspect({
+        ...identity, recordId: 'rec_allowed',
+        requestedFields: ['amount'], at,
+      })).toBeNull()
+    } finally { await pg.close() }
+  })
+
   it('re-consent rotates revision, CAS compensation cannot revoke a newer grant', async () => {
     const { pg, store, at, expiresAt } = await fixture()
     try {
