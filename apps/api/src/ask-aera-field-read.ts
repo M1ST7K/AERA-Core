@@ -38,7 +38,7 @@ export const ASK_FIELD_CONSENT_CONFIRMATION =
   'I_AUTHORIZE_FIRST_PARTY_ASK_CANONICAL_FIELDS'
 
 export function validAskFieldConsentBody(value: unknown): value is
-  AskFieldInspectArgs & { expiresAt: string; confirmation: string } {
+  Omit<AskFieldInspectArgs, 'recordId'> & { expiresAt: string; confirmation: string } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const data = value as Record<string, unknown>
   const entries = Object.keys(data)
