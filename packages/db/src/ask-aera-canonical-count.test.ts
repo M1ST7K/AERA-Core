@@ -39,11 +39,14 @@ describe('PostgreSQL-backed count-only Ask data plane', () => {
         { ...base, id: 'record_2', workspaceId: 'ws_one',
           connectionId: 'conn_one', canonicalType: 'order',
           providerEntityType: 'orders', providerEntityId: 'doc_2',
-          state: 'completed', occurredAt: '2026-11-06T10:00:00.000Z' },
+          state: 'completed', occurredAt: '2026-11-06T10:00:00.000Z',
+          expectedValueMinor: 50000, expectedValueCurrency: 'RUB' },
         { ...base, id: 'record_3', workspaceId: 'ws_one',
           connectionId: 'conn_one', canonicalType: 'payment',
           providerEntityType: 'payments', providerEntityId: 'pay_1',
-          state: null, occurredAt: '2026-11-05T10:00:00.000Z' },
+          state: null, occurredAt: '2026-11-05T10:00:00.000Z',
+          amountMinor: 15500, amountCurrency: 'RUB',
+          paymentDirection: 'incoming', paymentConfirmed: true },
         { ...base, id: 'record_old', workspaceId: 'ws_one',
           connectionId: 'conn_one', canonicalType: 'order',
           providerEntityType: 'orders', providerEntityId: 'old',
@@ -58,6 +61,27 @@ describe('PostgreSQL-backed count-only Ask data plane', () => {
           occurredAt: '2026-11-05T10:00:00.000Z' },
       ])
       const repo = await new DrizzleTenantStore(pg.db as never).forWorkspace('ws_one')
+      const paymentFact = await repo.getCanonicalBusinessFact('conn_one', 'record_3')
+      expect(paymentFact).toMatchObject({
+        id: 'record_3', connectionId: 'conn_one', canonicalType: 'payment',
+        amount: { amountMinor: 15500, currency: 'RUB' },
+        expectedValue: null, paymentDirection: 'incoming', paymentConfirmed: true,
+      })
+      const orderFact = await repo.getCanonicalBusinessFact('conn_one', 'record_2')
+      expect(orderFact).toMatchObject({
+        id: 'record_2', canonicalType: 'order',
+        amount: null, expectedValue: { amountMinor: 50000, currency: 'RUB' },
+        paymentDirection: null, paymentConfirmed: null,
+      })
+      expect(JSON.stringify(paymentFact)).not.toMatch(
+        /PRIVATE CUSTOMER|doc_1|pay_1|providerEntityId|attributes|identifiers/,
+      )
+      expect(await repo.getCanonicalBusinessFact('conn_foreign', 'foreign_1')).toBeNull()
+      expect(await repo.getCanonicalBusinessFact('conn_one', 'record_deleted')).toBeNull()
+      expect(await repo.getCanonicalBusinessFact('conn_one', 'record_unknown')).toBeNull()
+      await expect(repo.getCanonicalBusinessFact('conn_one', '')).rejects.toThrow()
+
+
       const result = await repo.aggregateCanonicalRecords({
         connectionIds: ['conn_one', 'conn_foreign'], from, to,
       })
