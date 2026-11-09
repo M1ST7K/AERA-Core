@@ -299,7 +299,7 @@ export function validateCanonicalCountQuery(query: CanonicalCountQuery): void {
     throw new Error('Invalid canonical count source scope')
   const validTime = (value: string) =>
     typeof value === 'string' &&
-    /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value) &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
     Number.isFinite(Date.parse(value))
   if (!validTime(query.from) || !validTime(query.to) ||
       Date.parse(query.from) >= Date.parse(query.to) ||
