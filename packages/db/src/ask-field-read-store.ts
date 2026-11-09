@@ -437,15 +437,19 @@ export class DrizzleAskFieldReadStore {
       // A deletion/retention sweep after the initial field projection must
       // suppress disclosure. Lock this one canonical record until the audit
       // has committed instead of relying on a stale earlier SELECT.
-      const [currentRecord] = await tx.select({ id: canonicalRecords.id })
-        .from(canonicalRecords).where(and(
+      const [currentRecord] = await tx.select({
+        id: canonicalRecords.id,
+        updatedAt: canonicalRecords.updatedAt,
+      }).from(canonicalRecords).where(and(
           eq(canonicalRecords.id, input.recordId),
           eq(canonicalRecords.workspaceId, input.workspaceId),
           eq(canonicalRecords.connectionId, input.connectionId),
           eq(canonicalRecords.canonicalType, input.canonicalType),
           eq(canonicalRecords.deleted, false),
         )).for('update').limit(1)
-      if (!currentRecord) return false
+      if (!currentRecord ||
+          Date.parse(currentRecord.updatedAt) !== Date.parse(data.updatedAt))
+        return false
       await tx.insert(auditLog).values({
         id: 'audit_' + randomUUID(),
         workspaceId: input.workspaceId,
