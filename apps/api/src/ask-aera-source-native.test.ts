@@ -230,13 +230,13 @@ describe('Provider-neutral first-party REST-native Ask reader', () => {
       modelDisclosureAllowed: false as const,
       rawDocumentsReturned: false as const,
     }
-    const projected = projectAskRestResourceResult(raw, 'ws_owner', args)
+    const projected = projectAskRestResourceResult(raw as never, 'ws_owner', args)
     expect(projected.rows).toEqual([{ fields: { name: 'Allowed', amount: 5 } }])
     expect(JSON.stringify(projected)).not.toMatch(
       /SECRET_TOKEN|PRIVATE_EMAIL|PRIVATE_CREDENTIALS|hiddenProviderResponse/,
     )
     expect(() => projectAskRestResourceResult({
       ...raw, workspaceId: 'foreign',
-    }, 'ws_owner', args)).toThrow('ASK_REST_RESULT_SCOPE_VIOLATION')
+    } as never, 'ws_owner', args)).toThrow('ASK_REST_RESULT_SCOPE_VIOLATION')
   })
 })
