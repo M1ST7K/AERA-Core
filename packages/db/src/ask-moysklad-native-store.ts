@@ -78,7 +78,7 @@ function validScope(scope: AskMoyskladNativeScope): boolean {
     COLLECTION.test(scope.collection))
 }
 
-function isMoyskladConnection(connection: typeof connections.$inferSelect | undefined): boolean {
+function isMoyskladConnection(connection: Pick<typeof connections.$inferSelect, 'config' | 'providerKey' | 'status'> | undefined): boolean {
   const config = connection?.config
   if (!connection || connection.status === 'disconnected' ||
       connection.providerKey !== 'rest-api' ||
@@ -219,11 +219,19 @@ export class DrizzleAskMoyskladNativeStore {
     Promise<AskMoyskladNativeGrant | null> {
     if (!validScope(input) || !Number.isFinite(Date.parse(input.at))) return null
     const [result] = await this.db.select({
-      consent: askMoyskladNativeConsents,
-      archive: moyskladReadConsents,
-      owner: workspaceMemberships,
-      workspace: workspaces,
-      connection: connections,
+      fields: askMoyskladNativeConsents.fields,
+      approvedAt: askMoyskladNativeConsents.approvedAt,
+      expiresAt: askMoyskladNativeConsents.expiresAt,
+      archiveApprovedAt: askMoyskladNativeConsents.archiveApprovedAt,
+      revision: askMoyskladNativeConsents.revision,
+      archiveEnabled: moyskladReadConsents.enabled,
+      archiveRevokedAt: moyskladReadConsents.revokedAt,
+      archiveExpiresAt: moyskladReadConsents.expiresAt,
+      archiveCollections: moyskladReadConsents.collections,
+      currentArchiveApprovedAt: moyskladReadConsents.approvedAt,
+      providerKey: connections.providerKey,
+      config: connections.config,
+      status: connections.status,
     }).from(askMoyskladNativeConsents).innerJoin(moyskladReadConsents, and(
       eq(moyskladReadConsents.workspaceId, askMoyskladNativeConsents.workspaceId),
       eq(moyskladReadConsents.connectionId, askMoyskladNativeConsents.connectionId),
@@ -248,19 +256,26 @@ export class DrizzleAskMoyskladNativeStore {
       isNull(askMoyskladNativeConsents.revokedAt),
       gt(askMoyskladNativeConsents.expiresAt, input.at),
     )).limit(1)
-    if (!result || !isMoyskladConnection(result.connection) ||
-        !validAskMoyskladNativeFields(result.consent.fields) ||
-        !isActiveArchive(result.archive, input.collection, input.at) ||
-        Date.parse(result.archive.approvedAt) !==
-          Date.parse(result.consent.archiveApprovedAt)) return null
+    if (!result ||
+        !isMoyskladConnection({
+          providerKey: result.providerKey,
+          config: result.config,
+          status: result.status,
+        }) ||
+        !validAskMoyskladNativeFields(result.fields) ||
+        !result.archiveEnabled || result.archiveRevokedAt !== null ||
+        Date.parse(result.archiveExpiresAt) <= Date.parse(input.at) ||
+        !result.archiveCollections.includes(input.collection) ||
+        Date.parse(result.currentArchiveApprovedAt) !==
+          Date.parse(result.archiveApprovedAt)) return null
     return {
       workspaceId: input.workspaceId, connectionId: input.connectionId,
       collection: input.collection,
-      fields: result.consent.fields,
-      approvedAt: new Date(result.consent.approvedAt).toISOString(),
-      expiresAt: new Date(result.consent.expiresAt).toISOString(),
-      archiveApprovedAt: new Date(result.consent.archiveApprovedAt).toISOString(),
-      revision: result.consent.revision, purpose: PURPOSE,
+      fields: result.fields,
+      approvedAt: new Date(result.approvedAt).toISOString(),
+      expiresAt: new Date(result.expiresAt).toISOString(),
+      archiveApprovedAt: new Date(result.archiveApprovedAt).toISOString(),
+      revision: result.revision, purpose: PURPOSE,
     }
   }
 
