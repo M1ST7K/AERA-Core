@@ -7,7 +7,8 @@ import {
   validAskSourceNativeFields,
 } from '@aera/domain'
 import {
-  askSourceNativeConsents, auditLog, connections, workspaceMemberships, workspaces,
+  askSourceNativeConsents, auditLog, connections, connectorCredentials,
+  workspaceMemberships, workspaces,
 } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -78,10 +79,30 @@ export class DrizzleAskSourceNativeStore {
         eq(connections.id, input.connectionId),
         eq(connections.providerKey, 'rest-api'),
         ne(connections.status, 'disconnected'),
-      )).limit(1)
+      )).for('update').limit(1)
       if (!connection || !eligibleResource(connection.config, input.resourceKey))
         throw new Error('ASK_SOURCE_NATIVE_RESOURCE_UNAVAILABLE')
-      const pinnedDigest = digest([connection.config, connection.sourceIdentity, connection.providerVersion])
+      // Verified identity survives routine OAuth token rotation; legacy sources
+      // without an identity must re-consent after ANY credential replacement.
+      let legacyCredentialEpoch: string | null = null
+      if (!connection.sourceIdentity) {
+        const [credential] = await tx.select({
+          createdAt: connectorCredentials.createdAt,
+          rotatedAt: connectorCredentials.rotatedAt,
+        }).from(connectorCredentials).where(and(
+          eq(connectorCredentials.workspaceId, input.workspaceId),
+          eq(connectorCredentials.connectionId, input.connectionId),
+        )).for('update').limit(1)
+        if (!credential)
+          throw new Error('ASK_SOURCE_NATIVE_ACCOUNT_NOT_VERIFIED')
+        legacyCredentialEpoch = new Date(
+          credential.rotatedAt ?? credential.createdAt,
+        ).toISOString()
+      }
+      const pinnedDigest = digest([
+        connection.config, connection.sourceIdentity,
+        connection.providerVersion, legacyCredentialEpoch,
+      ])
       configDigest = pinnedDigest
       await tx.insert(askSourceNativeConsents).values({
         workspaceId: input.workspaceId, connectionId: input.connectionId,
@@ -157,10 +178,25 @@ export class DrizzleAskSourceNativeStore {
       gt(askSourceNativeConsents.expiresAt, input.at),
     )).limit(1)
     if (!row || !validAskSourceNativeFields(row.fields) ||
-        !eligibleResource(row.connectionConfig, input.resourceKey) ||
-        digest([row.connectionConfig, row.connectionSourceIdentity,
-          row.connectionProviderVersion]) !== row.configDigest)
-      return null
+        !eligibleResource(row.connectionConfig, input.resourceKey)) return null
+    let legacyCredentialEpoch: string | null = null
+    if (!row.connectionSourceIdentity) {
+      const [credential] = await this.db.select({
+        createdAt: connectorCredentials.createdAt,
+        rotatedAt: connectorCredentials.rotatedAt,
+      }).from(connectorCredentials).where(and(
+        eq(connectorCredentials.workspaceId, input.workspaceId),
+        eq(connectorCredentials.connectionId, input.connectionId),
+      )).limit(1)
+      if (!credential) return null
+      legacyCredentialEpoch = new Date(
+        credential.rotatedAt ?? credential.createdAt,
+      ).toISOString()
+    }
+    if (digest([
+      row.connectionConfig, row.connectionSourceIdentity,
+      row.connectionProviderVersion, legacyCredentialEpoch,
+    ]) !== row.configDigest) return null
     return {
       workspaceId: input.workspaceId, connectionId: input.connectionId,
       resourceKey: input.resourceKey, fields: [...row.fields],
