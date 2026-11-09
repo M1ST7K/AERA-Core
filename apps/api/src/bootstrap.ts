@@ -28,6 +28,7 @@ import {
   DrizzleAskFieldReadStore,
   DrizzleExternalWriteApprovalStore,
   DrizzleMoyskladReadStore,
+  DrizzleAskMoyskladNativeStore,
   MoyskladReadCipher,
   DrizzleCommerceBookStore,
   DrizzleMaxStore,
@@ -626,10 +627,13 @@ export async function bootstrapProductionApi(
   const serviceDesk = new DrizzleServiceDeskStore(pg.db)
   const callAnalysis = new CallAnalysisStore(pg.db)
   // The existing encrypted, owner-consented archive supplies metadata only to Ask.
-  const moyskladArchive = process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true'
-    ? new DrizzleMoyskladReadStore(
-        pg.db, new MoyskladReadCipher(config.credentialsKeyBase64),
-      )
+  const moyskladArchiveCipher = process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true'
+    ? new MoyskladReadCipher(config.credentialsKeyBase64) : undefined
+  const moyskladArchive = moyskladArchiveCipher
+    ? new DrizzleMoyskladReadStore(pg.db, moyskladArchiveCipher)
+    : undefined
+  const askMoyskladNative = moyskladArchiveCipher
+    ? new DrizzleAskMoyskladNativeStore(pg.db, moyskladArchiveCipher)
     : undefined
   const app = createApp({
     runtime,
@@ -638,6 +642,7 @@ export async function bootstrapProductionApi(
     nativeRecords,
     serviceDesk,
     ...(moyskladArchive ? { moyskladArchive } : {}),
+    ...(askMoyskladNative ? { askMoyskladNative } : {}),
     // Core #348 reviewed CRM writes: off until security and legal review (runtime.env flag).
     ...(process.env['AERA_CRM_WRITES_ENABLED'] === 'true'
       ? { crmActions: new DrizzleExternalWriteApprovalStore(pg.db) }
