@@ -164,6 +164,8 @@ export async function runAskReadTool(input: {
   repo: WorkspaceRepository
   role: WorkspaceRole
   tool: AskReadTool
+  /** Server-resolved actor, never a client-provided parameter. */
+  actorId?: string
   at?: Date
   scopeReader?: AskMoyskladScopeReader
   args?: AskRecordAggregateArgs
@@ -240,16 +242,21 @@ export async function runAskReadTool(input: {
   }
 
   if (input.tool === 'records.inspect') {
+    if (!input.actorId) throw new Error('ASK_FIELD_ACTOR_MISSING')
     // Only an explicit owner-granted, first-party field set can be opened.
     // There is no direct provider GET and no model, MCP or write delegation.
     if (!input.fieldReader) return {
       workspaceId: input.repo.workspaceId, tool: input.tool,
       state: 'unverified', reason: 'FIELD_CONSENT_READER_UNAVAILABLE', sources: [],
     }
+    const fields = input.fieldArgs!
     const fieldInspection = await input.fieldReader.inspect({
       workspaceId: input.repo.workspaceId,
-      ...input.fieldArgs!,
-      requestedFields: input.fieldArgs!.fields,
+      actorId: input.actorId,
+      connectionId: fields.connectionId,
+      canonicalType: fields.canonicalType,
+      recordId: fields.recordId,
+      requestedFields: fields.fields,
       at: (input.at ?? new Date()).toISOString(),
     })
     return {
