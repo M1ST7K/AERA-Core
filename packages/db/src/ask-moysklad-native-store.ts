@@ -419,7 +419,7 @@ export class DrizzleAskMoyskladNativeStore {
     return {
       connectionId: input.connectionId,
       collection: input.collection,
-      documentId: input.documentId ?? null,
+      documentId: input.documentId?.toLowerCase() ?? null,
       providerId: input.providerId.toLowerCase(),
       storedSeenAt: new Date(object.seenAt).toISOString(),
       fields, unavailableFields,
