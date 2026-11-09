@@ -730,6 +730,9 @@ export function registerEffectiveEntitlementRoutes(
   })
 
   app.post('/workspaces/:workspaceId/ask-aera', async (c) => {
+    // Chat may contain customer-specific financial or explicitly consented
+    // provider fields. HTTP intermediaries and browsers must not cache it.
+    c.header('Cache-Control', 'no-store, private')
     const { repo, workspace, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
     await requireProductAccess(workspace.id, 'write', {
       ...(deps.billing ? { billing: deps.billing } : {}),
