@@ -1031,6 +1031,7 @@ export class MemoryTenantStore implements TenantStore {
         for (const record of d.records.values()) {
           if (record.workspaceId !== workspaceId || record.deleted ||
               !scope.has(record.connectionId) ||
+              !(CANONICAL_TYPES as readonly string[]).includes(record.canonicalType) ||
               (query.canonicalType && record.canonicalType !== query.canonicalType))
             continue
           const occurred = Date.parse(record.occurredAt)
