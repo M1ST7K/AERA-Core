@@ -41,6 +41,14 @@ import { validAskRecordAggregateArgs, type AskRecordAggregateArgs } from './ask-
 import { validAskTimelineArgs, type AskTimelineArgs } from './ask-aera-timeline'
 import { validMoyskladNativeToolArgs, type AskMoyskladNativeToolArgs } from './ask-aera-moysklad-native'
 import {
+  safeAskRestResource,
+  validAskRestResourceArgs, validAskRestResourceConsent,
+  type AskRestResourceArgs, type AskRestResourceResult,
+} from './ask-aera-source-native'
+import { parseRestConfig, REST_CONNECTOR_KEY } from '@aera/connector-rest'
+import { ASK_SOURCE_NATIVE_MAX_DAYS, ASK_SOURCE_NATIVE_PURPOSE } from '@aera/domain'
+import type { DrizzleAskSourceNativeStore } from '@aera/db'
+import {
   validAskFieldConsentBody,
   validAskFieldInspectArgs,
   type AskFieldInspectArgs,
@@ -84,6 +92,13 @@ export type EffectiveEntitlementRouteDeps = {
   askFieldReader?: AskFieldReadReader
   /** OFF unless owner-consented encrypted MoySklad archive is enabled. */
   askMoyskladNative?: Pick<import('@aera/db').DrizzleAskMoyskladNativeStore, 'inspect'>
+  /** OFF by default. Only safe configured REST GET resources, never raw proxy. */
+  sourceNativeGrants?: DrizzleAskSourceNativeStore
+  sourceNativeRead?: (input: {
+    repo: Awaited<ReturnType<TenantStore['forWorkspace']>>
+    actorId: string
+    args: AskRestResourceArgs
+  }) => Promise<AskRestResourceResult>
   /** Authoritative Revenue Control checkout projection or server-owned per-workspace resolver. */
   checkout?: RevenueControlCheckoutSource
   /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
@@ -476,11 +491,15 @@ export function registerEffectiveEntitlementRoutes(
     const nativeMoyskladArgs: AskMoyskladNativeToolArgs | undefined =
       tool === 'moysklad.native_inspect' &&
       validMoyskladNativeToolArgs(query) ? query : undefined
+    const liveRestArgs: AskRestResourceArgs | undefined =
+      tool === 'sources.resource_page' &&
+      validAskRestResourceArgs(query) ? query : undefined
     if (Object.keys(body).length > 9 ||
         (tool === 'records.aggregate' ? !args :
           tool === 'records.timeline' ? !timelineArgs :
           tool === 'records.inspect' ? !fieldArgs :
           tool === 'moysklad.native_inspect' ? !nativeMoyskladArgs :
+          tool === 'sources.resource_page' ? !liveRestArgs :
           tool === 'sources.capabilities' ? (Object.keys(query).length > 0 && !sourceAfter) :
           Object.keys(query).length !== 0))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { tool: 'INVALID' })
@@ -503,6 +522,8 @@ export function registerEffectiveEntitlementRoutes(
         ...(deps.askFieldReader ? { fieldReader: deps.askFieldReader } : {}),
         ...(nativeMoyskladArgs ? { nativeMoyskladArgs } : {}),
         ...(deps.askMoyskladNative ? { nativeMoyskladReader: deps.askMoyskladNative } : {}),
+        ...(liveRestArgs ? { liveRestArgs } : {}),
+        ...(deps.sourceNativeRead ? { liveRestReader: deps.sourceNativeRead } : {}),
         ...(sourceAfter ? { sourceAfter } : {}),
         ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
       })
