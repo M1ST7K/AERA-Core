@@ -68,6 +68,15 @@ export const METRIC_KEYS = [
 ] as const
 export type MetricKey = (typeof METRIC_KEYS)[number]
 
+/** A known zero is data; a missing CRM amount is unknown, not zero.
+ * An empty cohort is genuinely zero after the source readiness gate.
+ * Do not use this for partial payment ledgers without their own coverage policy.
+ */
+export function sumKnownAmounts(values: readonly (number | null)[]): number | null {
+  if (values.some((value) => value === null || !Number.isFinite(value))) return null
+  return values.reduce<number>((total, value) => total + (value ?? 0), 0)
+}
+
 export function isMetricKey(value: string): value is MetricKey {
   return (METRIC_KEYS as readonly string[]).includes(value)
 }
@@ -327,6 +336,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     'marketing_performance',
   )
 
+  // Non-null payment aggregations are currently separate; expected/committed revenue
+  // must fail closed on *any* missing CRM value rather than pretending it is zero.
   const sum = (values: Array<number | null>) => values.reduce<number>((s, v) => s + (v ?? 0), 0)
   const ratio = (a: number, b: number) => (b === 0 ? null : a / b)
 
@@ -455,7 +466,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [expectedSources],
       'VERIFIED',
-      () => sum(outcomes.filter((o) => OPEN.has(o.state)).map((o) => o.expectedValueBase)),
+      // A mix of known and missing deal amounts is not a verified total.
+      () => sumKnownAmounts(outcomes.filter((o) => OPEN.has(o.state)).map((o) => o.expectedValueBase)),
       { revenueType: 'EXPECTED_REVENUE' },
     ),
     committed_revenue: metric(
@@ -464,7 +476,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       [expectedSources, outcomeSources],
       'DERIVED',
       () =>
-        sum(
+        sumKnownAmounts(
           outcomes
             .filter(
               (o) =>
