@@ -246,6 +246,31 @@ export class DrizzleAskFieldReadStore {
     })
   }
 
+  /**
+   * Compensation for a session revoked after the grant transaction committed.
+   * CAS revision prevents invalidating a later, separately approved grant.
+   * This operation is server-internal and never exposed as an HTTP action.
+   */
+  async invalidateRevision(input: AskFieldReadIdentity & {
+    revision: string
+    at: string
+  }): Promise<boolean> {
+    if (!/^[0-9a-f-]{36}$/i.test(input.revision) ||
+        !Number.isFinite(Date.parse(input.at)))
+      throw new Error('Invalid Ask grant revision')
+    const changed = await this.db.update(askFieldReadConsents).set({
+      enabled: false, revokedAt: input.at, revision: randomUUID(),
+    }).where(and(
+      eq(askFieldReadConsents.workspaceId, input.workspaceId),
+      eq(askFieldReadConsents.connectionId, input.connectionId),
+      eq(askFieldReadConsents.canonicalType, input.canonicalType),
+      eq(askFieldReadConsents.purpose, ASK_FIELD_PURPOSE),
+      eq(askFieldReadConsents.revision, input.revision),
+      eq(askFieldReadConsents.enabled, true),
+    )).returning({ revision: askFieldReadConsents.revision })
+    return changed.length > 0
+  }
+
   async inspect(input: AskFieldReadIdentity & {
     recordId: string
     requestedFields: AskCanonicalField[]
