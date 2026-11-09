@@ -276,6 +276,37 @@ describe('ASK first-party field consent persistence', () => {
     } finally { await pg.close() }
   })
 
+  it('never returns stale monetary fields when the source record changes mid-read', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      await store.grant({
+        ...identity, fields: ['amount'], approvedBy: ownerId,
+        approvedAt: at, expiresAt,
+      })
+      const original = store.grantSummary.bind(store)
+      let calls = 0
+      const spy = vi.spyOn(store, 'grantSummary').mockImplementation(async (args) => {
+        calls++
+        if (calls === 2) {
+          await pg.db.update(s.canonicalRecords).set({
+            amountMinor: 999999,
+            updatedAt: '2026-11-08T10:00:00.000Z',
+          }).where(eq(s.canonicalRecords.id, 'rec_allowed'))
+        }
+        return original(args)
+      })
+      try {
+        expect(await store.inspect({
+          ...identity, actorId: ownerId, recordId: 'rec_allowed',
+          requestedFields: ['amount'], at,
+        })).toBeNull()
+      } finally { spy.mockRestore() }
+      const audits = await pg.db.select({ action: s.auditLog.action })
+        .from(s.auditLog).where(eq(s.auditLog.action, 'ASK_FIELD_READ'))
+      expect(audits).toEqual([])
+    } finally { await pg.close() }
+  })
+
   it('revokes first-party fields without deleting canonical records and denies expired grants', async () => {
     const { pg, store, at, expiresAt } = await fixture()
     try {
