@@ -23,4 +23,6 @@
 - [ADR-021: Sign-in through AERA for remote MCP clients (OAuth 2.1)](ADR-021-mcp-oauth-sign-in.md)
 - [ADR-022: Real client, company and deal names from sources](ADR-022-counterparty-names.md)
 
+- [ADR-024: ASK AERA permissioned read tools, Phase 0](ADR-024-ask-aera-permissioned-tool-runtime.md)
+
 Every major deviation from the blueprint requires a new ADR.

@@ -26,11 +26,9 @@ import {
   METRIC_LABELS,
   metricLabel,
   questionHelp,
-  topInsights,
   windowFor,
   workspaceFrozen,
 } from './telegram-text'
-import { businessDetails } from './ask-aera-details'
 import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
 import {
   isProductSalesRankingQuestion,
@@ -437,7 +435,10 @@ export async function answerWorkspaceQuestion(input: {
   let investigation: RevenueInvestigationDto | undefined
   if (intent?.kind === 'investigation' && !structured) {
     kind = 'changes'
-    investigation = investigateRevenue(analysis, { sources: sourceDtos(analysis.connections) })
+    investigation = investigateRevenue(analysis, {
+      sources: input.actorRole && workspaceRoleHasPermission(input.actorRole, 'integrations.read')
+        ? sourceDtos(analysis.connections) : [],
+    })
     telegramHtml = investigationText(investigation, days, input.locale)
   } else if (insight) {
     kind = 'insight'
@@ -482,7 +483,8 @@ export async function answerWorkspaceQuestion(input: {
       kind,
       answer: telegramHtmlToPlainText(telegramHtml),
       periodDays: days,
-      sources: sourceDtos(analysis.connections),
+      sources: input.actorRole && workspaceRoleHasPermission(input.actorRole, 'integrations.read')
+        ? sourceDtos(analysis.connections) : [],
       aiRequests: quota.usage,
       context,
       ...(investigation ? { investigation } : {}),
@@ -514,61 +516,33 @@ export async function openQuestionFacts(input: {
       `${metricLabel(key, input.locale)}: ${formatValue(current, input.locale)} (previous period: ${previous ? formatValue(previous, input.locale) : '—'})`,
     )
   }
-  const signals = topInsights(analysis.insights, 5)
-  if (signals.length > 0) {
-    lines.push('Signals:')
-    for (const insight of signals) lines.push(`- ${describeInsight(insight, input.locale)}`)
-  }
-  try {
-    // Names and amounts behind the totals, so an answer can point at real customers and deals.
-    const [records, decisions] = await Promise.all([
-      input.repo.listRecords(),
-      input.repo.listPaymentDecisions(),
-    ])
-    const details = businessDetails({
-      records,
-      decisions,
-      at: input.at,
-      days,
-      locale: input.locale,
-    })
-    if (details.length) lines.push('Details:', ...details)
-    // Apply the same role gate to facts sent to the model, not only direct answers.
-    if (canReadSourceCoverage(input.actorRole))
-      lines.push(...sourceCoverageFacts(input.repo.workspaceId, analysis.connections, records))
-    // The model receives observed website statistics only from the selected connected
-    // analytics source. Never add GA4 and Metrica together, and never infer people from
-    // aggregated visitor counts or expose the provider token.
-    const traffic = siteTrafficForPeriod(analysis.connections, records, analysis.current.period)
-    if (traffic.connection && traffic.visits !== null) {
-      const pageViews = traffic.records.reduce(
-        (sum, record) => sum + (record.attributes.views ?? 0),
-        0,
-      )
-      const bySource = new Map<string, number>()
-      for (const record of traffic.records) {
-        const source = record.attributes.utm?.source || 'unspecified'
-        bySource.set(source, (bySource.get(source) ?? 0) + (record.attributes.sessions ?? 0))
+  // Privacy boundary for external AI reasoning: only bounded, server-calculated
+  // numeric metrics. No customer/deal labels, provider names/IDs, UTM free text,
+  // stored raw rows or archived documents enter a Cloud.ru prompt.
+  const mayInspectSources = input.actorRole !== undefined &&
+    workspaceRoleHasPermission(input.actorRole, 'integrations.read')
+  const sources = mayInspectSources ? sourceDtos(analysis.connections) : []
+  if (canReadSourceCoverage(input.actorRole)) {
+    try {
+      const records = await input.repo.listRecords()
+      const traffic = siteTrafficForPeriod(analysis.connections, records, analysis.current.period)
+      if (traffic.connection && traffic.visits !== null) {
+        const pageViews = traffic.records.reduce(
+          (sum, record) => sum + (record.attributes.views ?? 0), 0,
+        )
+        lines.push(
+          `Reported site visits in period: ${traffic.visits}; page views: ${pageViews}.`,
+          'Unique visitors for the full period cannot be inferred from daily counts.',
+          'The selected analytics source and source-level traffic labels are not shared with the model.',
+        )
       }
-      lines.push(
-        `Website analytics provider: ${traffic.connection.displayName} (source connection ID ${traffic.connection.id}).`,
-        `Reported site visits in period: ${traffic.visits}; page views: ${pageViews}.`,
-        `Traffic sources (reported visits): ${
-          [...bySource.entries()]
-            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-            .slice(0, 10)
-            .map(([source, visits]) => `${source}: ${visits}`)
-            .join('; ') || 'none'
-        }.`,
-        'Unique visitors for the whole period are not available from summed daily/source-level unique user counts. Do not invent or sum them.',
-      )
+    } catch {
+      // A failed traffic lookup cannot widen the model's data boundary.
+      lines.push('Reported website traffic: unavailable.')
     }
-  } catch (error) {
-    console.error('[ask-aera] details failed:', error instanceof Error ? error.message : error)
   }
-  const sources = sourceDtos(analysis.connections)
-  lines.push(
-    `Connected sources: ${sources.length > 0 ? sources.map((source) => `${source.displayName} (${source.status})`).join(', ') : 'none'}`,
-  )
+  lines.push(mayInspectSources
+    ? `Connected sources count: ${sources.length}; source identities are withheld from model context.`
+    : 'Connected source identities: restricted by workspace permissions.')
   return { facts: lines.join('\n'), periodDays: days, sources }
 }

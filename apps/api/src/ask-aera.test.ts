@@ -2,6 +2,7 @@ import { AuthError, type AuthService } from '@aera/auth'
 import { parseRestConfig } from '@aera/connector-rest'
 import {
   MVP_ENTITLEMENTS,
+  defineCapabilities,
   type AiRequestMeter,
   type AiRequestUsage,
   type BillingReader,
@@ -642,5 +643,150 @@ describe('Ask Aera open questions and history', () => {
 
     expect(calls[0]!.messages[0]!.content).toContain('you are AERA')
     expect(calls[0]!.messages[0]!.content).toContain('Never name, confirm, deny or hint')
+    expect(calls[0]!.messages[0]!.content).toContain('Never tell the user to reconnect an already-connected source')
+  })
+})
+
+
+describe('ADR-024 permissioned ASK read tools (current-main HTTP boundary)', () => {
+  const url = (workspaceId: string, part = 'tools') =>
+    `http://aera.test/v1/workspaces/${workspaceId}/ask-aera/${part}`
+
+  const invoke = (
+    app: ReturnType<typeof createApp>, workspaceId: string, body: unknown,
+    authorized = true,
+  ) => app.request(url(workspaceId), {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(authorized ? { authorization: `Bearer ${TOKEN}` } : {}),
+    },
+    body: JSON.stringify(body),
+  })
+
+  it('authenticates capabilities, never exposes archive or CRM write tools', async () => {
+    const { app, workspaceId } = await setup({ role: 'owner' })
+    expect((await app.request(url(workspaceId, 'capabilities'))).status).toBe(401)
+    const response = await app.request(url(workspaceId, 'capabilities'), {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toContain('no-store')
+    const body = await response.json() as { version: number; tools: Array<{ id: string }> }
+    expect(body.version).toBe(1)
+    expect(body.tools.map(x => x.id)).toEqual([
+      'sources.status', 'metrics.snapshot', 'products.sales_coverage',
+    ])
+    expect(body.tools.map(x => x.id)).not.toContain('moysklad.sales_preview')
+    expect((await app.request(url('ws_foreign', 'capabilities'), {
+      headers: { authorization: `Bearer ${TOKEN}` },
+    })).status).toBe(404)
+  })
+
+  it('rejects writes, extra user arguments, unauthorized source listing and foreign tenants', async () => {
+    const { app, workspaceId, meter, store } = await setup({ role: 'member' })
+    expect((await invoke(app, workspaceId, { tool: 'sources.status' }, false)).status).toBe(401)
+    expect((await invoke(app, workspaceId, { tool: 'provider.write' })).status).toBe(400)
+    expect((await invoke(app, workspaceId, { tool: 'moysklad.sales_preview' })).status).toBe(400)
+    expect((await invoke(app, workspaceId, { tool: 'products.sales_coverage', url: 'https://example.test' })).status).toBe(400)
+    expect((await invoke(app, 'ws_other', { tool: 'products.sales_coverage' })).status).toBe(404)
+    expect((await invoke(app, workspaceId, { tool: 'sources.status' })).status).toBe(403)
+    const original = store.forWorkspace.bind(store)
+    const repoSpy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockImplementation(async () => {
+        throw new Error('Source metadata MUST NOT be accessed by member')
+      })
+      return repo
+    })
+    try {
+      const allowed = await invoke(app, workspaceId, { tool: 'products.sales_coverage' })
+      expect(allowed.status).toBe(200)
+      expect(allowed.headers.get('cache-control')).toContain('no-store')
+      expect(await allowed.json()).toMatchObject({
+        state: 'unverified', sources: [], reason: 'SOURCE_ACCESS_NOT_GRANTED',
+      })
+      expect(meter.consumeCalls).toBe(0)
+    } finally { repoSpy.mockRestore() }
+  })
+
+  it('rejects results if a login session rotates during source enumeration', async () => {
+    const session = { id: 'before' }
+    const { app, workspaceId, store } = await setup({ role: 'owner', session })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockImplementation(async () => {
+        session.id = 'after'
+        return []
+      })
+      return repo
+    })
+    try {
+      const response = await invoke(app, workspaceId, { tool: 'sources.status' })
+      expect(response.status).toBe(403)
+      expect(await response.text()).not.toContain('activeTotal')
+    } finally { spy.mockRestore() }
+  })
+
+  it('rejects results if an owner is downgraded while sources are being read', async () => {
+    const { app, workspaceId, store } = await setup({ role: 'owner' })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockImplementation(async () => {
+        await store.addMembership({
+          workspaceId, userId: USER_ID, role: 'member',
+          status: 'active', joinedAt: NOW.toISOString(),
+        })
+        return []
+      })
+      return repo
+    })
+    try {
+      const response = await invoke(app, workspaceId, { tool: 'sources.status' })
+      expect(response.status).toBe(403)
+      expect(await response.text()).not.toContain('activeTotal')
+    } finally { spy.mockRestore() }
+  })
+})
+
+describe('ADR-024 model input minimization', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('does not enrich model facts with connection labels or source IDs', async () => {
+    const modelCalls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      modelCalls.push(String(init.body))
+      return Response.json({ choices: [{ message: { content: 'Нет подтверждённых данных.' } }] })
+    }))
+    const { app, workspaceId, store } = await setup({ role: 'owner', cloudRu: true })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([{
+        id: 'PRIVATE_CONN_ID_TOKEN', workspaceId,
+        kind: 'business', position: 1,
+        providerKey: 'rest-api', providerVersion: '1',
+        displayName: 'PRIVATE_SOURCE_NAME_TOKEN',
+        accountDescriptor: 'account',
+        category: 'erp',
+        capabilities: defineCapabilities({ products: true, orders: true }),
+        health: { status: 'healthy', errorCount: 0 },
+        createdAt: NOW.toISOString(),
+        config: { template: 'generic-rest' },
+      } as unknown as Connection])
+      return repo
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Что можно улучшить в моём бизнесе?', locale: 'ru',
+      })
+      expect(response.status).toBe(200)
+      expect(modelCalls).toHaveLength(1)
+      expect(modelCalls[0]).not.toContain('PRIVATE_SOURCE_NAME_TOKEN')
+      expect(modelCalls[0]).not.toContain('PRIVATE_CONN_ID_TOKEN')
+      expect(modelCalls[0]).toContain('Verified company facts')
+    } finally { spy.mockRestore() }
   })
 })
