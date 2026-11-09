@@ -169,6 +169,28 @@ This addition does not supply unapproved provider-native fields, write actions,
 owner consents, SKU reconciliations, full #402 coverage, or production acceptance.
 Tests are fixtures until executed on the exact SHA.
 
+## Follow-up: durable canonical field-read audit and revoke fence (2026-11-09)
+
+The owner-consented `records.inspect` data-plane now records an
+`ASK_FIELD_READ` audit **before returning any authorized field values**,
+including calls through ordinary first-party Ask chat. The final actor
+membership and per-type, per-source consent revision are rechecked under
+PostgreSQL row locks in a transaction shared with a metadata-only audit insert.
+Source/tenant/record status and the canonical record's `updatedAt` are
+rechecked: if the record was deleted or changed while the original projection
+was being prepared, fail closed instead of returning stale monetary data.
+Grant revocation/renewal use the same consent lock, so they cannot interleave
+between the final authorization and audit. An audit insert failure propagates
+and no response is released.
+
+Audit details include only actor ID, connection+canonical type, purpose,
+field count and the bounded single-record scope. They deliberately do NOT
+store the record's contents, the requested fields, record native ID, money,
+customer labels, consent revision or provider credentials. Neither first-party
+field grants nor this audit authorize external model use. PGlite tests cover
+successful reads, denied reads, deletion and source-update races; these fixtures
+must still be **executed on the exact SHA** before release. Production unchanged.
+
 ## External model boundary
 
 Automatic fact enrichment for Cloud.ru supplies only labelled KPI metrics,

@@ -377,6 +377,95 @@ export class DrizzleAskFieldReadStore {
         latest.fields.length !== original.fields.length ||
         latest.fields.some((value, i) => value !== original.fields[i]))
       return null
+    // The final grant/actor check and the metadata-only audit share one
+    // transaction. Revocation and renewal update the same consent row, so
+    // neither can interleave between this final check and the durable audit.
+    // A failed audit MUST suppress the first-party field response.
+    const auditAccepted = await this.db.transaction(async (tx) => {
+      const [actor] = await tx.select({
+        role: workspaceMemberships.role,
+        status: workspaceMemberships.status,
+      }).from(workspaceMemberships).where(and(
+        eq(workspaceMemberships.workspaceId, input.workspaceId),
+        eq(workspaceMemberships.userId, input.actorId),
+      )).for('update').limit(1)
+      if (actor?.role !== 'owner' || actor.status !== 'active')
+        return false
+      const [current] = await tx.select({
+        revision: askFieldReadConsents.revision,
+        fields: askFieldReadConsents.fields,
+        expiresAt: askFieldReadConsents.expiresAt,
+        approvedBy: askFieldReadConsents.approvedBy,
+        enabled: askFieldReadConsents.enabled,
+        revokedAt: askFieldReadConsents.revokedAt,
+      }).from(askFieldReadConsents).where(and(
+        eq(askFieldReadConsents.workspaceId, input.workspaceId),
+        eq(askFieldReadConsents.connectionId, input.connectionId),
+        eq(askFieldReadConsents.canonicalType, input.canonicalType),
+        eq(askFieldReadConsents.purpose, ASK_FIELD_PURPOSE),
+      )).for('update').limit(1)
+      if (!current || !current.enabled || current.revokedAt !== null ||
+          current.revision !== original.revision ||
+          Date.parse(current.expiresAt) <= Date.now() ||
+          !isAskCanonicalFieldScope(input.canonicalType, current.fields) ||
+          input.requestedFields.some((field) => !current.fields.includes(field)))
+        return false
+      const [approver] = await tx.select({
+        role: workspaceMemberships.role,
+        status: workspaceMemberships.status,
+      }).from(workspaceMemberships).where(and(
+        eq(workspaceMemberships.workspaceId, input.workspaceId),
+        eq(workspaceMemberships.userId, current.approvedBy),
+      )).limit(1)
+      if (approver?.role !== 'owner' || approver.status !== 'active')
+        return false
+      const [workspace] = await tx.select({ status: workspaces.status })
+        .from(workspaces).where(eq(workspaces.id, input.workspaceId)).limit(1)
+      const [connection] = await tx.select({
+        status: connections.status,
+        capabilities: connections.capabilities,
+      }).from(connections).where(and(
+        eq(connections.id, input.connectionId),
+        eq(connections.workspaceId, input.workspaceId),
+      )).limit(1)
+      if (workspace?.status !== 'active' || !connection ||
+          connection.status === 'disconnected' ||
+          ((connection.capabilities ?? {}) as Record<string, unknown>)[
+            CAPABILITY_FOR_TYPE[input.canonicalType]
+          ] !== true)
+        return false
+      // A deletion/retention sweep after the initial field projection must
+      // suppress disclosure. Lock this one canonical record until the audit
+      // has committed instead of relying on a stale earlier SELECT.
+      const [currentRecord] = await tx.select({
+        id: canonicalRecords.id,
+        updatedAt: canonicalRecords.updatedAt,
+      }).from(canonicalRecords).where(and(
+          eq(canonicalRecords.id, input.recordId),
+          eq(canonicalRecords.workspaceId, input.workspaceId),
+          eq(canonicalRecords.connectionId, input.connectionId),
+          eq(canonicalRecords.canonicalType, input.canonicalType),
+          eq(canonicalRecords.deleted, false),
+        )).for('update').limit(1)
+      if (!currentRecord ||
+          Date.parse(currentRecord.updatedAt) !== Date.parse(data.updatedAt))
+        return false
+      await tx.insert(auditLog).values({
+        id: 'audit_' + randomUUID(),
+        workspaceId: input.workspaceId,
+        actorId: input.actorId,
+        action: 'ASK_FIELD_READ',
+        targetType: 'ask_field_consent',
+        targetId: input.connectionId + ':' + input.canonicalType,
+        at: new Date().toISOString(),
+        details: {
+          purpose: ASK_FIELD_PURPOSE, fieldCount: input.requestedFields.length,
+          recordScope: 'one_canonical_record',
+        },
+      })
+      return true
+    })
+    if (!auditAccepted) return null
     return {
       recordId: data.id,
       connectionId: input.connectionId,
