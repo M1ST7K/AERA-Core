@@ -307,19 +307,26 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
     const body = objectBody(raw)
     const outcome = await repo.work().commit(idem(c, raw), (engine) => ({
       status: 201,
-      body: runImport(engine, body, userId),
+      body: runImport(engine, body, userId, Boolean(deps.nativeRecords)),
     }))
-    const nativeProjected = deps.nativeRecords
-      ? await projectImported(
+    let nativeProjected = 0
+    if (deps.nativeRecords && outcome.body.created.length) {
+      try {
+        nativeProjected = await projectPendingNativeImports(
           deps.nativeRecords,
           c.req.param('workspaceId'),
-          userId,
           repo,
-          outcome.body.created,
           deps.now,
+          outcome.body.job.id,
         )
-      : 0
-    return c.json({ job: outcome.body.job, audit: outcome.body.audit, nativeProjected }, 201)
+      } catch (error) {
+        // A committed outbox survives provider/DB outages: never turn this into false success.
+        console.error('[work-import] native projection deferred',
+          error instanceof Error ? error.name : 'unknown')
+      }
+    }
+    const job = await repo.work().read((engine) => engine.getImport(outcome.body.job.id))
+    return c.json({ job: job ?? outcome.body.job, audit: outcome.body.audit, nativeProjected }, 201)
   })
 
   app.get('/workspaces/:workspaceId/imports/:jobId', async (c) => {
@@ -564,7 +571,7 @@ function stringMap(value: unknown) {
   return next
 }
 
-function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: string) {
+function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: string, nativeProjection: boolean) {
   const format = typeof body.format === 'string' ? body.format : ''
   if (format !== 'csv' && format !== 'xlsx' && format !== 'xls')
     throw new WorkError('VALIDATION_FAILED', 'format')
@@ -631,6 +638,7 @@ function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: s
     mode,
     rows: mapRows(table, mapping),
     actorId,
+    nativeProjection,
   })
 }
 
@@ -665,47 +673,125 @@ function nativeContext(actorId: string, now: () => Date, route: string): NativeC
   }
 }
 
-async function projectImported(
+/** Stable IDs and native idempotency survive a crash between CRM commit and Work ACK. */
+function nativeImportContext(
+  workspaceId: string,
+  workId: string,
+  actorId: string,
+  command: NativeCommand,
+  now: () => Date,
+): NativeCommandContext {
+  const context = nativeContext(actorId, now, 'import:' + workId)
+  const hash = createHash('sha256').update(JSON.stringify(command)).digest('hex')
+  return {
+    ...context,
+    idempotencyKey: 'native-import-' + workId,
+    bodyHash: hash,
+    allocateId: (prefix) =>
+      prefix + '_' + createHash('sha256')
+        .update([workspaceId, workId, prefix].join('\0')).digest('hex').slice(0, 24),
+  }
+}
+
+/**
+ * Replay a bounded persisted batch. Native idempotency plus stable IDs are shared
+ * across API replicas; workspace Work commits ACK the same pending work record.
+ */
+export async function projectPendingNativeImports(
   records: NativeRecords,
   workspaceId: string,
-  actorId: string,
   repo: { work: () => WorkGateway },
-  created: readonly WorkRecord[],
   now: () => Date,
+  jobId?: string,
+  limit = 50,
+  actorAllowed?: (actorId: string) => Promise<boolean>,
 ): Promise<number> {
-  if (created.length === 0) return 0
-  const pipeline = created.some((record) => record.entityType === 'deal')
-    ? await defaultPipeline(records, workspaceId, actorId, now)
+  const pending = await repo.work().read((engine) => engine.pendingNativeImportProjections(limit, jobId))
+  if (pending.length === 0) return 0
+  // Authorization precedes *all* native commands, including default-pipeline creation.
+  // A revoked actor's outbox remains pending; it must not create an empty CRM pipeline.
+  const actionable: typeof pending = []
+  for (const item of pending) {
+    if (!actorAllowed || await actorAllowed(item.actorId)) actionable.push(item)
+  }
+  if (actionable.length === 0) return 0
+  const pipeline = actionable.some((item) => item.record.entityType === 'deal')
+    ? await defaultPipeline(records, workspaceId, actionable[0]!.actorId, now)
     : null
   let projected = 0
-  for (const record of created) {
-    const live = await repo
-      .work()
-      .read((engine) => engine.snapshot().records.find((item) => item.id === record.id))
-    if (!live || live.fields.nativeId) {
-      if (live?.fields.nativeId) projected += 1
-      continue
-    }
+  for (const { jobId: importId, record, actorId } of actionable) {
+    // Revalidate after upstream pipeline discovery; owner access can change during I/O.
+    if (actorAllowed && !(await actorAllowed(actorId))) continue
     const command = nativeCreate(record, pipeline)
     if (!command) continue
     try {
       const result = await records.run(
         workspaceId,
         command,
-        nativeContext(actorId, now, `import:${record.id}`),
+        nativeImportContext(workspaceId, record.id, actorId, command, now),
       )
-      const nativeId = result.kind === 'entity' ? idOf(result.body) : null
-      if (!nativeId) continue
-      await repo.work().commit(null, (engine) => {
-        engine.rememberNative(record.id, nativeId)
-        return { status: 200, body: { nativeId } }
-      })
+      const nativeId = result.kind === 'entity' || result.kind === 'replay'
+        ? idOf(result.body) : null
+      if (!nativeId) throw new Error('NATIVE_PROJECTION_RESULT_INVALID')
+      await repo.work().commit(null, (engine) => ({
+        status: 200,
+        body: engine.completeNativeImportProjection(importId, record.id, nativeId),
+      }))
       projected += 1
     } catch (error) {
-      if (!(error instanceof NativeRecordFailure)) throw error
+      if (error instanceof NativeRecordFailure) {
+        await repo.work().commit(null, (engine) => ({
+          status: 200,
+          body: engine.rejectNativeImportProjection(importId, record.id, error.code),
+        }))
+        continue
+      }
+      // DB and transport failures stay pending for the later reconciler.
+      throw error
     }
   }
   return projected
+}
+
+/** Reconcile a bounded number of persisted imports each sweep. */
+export async function reconcilePendingNativeImports(
+  store: TenantStore,
+  records: NativeRecords,
+  now: () => Date,
+  maxWorkspaces = 20,
+  canProcess?: (workspaceId: string) => Promise<boolean>,
+): Promise<number> {
+  const workspaceIds = await store.listWorkspaceIds()
+  if (!workspaceIds.length || maxWorkspaces <= 0) return 0
+  // Cover all tenants over successive windows, not the same lexical first 20 forever.
+  const first = (Math.floor(now().getTime() / 60_000) * maxWorkspaces) % workspaceIds.length
+  let total = 0
+  for (let offset = 0; offset < Math.min(maxWorkspaces, workspaceIds.length); offset += 1) {
+    const workspaceId = workspaceIds[(first + offset) % workspaceIds.length]!
+    try {
+      const repo = await store.forWorkspace(workspaceId)
+      const workspace = await repo.getWorkspace()
+      if ((workspace.status ?? 'active') !== 'active' ||
+          (canProcess && !(await canProcess(workspaceId)))) continue
+      total += await projectPendingNativeImports(
+        records, workspaceId, repo, now, undefined, 50,
+        async (actorId) => (await store.listMemberships(actorId)).some(
+          (membership) =>
+            membership.workspaceId === workspaceId &&
+            membership.status === 'active' &&
+            // A still-active member may have been demoted after submitting an import.
+            // The outbox bypasses HTTP gates, so recheck both permissions on every replay.
+            workspaceRoleHasPermission(membership.role, 'imports.create') &&
+            workspaceRoleHasPermission(membership.role, 'records.write'),
+        ),
+      )
+    } catch (error) {
+      // One broken tenant must not block recovery for every other tenant.
+      console.error('[work-import] native projection sweep deferred',
+        error instanceof Error ? error.name : 'unknown')
+    }
+  }
+  return total
 }
 
 function idOf(body: unknown): string | null {
@@ -734,19 +820,23 @@ async function defaultPipeline(
       return { id, stageId }
     }
   }
+  // Multiple API workers may race to create the initial pipeline. Share a stable
+  // workspace-scoped native idempotency key, including after a crash/retry.
+  const defaultCommand: Extract<NativeCommand, { type: 'create' }> = {
+    type: 'create', object: 'pipeline',
+    body: { name: 'Основная', stages: [{ name: 'Новые' }] },
+  }
   const created = await records.run(
     workspaceId,
-    {
-      type: 'create',
-      object: 'pipeline',
-      body: { name: 'Основная', stages: [{ name: 'Новые' }] },
-    },
-    nativeContext(actorId, now, 'import:default-pipeline'),
+    defaultCommand,
+    nativeImportContext(workspaceId, 'default-pipeline', actorId, defaultCommand, now),
   )
-  const id = created.kind === 'entity' ? idOf(created.body) : null
+  const id = created.kind === 'entity' || created.kind === 'replay'
+    ? idOf(created.body) : null
   if (!id) throw new NativeRecordFailure('validation', 'PIPELINE_REQUIRED', {})
   const stages =
-    created.kind === 'entity' && created.body && typeof created.body === 'object'
+    (created.kind === 'entity' || created.kind === 'replay') &&
+    created.body && typeof created.body === 'object'
       ? (created.body as { stages?: unknown }).stages
       : null
   return { id, stageId: Array.isArray(stages) ? idOf(stages[0]) : null }

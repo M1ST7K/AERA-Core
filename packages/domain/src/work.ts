@@ -1249,7 +1249,9 @@ export class WorkEngine {
       else if (input.entityType === 'catalog') this.importCatalog(row, rowNumber, accept, reject)
       else this.importEntity(input.entityType, row, rowNumber, accept, reject)
     })
-    const status = accepted === 0 ? 'failed' : rejected > 0 ? 'partial' : 'succeeded'
+    // The Work write is not native CRM success. Keep a pending projection partial.
+    const needsNativeProjection = input.nativeProjection === true && this.imported.length > 0
+    const status = accepted === 0 ? 'failed' : rejected > 0 || needsNativeProjection ? 'partial' : 'succeeded'
     const job: WorkImport = {
       id: this.ctx.id(),
       status,
@@ -1264,6 +1266,11 @@ export class WorkEngine {
       createdAt: this.ctx.now,
     }
     this.state.imports.push(job)
+    if (needsNativeProjection) {
+      for (const record of this.imported) this.state.links.push({
+        fromType: 'import_projection', fromId: job.id, toType: 'record', toId: record.id,
+      })
+    }
     this.audits.push(
       audit(this.ctx, 'work_import_finished', 'import', job.id, input.actorId, {
         status,
@@ -1314,6 +1321,66 @@ export class WorkEngine {
       }),
     )
     return { job, created: [] as WorkRecord[], audit: this.audits.at(-1) ?? null }
+  }
+
+  /** Persistent outbox: import↔work-record links are committed with the job. */
+  pendingNativeImportProjections(limit = 50, onlyJobId?: string) {
+    const pending: Array<{ jobId: string; record: WorkRecord; actorId: string }> = []
+    for (const link of this.state.links) {
+      if (pending.length >= limit) break
+      if (link.fromType !== 'import_projection' || link.toType !== 'record' ||
+          (onlyJobId && link.fromId !== onlyJobId)) continue
+      const job = this.state.imports.find((item) => item.id === link.fromId)
+      if (!job || job.status !== 'partial') continue
+      const record = this.state.records.find((item) => item.id === link.toId)
+      if (record && !record.fields.nativeId) {
+        pending.push({ jobId: job.id, record, actorId: job.createdBy })
+      }
+    }
+    return pending
+  }
+
+  /** A stable native CRM identity must be persisted before reporting success. */
+  completeNativeImportProjection(jobId: string, workId: string, nativeId: string) {
+    const job = this.state.imports.find((item) => item.id === jobId)
+    const link = this.state.links.find((item) =>
+      item.fromType === 'import_projection' && item.fromId === jobId &&
+      item.toType === 'record' && item.toId === workId)
+    if (!job || !link || !nativeId) throw new WorkError('NOT_FOUND', 'importProjection')
+    const record = this.state.records.find((item) => item.id === workId)
+    if (!record || (record.fields.nativeId && record.fields.nativeId !== nativeId))
+      throw new WorkError('CONFLICT', 'nativeId')
+    if (!record.fields.nativeId) this.rememberNative(workId, nativeId)
+    this.finalizeNativeImportProjection(jobId)
+    return job
+  }
+
+  /** Terminal validation failures remain explicitly partial, not endlessly retried. */
+  rejectNativeImportProjection(jobId: string, workId: string, code: string) {
+    const job = this.state.imports.find((item) => item.id === jobId)
+    const link = this.state.links.find((item) =>
+      item.fromType === 'import_projection' && item.fromId === jobId &&
+      item.toType === 'record' && item.toId === workId)
+    if (!job || !link) throw new WorkError('NOT_FOUND', 'importProjection')
+    link.toType = 'native_projection_failed'
+    if (!job.issues.some((issue) => issue.field === workId && issue.code === code)) {
+      job.issues.push({ row: null, field: workId, code })
+    }
+    this.finalizeNativeImportProjection(jobId)
+    return job
+  }
+
+  private finalizeNativeImportProjection(jobId: string) {
+    const job = this.state.imports.find((item) => item.id === jobId)
+    if (!job) return
+    const links = this.state.links.filter((link) =>
+      link.fromType === 'import_projection' && link.fromId === jobId)
+    const remaining = links.some((link) =>
+      link.toType === 'record' &&
+      !this.state.records.find((item) => item.id === link.toId)?.fields.nativeId)
+    if (remaining) { job.status = 'partial'; return }
+    const failed = links.some((link) => link.toType === 'native_projection_failed')
+    job.status = failed || job.rejectedRows > 0 ? 'partial' : 'succeeded'
   }
 
   getImport(id: string) {
@@ -1728,6 +1795,7 @@ export type ImportInput = {
   mode: 'entity' | 'contact_and_deal'
   rows: Array<Record<string, string>>
   actorId: string
+  nativeProjection?: boolean
 }
 
 export type SearchHit = {
