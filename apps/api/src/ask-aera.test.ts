@@ -2093,6 +2093,7 @@ describe('Ask AERA ordinary cross-provider REST records chat', () => {
     try {
       const res = await reply(app, workspaceId)
       expect(res.status).toBe(200)
+      expect(res.headers.get('cache-control')).toContain('no-store')
       const body = await res.json() as {
         kind: string; recognized: boolean; answer: string
         aiRequests: unknown
