@@ -1,5 +1,6 @@
 export * from './capabilities'
 export * from './ask-fields'
+export * from './ask-source-native'
 export * from './entities'
 export * from './healthcare'
 export * from './workspace'
