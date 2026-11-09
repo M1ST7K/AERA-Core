@@ -50,9 +50,9 @@ describe('native import outbox actor permission boundary', () => {
     expect(engine.pendingNativeImportProjections()).toHaveLength(1)
   })
 
-  it('does not replay a former importer after downgrade to an active read-only role', async () => {
+  it('does not replay a former importer after downgrade to an active member without CRM-write permission', async () => {
     const { engine, repo, job } = pendingDeal()
-    let role: 'viewer' | 'owner' = 'viewer'
+    let role: 'member' | 'owner' = 'member'
     const store = {
       listWorkspaceIds: async () => ['ws_1'],
       forWorkspace: async () => ({ ...repo, getWorkspace: async () => ({ status: 'active' }) }),
