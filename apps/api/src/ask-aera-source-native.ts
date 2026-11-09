@@ -250,3 +250,67 @@ export async function readAskRestResource(input: {
     rows, nextPage,
   }
 }
+
+
+/**
+ * Second, independent output allowlist: an adapter bug cannot smuggle a raw
+ * provider object, extra fields or credential into the authenticated API DTO.
+ */
+export function projectAskRestResourceResult(
+  result: AskRestResourceResult,
+  workspaceId: string,
+  args: AskRestResourceArgs,
+): AskRestResourceResult {
+  const permittedStates: AskRestResourceResult['state'][] = [
+    'unverified', 'permission_denied', 'rate_limited', 'auth_expired',
+    'provider_unavailable', 'unsupported', 'not_consented',
+  ]
+  if (!validAskRestResourceArgs(args) ||
+      result.workspaceId !== workspaceId ||
+      result.connectionId !== args.connectionId ||
+      result.resourceKey !== args.resourceKey ||
+      result.providerKey !== 'rest-api' ||
+      result.provenance !== 'live_declared_rest_resource' ||
+      !permittedStates.includes(result.state) ||
+      !result.fetchedAt || !Number.isFinite(Date.parse(result.fetchedAt)) ||
+      result.fieldPresenceVerified !== false ||
+      result.sourceCompletenessVerified !== false ||
+      result.providerTokenScopesVerified !== false ||
+      result.modelDisclosureAllowed !== false ||
+      result.rawDocumentsReturned !== false ||
+      !Array.isArray(result.rows) ||
+      result.rows.length > ASK_SOURCE_NATIVE_PAGE_SIZE ||
+      (result.state !== 'unverified' && result.rows.length > 0) ||
+      (result.nextPage !== null &&
+        (!Number.isInteger(result.nextPage) ||
+         result.nextPage < 0 || result.nextPage > ASK_REST_NATIVE_MAX_PAGE)))
+    throw new Error('ASK_REST_RESULT_SCOPE_VIOLATION')
+  const rows = result.rows.map((row) => {
+    if (!row || !row.fields || typeof row.fields !== 'object' ||
+        Array.isArray(row.fields))
+      throw new Error('ASK_REST_RESULT_ROW_VIOLATION')
+    const out: Record<string, string | number | boolean | null> = Object.create(null)
+    for (const field of args.fields)
+      out[field] = sanitizedScalar(row.fields[field])
+    return { fields: out }
+  })
+  return {
+    workspaceId,
+    connectionId: args.connectionId,
+    resourceKey: args.resourceKey,
+    providerKey: 'rest-api',
+    provenance: 'live_declared_rest_resource',
+    state: result.state,
+    reason: typeof result.reason === 'string' &&
+      /^[A-Z][A-Z0-9_]{0,99}$/.test(result.reason)
+      ? result.reason : 'PROVIDER_RESULT_UNVERIFIED',
+    fetchedAt: new Date(result.fetchedAt).toISOString(),
+    returnedRows: rows.length, rows,
+    nextPage: result.nextPage,
+    fieldPresenceVerified: false,
+    sourceCompletenessVerified: false,
+    providerTokenScopesVerified: false,
+    modelDisclosureAllowed: false,
+    rawDocumentsReturned: false,
+  }
+}
