@@ -596,6 +596,13 @@
       "when": 1794250001000,
       "tag": "0084_ask_moysklad_native_consents",
       "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1794250002000,
+      "tag": "0085_ask_source_native_consents",
+      "breakpoints": true
     }
   ]
 }
