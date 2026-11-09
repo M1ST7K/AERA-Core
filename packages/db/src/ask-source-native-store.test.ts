@@ -77,6 +77,83 @@ describe('Tenant- and resource-scoped REST native first-party consent', () => {
     } finally { await pg.close() }
   })
 
+
+  it('audits every successful native page only after locked owner, consent and source recheck', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      const grant = await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name', 'amount'],
+      })
+      const request = {
+        ...scope, actorId: ownerId,
+        revision: grant.revision, configDigest: grant.configDigest,
+        requestedFields: ['name'], returnedRows: 1,
+      }
+      expect(await store.auditRead(request)).toBe(true)
+      expect(await store.auditRead({ ...request, returnedRows: 0 })).toBe(true)
+      expect(await store.auditRead({
+        ...request, requestedFields: ['client.email'],
+      })).toBe(false)
+      expect(await store.auditRead({
+        ...request, actorId: 'foreign_actor',
+      })).toBe(false)
+      const reads = (await pg.db.select().from(s.auditLog))
+        .filter((row) => row.action === 'ASK_SOURCE_NATIVE_READ')
+      expect(reads).toHaveLength(2)
+      expect(reads.map((row) => row.details)).toEqual([
+        { purpose: 'first_party_answer', fieldCount: 1, returnedRows: 1,
+          resourceScope: 'one_live_rest_page' },
+        { purpose: 'first_party_answer', fieldCount: 1, returnedRows: 0,
+          resourceScope: 'one_live_rest_page' },
+      ])
+      expect(JSON.stringify(reads)).not.toMatch(
+        /name|client.email|PROVIDER_PRIVATE_ACCESS_TOKEN|PRIVATE_PERSON/,
+      )
+      await store.revoke({ ...scope, revokedBy: ownerId, at })
+      expect(await store.auditRead(request)).toBe(false)
+      expect((await pg.db.select().from(s.auditLog))
+        .filter((row) => row.action === 'ASK_SOURCE_NATIVE_READ')).toHaveLength(2)
+    } finally { await pg.close() }
+  })
+
+  it('refuses to audit a stale revision, changed source, or downgraded owner', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      const first = await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name', 'amount'],
+      })
+      const request = {
+        ...scope, actorId: ownerId, requestedFields: ['name'],
+        returnedRows: 1, revision: first.revision,
+        configDigest: first.configDigest,
+      }
+      const renewed = await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name'],
+      })
+      expect(await store.auditRead(request)).toBe(false)
+      expect(await store.auditRead({
+        ...request, revision: renewed.revision,
+      })).toBe(true)
+      await pg.db.update(s.connections).set({
+        config: { baseUrl: 'https://different-provider.example.com',
+          auth: { kind: 'bearer' }, resources: [resource] },
+      }).where(eq(s.connections.id, connectionId))
+      expect(await store.auditRead({
+        ...request, revision: renewed.revision,
+      })).toBe(false)
+      await pg.db.update(s.workspaceMemberships).set({ role: 'member' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      expect(await store.auditRead({
+        ...request, revision: renewed.revision,
+      })).toBe(false)
+      expect((await pg.db.select().from(s.auditLog))
+        .filter((row) => row.action === 'ASK_SOURCE_NATIVE_READ')).toHaveLength(1)
+    } finally { await pg.close() }
+  })
+
   it('denies grants if the actor lost owner status or resource uses a POST action', async () => {
     const { pg, store, at, expiresAt } = await fixture()
     try {

@@ -129,7 +129,7 @@ export function projectAskRestResourceRows(
 
 export type AskRestResourceReaderDeps = {
   runtime: IntegrationRuntime
-  grantStore: Pick<DrizzleAskSourceNativeStore, 'grantSummary'>
+  grantStore: Pick<DrizzleAskSourceNativeStore, 'grantSummary' | 'auditRead'>
   policy: EgressPolicy
   now: () => Date
   oauthClients?: OAuthClients
@@ -238,6 +238,15 @@ export async function readAskRestResource(input: {
   if (response.records.length > ASK_SOURCE_NATIVE_PAGE_SIZE)
     return { ...common, state: 'unsupported', reason: 'PROVIDER_PAGE_EXCEEDS_SAFE_LIMIT' }
   const rows = projectAskRestResourceRows(response.records, args.fields)
+  // The final owner, source and consent fence must be atomic with a durable,
+  // values-free audit. Do not release a successfully fetched page on failure.
+  const audited = await input.deps.grantStore.auditRead({
+    ...scope, actorId: input.actorId,
+    revision: grant.revision, configDigest: grant.configDigest,
+    requestedFields: args.fields, returnedRows: rows.length,
+  })
+  if (!audited)
+    return { ...common, state: 'not_consented', reason: 'OWNER_FIELD_GRANT_CHANGED_DURING_READ' }
   const nextPage = response.next &&
     (p.kind === 'page' || p.kind === 'offset') &&
     (args.page ?? 0) < ASK_REST_NATIVE_MAX_PAGE ? (args.page ?? 0) + 1 : null
