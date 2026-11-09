@@ -8,6 +8,7 @@ import {
   ASK_FIELD_CONSENT_CONFIRMATION,
   validAskFieldConsentBody,
   validAskFieldInspectArgs,
+  projectAskFieldInspection,
 } from './ask-aera-field-read'
 
 describe('ASK field/purpose authorization catalog', () => {
@@ -60,4 +61,51 @@ describe('ASK field/purpose authorization catalog', () => {
     expect(validAskFieldConsentBody({ ...valid, expiresAt: 'tomorrow' })).toBe(false)
     expect(validAskFieldConsentBody({ ...valid, fields: ['amount', 'customerEmail'] })).toBe(false)
   })
+
+  it('strips illicit adapter fields and internal grant revision before client output', () => {
+    const args = {
+      connectionId: 'conn_1', canonicalType: 'payment' as const,
+      recordId: 'rec_1',
+      fields: ['amount', 'displayLabel'] as Array<'amount' | 'displayLabel'>,
+    }
+    const providerRow = {
+      recordId: 'rec_1', connectionId: 'conn_1', canonicalType: 'payment' as const,
+      state: 'completed', occurredAt: '2026-11-09T09:00:00.000Z',
+      updatedAt: '2026-11-09T09:00:00.000Z',
+      fields: {
+        amount: {
+          amountMinor: 1200, currency: 'RUB',
+          secretInternalField: 'CREDENTIAL_LEAK',
+        },
+        displayLabel: 'Authorized private label',
+        identifiers: [{ email: 'PRIVATE_PERSON@EXAMPLE.TEST' }],
+        clickIds: { gclid: 'PRIVATE_CLICK_ID' },
+      },
+      accessToken: 'SECRET_TOKEN',
+      grantRevision: 'PRIVATE_GRANT_REVISION',
+      modelDisclosureAllowed: false as const,
+      providerTokenPermissionsVerified: false as const,
+      sourceCompletenessVerified: false as const,
+      provenance: 'stored_canonical_record' as const,
+    }
+    const result = projectAskFieldInspection(providerRow, args)
+    expect(result.fields).toEqual({
+      amount: { amountMinor: 1200, currency: 'RUB' },
+      displayLabel: 'Authorized private label',
+    })
+    expect(JSON.stringify(result)).not.toMatch(
+      /CREDENTIAL_LEAK|PRIVATE_PERSON|PRIVATE_CLICK|SECRET_TOKEN|GRANT_REVISION|identifiers|accessToken/,
+    )
+    expect(result.modelDisclosureAllowed).toBe(false)
+    expect(() => projectAskFieldInspection({
+      ...providerRow, connectionId: 'foreign_connection',
+    }, args)).toThrow('ASK_FIELD_READ_SCOPE_VIOLATION')
+    expect(projectAskFieldInspection({
+      ...providerRow, fields: {
+        amount: { amountMinor: '1200', currency: 'RUB',
+          raw: 'PRIVATE_AMOUNT' },
+      },
+    }, args).fields.amount).toBeNull()
+  })
+
 })
