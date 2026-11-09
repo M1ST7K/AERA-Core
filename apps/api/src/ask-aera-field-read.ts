@@ -7,7 +7,7 @@ import type { DrizzleAskFieldReadStore } from '@aera/db'
 
 /** This entire reader remains server-side; no arbitrary field/provider access. */
 export type AskFieldReadReader = Pick<
-  DrizzleAskFieldReadStore, 'grant' | 'revoke' | 'grantSummary' | 'inspect'
+  DrizzleAskFieldReadStore, 'grant' | 'revoke' | 'grantSummary' | 'inspect' | 'invalidateRevision'
 >
 export type AskFieldInspectArgs = {
   connectionId: string
