@@ -29,6 +29,7 @@ import {
   DrizzleExternalWriteApprovalStore,
   DrizzleMoyskladReadStore,
   DrizzleAskMoyskladNativeStore,
+  DrizzleAskSourceNativeStore,
   MoyskladReadCipher,
   DrizzleCommerceBookStore,
   DrizzleMaxStore,
@@ -118,6 +119,7 @@ import {
   SmtpVerificationMailer,
 } from './email'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
+import { readAskRestResource } from './ask-aera-source-native'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerPlatformRoutes } from './platform'
 import { MaxClient } from './max'
@@ -635,6 +637,11 @@ export async function bootstrapProductionApi(
   const askMoyskladNative = moyskladArchiveCipher
     ? new DrizzleAskMoyskladNativeStore(pg.db, moyskladArchiveCipher)
     : undefined
+  // Safe REST GET resources share one consent authority; disabled until
+  // provider-specific security acceptance and separately authorized deployment.
+  const askSourceNative = process.env['AERA_ASK_REST_NATIVE_ENABLED'] === 'true'
+    ? new DrizzleAskSourceNativeStore(pg.db)
+    : undefined
   const app = createApp({
     runtime,
     auth,
@@ -802,6 +809,17 @@ export async function bootstrapProductionApi(
     forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db),
     askHistory: new DrizzleAskAeraHistoryStore(pg.db),
     askFieldReader: new DrizzleAskFieldReadStore(pg.db),
+    ...(askSourceNative ? {
+      sourceNativeGrants: askSourceNative,
+      sourceNativeRead: ({ repo, actorId, args }) => readAskRestResource({
+        repo, actorId, args,
+        deps: {
+          runtime, grantStore: askSourceNative,
+          policy: config.restEgress, now,
+          ...(options.oauth?.clients ? { oauthClients: options.oauth.clients } : {}),
+        },
+      }),
+    } : {}),
     ...(askMoyskladNative ? { askMoyskladNative } : {}),
     ...(moyskladArchive ? { moyskladScopeReader: moyskladArchive } : {}),
     checkout,
