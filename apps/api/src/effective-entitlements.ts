@@ -373,15 +373,17 @@ export function registerEffectiveEntitlementRoutes(
         throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
       if (!deps.askFieldReader)
         throw new HttpError(503, 'ASK_FIELD_READER_UNAVAILABLE', 'errors.unavailable')
-      const connectionId = c.req.param('connectionId')
-      const canonicalType = c.req.param('canonicalType')
-      if (!validAskFieldInspectArgs({
-        connectionId, canonicalType, recordId: 'fixture',
+      const scope = {
+        connectionId: c.req.param('connectionId'),
+        canonicalType: c.req.param('canonicalType'),
+        recordId: 'fixture',
         fields: ['displayLabel'],
-      }))
+      }
+      if (!validAskFieldInspectArgs(scope))
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
           canonicalType: 'INVALID',
         })
+      const { connectionId, canonicalType } = scope
       await requireProductAccess(repo.workspaceId, 'read', {
         ...(deps.billing ? { billing: deps.billing } : {}), now,
       })
@@ -408,15 +410,17 @@ export function registerEffectiveEntitlementRoutes(
       await requireProductAccess(repo.workspaceId, 'write', {
         ...(deps.billing ? { billing: deps.billing } : {}), now,
       })
-      const connectionId = c.req.param('connectionId')
-      const canonicalType = c.req.param('canonicalType')
-      if (!validAskFieldInspectArgs({
-        connectionId, canonicalType, recordId: 'fixture',
+      const scope = {
+        connectionId: c.req.param('connectionId'),
+        canonicalType: c.req.param('canonicalType'),
+        recordId: 'fixture',
         fields: ['displayLabel'],
-      }))
+      }
+      if (!validAskFieldInspectArgs(scope))
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
           canonicalType: 'INVALID',
         })
+      const { connectionId, canonicalType } = scope
       const fresh = await requireWorkspaceRead(c)
       if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
           fresh.actorRole !== actorRole)
