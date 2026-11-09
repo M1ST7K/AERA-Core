@@ -678,10 +678,12 @@ describe('legacy active connection dedup preflight', () => {
     const incoming = config('pipedrive', 'https://newname.pipedrive.com/api/v2', '/deals', {
       auth: { kind: 'oauth2', client: 'pipedrive' },
     })
-    const previous = old('legacy', 'pipedrive', 'https://acme.pipedrive.com/api/v2', '/deals', 'connected', {
+    const previous = {
+      ...old('legacy', 'pipedrive', 'https://acme.pipedrive.com/api/v2', '/deals', 'connected', {
+        auth: { kind: 'api_key_header', headerName: 'x-api-token' },
+      }),
       sourceIdentity: 'rest-api:catalog:pipedrive:acme.pipedrive.com',
-      auth: { kind: 'api_key_header', headerName: 'x-api-token' },
-    })
+    }
     const vault = vi.fn(async () => ({ apiKey: 'old-fixture' }))
     const transport: RestTransport = async (req) => ({
       status: 200,
