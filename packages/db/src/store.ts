@@ -1193,7 +1193,7 @@ export class DrizzleTenantStore implements TenantStore {
           W(s.canonicalRecords),
           eq(s.canonicalRecords.deleted, false),
           inArray(s.canonicalRecords.connectionId, query.connectionIds),
-          inArray(s.canonicalRecords.canonicalType, CANONICAL_TYPES),
+          inArray(s.canonicalRecords.canonicalType, [...CANONICAL_TYPES]),
           gte(s.canonicalRecords.occurredAt, query.from),
           lt(s.canonicalRecords.occurredAt, query.to),
           ...(query.canonicalType ? [
