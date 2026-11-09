@@ -507,6 +507,12 @@ export function registerPlatformRoutes(
     if (!membership || membership.status !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     const repo = await deps.store.forWorkspace(workspaceId)
+    // SSO completion is an authentication route, not a platform permission route;
+    // it still MUST enforce the same active-workspace invariant as authorize().
+    // Check before reading/consuming an assertion or minting a session.
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     const body = await jsonObject(c)
     const assertion = await repo.getAssertion(stringField(body, 'assertionId', { max: 80 }) ?? '')
     const profile = await deps.profiles.getUser(userId)

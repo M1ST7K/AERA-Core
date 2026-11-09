@@ -593,9 +593,10 @@ export type DataQualityDto = {
 export type RevenueDto = {
   currency: string
   metrics: MetricDto[]
-  daily: Array<{ date: string; verifiedPaid: number; refunded: number }>
-  byConnection: Array<{ connectionId: string; verifiedPaid: number }>
-  byProduct: Array<{ label: string; verifiedPaid: number }>
+  /** Null means a reported payment/refund has no usable amount; never coerce it to zero. */
+  daily: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
+  byConnection: Array<{ connectionId: string; verifiedPaid: number | null }>
+  byProduct: Array<{ label: string; verifiedPaid: number | null }>
   conflicts: Array<{ concept: string; count: number }>
   limitations?: DimensionLimitationDto[]
 }

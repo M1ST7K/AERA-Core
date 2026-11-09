@@ -116,9 +116,9 @@ export type SourceRow = {
 }
 
 export type RevenueBreakdown = {
-  daily: Array<{ date: string; verifiedPaid: number; refunded: number }>
-  byConnection: Array<{ connectionId: string; verifiedPaid: number }>
-  byProduct: Array<{ label: string; verifiedPaid: number }>
+  daily: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
+  byConnection: Array<{ connectionId: string; verifiedPaid: number | null }>
+  byProduct: Array<{ label: string; verifiedPaid: number | null }>
 }
 
 /**
@@ -327,8 +327,10 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     'marketing_performance',
   )
 
-  const sum = (values: Array<number | null>) => values.reduce<number>((s, v) => s + (v ?? 0), 0)
-  const ratio = (a: number, b: number) => (b === 0 ? null : a / b)
+  const sum = (values: Array<number | null>): number | null =>
+    values.reduce<number | null>((total, value) => addKnownAmounts(total, value), 0)
+  const ratio = (a: number | null, b: number | null) =>
+    a === null || b === null || b === 0 ? null : a / b
 
   const payments = resolution.payments.filter((p) => inPeriod(p.record.occurredAt))
   const refunds = resolution.refunds.filter((p) => inPeriod(p.record.occurredAt))
@@ -445,7 +447,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [paidSources],
       'DERIVED',
-      () => verifiedPaid - refunded,
+      () => verifiedPaid === null || refunded === null ? null : verifiedPaid - refunded,
       {
         revenueType: 'NET_VERIFIED_REVENUE',
       },
@@ -482,7 +484,9 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       () => attributedPaid,
       {
         revenueType: 'ATTRIBUTED_VERIFIED_REVENUE',
-        ...(verifiedTotal > 0 ? { coverage: attributedPaid / verifiedTotal } : {}),
+        ...(verifiedTotal !== null && attributedPaid !== null && verifiedTotal > 0
+          ? { coverage: attributedPaid / verifiedTotal }
+          : {}),
       },
     ),
     customers: metric(
@@ -509,7 +513,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [paidSources, outcomeSources],
       'DERIVED',
-      () => (completed.length ? Math.round(verifiedPaid / completed.length) : null),
+      () => (completed.length && verifiedPaid !== null ? Math.round(verifiedPaid / completed.length) : null),
       { outcomeBased: true },
     ),
     lead_to_committed_rate: metric(
@@ -589,7 +593,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'ratio',
       [spendSources, paidSources],
       'DERIVED',
-      () => (spend.total > 0 ? (verifiedPaid - spend.total) / spend.total : null),
+      () => (spend.total > 0 && verifiedPaid !== null ? (verifiedPaid - spend.total) / spend.total : null),
       { spendBased: true },
     ),
     weighted_pipeline_revenue: metric(
@@ -614,12 +618,14 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
         : [paidSources],
       'ESTIMATED',
       () =>
-        projectedMonth({
-          paidMinor: verifiedPaid,
-          paidAvailable: paidSources.connections.length > 0,
-          pipeline,
-          hasOutcomeSource: expectedSources.connections.length > 0,
-        }),
+        paidSources.connections.length > 0 && verifiedPaid === null
+          ? null
+          : projectedMonth({
+              paidMinor: verifiedPaid,
+              paidAvailable: paidSources.connections.length > 0,
+              pipeline,
+              hasOutcomeSource: expectedSources.connections.length > 0,
+            }),
       { outcomeBased: true },
     ),
   }
@@ -667,6 +673,14 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     unmatchedPaymentCount: payments.filter((p) => p.clusterId === null).length,
     reconciliation: projectReconciliation(graph, resolution),
   }
+}
+
+/** A missing monetary input invalidates its bucket rather than silently becoming 0. */
+function addKnownAmounts(left: number | null, right: number | null): number | null {
+  if (left === null || right === null || !Number.isSafeInteger(left) || !Number.isSafeInteger(right))
+    return null
+  const result = left + right
+  return Number.isSafeInteger(result) ? result : null
 }
 
 /** Adaptive funnel: stages come from capabilities, never from a fixed template (blueprint §35). */
@@ -764,7 +778,7 @@ function buildSources(
   for (const p of payments) {
     const channel = isAttributed(p.attribution) ? p.attribution!.channel.key : UNATTRIBUTED_CHANNEL
     const r = row(channel)
-    r.verifiedRevenue = (r.verifiedRevenue ?? 0) + (p.amountBase ?? 0)
+    r.verifiedRevenue = addKnownAmounts(r.verifiedRevenue, p.amountBase)
   }
   for (const r of rows.values()) {
     r.leadToCompletedRate = r.intents ? r.completed / r.intents : null
@@ -791,24 +805,29 @@ function buildRevenue(
   refunds: Resolution['refunds'],
   resolution: Resolution,
 ): RevenueBreakdown {
-  const daily = new Map<string, { verifiedPaid: number; refunded: number }>()
+  const daily = new Map<string, { verifiedPaid: number | null; refunded: number | null }>()
   const day = (iso: string) => {
     const key = iso.slice(0, 10)
     if (!daily.has(key)) daily.set(key, { verifiedPaid: 0, refunded: 0 })
     return daily.get(key)!
   }
-  for (const p of payments) day(p.record.occurredAt).verifiedPaid += p.amountBase ?? 0
-  for (const r of refunds) day(r.record.occurredAt).refunded += r.amountBase ?? 0
+  for (const p of payments) {
+    const bucket = day(p.record.occurredAt)
+    bucket.verifiedPaid = addKnownAmounts(bucket.verifiedPaid, p.amountBase)
+  }
+  for (const refund of refunds) {
+    const bucket = day(refund.record.occurredAt)
+    bucket.refunded = addKnownAmounts(bucket.refunded, refund.amountBase)
+  }
 
-  const byConnection = new Map<string, number>()
-  for (const p of payments)
-    byConnection.set(
-      p.record.connectionId,
-      (byConnection.get(p.record.connectionId) ?? 0) + (p.amountBase ?? 0),
-    )
+  const byConnection = new Map<string, number | null>()
+  for (const p of payments) {
+    const previous = byConnection.get(p.record.connectionId)
+    byConnection.set(p.record.connectionId, addKnownAmounts(previous === undefined ? 0 : previous, p.amountBase))
+  }
 
   const clusterById = new Map(resolution.outcomes.map((o) => [o.cluster.id, o]))
-  const byProduct = new Map<string, number>()
+  const byProduct = new Map<string, number | null>()
   const productLabel = (o: ResolvedOutcome | undefined) => {
     for (const member of o?.cluster.members ?? []) {
       const ref = member.relations.product
@@ -825,7 +844,8 @@ function buildRevenue(
   }
   for (const p of payments) {
     const label = productLabel(p.clusterId ? clusterById.get(p.clusterId) : undefined) ?? 'unmapped'
-    byProduct.set(label, (byProduct.get(label) ?? 0) + (p.amountBase ?? 0))
+    const previous = byProduct.get(label)
+    byProduct.set(label, addKnownAmounts(previous === undefined ? 0 : previous, p.amountBase))
   }
 
   return {
@@ -837,7 +857,11 @@ function buildRevenue(
       .sort((a, b) => a.connectionId.localeCompare(b.connectionId)),
     byProduct: [...byProduct.entries()]
       .map(([label, verifiedPaid]) => ({ label, verifiedPaid }))
-      .sort((a, b) => b.verifiedPaid - a.verifiedPaid || a.label.localeCompare(b.label)),
+      .sort((a, b) =>
+        a.verifiedPaid === null
+          ? b.verifiedPaid === null ? a.label.localeCompare(b.label) : 1
+          : b.verifiedPaid === null ? -1 : b.verifiedPaid - a.verifiedPaid || a.label.localeCompare(b.label),
+      ),
   }
 }
 
@@ -906,17 +930,17 @@ function buildCampaigns(
     if (row.utmCampaign) claims.set(row.utmCampaign, (claims.get(row.utmCampaign) ?? 0) + 1)
   for (const row of rows.values()) {
     if (!row.utmCampaign || claims.get(row.utmCampaign) !== 1) continue
-    let revenue = 0
+    let revenue: number | null = 0
     for (const p of payments) {
       if (!isAttributed(p.attribution) || !p.attribution?.sessionId) continue
       const session = input.graph.records.get(p.attribution.sessionId)
       const utm = session?.attributes.utm ?? {}
       if (utmKey(utm.campaign) !== row.utmCampaign) continue
       if (row.utmSource && utmKey(utm.source) !== row.utmSource) continue
-      revenue += p.amountBase ?? 0
+      revenue = addKnownAmounts(revenue, p.amountBase)
     }
     row.attributedRevenue = revenue
-    row.romi = row.spend > 0 ? (revenue - row.spend) / row.spend : null
+    row.romi = row.spend > 0 && revenue !== null ? (revenue - row.spend) / row.spend : null
   }
   return [...rows.values()]
     .map(({ utmSource: _utmSource, ...row }) => row)

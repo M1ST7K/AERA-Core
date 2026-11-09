@@ -239,11 +239,19 @@ function parseEntityMap(raw: unknown, prefix: string, errors: ConfigErrors): Ent
 
 export function parseFieldMaps(raw: unknown): ParseResult<Record<string, EntityFieldMap>> {
   const errors: ConfigErrors = {}
-  const result: Record<string, EntityFieldMap> = {}
+  // A null-prototype result avoids built-in setters such as __proto__.
+  const result = Object.create(null) as Record<string, EntityFieldMap>
   if (!isRecord(raw) || Object.keys(raw).length > 10)
     return { ok: false, errors: { fieldMaps: 'INVALID' } }
-  for (const [key, value] of Object.entries(raw))
+  const resourceKey = /^[a-z][a-z0-9_]{0,39}$/
+  const forbidden = new Set(['__proto__', 'constructor', 'prototype'])
+  for (const [key, value] of Object.entries(raw)) {
+    if (!resourceKey.test(key) || forbidden.has(key)) {
+      errors[`fieldMaps.${key}`] = 'INVALID_KEY'
+      continue
+    }
     result[key] = parseEntityMap(value, `fieldMaps.${key}`, errors)
+  }
   return Object.keys(errors).length ? { ok: false, errors } : { ok: true, value: result }
 }
 
@@ -257,7 +265,9 @@ export function parseStatusMaps(raw: unknown): ParseResult<MappingProfile['statu
       errors[`statusMaps.${type}`] = 'UNSUPPORTED_ENTITY_TYPE'
       continue
     }
-    const entries: Record<string, OutcomeState> = {}
+    // Provider-native status values may legally be "constructor" or "__proto__".
+    // Preserve them as data without invoking Object.prototype setters.
+    const entries = Object.create(null) as Record<string, OutcomeState>
     for (const [native, state] of Object.entries(map).slice(0, 200)) {
       if (native.length > 256 || !OUTCOME_STATES.includes(state as OutcomeState))
         errors[`statusMaps.${type}.${native}`] = 'INVALID'
