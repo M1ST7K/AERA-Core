@@ -589,6 +589,13 @@
       "when": 1794250000000,
       "tag": "0083_ask_field_read_consents",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1794250001000,
+      "tag": "0084_ask_moysklad_native_consents",
+      "breakpoints": true
     }
   ]
 }
