@@ -59,12 +59,23 @@ export function askConsentedRecordDetailQuestion(message: string):
   if (message.length > 500 ||
       !/(?:покажи|расскажи|сколько|каков|какой|что|данные|детал|сумм|статус|show|what|amount|status|details)/iu.test(message))
     return null
-  const recordId = RECORD.exec(message)?.[1]
-  const connectionId = CONNECTION.exec(message)?.[1]
-  const type = TYPES.find((entry) => entry.match.test(message))?.type
-  if (!recordId || !connectionId || !type) return null
+  const recordMatch = RECORD.exec(message)
+  const sourceMatch = CONNECTION.exec(message)
+  const recordId = recordMatch?.[1]
+  const connectionId = sourceMatch?.[1]
+  if (!recordId || !connectionId || !recordMatch || !sourceMatch) return null
+  // Never infer an entity type or requested field from attacker-controlled IDs
+  // such as source_payment or record_name. Require actual question words.
+  const parts = message.split('')
+  for (const match of [recordMatch, sourceMatch]) {
+    const start = match.index + match[0].lastIndexOf(match[1]!)
+    for (let i = start; i < start + match[1]!.length; i++) parts[i] = ' '
+  }
+  const words = parts.join('')
+  const type = TYPES.find((entry) => entry.match.test(words))?.type
+  if (!type) return null
   const fields = new Set<AskCanonicalField>()
-  for (const intent of FIELD_INTENTS) if (intent.match.test(message))
+  for (const intent of FIELD_INTENTS) if (intent.match.test(words))
     for (const field of intent.fields)
       if ((ASK_CANONICAL_FIELD_TYPES[field] as readonly string[]).includes(type))
         fields.add(field)
