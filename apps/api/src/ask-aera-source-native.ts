@@ -4,7 +4,7 @@ import {
   validAskSourceNativeFields,
 } from '@aera/domain'
 import {
-  createRestClient, isValidPath, parseRestConfig,
+  createRestClient, parseRestConfig,
   REST_CONNECTOR_KEY, type EgressPolicy, type RestTransport, type RestResource,
 } from '@aera/connector-rest'
 import type { OAuthClients } from '@aera/connector-sdk'
@@ -57,7 +57,7 @@ export function safeAskRestResource(resource: RestResource): boolean {
     resource.pageSize > 0 && resource.pageSize <= 200 &&
     (!resource.fixedPageSize ||
       resource.fixedPageSize <= ASK_SOURCE_NATIVE_PAGE_SIZE) &&
-    isValidPath(resource.path)
+    resource.path.startsWith('/') && !resource.path.startsWith('//')
 }
 
 export function validAskRestResourceArgs(input: unknown): input is AskRestResourceArgs {
