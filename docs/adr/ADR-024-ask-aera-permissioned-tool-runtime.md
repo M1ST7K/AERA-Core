@@ -25,13 +25,16 @@ and a minimal audit with tool name and status, not payload.
 
 ## External model boundary
 
-Free-form Cloud.ru prompts receive only server-calculated labelled KPI metrics,
+Automatic fact enrichment for Cloud.ru supplies only labelled KPI metrics,
 optionally coarsened visit/page-view totals when both analytics and integrations
-permissions are present, and coarse source counts. Customer names, deals,
-individual connection labels/IDs, UTM free text, archived records and
-provider tokens do NOT enter this path. Existing current-main direct
-source-coverage diagnostics remain subject to their original dual permission
-gate and are **not replaced**.
+permissions are present, and coarse source counts. It does not inject customer/
+deal names, individual connection labels/IDs, UTM free text, archived records or
+provider tokens. **The user-written question and permitted same-session chat
+history are still transmitted to the model** as part of the existing Ask service;
+this phase does not claim they contain no personal information or establish new
+lawful bases for processing. Existing current-main direct source-coverage
+diagnostics remain subject to their original dual permission gate and are
+**not replaced**.
 
 ## Deliberately deferred
 
