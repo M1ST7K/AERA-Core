@@ -1075,8 +1075,12 @@ export class MemoryTenantStore implements TenantStore {
             occurredAt: record.occurredAt, updatedAt: record.updatedAt,
           })
         }
+        // Match the keyset comparison (>, <) instead of localeCompare,
+        // whose collation can reorder punctuation and duplicate/miss pages.
         candidates.sort((a, b) =>
-          b.occurredAt.localeCompare(a.occurredAt) || b.id.localeCompare(a.id))
+          a.occurredAt === b.occurredAt
+            ? a.id === b.id ? 0 : a.id > b.id ? -1 : 1
+            : a.occurredAt > b.occurredAt ? -1 : 1)
         return {
           rows: candidates.slice(0, query.limit),
           hasMore: candidates.length > query.limit,
