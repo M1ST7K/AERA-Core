@@ -716,7 +716,7 @@ export async function projectPendingNativeImports(
   }
   if (actionable.length === 0) return 0
   const pipeline = actionable.some((item) => item.record.entityType === 'deal')
-    ? await defaultPipeline(records, workspaceId, actionable[0]!.actorId, now)
+    ? await defaultPipeline(records, workspaceId, actionable[0]!.actorId, now, actorAllowed)
     : null
   let projected = 0
   for (const { jobId: importId, record, actorId } of actionable) {
@@ -809,7 +809,8 @@ async function defaultPipeline(
   workspaceId: string,
   actorId: string,
   now: () => Date,
-): Promise<{ id: string; stageId: string | null }> {
+  actorAllowed?: (actorId: string) => Promise<boolean>,
+): Promise<{ id: string; stageId: string | null } | null> {
   const listed = await records.run(
     workspaceId,
     { type: 'list', object: 'pipeline', query: EMPTY_LIST },
@@ -824,6 +825,11 @@ async function defaultPipeline(
       return { id, stageId }
     }
   }
+  // The actor could be revoked while the preceding list call is in flight.
+  // A subsequent native pipeline CREATE needs a fresh RBAC/account check.
+  // Leave pending work untouched if permission has gone away.
+  if (actorAllowed && !(await actorAllowed(actorId))) return null
+
   // Multiple API workers may race to create the initial pipeline. Share a stable
   // workspace-scoped native idempotency key, including after a crash/retry.
   const defaultCommand: Extract<NativeCommand, { type: 'create' }> = {

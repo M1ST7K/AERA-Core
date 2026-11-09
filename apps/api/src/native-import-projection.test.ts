@@ -84,6 +84,31 @@ describe('native import outbox actor permission boundary', () => {
     expect(commands).toEqual(['list', 'create'])
   })
 
+  it('never creates the default pipeline after import permission is revoked during lookup', async () => {
+    const { engine, repo, job } = pendingDeal()
+    let actorAllowed = true
+    const commands: string[] = []
+    const records = {
+      run: async (_workspaceId: string, command: { type: string; object: string }) => {
+        commands.push(command.type + ':' + command.object)
+        if (command.type === 'list') {
+          // The actor is downgraded while the DB pipeline lookup is in flight.
+          actorAllowed = false
+          return { kind: 'list', body: { items: [] } }
+        }
+        throw new Error('Unauthorized native pipeline creation')
+      },
+    } as unknown as Parameters<typeof projectPendingNativeImports>[0]
+    const projected = await projectPendingNativeImports(
+      records, 'ws_1', repo, () => new Date(), job.id, 50,
+      async () => actorAllowed,
+    )
+    expect(projected).toBe(0)
+    expect(commands).toEqual(['list:pipeline'])
+    expect(engine.getImport(job.id)?.status).toBe('partial')
+    expect(engine.pendingNativeImportProjections()).toHaveLength(1)
+  })
+
   it('rechecks permission after pipeline lookup, before creating a native row', async () => {
     const { engine, repo, job } = pendingDeal()
     let checked = 0
