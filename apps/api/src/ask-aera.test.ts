@@ -2,6 +2,7 @@ import { AuthError, type AuthService } from '@aera/auth'
 import { parseRestConfig } from '@aera/connector-rest'
 import {
   MVP_ENTITLEMENTS,
+  defineCapabilities,
   type AiRequestMeter,
   type AiRequestUsage,
   type BillingReader,
@@ -764,8 +765,15 @@ describe('ADR-024 model input minimization', () => {
       const repo = await original(id)
       vi.spyOn(repo, 'listConnections').mockResolvedValue([{
         id: 'PRIVATE_CONN_ID_TOKEN', workspaceId,
-        providerKey: 'unknown', displayName: 'PRIVATE_SOURCE_NAME_TOKEN',
-        health: { status: 'healthy' },
+        kind: 'business', position: 1,
+        providerKey: 'rest-api', providerVersion: '1',
+        displayName: 'PRIVATE_SOURCE_NAME_TOKEN',
+        accountDescriptor: 'account',
+        category: 'erp',
+        capabilities: defineCapabilities({ products: true, orders: true }),
+        health: { status: 'healthy', errorCount: 0 },
+        createdAt: NOW.toISOString(),
+        config: { template: 'generic-rest' },
       } as unknown as Connection])
       return repo
     })
