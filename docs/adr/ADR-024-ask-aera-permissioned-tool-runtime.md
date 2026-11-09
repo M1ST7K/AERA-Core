@@ -139,6 +139,36 @@ or complete #402/#368/#401 until explicit live owner/token/consent, 403/429,
 retention, data-reconciliation and legal/provider acceptance succeed.
 The new DB migration 0084 is code-only until separately authorized deployment.
 
+## Follow-up: direct business-field questions with the existing owner grant (2026-11-09)
+
+ASK's normal chat path now handles **explicit exact-record field questions** in
+the first party: for example, the amount of a specific payment or the native
+status of a specific order, with both the canonical AERA record ID and source
+connection ID supplied by the user. The server recognizes a **closed
+canonical entity type + supported field intent**; free-form SQL, arbitrary
+provider paths, fuzzy identity matching and implicitly reading all fields are
+still prohibited. The question maps directly to the existing `records.inspect`
+tool, with the caller's authenticated actor ID, owner-only compound permissions,
+matching live field grant and separate DB owner/connection/record/revision checks.
+No new grant is inferred from a question.
+
+This deliberately **does not reuse** the older standalone
+`feat/ask-canonical-business-facts-20261109` approach as-is: reading
+`getCanonicalBusinessFact` values solely on generic analytics permissions
+would bypass the independent per-field owner authorization introduced in #479.
+The first-party answer lists only granted requested scalar values, clearly
+identifies minor currency units, and marks provider reconciliation, paid-revenue
+verification and AI disclosure as unverified. Missing consent is an unavailable
+result, never guessed from a metric. Recognized `sources` answers are kept
+out of external-model history; back-end chat routes repeat session/role/product
+authorization after field reads.
+
+Chat messages lacking the server's field reader cannot unlock values; client
+integrations still need their own UX under their separate repositories.
+This addition does not supply unapproved provider-native fields, write actions,
+owner consents, SKU reconciliations, full #402 coverage, or production acceptance.
+Tests are fixtures until executed on the exact SHA.
+
 ## External model boundary
 
 Automatic fact enrichment for Cloud.ru supplies only labelled KPI metrics,
