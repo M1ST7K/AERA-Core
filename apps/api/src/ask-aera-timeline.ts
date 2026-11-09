@@ -198,6 +198,10 @@ export function askTimelineQuestion(message: string):
   { days: 7 | 30 | 90; canonicalType?: CanonicalType } | null {
   if (message.length > 500) return null
   const text = message.toLocaleLowerCase().replaceAll('ё', 'е')
+  // Product rankings and native documents require distinct provider evidence.
+  // A record timeline must never impersonate either of those capabilities.
+  if (/(?:топ|рейтинг|лидер|сам.{0,15}прода|best.?sell|top.?sell|документ|накладн|проводк)/iu
+      .test(text)) return null
   const recent = /(?:покажи|показать|выведи|перечисли|список|последни[ех]|свежи[хе]|show|list|latest|recent)/iu
   const generic = /(?:запис|событи|records?|events?)/iu
   const types: Array<[RegExp, CanonicalType]> = [
@@ -211,7 +215,7 @@ export function askTimelineQuestion(message: string):
     [/реклам|маркетинг|marketing/iu, 'marketing_performance'],
     [/визит|посещени|sessions?/iu, 'web_session'],
     [/сотрудник|staff/iu, 'staff_member'],
-    [/склад|точк|locations?/iu, 'location'],
+    [/(?<![а-я])склад(?:ы|ов|ах)?(?![а-я])|точк|locations?/iu, 'location'],
     [/сделк|opportunities?/iu, 'opportunity'],
     [/брон|bookings?/iu, 'booking'],
   ]
