@@ -10,6 +10,7 @@ import {
   type SavedChart,
   type AnalyticsView,
   type CanonicalRecord,
+  OUTCOME_STATES,
   type CanonicalType,
   type OutcomeState,
   type Connection,
@@ -44,6 +45,8 @@ import {
   PENDING_SYNC_STATES,
   validateCanonicalCountQuery,
   validateCanonicalTimelineQuery,
+  safeCanonicalMoney,
+  type CanonicalBusinessFact,
   type CanonicalCountGroup,
   type CanonicalTimelineRow,
   type DataQualityInput,
@@ -1221,6 +1224,52 @@ export class DrizzleTenantStore implements TenantStore {
           })),
           hasMore: rows.length > query.limit,
         }
+      },
+
+      async getCanonicalBusinessFact(connectionId, recordId) {
+        if (!connectionId || !recordId || connectionId.length > 128 ||
+            recordId.length > 256)
+          throw new Error('Invalid canonical business fact identity')
+        const [row] = await db.select({
+          id: s.canonicalRecords.id,
+          connectionId: s.canonicalRecords.connectionId,
+          canonicalType: s.canonicalRecords.canonicalType,
+          occurredAt: s.canonicalRecords.occurredAt,
+          updatedAt: s.canonicalRecords.updatedAt,
+          state: s.canonicalRecords.state,
+          amountMinor: s.canonicalRecords.amountMinor,
+          amountCurrency: s.canonicalRecords.amountCurrency,
+          expectedValueMinor: s.canonicalRecords.expectedValueMinor,
+          expectedValueCurrency: s.canonicalRecords.expectedValueCurrency,
+          paymentDirection: s.canonicalRecords.paymentDirection,
+          paymentConfirmed: s.canonicalRecords.paymentConfirmed,
+        }).from(s.canonicalRecords).where(and(
+          W(s.canonicalRecords),
+          eq(s.canonicalRecords.deleted, false),
+          eq(s.canonicalRecords.connectionId, connectionId),
+          eq(s.canonicalRecords.id, recordId),
+        )).limit(1)
+        if (!row) return null
+        return {
+          id: row.id,
+          connectionId: row.connectionId,
+          canonicalType: row.canonicalType as CanonicalBusinessFact['canonicalType'],
+          occurredAt: iso(row.occurredAt),
+          updatedAt: iso(row.updatedAt),
+          state: row.state && (OUTCOME_STATES as readonly string[]).includes(row.state)
+            ? row.state as OutcomeState : null,
+          amount: safeCanonicalMoney({
+            amountMinor: row.amountMinor, currency: row.amountCurrency,
+          }),
+          expectedValue: safeCanonicalMoney({
+            amountMinor: row.expectedValueMinor, currency: row.expectedValueCurrency,
+          }),
+          paymentDirection: row.canonicalType === 'payment' &&
+            (row.paymentDirection === 'incoming' || row.paymentDirection === 'refund')
+              ? row.paymentDirection : null,
+          paymentConfirmed: row.canonicalType === 'payment' &&
+            typeof row.paymentConfirmed === 'boolean' ? row.paymentConfirmed : null,
+        } satisfies CanonicalBusinessFact
       },
 
       async upsertDataQualityIssue(input: DataQualityInput, at: string) {
