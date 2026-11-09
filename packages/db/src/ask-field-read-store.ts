@@ -201,7 +201,19 @@ export class DrizzleAskFieldReadStore {
       approvedAt: askFieldReadConsents.approvedAt,
       expiresAt: askFieldReadConsents.expiresAt,
       revision: askFieldReadConsents.revision,
-    }).from(askFieldReadConsents).where(and(
+    }).from(askFieldReadConsents).innerJoin(connections, and(
+      eq(connections.id, askFieldReadConsents.connectionId),
+      eq(connections.workspaceId, askFieldReadConsents.workspaceId),
+      ne(connections.status, 'disconnected'),
+    )).innerJoin(workspaceMemberships, and(
+      eq(workspaceMemberships.workspaceId, askFieldReadConsents.workspaceId),
+      eq(workspaceMemberships.userId, askFieldReadConsents.approvedBy),
+      eq(workspaceMemberships.role, 'owner'),
+      eq(workspaceMemberships.status, 'active'),
+    )).innerJoin(workspaces, and(
+      eq(workspaces.id, askFieldReadConsents.workspaceId),
+      eq(workspaces.status, 'active'),
+    )).where(and(
       eq(askFieldReadConsents.workspaceId, input.workspaceId),
       eq(askFieldReadConsents.connectionId, input.connectionId),
       eq(askFieldReadConsents.canonicalType, input.canonicalType),
