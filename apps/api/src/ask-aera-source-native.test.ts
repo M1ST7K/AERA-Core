@@ -52,6 +52,7 @@ function setup(options: {
   consent?: boolean
   revokeDuringRequest?: boolean
   auditAllowed?: boolean
+  actorAllowed?: boolean
   status?: number
   rows?: unknown[]
 } = {}) {
@@ -70,6 +71,7 @@ function setup(options: {
       (options.revokeDuringRequest && grantChecks === 2) ? null : grant
   })
   const auditRead = vi.fn(async () => options.auditAllowed !== false)
+  const actorCanRead = vi.fn(async () => options.actorAllowed !== false)
   const get = vi.fn(async () => ({ token: 'PROVIDER_PRIVATE_ACCESS_TOKEN' }))
   const transport: RestTransport = vi.fn(async () => ({
     status: options.status ?? 200,
@@ -92,13 +94,13 @@ function setup(options: {
     vault: { get },
   } as unknown as IntegrationRuntime
   return {
-    repo, get, grantSummary, auditRead, transport,
+    repo, get, grantSummary, auditRead, actorCanRead, transport,
     deps: {
       runtime,
       policy: DEFAULT_EGRESS_POLICY,
       now: () => NOW,
       transport,
-      grantStore: { grantSummary, auditRead },
+      grantStore: { grantSummary, auditRead, actorCanRead },
     },
   }
 }
@@ -173,6 +175,20 @@ describe('Provider-neutral first-party REST-native Ask reader', () => {
       expect(t.transport).toHaveBeenCalledTimes(1)
     },
   )
+
+  it('rejects an unrelated actor before touching vault or provider transport', async () => {
+    const t = setup({ actorAllowed: false })
+    const result = await readAskRestResource({
+      repo: t.repo, actorId: 'member_1', args, deps: t.deps,
+    })
+    expect(result.state).toBe('not_consented')
+    expect(result.reason).toBe('OWNER_PERMISSION_REQUIRED')
+    expect(result.rows).toEqual([])
+    expect(t.grantSummary).not.toHaveBeenCalled()
+    expect(t.get).not.toHaveBeenCalled()
+    expect(t.transport).not.toHaveBeenCalled()
+    expect(t.auditRead).not.toHaveBeenCalled()
+  })
 
   it('rejects before unlocking any credentials without a current owner field grant', async () => {
     const t = setup({ consent: false })

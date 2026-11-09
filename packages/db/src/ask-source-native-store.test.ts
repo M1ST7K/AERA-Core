@@ -45,6 +45,25 @@ async function fixture() {
 }
 
 describe('Tenant- and resource-scoped REST native first-party consent', () => {
+  it('gates first-party native reads on active actor owner and workspace', async () => {
+    const { pg, store } = await fixture()
+    try {
+      expect(await store.actorCanRead({ workspaceId, actorId: ownerId })).toBe(true)
+      expect(await store.actorCanRead({ workspaceId, actorId: 'other_owner' })).toBe(false)
+      expect(await store.actorCanRead({
+        workspaceId: 'other_workspace', actorId: ownerId,
+      })).toBe(false)
+      await pg.db.update(s.workspaceMemberships).set({ role: 'admin' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      expect(await store.actorCanRead({ workspaceId, actorId: ownerId })).toBe(false)
+      await pg.db.update(s.workspaceMemberships).set({ role: 'owner' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      await pg.db.update(s.workspaces).set({ status: 'suspended' })
+        .where(eq(s.workspaces.id, workspaceId))
+      expect(await store.actorCanRead({ workspaceId, actorId: ownerId })).toBe(false)
+    } finally { await pg.close() }
+  })
+
   it('never authorizes source fields before an owner grant and audits grant/revoke atomically', async () => {
     const { pg, store, at, expiresAt } = await fixture()
     try {
@@ -114,6 +133,34 @@ describe('Tenant- and resource-scoped REST native first-party consent', () => {
       expect(await store.auditRead(request)).toBe(false)
       expect((await pg.db.select().from(s.auditLog))
         .filter((row) => row.action === 'ASK_SOURCE_NATIVE_READ')).toHaveLength(2)
+    } finally { await pg.close() }
+  })
+
+  it('rejects mixed-owner reads after the approving owner loses permission', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      await pg.db.insert(s.workspaceMemberships).values({
+        id: 'membership_second_rest_owner', workspaceId,
+        userId: 'second_rest_owner', role: 'owner', status: 'active',
+      })
+      const grant = await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name'],
+      })
+      const request = {
+        ...scope, actorId: 'second_rest_owner',
+        revision: grant.revision, configDigest: grant.configDigest,
+        requestedFields: ['name'], returnedRows: 1,
+      }
+      expect(await store.actorCanRead({
+        workspaceId, actorId: 'second_rest_owner',
+      })).toBe(true)
+      expect(await store.auditRead(request)).toBe(true)
+      await pg.db.update(s.workspaceMemberships).set({ role: 'admin' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      expect(await store.auditRead(request)).toBe(false)
+      expect((await pg.db.select().from(s.auditLog))
+        .filter((row) => row.action === 'ASK_SOURCE_NATIVE_READ')).toHaveLength(1)
     } finally { await pg.close() }
   })
 

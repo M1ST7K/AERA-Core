@@ -46,6 +46,25 @@ const digest = (config: unknown) => createHash('sha256')
 export class DrizzleAskSourceNativeStore {
   constructor(private readonly db: AeraDatabase) {}
 
+  /** Read-side actor gate: never unlock a provider credential for a non-owner. */
+  async actorCanRead(input: { workspaceId: string; actorId: string }): Promise<boolean> {
+    if (!input.workspaceId || !input.actorId || input.actorId.length > 128)
+      return false
+    const [actor] = await this.db.select({
+      role: workspaceMemberships.role,
+      membershipStatus: workspaceMemberships.status,
+      workspaceStatus: workspaces.status,
+    }).from(workspaceMemberships).innerJoin(workspaces,
+      eq(workspaces.id, workspaceMemberships.workspaceId),
+    ).where(and(
+      eq(workspaceMemberships.workspaceId, input.workspaceId),
+      eq(workspaceMemberships.userId, input.actorId),
+    )).limit(1)
+    return actor?.role === 'owner' &&
+      actor.membershipStatus === 'active' &&
+      actor.workspaceStatus === 'active'
+  }
+
   async grant(input: AskSourceNativeScope & {
     approvedBy: string
     approvedAt: string
@@ -241,15 +260,30 @@ export class DrizzleAskSourceNativeStore {
       return false
 
     return this.db.transaction(async (tx) => {
-      const [actor] = await tx.select({
-        role: workspaceMemberships.role,
-        status: workspaceMemberships.status,
-      }).from(workspaceMemberships).where(and(
-        eq(workspaceMemberships.workspaceId, input.workspaceId),
-        eq(workspaceMemberships.userId, input.actorId),
-      )).for('update').limit(1)
-      if (actor?.role !== 'owner' || actor.status !== 'active')
-        return false
+      // Approver identity is read before locks; the later consent row lock
+      // validates it again. Lock all relevant actors in stable order before
+      // the connection, preventing grant/read lock inversion for two owners.
+      const [candidate] = await tx.select({
+        approvedBy: askSourceNativeConsents.approvedBy,
+      }).from(askSourceNativeConsents).where(and(
+        eq(askSourceNativeConsents.workspaceId, input.workspaceId),
+        eq(askSourceNativeConsents.connectionId, input.connectionId),
+        eq(askSourceNativeConsents.resourceKey, input.resourceKey),
+        eq(askSourceNativeConsents.purpose, ASK_SOURCE_NATIVE_PURPOSE),
+      )).limit(1)
+      if (!candidate) return false
+      const owners = [...new Set([input.actorId, candidate.approvedBy])].sort()
+      for (const userId of owners) {
+        const [owner] = await tx.select({
+          role: workspaceMemberships.role,
+          status: workspaceMemberships.status,
+        }).from(workspaceMemberships).where(and(
+          eq(workspaceMemberships.workspaceId, input.workspaceId),
+          eq(workspaceMemberships.userId, userId),
+        )).for('update').limit(1)
+        if (owner?.role !== 'owner' || owner.status !== 'active')
+          return false
+      }
 
       const [workspace] = await tx.select({ status: workspaces.status })
         .from(workspaces).where(eq(workspaces.id, input.workspaceId)).limit(1)
@@ -302,21 +336,12 @@ export class DrizzleAskSourceNativeStore {
         eq(askSourceNativeConsents.purpose, ASK_SOURCE_NATIVE_PURPOSE),
       )).for('update').limit(1)
       if (!grant || !grant.enabled || grant.revokedAt !== null ||
+          grant.approvedBy !== candidate.approvedBy ||
           grant.revision !== input.revision ||
           grant.configDigest !== input.configDigest ||
           Date.parse(grant.expiresAt) <= Date.now() ||
           !validAskSourceNativeFields(grant.fields) ||
           input.requestedFields.some((field) => !grant.fields.includes(field)))
-        return false
-
-      const [approver] = await tx.select({
-        role: workspaceMemberships.role,
-        status: workspaceMemberships.status,
-      }).from(workspaceMemberships).where(and(
-        eq(workspaceMemberships.workspaceId, input.workspaceId),
-        eq(workspaceMemberships.userId, grant.approvedBy),
-      )).for('update').limit(1)
-      if (approver?.role !== 'owner' || approver.status !== 'active')
         return false
 
       await tx.insert(auditLog).values({

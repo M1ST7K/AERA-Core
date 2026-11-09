@@ -129,7 +129,7 @@ export function projectAskRestResourceRows(
 
 export type AskRestResourceReaderDeps = {
   runtime: IntegrationRuntime
-  grantStore: Pick<DrizzleAskSourceNativeStore, 'grantSummary' | 'auditRead'>
+  grantStore: Pick<DrizzleAskSourceNativeStore, 'grantSummary' | 'auditRead' | 'actorCanRead'>
   policy: EgressPolicy
   now: () => Date
   oauthClients?: OAuthClients
@@ -171,6 +171,12 @@ export async function readAskRestResource(input: {
     modelDisclosureAllowed: false as const,
     rawDocumentsReturned: false as const,
   }
+  // A separate owner's consent cannot authorize an unrelated requester.
+  // Check active actor RBAC before vault access or any remote provider GET.
+  if (!(await input.deps.grantStore.actorCanRead({
+    workspaceId: scope.workspaceId, actorId: input.actorId,
+  })))
+    return { ...common, state: 'not_consented', reason: 'OWNER_PERMISSION_REQUIRED' }
   const grant = await input.deps.grantStore.grantSummary({
     ...scope, at: at.toISOString(),
   })
