@@ -80,7 +80,7 @@ export function askSourceCapabilityInventory(
     returnedConnections: visible.length,
     truncated: active.length > visible.length,
     connections: visible.map((connection) => {
-      const capabilities = connection.capabilities
+      const capabilities = connection.capabilities ?? {}
       const declaredCanonicalTypes = CANONICAL_TYPES.filter(
         (type) => capabilities[CAPABILITY_FOR_TYPE[type]] === true,
       )
@@ -200,10 +200,13 @@ export async function aggregateAskCanonicalRecords(input: {
   let scannedRows = 0
   let scanTruncated = false
   for (const record of records) {
+    // Ignore foreign rows *before* even counting the scan budget: a broken
+    // underlying query must not leak another workspace's cardinality.
+    if (record.workspaceId !== input.repo.workspaceId) continue
     if (scannedRows >= ASK_AGGREGATE_SCAN_LIMIT) { scanTruncated = true; break }
     scannedRows += 1
-    if (record.workspaceId !== input.repo.workspaceId || record.deleted ||
-        !ids.has(record.connectionId) || !CANONICAL_SET.has(record.canonicalType) ||
+    if (record.deleted || !ids.has(record.connectionId) ||
+        !CANONICAL_SET.has(record.canonicalType) ||
         (input.args.canonicalType && record.canonicalType !== input.args.canonicalType))
       continue
     const timestamp = Date.parse(record.occurredAt)
