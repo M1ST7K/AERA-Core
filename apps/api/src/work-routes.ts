@@ -760,6 +760,7 @@ export async function reconcilePendingNativeImports(
   now: () => Date,
   maxWorkspaces = 20,
   canProcess?: (workspaceId: string) => Promise<boolean>,
+  isActorActive?: (actorId: string) => Promise<boolean>,
 ): Promise<number> {
   const workspaceIds = await store.listWorkspaceIds()
   if (!workspaceIds.length || maxWorkspaces <= 0) return 0
@@ -775,15 +776,18 @@ export async function reconcilePendingNativeImports(
           (canProcess && !(await canProcess(workspaceId)))) continue
       total += await projectPendingNativeImports(
         records, workspaceId, repo, now, undefined, 50,
-        async (actorId) => (await store.listMemberships(actorId)).some(
-          (membership) =>
-            membership.workspaceId === workspaceId &&
-            membership.status === 'active' &&
-            // A still-active member may have been demoted after submitting an import.
-            // The outbox bypasses HTTP gates, so recheck both permissions on every replay.
-            workspaceRoleHasPermission(membership.role, 'imports.create') &&
-            workspaceRoleHasPermission(membership.role, 'records.write'),
-        ),
+        async (actorId) => {
+          // Outbox execution is detached from the original HTTP session. Fail closed
+          // when no current identity assertion is supplied, or when disabled/unverified.
+          if (!isActorActive || !(await isActorActive(actorId))) return false
+          return (await store.listMemberships(actorId)).some(
+            (membership) =>
+              membership.workspaceId === workspaceId &&
+              membership.status === 'active' &&
+              workspaceRoleHasPermission(membership.role, 'imports.create') &&
+              workspaceRoleHasPermission(membership.role, 'records.write'),
+          )
+        },
       )
     } catch (error) {
       // One broken tenant must not block recovery for every other tenant.

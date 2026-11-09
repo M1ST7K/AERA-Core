@@ -71,16 +71,16 @@ describe('native import outbox actor permission boundary', () => {
       },
     } as unknown as Parameters<typeof reconcilePendingNativeImports>[1]
     const clock = () => new Date('2026-11-09T12:00:00.000Z')
-    expect(await reconcilePendingNativeImports(store, records, clock)).toBe(0)
+    expect(await reconcilePendingNativeImports(store, records, clock, 20, undefined, async () => true)).toBe(0)
     expect(commands).toEqual([])
     expect(engine.getImport(job.id)?.status).toBe('partial')
     expect(engine.pendingNativeImportProjections()).toHaveLength(1)
 
     role = 'owner'
-    expect(await reconcilePendingNativeImports(store, records, clock)).toBe(1)
+    expect(await reconcilePendingNativeImports(store, records, clock, 20, undefined, async () => true)).toBe(1)
     expect(commands).toEqual(['list', 'create'])
     expect(engine.getImport(job.id)?.status).toBe('succeeded')
-    expect(await reconcilePendingNativeImports(store, records, clock)).toBe(0)
+    expect(await reconcilePendingNativeImports(store, records, clock, 20, undefined, async () => true)).toBe(0)
     expect(commands).toEqual(['list', 'create'])
   })
 
@@ -197,6 +197,33 @@ describe('native import outbox actor permission boundary', () => {
     expect(pipelineKeys).toEqual([
       'native-import-default-pipeline', 'native-import-default-pipeline',
     ])
+    expect(engine.getImport(job.id)?.status).toBe('succeeded')
+  })
+
+  it('denies background CRM writes for a disabled user despite active owner membership', async () => {
+    const { engine, repo, job } = pendingDeal()
+    const store = {
+      listWorkspaceIds: async () => ['ws_1'],
+      forWorkspace: async () => ({ ...repo, getWorkspace: async () => ({ status: 'active' }) }),
+      listMemberships: async () => [{ workspaceId: 'ws_1', status: 'active', role: 'owner' }],
+    } as unknown as Parameters<typeof reconcilePendingNativeImports>[0]
+    const commands: string[] = []
+    const records = {
+      run: async (_id: unknown, command: { type: string }) => {
+        commands.push(command.type)
+        return command.type === 'list'
+          ? { kind: 'list', body: { items: [{ id: 'pipeline_1', stages: [] }] } }
+          : { kind: 'entity', body: { id: 'native_deal_1' } }
+      },
+    } as unknown as Parameters<typeof reconcilePendingNativeImports>[1]
+    const clock = () => new Date('2026-11-09T12:00:00.000Z')
+    expect(await reconcilePendingNativeImports(store, records, clock)).toBe(0)
+    expect(await reconcilePendingNativeImports(store, records, clock, 20, undefined, async () => false)).toBe(0)
+    expect(commands).toEqual([])
+    expect(engine.getImport(job.id)?.status).toBe('partial')
+    expect(engine.pendingNativeImportProjections()).toHaveLength(1)
+    expect(await reconcilePendingNativeImports(store, records, clock, 20, undefined, async () => true)).toBe(1)
+    expect(commands).toEqual(['list', 'create'])
     expect(engine.getImport(job.id)?.status).toBe('succeeded')
   })
 
