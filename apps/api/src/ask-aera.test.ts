@@ -1491,6 +1491,11 @@ describe('ASK first-party, owner-consented record fields (no model disclosure)',
         amountMinor: 1200, currency: 'RUB',
       })
       expect(payload.fieldInspection.modelDisclosureAllowed).toBe(false)
+      expect(mock.inspect).toHaveBeenCalledWith(expect.objectContaining({
+        actorId: USER_ID, workspaceId, connectionId: 'conn_safe',
+        canonicalType: 'payment', recordId: 'rec_safe',
+        requestedFields: ['amount'],
+      }))
       expect(JSON.stringify(payload)).not.toContain('PRIVATE_EMAIL')
       expect(fetchSpy).not.toHaveBeenCalled()
       expect(meter.consumeCalls).toBe(0)
