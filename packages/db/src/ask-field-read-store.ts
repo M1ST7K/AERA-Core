@@ -8,7 +8,7 @@ import {
   type AskCanonicalField,
   type CanonicalType,
 } from '@aera/domain'
-import { askFieldReadConsents, canonicalRecords, connections, workspaceMemberships, workspaces } from './schema'
+import { auditLog, askFieldReadConsents, canonicalRecords, connections, workspaceMemberships, workspaces } from './schema'
 import type { AeraDatabase } from './store'
 
 export type AskFieldReadIdentity = {
@@ -180,6 +180,21 @@ export class DrizzleAskFieldReadStore {
           revokedAt: null,
         },
       })
+      // Consent and its identifying audit are one PostgreSQL transaction:
+      // a crash cannot leave a silently approved field scope.
+      await tx.insert(auditLog).values({
+        id: 'audit_' + randomUUID(),
+        workspaceId: input.workspaceId,
+        actorId: input.approvedBy,
+        action: 'ASK_FIELD_GRANT',
+        targetType: 'ask_field_consent',
+        targetId: input.connectionId + ':' + input.canonicalType,
+        at: input.approvedAt,
+        details: {
+          purpose: ASK_FIELD_PURPOSE, fieldCount: input.fields.length,
+          revision,
+        },
+      })
     })
     return {
       workspaceId: input.workspaceId,
@@ -255,6 +270,16 @@ export class DrizzleAskFieldReadStore {
         eq(askFieldReadConsents.canonicalType, input.canonicalType),
         eq(askFieldReadConsents.purpose, ASK_FIELD_PURPOSE),
       ))
+      await tx.insert(auditLog).values({
+        id: 'audit_' + randomUUID(),
+        workspaceId: input.workspaceId,
+        actorId: input.revokedBy,
+        action: 'ASK_FIELD_REVOKE',
+        targetType: 'ask_field_consent',
+        targetId: input.connectionId + ':' + input.canonicalType,
+        at: input.at,
+        details: { purpose: ASK_FIELD_PURPOSE },
+      })
     })
   }
 
