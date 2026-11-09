@@ -463,6 +463,152 @@ export function registerEffectiveEntitlementRoutes(
       return c.json({ state: 'revoked', modelDisclosureAllowed: false })
     })
 
+  /**
+   * All REST-based integrations use one owner-authenticated first-party
+   * resource grant. This does NOT follow arbitrary URLs, issue provider writes,
+   * expand unapproved fields or share provider text with an LLM.
+   */
+  app.post('/workspaces/:workspaceId/ask-aera/source-native-consents', async (c) => {
+    const { repo, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
+    if (actorRole !== 'owner' ||
+        !workspaceRoleHasPermission(actorRole, 'integrations.manage'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    if (!deps.sourceNativeGrants || !deps.sourceNativeRead)
+      throw new HttpError(503, 'ASK_SOURCE_NATIVE_DISABLED', 'errors.unavailable')
+    await requireProductAccess(repo.workspaceId, 'write', {
+      ...(deps.billing ? { billing: deps.billing } : {}), now,
+    })
+    if (!askReadLimiter.allow(repo.workspaceId + ':' + userId))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    if (!validAskRestResourceConsent(body))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        consent: 'CONFIRMATION_AND_FIELDS_REQUIRED',
+      })
+    const at = now()
+    if (Date.parse(body.expiresAt) <= at.getTime() ||
+        Date.parse(body.expiresAt) - at.getTime() >
+          ASK_SOURCE_NATIVE_MAX_DAYS * 86_400_000)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        expiresAt: 'INVALID',
+      })
+    const connection = await repo.getConnection(body.connectionId)
+    if (!connection || connection.workspaceId !== repo.workspaceId ||
+        connection.providerKey !== REST_CONNECTOR_KEY ||
+        connection.health.status === 'disconnected')
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    const parsed = parseRestConfig(connection.config ?? {})
+    const resource = parsed.ok ? parsed.value.resources.find((value) =>
+      value.key === body.resourceKey) : undefined
+    if (!resource || !safeAskRestResource(resource) ||
+        (parsed.ok && ['token_exchange', 'body_template'].includes(parsed.value.auth.kind)))
+      throw new HttpError(422, 'ASK_RESOURCE_MODE_UNSUPPORTED', 'errors.validation')
+    const before = await requireWorkspaceRead(c)
+    if (before.userId !== userId || before.sessionId !== sessionId ||
+        before.actorRole !== actorRole)
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const scope = { workspaceId: repo.workspaceId,
+      connectionId: body.connectionId, resourceKey: body.resourceKey }
+    let grant: Awaited<ReturnType<DrizzleAskSourceNativeStore['grant']>>
+    try {
+      grant = await deps.sourceNativeGrants.grant({
+        ...scope, fields: body.fields, approvedBy: userId,
+        approvedAt: at.toISOString(), expiresAt: body.expiresAt,
+      })
+    } catch (error) {
+      if (error instanceof Error &&
+          ['ASK_SOURCE_NATIVE_OWNER_DENIED', 'ASK_SOURCE_NATIVE_WORKSPACE_INACTIVE']
+            .includes(error.message))
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      if (error instanceof Error && error.message === 'ASK_SOURCE_NATIVE_RESOURCE_UNAVAILABLE')
+        throw new HttpError(422, 'ASK_RESOURCE_MODE_UNSUPPORTED', 'errors.validation')
+      throw error
+    }
+    try {
+      const after = await requireWorkspaceRead(c)
+      if (after.userId !== userId || after.sessionId !== sessionId ||
+          after.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      await requireProductAccess(repo.workspaceId, 'write', {
+        ...(deps.billing ? { billing: deps.billing } : {}), now,
+      })
+    } catch (error) {
+      await deps.sourceNativeGrants.invalidateRevision({
+        ...scope, revision: grant.revision, at: now().toISOString(),
+      })
+      throw error
+    }
+    c.header('Cache-Control', 'no-store, private')
+    return c.json({
+      state: 'consented' as const, ...scope,
+      fields: [...grant.fields], expiresAt: grant.expiresAt,
+      purpose: ASK_SOURCE_NATIVE_PURPOSE,
+      modelDisclosureAllowed: false as const,
+      providerScopesVerified: false as const,
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/ask-aera/source-native-consents/:connectionId/:resourceKey',
+    async (c) => {
+      const { repo, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
+      if (actorRole !== 'owner')
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      if (!deps.sourceNativeGrants)
+        throw new HttpError(503, 'ASK_SOURCE_NATIVE_DISABLED', 'errors.unavailable')
+      const scope = { workspaceId: repo.workspaceId,
+        connectionId: c.req.param('connectionId'),
+        resourceKey: c.req.param('resourceKey') }
+      if (!validAskRestResourceArgs({
+        ...scope, fields: ['id'],
+      }))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+      await requireProductAccess(repo.workspaceId, 'read', {
+        ...(deps.billing ? { billing: deps.billing } : {}), now,
+      })
+      const grant = await deps.sourceNativeGrants.grantSummary({
+        ...scope, at: now().toISOString(),
+      })
+      const after = await requireWorkspaceRead(c)
+      if (after.userId !== userId || after.sessionId !== sessionId ||
+          after.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      c.header('Cache-Control', 'no-store, private')
+      return c.json({
+        state: grant ? 'consented' : 'not_consented',
+        grant: grant ? { connectionId: scope.connectionId,
+          resourceKey: scope.resourceKey, fields: [...grant.fields],
+          expiresAt: grant.expiresAt,
+          purpose: ASK_SOURCE_NATIVE_PURPOSE } : null,
+        modelDisclosureAllowed: false,
+      })
+    })
+
+  app.delete('/workspaces/:workspaceId/ask-aera/source-native-consents/:connectionId/:resourceKey',
+    async (c) => {
+      const { repo, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
+      if (actorRole !== 'owner')
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      if (!deps.sourceNativeGrants)
+        throw new HttpError(503, 'ASK_SOURCE_NATIVE_DISABLED', 'errors.unavailable')
+      const scope = { workspaceId: repo.workspaceId,
+        connectionId: c.req.param('connectionId'),
+        resourceKey: c.req.param('resourceKey') }
+      if (!validAskRestResourceArgs({ ...scope, fields: ['id'] }))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+      await requireProductAccess(repo.workspaceId, 'write', {
+        ...(deps.billing ? { billing: deps.billing } : {}), now,
+      })
+      const before = await requireWorkspaceRead(c)
+      if (before.userId !== userId || before.sessionId !== sessionId ||
+          before.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      await deps.sourceNativeGrants.revoke({
+        ...scope, revokedBy: userId, at: now().toISOString(),
+      })
+      c.header('Cache-Control', 'no-store, private')
+      return c.json({ state: 'revoked', modelDisclosureAllowed: false })
+    })
+
   app.post('/workspaces/:workspaceId/ask-aera/tools', async (c) => {
     const { repo, actorRole, userId, sessionId } = await requireWorkspaceRead(c)
     await requireProductAccess(repo.workspaceId, 'read', {
