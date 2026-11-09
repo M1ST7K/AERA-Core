@@ -1,6 +1,8 @@
 import {
   CANONICAL_TYPES,
   CAPABILITY_FOR_TYPE,
+  ASK_CANONICAL_FIELD_TYPES,
+  type AskCanonicalField,
   OUTCOME_STATES,
   type CanonicalType,
   type Connection,
@@ -34,6 +36,15 @@ export type AskConnectionCapability = {
   connectionStatus: Connection['health']['status']
   /** True means the SDK/config declares it, not that the owner's token can read it. */
   declaredCanonicalTypes: CanonicalType[]
+  /** Candidate STORED fields only. Not evidence of provider schema, grants or data. */
+  firstPartyFieldCandidates: Array<{
+    canonicalType: CanonicalType
+    fields: AskCanonicalField[]
+    purpose: 'first_party_answer'
+    ownerConsentRequired: true
+    fieldPresenceVerified: false
+    modelDisclosureAllowed: false
+  }>
   declaredResources: Array<{ resource: string; canonicalType: CanonicalType }>
   resourceConfig: 'validated' | 'invalid' | 'not_applicable'
   providerTokenPermissions: 'not_verified'
@@ -105,6 +116,16 @@ export function askSourceCapabilityInventory(
         providerKey: connection.providerKey,
         connectionStatus: connection.health.status,
         declaredCanonicalTypes,
+        firstPartyFieldCandidates: declaredCanonicalTypes.map((type) => ({
+          canonicalType: type,
+          fields: (Object.keys(ASK_CANONICAL_FIELD_TYPES) as AskCanonicalField[])
+            .filter((field) =>
+              (ASK_CANONICAL_FIELD_TYPES[field] as readonly string[]).includes(type)),
+          purpose: 'first_party_answer' as const,
+          ownerConsentRequired: true as const,
+          fieldPresenceVerified: false as const,
+          modelDisclosureAllowed: false as const,
+        })),
         declaredResources,
         resourceConfig,
         providerTokenPermissions: 'not_verified' as const,

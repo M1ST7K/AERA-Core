@@ -19,6 +19,14 @@ import {
   type AskSourceCapabilityInventory,
 } from './ask-aera-data-tools'
 import {
+  validAskFieldInspectArgs,
+  projectAskFieldInspection,
+  type AskFieldInspectArgs,
+  type AskFieldReadReader,
+  type AskFieldInspectionDto,
+} from './ask-aera-field-read'
+
+import {
   askCanonicalTimeline,
   validAskTimelineArgs,
   type AskTimelineArgs,
@@ -36,6 +44,7 @@ export const ASK_READ_TOOLS = {
   'sources.capabilities': 'integrations.read',
   'records.aggregate': 'records.read',
   'records.timeline': 'records.read',
+  'records.inspect': 'records.read',
 } as const satisfies Record<string, WorkspacePermission>
 
 export type AskReadTool = keyof typeof ASK_READ_TOOLS
@@ -89,6 +98,7 @@ export type AskReadToolResult = {
   capabilityInventory?: AskSourceCapabilityInventory
   canonicalAggregate?: AskCanonicalAggregate
   canonicalTimeline?: AskTimelineResult
+  fieldInspection?: AskFieldInspectionDto
   retailImportEvidence?: RetailImportEvidence[]
   metrics?: ReturnType<typeof metricsDto>
   period?: ReturnType<typeof windowFor>['period']
@@ -105,7 +115,10 @@ export function isAskReadTool(value: string): value is AskReadTool {
  */
 export function canRunAskReadTool(role: WorkspaceRole, tool: AskReadTool): boolean {
   return workspaceRoleHasPermission(role, ASK_READ_TOOLS[tool]) &&
-    (!['records.aggregate', 'records.timeline'].includes(tool) || (
+    (tool !== 'records.inspect' || (
+      role === 'owner' &&
+      workspaceRoleHasPermission(role, 'integrations.manage'))) &&
+    (!['records.aggregate', 'records.timeline', 'records.inspect'].includes(tool) || (
       workspaceRoleHasPermission(role, 'analytics.read') &&
       workspaceRoleHasPermission(role, 'integrations.read')))
 }
@@ -120,7 +133,8 @@ export function permittedAskReadTools(role: WorkspaceRole): Array<{
       id,
       requiredPermission: ASK_READ_TOOLS[id],
       state: id === 'products.sales_coverage' || id === 'sources.capabilities' ||
-        id === 'records.aggregate' || id === 'records.timeline' ? 'unverified' : 'ready',
+        id === 'records.aggregate' || id === 'records.timeline' ||
+        id === 'records.inspect' ? 'unverified' : 'ready',
     }))
 }
 
@@ -150,10 +164,14 @@ export async function runAskReadTool(input: {
   repo: WorkspaceRepository
   role: WorkspaceRole
   tool: AskReadTool
+  /** Server-resolved actor, never a client-provided parameter. */
+  actorId?: string
   at?: Date
   scopeReader?: AskMoyskladScopeReader
   args?: AskRecordAggregateArgs
   timelineArgs?: AskTimelineArgs
+  fieldArgs?: AskFieldInspectArgs
+  fieldReader?: AskFieldReadReader
   sourceAfter?: string
 }): Promise<AskReadToolResult> {
   if (!isAskReadTool(input.tool) || !canRunAskReadTool(input.role, input.tool))
@@ -162,6 +180,11 @@ export async function runAskReadTool(input: {
     throw new Error('ASK_TOOL_ARGUMENTS_NOT_ALLOWED')
   if (input.tool !== 'records.timeline' && input.timelineArgs !== undefined)
     throw new Error('ASK_TOOL_TIMELINE_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool !== 'records.inspect' && input.fieldArgs !== undefined)
+    throw new Error('ASK_TOOL_FIELD_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool === 'records.inspect' &&
+      !validAskFieldInspectArgs(input.fieldArgs))
+    throw new Error('ASK_TOOL_FIELD_ARGUMENTS_INVALID')
   if (input.tool === 'records.timeline' &&
       !validAskTimelineArgs(input.timelineArgs ?? {}))
     throw new Error('ASK_TOOL_TIMELINE_ARGUMENTS_INVALID')
@@ -215,6 +238,37 @@ export async function runAskReadTool(input: {
       reason: canonicalTimeline.reason,
       sources: [],
       canonicalTimeline,
+    }
+  }
+
+  if (input.tool === 'records.inspect') {
+    if (!input.actorId) throw new Error('ASK_FIELD_ACTOR_MISSING')
+    // Only an explicit owner-granted, first-party field set can be opened.
+    // There is no direct provider GET and no model, MCP or write delegation.
+    if (!input.fieldReader) return {
+      workspaceId: input.repo.workspaceId, tool: input.tool,
+      state: 'unverified', reason: 'FIELD_CONSENT_READER_UNAVAILABLE', sources: [],
+    }
+    const fields = input.fieldArgs!
+    const fieldInspection = await input.fieldReader.inspect({
+      workspaceId: input.repo.workspaceId,
+      actorId: input.actorId,
+      connectionId: fields.connectionId,
+      canonicalType: fields.canonicalType,
+      recordId: fields.recordId,
+      requestedFields: fields.fields,
+      at: (input.at ?? new Date()).toISOString(),
+    })
+    return {
+      workspaceId: input.repo.workspaceId, tool: input.tool,
+      state: 'unverified',
+      reason: fieldInspection
+        ? 'STORED_FIELDS_ONLY_PROVIDER_SCOPE_UNVERIFIED'
+        : 'CONSENT_OR_RECORD_UNAVAILABLE',
+      sources: [],
+      ...(fieldInspection ? {
+        fieldInspection: projectAskFieldInspection(fieldInspection, input.fieldArgs!),
+      } : {}),
     }
   }
 

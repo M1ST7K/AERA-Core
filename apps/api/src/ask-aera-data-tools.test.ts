@@ -106,6 +106,16 @@ describe('Ask cross-provider capability inventory and canonical aggregates', () 
         externalWritesInAsk: false,
       }),
     ])
+    const payment = inventory.connections[0]?.firstPartyFieldCandidates
+      .find((entry) => entry.canonicalType === 'payment')
+    expect(payment).toMatchObject({
+      purpose: 'first_party_answer',
+      ownerConsentRequired: true,
+      fieldPresenceVerified: false,
+      modelDisclosureAllowed: false,
+    })
+    expect(payment?.fields).toContain('amount')
+    expect(payment?.fields).not.toContain('campaignName')
     const text = JSON.stringify(inventory)
     expect(text).not.toMatch(/Private account|private_foreign|secret|Bearer|sensitive@example/)
   })

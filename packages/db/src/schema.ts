@@ -2017,6 +2017,36 @@ export const moyskladReadConsents = pgTable(
   ],
 )
 
+/**
+ * ASK reads of selected canonical record fields: separate from connector sync,
+ * provider token rights, model disclosure and any external write consent.
+ * First-party purpose only; approval does not authorize LLM/MCP publication.
+ */
+export const askFieldReadConsents = pgTable(
+  'ask_field_read_consents',
+  {
+    workspaceId: text('workspace_id')
+      .notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id')
+      .notNull().references(() => connections.id, { onDelete: 'cascade' }),
+    canonicalType: text('canonical_type').notNull(),
+    purpose: text('purpose').notNull(),
+    fields: jsonb('fields').$type<string[]>().notNull(),
+    approvedBy: text('approved_by').notNull(),
+    approvedAt: tstz('approved_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    revision: text('revision').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    revokedAt: tstz('revoked_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.connectionId, t.canonicalType, t.purpose] }),
+    index('ask_field_read_consents_expiry_idx').on(t.expiresAt),
+    check('ask_field_read_consents_first_party_only',
+      sql`${t.purpose} = 'first_party_answer'`),
+  ],
+)
+
 export const moyskladReadObjects = pgTable(
   'moysklad_read_objects',
   {

@@ -39,6 +39,12 @@ import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
 import { canRunAskReadTool, isAskReadTool, permittedAskReadTools, runAskReadTool } from './ask-aera-tools'
 import { validAskRecordAggregateArgs, type AskRecordAggregateArgs } from './ask-aera-data-tools'
 import { validAskTimelineArgs, type AskTimelineArgs } from './ask-aera-timeline'
+import {
+  validAskFieldConsentBody,
+  validAskFieldInspectArgs,
+  type AskFieldInspectArgs,
+  type AskFieldReadReader,
+} from './ask-aera-field-read'
 import { recordValueEvent } from './value-events'
 import { RateLimiter } from './rate-limit'
 import { moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
@@ -73,6 +79,8 @@ export type EffectiveEntitlementRouteDeps = {
   askHistory?: AskAeraHistoryStore
   /** Owner-only, grant-bound metadata; absent when archive is disabled. */
   moyskladScopeReader?: AskMoyskladScopeReader
+  /** First-party per-record field read with separate owner grant and audit. */
+  askFieldReader?: AskFieldReadReader
   /** Authoritative Revenue Control checkout projection or server-owned per-workspace resolver. */
   checkout?: RevenueControlCheckoutSource
   /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
@@ -289,6 +297,154 @@ export function registerEffectiveEntitlementRoutes(
     })
   })
 
+  // Consent creation is a separate authenticated OWNER action, never a chat
+  // utterance. It does not grant provider reads, external writes or model use.
+  app.post('/workspaces/:workspaceId/ask-aera/field-consents', async (c) => {
+    const { repo, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
+    if (actorRole !== 'owner' ||
+        !workspaceRoleHasPermission(actorRole, 'integrations.manage'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    if (!deps.askFieldReader)
+      throw new HttpError(503, 'ASK_FIELD_READER_UNAVAILABLE', 'errors.unavailable')
+    await requireProductAccess(repo.workspaceId, 'write', {
+      ...(deps.billing ? { billing: deps.billing } : {}), now,
+    })
+    if (!askReadLimiter.allow(repo.workspaceId + ':' + userId))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    if (!validAskFieldConsentBody(body))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        fields: 'INVALID_OR_CONFIRMATION_MISSING',
+      })
+    const at = now()
+    if (Date.parse(body.expiresAt) <= at.getTime() ||
+        Date.parse(body.expiresAt) - at.getTime() > 30 * 86_400_000)
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        expiresAt: 'INVALID',
+      })
+    // Reject before any mutation if this user's session has changed.
+    const before = await requireWorkspaceRead(c)
+    if (before.userId !== userId || before.sessionId !== sessionId ||
+        before.actorRole !== actorRole)
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const grant = await deps.askFieldReader.grant({
+      workspaceId: repo.workspaceId,
+      connectionId: body.connectionId,
+      canonicalType: body.canonicalType,
+      fields: body.fields,
+      approvedBy: userId,
+      approvedAt: at.toISOString(),
+      expiresAt: body.expiresAt,
+    })
+    try {
+      const after = await requireWorkspaceRead(c)
+      if (after.userId !== userId || after.sessionId !== sessionId ||
+          after.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      await requireProductAccess(repo.workspaceId, 'write', {
+        ...(deps.billing ? { billing: deps.billing } : {}), now,
+      })
+    } catch (error) {
+      // Never leave an unacknowledged owner grant active after
+      // mid-request session revocation or entitlement loss. The revision CAS must
+      // not invalidate a newer grant from another valid owner.
+      await deps.askFieldReader.invalidateRevision({
+        workspaceId: repo.workspaceId, connectionId: body.connectionId,
+        canonicalType: body.canonicalType, revision: grant.revision,
+        at: now().toISOString(),
+      })
+      throw error
+    }
+    c.header('Cache-Control', 'no-store, private')
+    return c.json({
+      workspaceId: grant.workspaceId,
+      connectionId: grant.connectionId,
+      canonicalType: grant.canonicalType,
+      fields: grant.fields,
+      approvedAt: grant.approvedAt,
+      expiresAt: grant.expiresAt,
+      purpose: 'first_party_answer',
+      modelDisclosureAllowed: false,
+      providerTokenPermissionsVerified: false,
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/ask-aera/field-consents/:connectionId/:canonicalType',
+    async (c) => {
+      const { repo, actorRole, userId, sessionId } = await requireWorkspaceRead(c)
+      if (actorRole !== 'owner')
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      if (!deps.askFieldReader)
+        throw new HttpError(503, 'ASK_FIELD_READER_UNAVAILABLE', 'errors.unavailable')
+      const scope = {
+        connectionId: c.req.param('connectionId'),
+        canonicalType: c.req.param('canonicalType'),
+        recordId: 'fixture',
+        fields: ['displayLabel'],
+      }
+      if (!validAskFieldInspectArgs(scope))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          canonicalType: 'INVALID',
+        })
+      const { connectionId, canonicalType } = scope
+      await requireProductAccess(repo.workspaceId, 'read', {
+        ...(deps.billing ? { billing: deps.billing } : {}), now,
+      })
+      const grant = await deps.askFieldReader.grantSummary({
+        workspaceId: repo.workspaceId, connectionId,
+        canonicalType, at: now().toISOString(),
+      })
+      const fresh = await requireWorkspaceRead(c)
+      if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
+          fresh.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      c.header('Cache-Control', 'no-store, private')
+      return c.json({
+        state: grant ? 'consented' : 'not_consented',
+        grant: grant ? {
+          connectionId: grant.connectionId,
+          canonicalType: grant.canonicalType,
+          fields: grant.fields,
+          approvedAt: grant.approvedAt,
+          expiresAt: grant.expiresAt,
+          purpose: 'first_party_answer',
+        } : null,
+        modelDisclosureAllowed: false,
+      })
+    })
+
+  app.delete('/workspaces/:workspaceId/ask-aera/field-consents/:connectionId/:canonicalType',
+    async (c) => {
+      const { repo, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
+      if (actorRole !== 'owner' || !deps.askFieldReader)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      await requireProductAccess(repo.workspaceId, 'write', {
+        ...(deps.billing ? { billing: deps.billing } : {}), now,
+      })
+      const scope = {
+        connectionId: c.req.param('connectionId'),
+        canonicalType: c.req.param('canonicalType'),
+        recordId: 'fixture',
+        fields: ['displayLabel'],
+      }
+      if (!validAskFieldInspectArgs(scope))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          canonicalType: 'INVALID',
+        })
+      const { connectionId, canonicalType } = scope
+      const fresh = await requireWorkspaceRead(c)
+      if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
+          fresh.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      const at = now()
+      await deps.askFieldReader.revoke({
+        workspaceId: repo.workspaceId, connectionId,
+        canonicalType, at: at.toISOString(), revokedBy: userId,
+      })
+      c.header('Cache-Control', 'no-store, private')
+      return c.json({ state: 'revoked', modelDisclosureAllowed: false })
+    })
+
   app.post('/workspaces/:workspaceId/ask-aera/tools', async (c) => {
     const { repo, actorRole, userId, sessionId } = await requireWorkspaceRead(c)
     await requireProductAccess(repo.workspaceId, 'read', {
@@ -312,9 +468,12 @@ export function registerEffectiveEntitlementRoutes(
         ? query['after'] : undefined
     const timelineArgs: AskTimelineArgs | undefined = tool === 'records.timeline' &&
       validAskTimelineArgs(query) ? query : undefined
+    const fieldArgs: AskFieldInspectArgs | undefined = tool === 'records.inspect' &&
+      validAskFieldInspectArgs(query) ? query : undefined
     if (Object.keys(body).length > 9 ||
         (tool === 'records.aggregate' ? !args :
           tool === 'records.timeline' ? !timelineArgs :
+          tool === 'records.inspect' ? !fieldArgs :
           tool === 'sources.capabilities' ? (Object.keys(query).length > 0 && !sourceAfter) :
           Object.keys(query).length !== 0))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { tool: 'INVALID' })
@@ -330,9 +489,11 @@ export function registerEffectiveEntitlementRoutes(
     let result: Awaited<ReturnType<typeof runAskReadTool>>
     try {
       result = await runAskReadTool({
-        repo, role: actorRole, tool, at,
+        repo, role: actorRole, tool, actorId: userId, at,
         ...(args ? { args } : {}),
         ...(timelineArgs ? { timelineArgs } : {}),
+        ...(fieldArgs ? { fieldArgs } : {}),
+        ...(deps.askFieldReader ? { fieldReader: deps.askFieldReader } : {}),
         ...(sourceAfter ? { sourceAfter } : {}),
         ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
       })

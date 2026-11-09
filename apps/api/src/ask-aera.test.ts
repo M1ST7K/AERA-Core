@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
+import type { AskFieldReadReader } from './ask-aera-field-read'
 import { askArchiveScopeHistoryFixture } from '../../../packages/connector-rest/src/ask-scope-history.fixture'
 
 const NOW = new Date('2026-10-18T09:00:00.000Z')
@@ -112,6 +113,7 @@ async function setup(
     session?: { id: string }
     askHistory?: MemoryAskAeraHistoryStore
     moyskladScopeReader?: AskMoyskladScopeReader
+    askFieldReader?: AskFieldReadReader
     role?: WorkspaceRole
   } = {},
 ) {
@@ -146,6 +148,7 @@ async function setup(
       : {}),
     ...(input.askHistory ? { askHistory: input.askHistory } : {}),
     ...(input.moyskladScopeReader ? { moyskladScopeReader: input.moyskladScopeReader } : {}),
+    ...(input.askFieldReader ? { askFieldReader: input.askFieldReader } : {}),
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
@@ -733,6 +736,7 @@ describe('ADR-024 permissioned ASK read tools (current-main HTTP boundary)', () 
     expect(body.tools.map(x => x.id)).toEqual([
       'sources.status', 'metrics.snapshot', 'products.sales_coverage',
       'sources.capabilities', 'records.aggregate', 'records.timeline',
+      'records.inspect',
     ])
     expect(body.tools.map(x => x.id)).not.toContain('moysklad.sales_preview')
     expect((await app.request(url('ws_foreign', 'capabilities'), {
@@ -1355,4 +1359,230 @@ describe('Ask AERA typed cross-provider timeline HTTP boundary', () => {
     } finally { spy.mockRestore(); fetchSpy.mockRestore() }
   })
 
+})
+
+
+describe('ASK first-party, owner-consented record fields (no model disclosure)', () => {
+  const base = (ws: string) => 'http://aera.test/v1/workspaces/' + ws + '/ask-aera'
+  const req = (app: ReturnType<typeof createApp>, ws: string,
+    endpoint: string, method: 'POST' | 'GET' | 'DELETE',
+    body?: unknown) => app.request(base(ws) + endpoint, {
+    method,
+    headers: {
+      authorization: 'Bearer ' + TOKEN,
+      'content-type': 'application/json',
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  })
+  const consent = {
+    connectionId: 'conn_safe', canonicalType: 'payment',
+    fields: ['amount', 'displayLabel'],
+    confirmation: 'I_AUTHORIZE_FIRST_PARTY_ASK_CANONICAL_FIELDS',
+    expiresAt: '2026-10-20T09:00:00.000Z',
+  }
+  const reader = () => ({
+    grant: vi.fn(async (_value: unknown) => ({
+      workspaceId: 'ws_ask_aera', connectionId: 'conn_safe',
+      canonicalType: 'payment', fields: ['amount', 'displayLabel'],
+      approvedAt: NOW.toISOString(), expiresAt: consent.expiresAt,
+      purpose: 'first_party_answer', revision: 'rev_1',
+    })),
+    grantSummary: vi.fn(async () => ({
+      workspaceId: 'ws_ask_aera', connectionId: 'conn_safe',
+      canonicalType: 'payment', fields: ['amount', 'displayLabel'],
+      approvedAt: NOW.toISOString(), expiresAt: consent.expiresAt,
+      purpose: 'first_party_answer', revision: 'rev_1',
+    })),
+    inspect: vi.fn(async (value: {
+      connectionId: string; requestedFields: string[]
+    }) => value.requestedFields.includes('nativeStatus') ? null : ({
+      recordId: 'rec_safe', connectionId: value.connectionId,
+      canonicalType: 'payment', state: 'completed',
+      occurredAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+      fields: { amount: { amountMinor: 1200, currency: 'RUB' } },
+      grantRevision: 'rev_1',
+      sourceCompletenessVerified: false,
+      providerTokenPermissionsVerified: false,
+      modelDisclosureAllowed: false,
+      provenance: 'stored_canonical_record',
+    })),
+    revoke: vi.fn(async () => undefined),
+    invalidateRevision: vi.fn(async () => true),
+  })
+
+  it('rejects unconfirmed/all-purpose grants and owner-only field authorization is explicit', async () => {
+    const mock = reader()
+    const { app, workspaceId } = await setup({
+      role: 'owner', askFieldReader: mock as unknown as AskFieldReadReader,
+    })
+    const path = '/field-consents'
+    expect((await req(app, workspaceId, path, 'POST', {
+      ...consent, confirmation: 'yes',
+    })).status).toBe(400)
+    expect((await req(app, workspaceId, path, 'POST', {
+      ...consent, purpose: 'model_disclosure',
+    })).status).toBe(400)
+    expect((await req(app, workspaceId, path, 'POST', {
+      ...consent, fields: ['amount', 'identifiers'],
+    })).status).toBe(400)
+    expect((await req(app, workspaceId, path, 'POST', {
+      ...consent, fields: ['amount', 'amount'],
+    })).status).toBe(400)
+    expect(mock.grant).not.toHaveBeenCalled()
+    const answer = await req(app, workspaceId, path, 'POST', consent)
+    expect(answer.status).toBe(200)
+    const authorizedGrant = await answer.json()
+    expect(authorizedGrant).toMatchObject({
+      purpose: 'first_party_answer',
+      modelDisclosureAllowed: false,
+      providerTokenPermissionsVerified: false,
+    })
+    expect(JSON.stringify(authorizedGrant)).not.toContain('rev_1')
+    expect(mock.grant).toHaveBeenCalledWith(expect.objectContaining({
+      connectionId: 'conn_safe', canonicalType: 'payment',
+      fields: ['amount', 'displayLabel'], approvedBy: USER_ID,
+    }))
+    const grant = await req(app, workspaceId,
+      path + '/conn_safe/payment', 'GET')
+    expect(grant.status).toBe(200)
+    const readGrant = await grant.json()
+    expect(readGrant).toMatchObject({
+      state: 'consented', modelDisclosureAllowed: false,
+    })
+    expect(JSON.stringify(readGrant)).not.toContain('rev_1')
+    const remove = await req(app, workspaceId,
+      path + '/conn_safe/payment', 'DELETE')
+    expect(remove.status).toBe(200)
+    expect(mock.revoke).toHaveBeenCalledWith(expect.objectContaining({
+      revokedBy: USER_ID, connectionId: 'conn_safe',
+      canonicalType: 'payment',
+    }))
+  })
+
+  it('exposes selected canonical values only through a typed first-party tool, never AI', async () => {
+    const mock = reader()
+    const { app, workspaceId, meter } = await setup({
+      role: 'owner', cloudRu: true,
+      askFieldReader: mock as unknown as AskFieldReadReader,
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('External provider or model must not see field values')
+    })
+    try {
+      const path = '/tools'
+      expect((await req(app, workspaceId, path, 'POST', {
+        tool: 'records.inspect', connectionId: 'conn_safe',
+        canonicalType: 'payment', recordId: 'rec_safe', fields: ['amount'],
+        raw: true,
+      })).status).toBe(400)
+      expect((await req(app, workspaceId, path, 'POST', {
+        tool: 'records.inspect', connectionId: 'conn_safe',
+        canonicalType: 'payment', recordId: 'rec_safe',
+        fields: ['identifiers'],
+      })).status).toBe(400)
+      const success = await req(app, workspaceId, path, 'POST', {
+        tool: 'records.inspect', connectionId: 'conn_safe',
+        canonicalType: 'payment', recordId: 'rec_safe', fields: ['amount'],
+      })
+      expect(success.status).toBe(200)
+      const payload = await success.json() as {
+        fieldInspection: { fields: Record<string, unknown>,
+          modelDisclosureAllowed: boolean },
+        reason: string
+      }
+      expect(payload.reason).toBe('STORED_FIELDS_ONLY_PROVIDER_SCOPE_UNVERIFIED')
+      expect(payload.fieldInspection.fields.amount).toEqual({
+        amountMinor: 1200, currency: 'RUB',
+      })
+      expect(payload.fieldInspection.modelDisclosureAllowed).toBe(false)
+      expect(mock.inspect).toHaveBeenCalledWith(expect.objectContaining({
+        actorId: USER_ID, workspaceId, connectionId: 'conn_safe',
+        canonicalType: 'payment', recordId: 'rec_safe',
+        requestedFields: ['amount'],
+      }))
+      expect(JSON.stringify(payload)).not.toContain('PRIVATE_EMAIL')
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(meter.consumeCalls).toBe(0)
+      const denied = await req(app, workspaceId, path, 'POST', {
+        tool: 'records.inspect', connectionId: 'conn_safe',
+        canonicalType: 'payment', recordId: 'rec_safe',
+        fields: ['nativeStatus'],
+      })
+      expect(denied.status).toBe(200)
+      const unavailable = await denied.json() as {
+        reason: string; fieldInspection?: unknown
+      }
+      expect(unavailable.reason).toBe('CONSENT_OR_RECORD_UNAVAILABLE')
+      expect(unavailable.fieldInspection).toBeUndefined()
+    } finally { fetchSpy.mockRestore() }
+  })
+
+  it('does not enumerate consent or record fields for unauthorized members and foreign tenants', async () => {
+    const mock = reader()
+    const { app, workspaceId } = await setup({
+      role: 'member', askFieldReader: mock as unknown as AskFieldReadReader,
+    })
+    expect((await req(app, workspaceId, '/field-consents', 'POST', consent)).status).toBe(403)
+    expect((await req(app, workspaceId,
+      '/field-consents/conn_safe/payment', 'GET')).status).toBe(403)
+    expect((await req(app, workspaceId, '/tools', 'POST', {
+      tool: 'records.inspect', connectionId: 'conn_safe',
+      canonicalType: 'payment', recordId: 'rec_safe', fields: ['amount'],
+    })).status).toBe(403)
+    expect((await req(app, 'foreign_workspace', '/tools', 'POST', {
+      tool: 'records.inspect', connectionId: 'conn_safe',
+      canonicalType: 'payment', recordId: 'rec_safe', fields: ['amount'],
+    })).status).toBe(404)
+    expect(mock.inspect).not.toHaveBeenCalled()
+    expect(mock.grant).not.toHaveBeenCalled()
+  })
+
+  it('compensates a consent if the authenticated session rotates during its database grant', async () => {
+    const session = { id: 'before' }
+    const mock = reader()
+    mock.grant.mockImplementation(async () => {
+      session.id = 'after'
+      return {
+        workspaceId: 'ws_ask_aera', connectionId: 'conn_safe',
+        canonicalType: 'payment', fields: ['amount', 'displayLabel'],
+        approvedAt: NOW.toISOString(), expiresAt: consent.expiresAt,
+        purpose: 'first_party_answer', revision: 'rev_1',
+      }
+    })
+    const { app, workspaceId } = await setup({
+      role: 'owner', session,
+      askFieldReader: mock as unknown as AskFieldReadReader,
+    })
+    const result = await req(app, workspaceId, '/field-consents', 'POST', consent)
+    expect(result.status).toBe(403)
+    expect(mock.invalidateRevision).toHaveBeenCalledWith(expect.objectContaining({
+      revision: 'rev_1', connectionId: 'conn_safe',
+    }))
+  })
+
+  it('drops inspected fields if login changes during a slow read', async () => {
+    const session = { id: 'before' }
+    const mock = reader()
+    mock.inspect.mockImplementation(async () => {
+      session.id = 'after'
+      return {
+        recordId: 'rec_safe', connectionId: 'conn_safe',
+        canonicalType: 'payment', state: 'completed',
+        occurredAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+        fields: { amount: { amountMinor: 1000, currency: 'RUB' } },
+        grantRevision: 'rev_1', sourceCompletenessVerified: false,
+        providerTokenPermissionsVerified: false, modelDisclosureAllowed: false,
+        provenance: 'stored_canonical_record',
+      }
+    })
+    const { app, workspaceId } = await setup({
+      role: 'owner', session, askFieldReader: mock as unknown as AskFieldReadReader,
+    })
+    const result = await req(app, workspaceId, '/tools', 'POST', {
+      tool: 'records.inspect', connectionId: 'conn_safe',
+      canonicalType: 'payment', recordId: 'rec_safe', fields: ['amount'],
+    })
+    expect(result.status).toBe(403)
+    expect(await result.text()).not.toContain('amountMinor')
+  })
 })
