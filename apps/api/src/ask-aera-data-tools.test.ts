@@ -99,6 +99,15 @@ describe('Ask cross-provider capability inventory and canonical aggregates', () 
         connectionId: 'conn_1',
         declaredCanonicalTypes: expect.arrayContaining(['order', 'payment']),
         declaredResources: [{ resource: 'orders', canonicalType: 'order' }],
+        nativeProviderStrategy: 'declared_rest_resources',
+        nativeReadCandidates: [{
+          resourceKey: 'orders', canonicalType: 'order',
+          execution: 'owner_consented_get_page',
+          ownerConsentRequired: true,
+          providerTokenPermission: 'unknown',
+          featureEnabled: 'not_verified',
+          modelDisclosureAllowed: false,
+        }],
         providerTokenPermissions: 'not_verified',
         fieldPermissions: 'not_verified',
         sourceReadCompleteness: 'not_verified',
@@ -135,6 +144,36 @@ describe('Ask cross-provider capability inventory and canonical aggregates', () 
     })
     expect(JSON.stringify(result)).not.toContain('CAN_NOT_LEAK')
     expect(JSON.stringify(result)).not.toContain('evil.test')
+  })
+
+  it('reports ALL source families, including native providers without inventing native reads', () => {
+    const native = {
+      ...source('ws_owner', 'native_amo'),
+      providerKey: 'amocrm',
+      config: undefined,
+      capabilities: defineCapabilities({ orders: true, customers: true }),
+    } as unknown as Connection
+    const restOne = source('ws_owner', 'rest_shopify')
+    const restTwo = source('ws_owner', 'rest_ads')
+    const inventory = askSourceCapabilityInventory('ws_owner', [
+      native, restOne, restTwo,
+    ])
+    expect(inventory.connectionCount).toBe(3)
+    expect(inventory.connections.find((entry) => entry.connectionId === 'native_amo'))
+      .toMatchObject({
+        nativeProviderStrategy: 'canonical_only_native_adapter',
+        nativeReadCandidates: [],
+        providerTokenPermissions: 'not_verified',
+        sourceReadCompleteness: 'not_verified',
+      })
+    const rest = inventory.connections.filter((entry) =>
+      entry.nativeProviderStrategy === 'declared_rest_resources')
+    expect(rest).toHaveLength(2)
+    expect(rest.every((item) => item.nativeReadCandidates.length === 1)).toBe(true)
+    expect(rest.every((item) => item.nativeReadCandidates[0]!.execution ===
+      'owner_consented_get_page')).toBe(true)
+    expect(inventory.connections.every((entry) =>
+      entry.rawProviderReadInAsk === false)).toBe(true)
   })
 
   it('aggregates only same-workspace, non-deleted canonical observations in entitled time window', async () => {
