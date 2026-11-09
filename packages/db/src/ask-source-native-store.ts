@@ -81,12 +81,13 @@ export class DrizzleAskSourceNativeStore {
       )).limit(1)
       if (!connection || !eligibleResource(connection.config, input.resourceKey))
         throw new Error('ASK_SOURCE_NATIVE_RESOURCE_UNAVAILABLE')
-      configDigest = digest(connection.config)
+      const pinnedDigest = digest(connection.config)
+      configDigest = pinnedDigest
       await tx.insert(askSourceNativeConsents).values({
         workspaceId: input.workspaceId, connectionId: input.connectionId,
         resourceKey: input.resourceKey,
         purpose: ASK_SOURCE_NATIVE_PURPOSE,
-        fields: input.fields, configDigest,
+        fields: input.fields, configDigest: pinnedDigest,
         approvedBy: input.approvedBy, approvedAt: input.approvedAt,
         expiresAt: input.expiresAt, revision, enabled: true, revokedAt: null,
       }).onConflictDoUpdate({
@@ -97,7 +98,8 @@ export class DrizzleAskSourceNativeStore {
           askSourceNativeConsents.purpose,
         ],
         set: {
-          fields: input.fields, configDigest, approvedBy: input.approvedBy,
+          fields: input.fields, configDigest: pinnedDigest,
+          approvedBy: input.approvedBy,
           approvedAt: input.approvedAt, expiresAt: input.expiresAt,
           revision, enabled: true, revokedAt: null,
         },
