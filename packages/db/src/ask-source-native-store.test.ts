@@ -27,6 +27,7 @@ async function fixture() {
   await pg.db.insert(s.connections).values({
     id: connectionId, workspaceId, kind: 'business',
     position: 0, providerKey: 'rest-api', providerVersion: '1',
+    sourceIdentity: 'rest-api:verified_test_tenant',
     displayName: 'Protected Shopify', accountDescriptor: 'private',
     category: 'ecommerce', capabilities: { orders: true },
     status: 'healthy',
@@ -132,6 +133,34 @@ describe('Tenant- and resource-scoped REST native first-party consent', () => {
       await pg.db.update(s.connections).set({ status: 'disconnected' })
         .where(eq(s.connections.id, connectionId))
       expect(await store.grantSummary({ ...scope, at })).toBeNull()
+    } finally { await pg.close() }
+  })
+
+  it('invalidates legacy-identity field grants when credentials rotate', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      await pg.db.update(s.connections).set({ sourceIdentity: null })
+        .where(eq(s.connections.id, connectionId))
+      await expect(store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name'],
+      })).rejects.toThrow('ASK_SOURCE_NATIVE_ACCOUNT_NOT_VERIFIED')
+      await pg.db.insert(s.connectorCredentials).values({
+        connectionId, workspaceId, providerKey: 'rest-api',
+        keyVersion: 1, iv: 'iv_ciphertext_only', authTag: 'tag_ciphertext_only',
+        ciphertext: 'vault_ciphertext_only',
+        createdAt: at, rotatedAt: null,
+      })
+      await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name'],
+      })
+      expect(await store.grantSummary({ ...scope, at })).not.toBeNull()
+      const rotated = new Date(Date.parse(at) + 1_000).toISOString()
+      await pg.db.update(s.connectorCredentials)
+        .set({ rotatedAt: rotated })
+        .where(eq(s.connectorCredentials.connectionId, connectionId))
+      expect(await store.grantSummary({ ...scope, at: rotated })).toBeNull()
     } finally { await pg.close() }
   })
 
