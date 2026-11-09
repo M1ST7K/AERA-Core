@@ -18,6 +18,12 @@ import {
   type AskRecordAggregateArgs,
   type AskSourceCapabilityInventory,
 } from './ask-aera-data-tools'
+import {
+  askCanonicalTimeline,
+  validAskTimelineArgs,
+  type AskTimelineArgs,
+  type AskTimelineResult,
+} from './ask-aera-timeline'
 
 /**
  * ADR-024, current-main phase 0: server-owned read-only tools, not a dynamic
@@ -29,6 +35,7 @@ export const ASK_READ_TOOLS = {
   'products.sales_coverage': 'analytics.read',
   'sources.capabilities': 'integrations.read',
   'records.aggregate': 'records.read',
+  'records.timeline': 'records.read',
 } as const satisfies Record<string, WorkspacePermission>
 
 export type AskReadTool = keyof typeof ASK_READ_TOOLS
@@ -81,6 +88,7 @@ export type AskReadToolResult = {
   hasMoysklad?: boolean
   capabilityInventory?: AskSourceCapabilityInventory
   canonicalAggregate?: AskCanonicalAggregate
+  canonicalTimeline?: AskTimelineResult
   retailImportEvidence?: RetailImportEvidence[]
   metrics?: ReturnType<typeof metricsDto>
   period?: ReturnType<typeof windowFor>['period']
@@ -97,7 +105,7 @@ export function isAskReadTool(value: string): value is AskReadTool {
  */
 export function canRunAskReadTool(role: WorkspaceRole, tool: AskReadTool): boolean {
   return workspaceRoleHasPermission(role, ASK_READ_TOOLS[tool]) &&
-    (tool !== 'records.aggregate' || (
+    (!['records.aggregate', 'records.timeline'].includes(tool) || (
       workspaceRoleHasPermission(role, 'analytics.read') &&
       workspaceRoleHasPermission(role, 'integrations.read')))
 }
@@ -112,7 +120,7 @@ export function permittedAskReadTools(role: WorkspaceRole): Array<{
       id,
       requiredPermission: ASK_READ_TOOLS[id],
       state: id === 'products.sales_coverage' || id === 'sources.capabilities' ||
-        id === 'records.aggregate' ? 'unverified' : 'ready',
+        id === 'records.aggregate' || id === 'records.timeline' ? 'unverified' : 'ready',
     }))
 }
 
@@ -145,12 +153,18 @@ export async function runAskReadTool(input: {
   at?: Date
   scopeReader?: AskMoyskladScopeReader
   args?: AskRecordAggregateArgs
+  timelineArgs?: AskTimelineArgs
   sourceAfter?: string
 }): Promise<AskReadToolResult> {
   if (!isAskReadTool(input.tool) || !canRunAskReadTool(input.role, input.tool))
     throw new Error('ASK_TOOL_PERMISSION_DENIED')
   if (input.tool !== 'records.aggregate' && input.args !== undefined)
     throw new Error('ASK_TOOL_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool !== 'records.timeline' && input.timelineArgs !== undefined)
+    throw new Error('ASK_TOOL_TIMELINE_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool === 'records.timeline' &&
+      !validAskTimelineArgs(input.timelineArgs ?? {}))
+    throw new Error('ASK_TOOL_TIMELINE_ARGUMENTS_INVALID')
   if (input.sourceAfter !== undefined &&
       (input.tool !== 'sources.capabilities' ||
        !/^[A-Za-z0-9_-]{1,128}$/.test(input.sourceAfter)))
@@ -186,6 +200,21 @@ export async function runAskReadTool(input: {
       reason: canonicalAggregate.reason,
       sources: [],
       canonicalAggregate,
+    }
+  }
+
+  if (input.tool === 'records.timeline') {
+    const canonicalTimeline = await askCanonicalTimeline({
+      repo: input.repo, at: input.at ?? new Date(),
+      args: input.timelineArgs ?? {},
+    })
+    return {
+      workspaceId: input.repo.workspaceId,
+      tool: input.tool,
+      state: canonicalTimeline.state,
+      reason: canonicalTimeline.reason,
+      sources: [],
+      canonicalTimeline,
     }
   }
 
