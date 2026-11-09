@@ -9,11 +9,14 @@ import {
 import type { RawIngestionEnvelope } from '@aera/connector-sdk'
 import {
   assertBusinessSourceSlotAvailable,
+  CANONICAL_TYPES,
   dataQualityIssueKey,
   externalReferenceKey,
   nextBusinessConnectionPosition,
   type AuditEntry,
   type CanonicalRecord,
+  type CanonicalType,
+  type OutcomeState,
   type ClientRiskRules,
   type Connection,
   type CrossConnectionLinkRule,
@@ -269,6 +272,44 @@ export function validOAuthStateConsumption(input: OAuthStateConsumption): boolea
   )
 }
 
+/**
+ * Durable, server-owned COUNT-only canonical read plane. Never returns labels,
+ * provider identifiers, raw records, money or personal fields.
+ */
+export const MAX_CANONICAL_AGGREGATE_SOURCES = 50
+export type CanonicalCountQuery = {
+  connectionIds: string[]
+  from: string
+  to: string
+  canonicalType?: CanonicalType
+}
+export type CanonicalCountGroup = {
+  connectionId: string
+  canonicalType: CanonicalType
+  state: OutcomeState | null
+  observedRecords: number
+}
+
+export function validateCanonicalCountQuery(query: CanonicalCountQuery): void {
+  const ids = query.connectionIds
+  if (!Array.isArray(ids) || ids.length < 1 ||
+      ids.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
+      new Set(ids).size !== ids.length ||
+      ids.some((id) => typeof id !== 'string' || id.length > 128 || id.length === 0))
+    throw new Error('Invalid canonical count source scope')
+  const validTime = (value: string) =>
+    typeof value === 'string' &&
+    /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/.test(value) &&
+    Number.isFinite(Date.parse(value))
+  if (!validTime(query.from) || !validTime(query.to) ||
+      Date.parse(query.from) >= Date.parse(query.to) ||
+      Date.parse(query.to) - Date.parse(query.from) > 366 * 86_400_000)
+    throw new Error('Invalid canonical count time scope')
+  if (query.canonicalType &&
+      !(CANONICAL_TYPES as readonly string[]).includes(query.canonicalType))
+    throw new Error('Invalid canonical count entity type')
+}
+
 export interface WorkspaceRepository extends PlatformRepository {
   readonly workspaceId: string
   getWorkspace(): Promise<Workspace>
@@ -348,6 +389,12 @@ export interface WorkspaceRepository extends PlatformRepository {
   getRecordByRef(connectionId: string, ref: ProviderRef): Promise<CanonicalRecord | undefined>
   saveRecord(record: CanonicalRecord): Promise<void>
   listRecords(): Promise<CanonicalRecord[]>
+  /**
+   * Count-only, database-scoped aggregate. Implementations MUST apply tenant,
+   * connection, canonical type and time predicates before grouping; the Ask
+   * caller never needs plaintext canonical rows to answer record counts.
+   */
+  aggregateCanonicalRecords(query: CanonicalCountQuery): Promise<CanonicalCountGroup[]>
 
   upsertDataQualityIssue(issue: DataQualityInput, at: string): Promise<DataQualityIssue>
   listDataQualityIssues(): Promise<DataQualityIssue[]>
@@ -927,6 +974,32 @@ export class MemoryTenantStore implements TenantStore {
         )
       },
       listRecords: async () => [...d.records.values()].map(clone),
+      aggregateCanonicalRecords: async (query) => {
+        validateCanonicalCountQuery(query)
+        const scope = new Set(query.connectionIds)
+        const from = Date.parse(query.from)
+        const to = Date.parse(query.to)
+        const groups = new Map<string, CanonicalCountGroup>()
+        for (const record of d.records.values()) {
+          if (record.workspaceId !== workspaceId || record.deleted ||
+              !scope.has(record.connectionId) ||
+              (query.canonicalType && record.canonicalType !== query.canonicalType))
+            continue
+          const occurred = Date.parse(record.occurredAt)
+          if (!Number.isFinite(occurred) || occurred < from || occurred >= to) continue
+          const state = record.state ?? null
+          const key = JSON.stringify([record.connectionId, record.canonicalType, state])
+          const current = groups.get(key)
+          if (current) current.observedRecords += 1
+          else groups.set(key, {
+            connectionId: record.connectionId,
+            canonicalType: record.canonicalType,
+            state,
+            observedRecords: 1,
+          })
+        }
+        return [...groups.values()]
+      },
 
       upsertDataQualityIssue: async (input, at) => {
         const key = dataQualityIssueKey({ ...input, workspaceId })
