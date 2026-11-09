@@ -112,7 +112,7 @@ function safeSource(connection: Connection): SourceSummary {
 }
 
 /** All results are tenant/role scoped. Source identities are not exposed to a role
- * with analytics.read alone. No provider/archived rows are read by these tools.
+ * with analytics.read alone. Only bounded archive metadata is read; no provider/archived plaintext rows are exposed.
  */
 export async function runAskReadTool(input: {
   repo: WorkspaceRepository
@@ -211,7 +211,7 @@ export async function runAskReadTool(input: {
         let revoked = false
         for (const collection of ['retaildemand', 'retailsalesreturn'] as const) {
           if (!grant.collections.includes(collection)) continue
-          const result = await reader.retailPositionCoverage({ ...identity, collection, at })
+          const result = await reader.retailPositionCoverage!({ ...identity, collection, at })
           if (!result) { revoked = true; break }
           positions.push({ collection, ...result })
         }
