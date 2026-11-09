@@ -93,9 +93,9 @@ describe('generic OAuth provider variations', () => {
         originSubdomains: { company: { path: 'api_domain', domain: 'pipedrive.com' } },
       },
     }
-    expect(
-      oauthTokenResponseValues(config, { api_domain: 'https://acme.pipedrive.com' }),
-    ).toEqual({ company: 'acme' })
+    expect(oauthTokenResponseValues(config, { api_domain: 'https://acme.pipedrive.com' })).toEqual({
+      company: 'acme',
+    })
     for (const api_domain of [
       'http://acme.pipedrive.com',
       'https://acme.pipedrive.com.evil.example',
