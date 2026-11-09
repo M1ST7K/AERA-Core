@@ -51,6 +51,7 @@ function setup(options: {
   config?: Connection
   consent?: boolean
   revokeDuringRequest?: boolean
+  auditAllowed?: boolean
   status?: number
   rows?: unknown[]
 } = {}) {
@@ -68,6 +69,7 @@ function setup(options: {
     return options.consent === false ||
       (options.revokeDuringRequest && grantChecks === 2) ? null : grant
   })
+  const auditRead = vi.fn(async () => options.auditAllowed !== false)
   const get = vi.fn(async () => ({ token: 'PROVIDER_PRIVATE_ACCESS_TOKEN' }))
   const transport: RestTransport = vi.fn(async () => ({
     status: options.status ?? 200,
@@ -90,13 +92,13 @@ function setup(options: {
     vault: { get },
   } as unknown as IntegrationRuntime
   return {
-    repo, get, grantSummary, transport,
+    repo, get, grantSummary, auditRead, transport,
     deps: {
       runtime,
       policy: DEFAULT_EGRESS_POLICY,
       now: () => NOW,
       transport,
-      grantStore: { grantSummary },
+      grantStore: { grantSummary, auditRead },
     },
   }
 }
@@ -160,6 +162,13 @@ describe('Provider-neutral first-party REST-native Ask reader', () => {
         /PROVIDER_PRIVATE_ACCESS_TOKEN|PRIVATE_PERSON|client.email|client":|token":/,
       )
       expect(t.grantSummary).toHaveBeenCalledTimes(2)
+      expect(t.auditRead).toHaveBeenCalledTimes(1)
+      expect(t.auditRead).toHaveBeenCalledWith({
+        workspaceId: 'ws_owner', connectionId: 'conn_1',
+        resourceKey: 'orders', actorId: 'owner_1',
+        revision: 'approved_revision', configDigest: 'sha256_immutable',
+        requestedFields: ['name', 'amount'], returnedRows: 1,
+      })
       expect(t.get).toHaveBeenCalledTimes(1)
       expect(t.transport).toHaveBeenCalledTimes(1)
     },
@@ -182,6 +191,21 @@ describe('Provider-neutral first-party REST-native Ask reader', () => {
     })
     expect(result.state).toBe('not_consented')
     expect(result.rows).toEqual([])
+    expect(t.auditRead).not.toHaveBeenCalled()
+    expect(JSON.stringify(result)).not.toContain('Authorized first-party field')
+  })
+
+
+  it('suppresses all fetched fields if the durable read audit is rejected', async () => {
+    const t = setup({ auditAllowed: false })
+    const result = await readAskRestResource({
+      repo: t.repo, actorId: 'owner_1', args, deps: t.deps,
+    })
+    expect(result.state).toBe('not_consented')
+    expect(result.rows).toEqual([])
+    expect(result.returnedRows).toBe(0)
+    expect(t.transport).toHaveBeenCalledTimes(1)
+    expect(t.auditRead).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(result)).not.toContain('Authorized first-party field')
   })
 

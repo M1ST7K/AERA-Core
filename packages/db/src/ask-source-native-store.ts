@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { and, eq, gt, isNull, ne } from 'drizzle-orm'
 import {
   ASK_SOURCE_NATIVE_MAX_DAYS,
+  ASK_SOURCE_NATIVE_PAGE_SIZE,
   ASK_SOURCE_NATIVE_PURPOSE,
   isAskSourceNativeResourceKey,
   validAskSourceNativeFields,
@@ -213,6 +214,126 @@ export class DrizzleAskSourceNativeStore {
       configDigest: row.configDigest, revision: row.revision,
       purpose: ASK_SOURCE_NATIVE_PURPOSE,
     }
+  }
+
+
+  /**
+   * Last authorization fence for a successfully fetched provider page.
+   * The consent, actor, source identity and metadata-only read audit must be
+   * accepted in ONE transaction. No customer values or field names enter the log.
+   * Revocation/re-consent and source replacement cannot pass the row locks.
+   */
+  async auditRead(input: AskSourceNativeScope & {
+    actorId: string
+    revision: string
+    configDigest: string
+    requestedFields: string[]
+    returnedRows: number
+  }): Promise<boolean> {
+    if (!isAskSourceNativeResourceKey(input.resourceKey) ||
+        !input.workspaceId || !input.connectionId ||
+        !input.actorId || input.actorId.length > 128 ||
+        !/^[a-z0-9_-]{1,128}$/i.test(input.revision) ||
+        !/^[a-f0-9]{64}$/.test(input.configDigest) ||
+        !validAskSourceNativeFields(input.requestedFields) ||
+        !Number.isInteger(input.returnedRows) || input.returnedRows < 0 ||
+        input.returnedRows > ASK_SOURCE_NATIVE_PAGE_SIZE)
+      return false
+
+    return this.db.transaction(async (tx) => {
+      const [actor] = await tx.select({
+        role: workspaceMemberships.role,
+        status: workspaceMemberships.status,
+      }).from(workspaceMemberships).where(and(
+        eq(workspaceMemberships.workspaceId, input.workspaceId),
+        eq(workspaceMemberships.userId, input.actorId),
+      )).for('update').limit(1)
+      if (actor?.role !== 'owner' || actor.status !== 'active')
+        return false
+
+      const [workspace] = await tx.select({ status: workspaces.status })
+        .from(workspaces).where(eq(workspaces.id, input.workspaceId)).limit(1)
+      if (workspace?.status !== 'active') return false
+
+      const [connection] = await tx.select().from(connections).where(and(
+        eq(connections.workspaceId, input.workspaceId),
+        eq(connections.id, input.connectionId),
+        eq(connections.providerKey, 'rest-api'),
+        ne(connections.status, 'disconnected'),
+      )).for('update').limit(1)
+      if (!connection || !eligibleResource(connection.config, input.resourceKey))
+        return false
+
+      let legacyCredentialEpoch: string | null = null
+      if (!connection.sourceIdentity) {
+        const [credential] = await tx.select({
+          createdAt: connectorCredentials.createdAt,
+          rotatedAt: connectorCredentials.rotatedAt,
+          iv: connectorCredentials.iv,
+          authTag: connectorCredentials.authTag,
+          keyVersion: connectorCredentials.keyVersion,
+        }).from(connectorCredentials).where(and(
+          eq(connectorCredentials.workspaceId, input.workspaceId),
+          eq(connectorCredentials.connectionId, input.connectionId),
+        )).for('update').limit(1)
+        if (!credential) return false
+        legacyCredentialEpoch = [
+          credential.keyVersion, credential.iv, credential.authTag,
+          new Date(credential.rotatedAt ?? credential.createdAt).toISOString(),
+        ].join(':')
+      }
+      if (digest([
+        connection.config, connection.sourceIdentity,
+        connection.providerVersion, legacyCredentialEpoch,
+      ]) !== input.configDigest) return false
+
+      const [grant] = await tx.select({
+        revision: askSourceNativeConsents.revision,
+        configDigest: askSourceNativeConsents.configDigest,
+        fields: askSourceNativeConsents.fields,
+        approvedBy: askSourceNativeConsents.approvedBy,
+        enabled: askSourceNativeConsents.enabled,
+        revokedAt: askSourceNativeConsents.revokedAt,
+        expiresAt: askSourceNativeConsents.expiresAt,
+      }).from(askSourceNativeConsents).where(and(
+        eq(askSourceNativeConsents.workspaceId, input.workspaceId),
+        eq(askSourceNativeConsents.connectionId, input.connectionId),
+        eq(askSourceNativeConsents.resourceKey, input.resourceKey),
+        eq(askSourceNativeConsents.purpose, ASK_SOURCE_NATIVE_PURPOSE),
+      )).for('update').limit(1)
+      if (!grant || !grant.enabled || grant.revokedAt !== null ||
+          grant.revision !== input.revision ||
+          grant.configDigest !== input.configDigest ||
+          Date.parse(grant.expiresAt) <= Date.now() ||
+          !validAskSourceNativeFields(grant.fields) ||
+          input.requestedFields.some((field) => !grant.fields.includes(field)))
+        return false
+
+      const [approver] = await tx.select({
+        role: workspaceMemberships.role,
+        status: workspaceMemberships.status,
+      }).from(workspaceMemberships).where(and(
+        eq(workspaceMemberships.workspaceId, input.workspaceId),
+        eq(workspaceMemberships.userId, grant.approvedBy),
+      )).for('update').limit(1)
+      if (approver?.role !== 'owner' || approver.status !== 'active')
+        return false
+
+      await tx.insert(auditLog).values({
+        id: 'audit_' + randomUUID(), workspaceId: input.workspaceId,
+        actorId: input.actorId, action: 'ASK_SOURCE_NATIVE_READ',
+        targetType: 'ask_source_native_resource',
+        targetId: input.connectionId + ':' + input.resourceKey,
+        at: new Date().toISOString(),
+        details: {
+          purpose: ASK_SOURCE_NATIVE_PURPOSE,
+          fieldCount: input.requestedFields.length,
+          returnedRows: input.returnedRows,
+          resourceScope: 'one_live_rest_page',
+        },
+      })
+      return true
+    })
   }
 
   async revoke(input: AskSourceNativeScope & {
