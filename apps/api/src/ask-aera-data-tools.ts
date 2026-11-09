@@ -2,11 +2,10 @@ import {
   CANONICAL_TYPES,
   CAPABILITY_FOR_TYPE,
   OUTCOME_STATES,
-  type CanonicalRecord,
   type CanonicalType,
   type Connection,
 } from '@aera/domain'
-import type { WorkspaceRepository } from '@aera/ingestion'
+import { MAX_CANONICAL_AGGREGATE_SOURCES, type WorkspaceRepository } from '@aera/ingestion'
 import { parseRestConfig, REST_CONNECTOR_KEY } from '@aera/connector-rest'
 import { windowFor } from './telegram-text'
 
@@ -18,8 +17,7 @@ import { windowFor } from './telegram-text'
  * This is NOT a raw-document/proxy/LLM interface. In particular, a saved
  * connector configuration never grants an AI model access to provider records.
  */
-export const ASK_SOURCE_LIMIT = 50
-export const ASK_AGGREGATE_SCAN_LIMIT = 50_000
+export const ASK_SOURCE_LIMIT = MAX_CANONICAL_AGGREGATE_SOURCES
 const CANONICAL_SET = new Set<string>(CANONICAL_TYPES)
 const OUTCOME_SET = new Set<string>(OUTCOME_STATES)
 
@@ -134,9 +132,7 @@ export type AskCanonicalAggregate = {
   sourceCompletenessVerified: false
   moneyReconciled: false
   providerScopesVerified: false
-  scannedRows: number
-  scanLimit: number
-  scanTruncated: boolean
+  countedRecords: number
   connectionsTruncated: boolean
   rows: Array<{
     connectionId: string
@@ -145,7 +141,7 @@ export type AskCanonicalAggregate = {
     /** Only standardized outcome lifecycle statuses, never provider-native text. */
     canonicalStates: Partial<Record<(typeof OUTCOME_STATES)[number], number>>
   }>
-  reason: 'STORED_ROWS_ONLY_NOT_PROVIDER_COMPLETENESS' | 'SCAN_LIMIT_REACHED'
+  reason: 'STORED_ROWS_ONLY_NOT_PROVIDER_COMPLETENESS'
 }
 
 export function validAskRecordAggregateArgs(value: unknown): value is AskRecordAggregateArgs {
@@ -189,63 +185,55 @@ export async function aggregateAskCanonicalRecords(input: {
   const connectionsTruncated = selected.length > ASK_SOURCE_LIMIT
   const visible = selected.slice(0, ASK_SOURCE_LIMIT)
   const ids = new Set(visible.map((connection) => connection.id))
-  // The repository is tenant-scoped, but verify each row anyway: a malformed
-  // cross-tenant record must not be counted or exposed in any result.
-  const records: readonly CanonicalRecord[] = ids.size > 0
-    ? await input.repo.listRecords() : []
-  const cutoffFrom = Date.parse(window.period.from)
-  const cutoffTo = Date.parse(window.period.to)
+  // The repository contract applies workspace/connection/type/time filters inside
+  // PostgreSQL or the in-memory store. No raw canonical records are materialized
+  // in Ask; the only results are numerical counts and canonical lifecycle states.
+  const counts = ids.size > 0
+    ? await input.repo.aggregateCanonicalRecords({
+        connectionIds: [...ids],
+        from: window.period.from,
+        to: window.period.to,
+        ...(input.args.canonicalType ? { canonicalType: input.args.canonicalType } : {}),
+      })
+    : []
   const groups = new Map<string, AskCanonicalAggregate['rows'][number]>()
-  const order: string[] = []
-  let scannedRows = 0
-  let scanTruncated = false
-  for (const record of records) {
-    // Ignore foreign rows *before* even counting the scan budget: a broken
-    // underlying query must not leak another workspace's cardinality.
-    if (record.workspaceId !== input.repo.workspaceId) continue
-    if (scannedRows >= ASK_AGGREGATE_SCAN_LIMIT) { scanTruncated = true; break }
-    scannedRows += 1
-    if (record.deleted || !ids.has(record.connectionId) ||
-        !CANONICAL_SET.has(record.canonicalType) ||
-        (input.args.canonicalType && record.canonicalType !== input.args.canonicalType))
+  let countedRecords = 0
+  for (const row of counts) {
+    // Defence in depth against a buggy/compromised store implementation.
+    if (!ids.has(row.connectionId) || !CANONICAL_SET.has(row.canonicalType) ||
+        (input.args.canonicalType && row.canonicalType !== input.args.canonicalType) ||
+        !Number.isSafeInteger(row.observedRecords) || row.observedRecords < 1)
       continue
-    const timestamp = Date.parse(record.occurredAt)
-    if (!Number.isFinite(timestamp) || timestamp < cutoffFrom || timestamp >= cutoffTo)
-      continue
-    const key = JSON.stringify([record.connectionId, record.canonicalType])
+    const key = JSON.stringify([row.connectionId, row.canonicalType])
     let group = groups.get(key)
     if (!group) {
-      group = { connectionId: record.connectionId, canonicalType: record.canonicalType,
+      group = { connectionId: row.connectionId, canonicalType: row.canonicalType,
         observedRecords: 0, canonicalStates: {} }
       groups.set(key, group)
-      order.push(key)
     }
-    group.observedRecords += 1
-    if (record.state && OUTCOME_SET.has(record.state)) {
-      const state = record.state
-      group.canonicalStates[state] = (group.canonicalStates[state] ?? 0) + 1
+    group.observedRecords += row.observedRecords
+    countedRecords += row.observedRecords
+    if (row.state && OUTCOME_SET.has(row.state)) {
+      group.canonicalStates[row.state] =
+        (group.canonicalStates[row.state] ?? 0) + row.observedRecords
     }
   }
-  const rows = order.map((key) => groups.get(key)!)
-    .sort((a, b) => a.connectionId.localeCompare(b.connectionId) ||
-      a.canonicalType.localeCompare(b.canonicalType))
-  const partial = scanTruncated || connectionsTruncated
+  const rows = [...groups.values()].sort((a, b) =>
+    a.connectionId.localeCompare(b.connectionId) ||
+    a.canonicalType.localeCompare(b.canonicalType))
   return {
     workspaceId: input.repo.workspaceId,
     provenance: 'stored_canonical_records',
     timeBasis: 'occurredAt',
     period: window.period,
-    state: partial ? 'partial' : 'unverified',
+    state: connectionsTruncated ? 'partial' : 'unverified',
     sourceCompletenessVerified: false,
     moneyReconciled: false,
     providerScopesVerified: false,
-    scannedRows,
-    scanLimit: ASK_AGGREGATE_SCAN_LIMIT,
-    scanTruncated,
+    countedRecords,
     connectionsTruncated,
     rows,
-    reason: scanTruncated ? 'SCAN_LIMIT_REACHED' :
-      'STORED_ROWS_ONLY_NOT_PROVIDER_COMPLETENESS',
+    reason: 'STORED_ROWS_ONLY_NOT_PROVIDER_COMPLETENESS',
   }
 }
 
