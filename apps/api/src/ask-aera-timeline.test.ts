@@ -6,7 +6,7 @@ import {
 } from '@aera/domain'
 import type { CanonicalTimelineRow, WorkspaceRepository } from '@aera/ingestion'
 import {
-  askCanonicalTimeline, validAskTimelineArgs,
+  askCanonicalTimeline, askTimelineQuestion, validAskTimelineArgs,
 } from './ask-aera-timeline'
 
 const NOW = new Date('2026-11-09T12:00:00.000Z')
@@ -58,6 +58,22 @@ function repoFor(input: {
 }
 
 describe('Ask AERA canonical timeline', () => {
+  it('routes explicit recent-record questions, not general financial analytics', () => {
+    expect(askTimelineQuestion('Покажи последние заказы за 7 дней')).toEqual({
+      days: 7, canonicalType: 'order',
+    })
+    expect(askTimelineQuestion('Список последних платежей')).toEqual({
+      days: 30, canonicalType: 'payment',
+    })
+    expect(askTimelineQuestion('Show recent products')).toEqual({
+      days: 30, canonicalType: 'product_or_service',
+    })
+    expect(askTimelineQuestion('Покажи последние записи')).toEqual({ days: 30 })
+    expect(askTimelineQuestion('Почему упала выручка?')).toBeNull()
+    expect(askTimelineQuestion('Покажи рейтинг топ-товаров')).toBeNull()
+    expect(askTimelineQuestion('Покажи все документы МойСклад')).toBeNull()
+  })
+
   it('denies arbitrary fields, SQL, provider URLs and unmatched cursors', () => {
     expect(validAskTimelineArgs({ canonicalType: 'payment', limit: 20 })).toBe(true)
     expect(validAskTimelineArgs({ days: 365 })).toBe(false)
