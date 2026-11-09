@@ -39,6 +39,7 @@ import {
 } from './ask-aera-data-tools'
 import { canRunAskReadTool, runAskReadTool } from './ask-aera-tools'
 import { askTimelineQuestion } from './ask-aera-timeline'
+import { askBusinessFactQuestion } from './ask-aera-business-facts'
 import {
   isProductSalesRankingQuestion,
   isConnectedMoysklad,
@@ -310,8 +311,9 @@ export async function answerWorkspaceQuestion(input: {
   const inventoryQuestion = !structured && asksForAskDataInventory(input.message)
   const recordCountQuestion = !structured && asksForAskRecordCounts(input.message)
   const timelineQuestion = !structured ? askTimelineQuestion(input.message) : null
-  const intent = inventoryQuestion || recordCountQuestion || timelineQuestion
-    ? { kind: 'sources' as const }
+  const businessFactQuestion = !structured ? askBusinessFactQuestion(input.message) : null
+  const intent = inventoryQuestion || recordCountQuestion || timelineQuestion ||
+    businessFactQuestion ? { kind: 'sources' as const }
     : interpretQuestion(input.message.slice(0, 500))
 
   if (!intent && !structured) {
@@ -333,6 +335,64 @@ export async function answerWorkspaceQuestion(input: {
   }
 
   if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+
+  if (businessFactQuestion) {
+    if (!input.actorRole || !canRunAskReadTool(input.actorRole, 'records.business_facts')) {
+      const denied = input.locale === 'ru'
+        ? 'Нет прав просматривать финансовые сведения по записям подключённых источников.'
+        : 'You lack permission to inspect business facts from connected sources.'
+      return { state: 'answered', telegramHtml: denied, response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
+        answer: denied, periodDays: null, sources: [], aiRequests: null,
+        context: emptyContext(),
+      } }
+    }
+    const tool = await runAskReadTool({
+      repo: input.repo, role: input.actorRole, tool: 'records.business_facts',
+      at: input.at, businessFactArgs: businessFactQuestion,
+    })
+    const business = tool.businessFact!
+    const money = (value: { amountMinor: number; currency: string } | null) =>
+      value ? String(value.amountMinor) + ' ' + escapeHtml(value.currency) +
+        (input.locale === 'ru' ? ' (в минимальных единицах)' : ' (minor units)')
+        : input.locale === 'ru' ? 'нет сведений' : 'unavailable'
+    const title = input.locale === 'ru'
+      ? '<b>Сохранённые бизнес-сведения AERA</b>'
+      : '<b>Stored AERA business facts</b>'
+    const details = business.fact
+      ? [
+          escapeHtml(business.fact.canonicalType),
+          escapeHtml(business.fact.occurredAt),
+          (input.locale === 'ru' ? 'Сумма: ' : 'Amount: ') + money(business.fact.amount),
+          (input.locale === 'ru' ? 'Ожидаемая сумма: ' : 'Expected: ') +
+            money(business.fact.expectedValue),
+          business.fact.canonicalType === 'payment'
+            ? (input.locale === 'ru' ? 'Подтверждение провайдера: ' : 'Provider confirmed: ') +
+              (business.fact.paymentConfirmed === null ? 'unknown' :
+                String(business.fact.paymentConfirmed))
+            : '',
+        ].filter(Boolean).join('\n')
+      : input.locale === 'ru'
+        ? 'Запись или её активный источник недоступны в данном рабочем пространстве.'
+        : 'The record or its active source is not available in this workspace.'
+    const caution = input.locale === 'ru'
+      ? 'Это сохранённые канонические поля AERA, не подтверждение полноты провайдера или проверенной выручки. Персональные сведения и исходные документы скрыты.'
+      : 'Stored AERA canonical fields only, not proof of upstream completeness or verified revenue. Personal data and raw documents are withheld.'
+    const telegramHtml = [title, escapeHtml(business.connectionId),
+      escapeHtml(business.recordId), details, caution].join('\n')
+    if (input.actorId) await recordValueEvent(input.repo, {
+      actorId: input.actorId, kind: 'ASK_AERA',
+      targetType: 'ask_aera', targetId: input.repo.workspaceId,
+      at: input.at, details: {
+        recognized: true, askKind: 'sources', readTool: 'records.business_facts',
+      },
+    })
+    return { state: 'answered', telegramHtml, response: {
+      workspaceId: input.repo.workspaceId, recognized: true, kind: 'sources',
+      answer: telegramHtmlToPlainText(telegramHtml),
+      periodDays: null, sources: [], aiRequests: null, context: emptyContext(),
+    } }
+  }
 
   if (timelineQuestion) {
     // The first-party question has a fixed, PII-free SQL read plan. Do not send
