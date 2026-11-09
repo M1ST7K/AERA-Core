@@ -1718,3 +1718,220 @@ describe('Ask AERA MoySklad provider-native first-party tool', () => {
     expect(await res.text()).not.toMatch(/nativeMoyskladRecord|19500/)
   })
 })
+
+
+describe('Ask AERA universal REST source fields across provider integrations', () => {
+  const endpoint = (ws: string, suffix: string) =>
+    'http://aera.test/v1/workspaces/' + ws + '/ask-aera/' + suffix
+  const request = (app: ReturnType<typeof createApp>, ws: string,
+    suffix: string, method: 'GET' | 'POST' | 'DELETE',
+    body?: Record<string, unknown>) => app.request(endpoint(ws, suffix), {
+    method,
+    headers: { 'content-type': 'application/json',
+      authorization: 'Bearer ' + TOKEN },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  })
+  const fixture = () => {
+    const parsed = parseRestConfig({
+      baseUrl: 'https://api.shopify.com',
+      template: 'shopify',
+      auth: { kind: 'bearer' },
+      resources: [{
+        key: 'orders', entityType: 'order', path: '/orders',
+        responseRoot: 'rows', idPath: 'id',
+        pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+        pageSize: 25,
+      }],
+    })
+    if (!parsed.ok) throw new Error('Bad REST integration test source')
+    return {
+      id: 'conn_shopify', workspaceId: 'ws_ask_aera', providerKey: 'rest-api',
+      config: parsed.value, health: { status: 'healthy' },
+      capabilities: defineCapabilities({ orders: true }),
+    } as unknown as Connection
+  }
+  const consent = {
+    connectionId: 'conn_shopify', resourceKey: 'orders',
+    fields: ['name', 'amount'],
+    expiresAt: '2026-10-19T09:00:00.000Z',
+    confirmation: 'I_AUTHORIZE_FIRST_PARTY_ASK_REST_RESOURCE_FIELDS',
+  }
+  const grantStore = () => ({
+    grant: vi.fn(async () => ({
+      workspaceId: 'ws_ask_aera', connectionId: 'conn_shopify',
+      resourceKey: 'orders', fields: ['name', 'amount'],
+      approvedAt: NOW.toISOString(), expiresAt: consent.expiresAt,
+      configDigest: 'private_server_hash', revision: 'server_only_revision',
+      purpose: 'first_party_answer',
+    })),
+    grantSummary: vi.fn(async () => ({
+      workspaceId: 'ws_ask_aera', connectionId: 'conn_shopify',
+      resourceKey: 'orders', fields: ['name', 'amount'],
+      approvedAt: NOW.toISOString(), expiresAt: consent.expiresAt,
+      configDigest: 'private_server_hash', revision: 'server_only_revision',
+      purpose: 'first_party_answer',
+    })),
+    revoke: vi.fn(async () => undefined),
+    invalidateRevision: vi.fn(async () => true),
+  })
+  const reader = () => vi.fn(async () => ({
+    workspaceId: 'ws_ask_aera', connectionId: 'conn_shopify',
+    resourceKey: 'orders', providerKey: 'rest-api' as const,
+    provenance: 'live_declared_rest_resource' as const,
+    state: 'unverified' as const,
+    reason: 'LIVE_PAGE_READ_NO_SOURCE_COMPLETENESS_PROOF',
+    fetchedAt: NOW.toISOString(), returnedRows: 1,
+    rows: [{ fields: {
+      name: 'Visible order', amount: 125,
+      password: 'PRIVATE_PASSWORD_DO_NOT_EXPOSE',
+    }, rawNative: 'UNAUTHORIZED_PROVIDER_DATA' }],
+    rawProviderPayload: { token: 'PRIVATE_ACCESS_TOKEN' },
+    nextPage: null, fieldPresenceVerified: false as const,
+    sourceCompletenessVerified: false as const,
+    providerTokenScopesVerified: false as const,
+    modelDisclosureAllowed: false as const,
+    rawDocumentsReturned: false as const,
+  }))
+
+  it('has separate owner confirmation, field whitelist and audited native resource consent', async () => {
+    const store = grantStore()
+    const { app, workspaceId, store: tenants } = await setup({
+      role: 'owner', sourceNativeGrants: store as unknown as DrizzleAskSourceNativeStore,
+      sourceNativeRead: reader() as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+    })
+    const original = tenants.forWorkspace.bind(tenants)
+    const spy = vi.spyOn(tenants, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'getConnection').mockResolvedValue(fixture())
+      return repo
+    })
+    try {
+      expect((await request(app, workspaceId, 'source-native-consents', 'POST', {
+        ...consent, confirmation: 'yes',
+      })).status).toBe(400)
+      expect((await request(app, workspaceId, 'source-native-consents', 'POST', {
+        ...consent, purpose: 'model_disclosure',
+      })).status).toBe(400)
+      expect((await request(app, workspaceId, 'source-native-consents', 'POST', {
+        ...consent, fields: ['accessToken'],
+      })).status).toBe(400)
+      expect(store.grant).not.toHaveBeenCalled()
+      const accepted = await request(app, workspaceId,
+        'source-native-consents', 'POST', consent)
+      expect(accepted.status).toBe(200)
+      const grant = await accepted.json() as { purpose: string;
+        modelDisclosureAllowed: boolean }
+      expect(grant).toMatchObject({
+        purpose: 'first_party_answer', modelDisclosureAllowed: false,
+      })
+      expect(JSON.stringify(grant)).not.toMatch(/revision|configDigest/)
+      expect(store.grant).toHaveBeenCalledWith(expect.objectContaining({
+        connectionId: 'conn_shopify', resourceKey: 'orders',
+        fields: ['name', 'amount'], approvedBy: USER_ID,
+      }))
+      const shown = await request(app, workspaceId,
+        'source-native-consents/conn_shopify/orders', 'GET')
+      expect(shown.status).toBe(200)
+      expect(JSON.stringify(await shown.json())).not.toMatch(/revision|configDigest/)
+      const revoked = await request(app, workspaceId,
+        'source-native-consents/conn_shopify/orders', 'DELETE')
+      expect(revoked.status).toBe(200)
+      expect(store.revoke).toHaveBeenCalledWith(expect.objectContaining({
+        revokedBy: USER_ID, connectionId: 'conn_shopify',
+      }))
+    } finally { spy.mockRestore() }
+  })
+
+  it('returns only explicitly selected live REST fields, never model/provider secrets', async () => {
+    const read = reader()
+    const { app, workspaceId, meter } = await setup({
+      role: 'owner', cloudRu: true,
+      sourceNativeGrants: grantStore() as unknown as DrizzleAskSourceNativeStore,
+      sourceNativeRead: read as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+    })
+    const outbound = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('No external CloudRu call allowed')
+    })
+    const args = {
+      tool: 'sources.resource_page', connectionId: 'conn_shopify',
+      resourceKey: 'orders', fields: ['name', 'amount'],
+    }
+    try {
+      expect((await request(app, workspaceId, 'tools', 'POST', {
+        ...args, fields: ['email'],
+      })).status).toBe(400)
+      expect((await request(app, workspaceId, 'tools', 'POST', {
+        ...args, url: 'https://evil.test',
+      })).status).toBe(400)
+      const res = await request(app, workspaceId, 'tools', 'POST', args)
+      expect(res.status).toBe(200)
+      const data = await res.json() as {
+        liveRestResource: { rows: Array<{ fields: Record<string, unknown> }>;
+          sourceCompletenessVerified: boolean; modelDisclosureAllowed: boolean }
+        reason: string
+      }
+      expect(data.liveRestResource.rows).toEqual([{
+        fields: { name: 'Visible order', amount: 125 },
+      }])
+      expect(data.liveRestResource.sourceCompletenessVerified).toBe(false)
+      expect(data.liveRestResource.modelDisclosureAllowed).toBe(false)
+      expect(JSON.stringify(data)).not.toMatch(
+        /PRIVATE_PASSWORD|UNAUTHORIZED_PROVIDER_DATA|PRIVATE_ACCESS_TOKEN|rawNative|rawProviderPayload/,
+      )
+      expect(read).toHaveBeenCalledWith(expect.objectContaining({
+        actorId: USER_ID,
+        args: expect.objectContaining({ connectionId: 'conn_shopify',
+          resourceKey: 'orders', fields: ['name', 'amount'] }),
+      }))
+      expect(outbound).not.toHaveBeenCalled()
+      expect(meter.consumeCalls).toBe(0)
+    } finally { outbound.mockRestore() }
+  })
+
+  it('denies members and other workspaces before provider data is read', async () => {
+    const read = reader()
+    const { app, workspaceId } = await setup({
+      role: 'member',
+      sourceNativeGrants: grantStore() as unknown as DrizzleAskSourceNativeStore,
+      sourceNativeRead: read as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+    })
+    expect((await request(app, workspaceId, 'source-native-consents',
+      'POST', consent)).status).toBe(403)
+    const args = {
+      tool: 'sources.resource_page', connectionId: 'conn_shopify',
+      resourceKey: 'orders', fields: ['name'],
+    }
+    expect((await request(app, workspaceId, 'tools', 'POST', args)).status).toBe(403)
+    expect((await request(app, 'ws_foreign', 'tools', 'POST', args)).status).toBe(404)
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('does not leak live fields after revocation of a login session during the read', async () => {
+    const session = { id: 'before' }
+    const read = reader()
+    read.mockImplementation(async () => {
+      session.id = 'after'
+      return {
+        workspaceId: 'ws_ask_aera', connectionId: 'conn_shopify',
+        resourceKey: 'orders', providerKey: 'rest-api',
+        provenance: 'live_declared_rest_resource', state: 'unverified',
+        reason: 'LIVE_PAGE_READ_NO_SOURCE_COMPLETENESS_PROOF',
+        fetchedAt: NOW.toISOString(),
+        returnedRows: 1, rows: [{ fields: { name: 'Sensitive' } }],
+        nextPage: null, fieldPresenceVerified: false,
+        sourceCompletenessVerified: false, providerTokenScopesVerified: false,
+        modelDisclosureAllowed: false, rawDocumentsReturned: false,
+      }
+    })
+    const { app, workspaceId } = await setup({
+      role: 'owner', session,
+      sourceNativeRead: read as unknown as EffectiveEntitlementRouteDeps['sourceNativeRead'],
+    })
+    const res = await request(app, workspaceId, 'tools', 'POST', {
+      tool: 'sources.resource_page', connectionId: 'conn_shopify',
+      resourceKey: 'orders', fields: ['name'],
+    })
+    expect(res.status).toBe(403)
+    expect(await res.text()).not.toContain('Sensitive')
+  })
+})
