@@ -36,6 +36,22 @@ lawful bases for processing. Existing current-main direct source-coverage
 diagnostics remain subject to their original dual permission gate and are
 **not replaced**.
 
+## Post-merge security boundary (#403 follow-up, 2026-11-09)
+
+Recognized (metric, insight, changes, brief) responses may include sensitive
+first-party business text, so they are returned directly by Core and are not
+sent to Cloud.ru for a second prose rewrite. Later model-bound history accepts
+only prior free-form `open` question/answer pairs; it excludes generated
+recognized reports, source/grant metadata and product-ranking answers.
+Both the pre-model and post-model paths recheck the current session,
+workspace role and entitlement. Revocation must fail closed even if an LLM
+request or data read is in flight or the model provider fails.
+
+These restrictions do not imply that a user's own typed question or prior
+free-form conversation is free from personal data. Use of new source fields,
+archive rows and delegated provider records for AI still needs specific
+purpose, field and legal acceptance rather than a feature flag alone.
+
 ## Deliberately deferred
 
 The legacy 90-commit #403 branch predates Work→CRM recovery #459/#470/#472
