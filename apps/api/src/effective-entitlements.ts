@@ -440,7 +440,7 @@ export function registerEffectiveEntitlementRoutes(
     }
 
     const remember = async (response: AskAeraResponseDto): Promise<AskAeraResponseDto> => {
-      await requireFreshAskAccess()
+      await assertCurrentAskAccess()
       if (!deps.askHistory) return response
       const at = now()
       try {
