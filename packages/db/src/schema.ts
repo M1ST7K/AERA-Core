@@ -2047,6 +2047,37 @@ export const askFieldReadConsents = pgTable(
   ],
 )
 
+/**
+ * Separate consent for FIRST-PARTY ASK inspection of stored, encrypted
+ * provider-native MoySklad rows. It is not the archive ingestion consent.
+ * Model use and external actions have no implied authority here.
+ */
+export const askMoyskladNativeConsents = pgTable(
+  'ask_moysklad_native_consents',
+  {
+    workspaceId: text('workspace_id')
+      .notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id')
+      .notNull().references(() => connections.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    purpose: text('purpose').notNull(),
+    fields: jsonb('fields').$type<string[]>().notNull(),
+    approvedBy: text('approved_by').notNull(),
+    approvedAt: tstz('approved_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    /** Pin to archive scope. Renewing the archive invalidates this ASK consent. */
+    archiveApprovedAt: tstz('archive_approved_at').notNull(),
+    revision: text('revision').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    revokedAt: tstz('revoked_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.connectionId, t.collection, t.purpose] }),
+    index('ask_moysklad_native_expiry_idx').on(t.expiresAt),
+    check('ask_moysklad_native_first_party_only', sql`${t.purpose} = 'first_party_answer'`),
+  ],
+)
+
 export const moyskladReadObjects = pgTable(
   'moysklad_read_objects',
   {
