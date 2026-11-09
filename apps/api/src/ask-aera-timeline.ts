@@ -5,7 +5,7 @@ import {
   type Connection,
 } from '@aera/domain'
 import type { CanonicalTimelineRow, WorkspaceRepository } from '@aera/ingestion'
-import { ASK_SOURCE_LIMIT } from './ask-aera-data-tools'
+import { ASK_SOURCE_LIMIT, askRecordCountDays } from './ask-aera-data-tools'
 import { windowFor } from './telegram-text'
 
 const CANONICAL = new Set<string>(CANONICAL_TYPES)
@@ -185,5 +185,41 @@ export async function askCanonicalTimeline(input: {
     providerTokenPermissionsVerified: false,
     rawProviderFieldsAvailable: false,
     modelDisclosureAllowed: false,
+  }
+}
+
+
+/**
+ * Strict first-party intent: "show recent orders/payments/records".
+ * Never interpret an arbitrary request, analytics question, sale ranking or
+ * provider document query as a license to read source rows.
+ */
+export function askTimelineQuestion(message: string):
+  { days: 7 | 30 | 90; canonicalType?: CanonicalType } | null {
+  if (message.length > 500) return null
+  const text = message.toLocaleLowerCase().replaceAll('ё', 'е')
+  const recent = /(?:покажи|показать|выведи|перечисли|список|последни[ех]|свежи[хе]|show|list|latest|recent)/iu
+  const generic = /(?:запис|событи|records?|events?)/iu
+  const types: Array<[RegExp, CanonicalType]> = [
+    [/заказ|orders?/iu, 'order'],
+    [/платеж|оплат|payments?/iu, 'payment'],
+    [/клиент|customers?|clients?/iu, 'customer'],
+    [/товар|продукт|products?/iu, 'product_or_service'],
+    [/задач|tasks?/iu, 'external_task'],
+    [/заяв|лид|leads?/iu, 'lead'],
+    [/сообщени|коммуника|communications?/iu, 'communication'],
+    [/реклам|маркетинг|marketing/iu, 'marketing_performance'],
+    [/визит|посещени|sessions?/iu, 'web_session'],
+    [/сотрудник|staff/iu, 'staff_member'],
+    [/склад|точк|locations?/iu, 'location'],
+    [/сделк|opportunities?/iu, 'opportunity'],
+    [/брон|bookings?/iu, 'booking'],
+  ]
+  if (!recent.test(text)) return null
+  const type = types.find(([pattern]) => pattern.test(text))?.[1]
+  if (!type && !generic.test(text)) return null
+  return {
+    days: askRecordCountDays(message),
+    ...(type ? { canonicalType: type } : {}),
   }
 }
