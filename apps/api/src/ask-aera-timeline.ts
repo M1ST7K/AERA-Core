@@ -86,6 +86,8 @@ export function validAskTimelineArgs(value: unknown): value is AskTimelineArgs {
     typeof v['beforeId'] !== 'string' ||
     v['beforeId'].length < 1 || v['beforeId'].length > 256 ||
     /[\x00-\x1f\x7f]/.test(v['beforeId']))) return false
+  if (hasBeforeTime && hasSnapshot &&
+      (v['beforeOccurredAt'] as string) >= (v['snapshotAt'] as string)) return false
   return true
 }
 
