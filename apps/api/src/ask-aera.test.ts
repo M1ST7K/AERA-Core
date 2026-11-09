@@ -732,6 +732,7 @@ describe('ADR-024 permissioned ASK read tools (current-main HTTP boundary)', () 
     expect(body.version).toBe(1)
     expect(body.tools.map(x => x.id)).toEqual([
       'sources.status', 'metrics.snapshot', 'products.sales_coverage',
+      'sources.capabilities', 'records.aggregate',
     ])
     expect(body.tools.map(x => x.id)).not.toContain('moysklad.sales_preview')
     expect((await app.request(url('ws_foreign', 'capabilities'), {
@@ -965,6 +966,165 @@ describe('Ask AERA product coverage evidence (owner-only, no model disclosure)',
       expect(payload.reason).toBe('ARCHIVE_GRANT_CHANGED_DURING_READ')
       expect(payload.retailImportEvidence).toBeUndefined()
       expect(JSON.stringify(payload)).not.toContain('storedRows')
+    } finally { spy.mockRestore() }
+  })
+})
+
+
+describe('Ask AERA all-connection canonical read tools (no raw data and no LLM)', () => {
+  const endpoint = (workspaceId: string) =>
+    `http://aera.test/v1/workspaces/${workspaceId}/ask-aera/tools`
+  const invoke = (app: ReturnType<typeof createApp>, workspaceId: string,
+    payload: Record<string, unknown>) =>
+    app.request(endpoint(workspaceId), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify(payload),
+    })
+  const sourceOf = (workspaceId: string): Connection => {
+    const config = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad', auth: { kind: 'bearer' },
+      resources: [{ key: 'orders', entityType: 'order',
+        path: '/entity/customerorder', idPath: 'id' }],
+    })
+    if (!config.ok) throw new Error('Invalid fixture')
+    return {
+      id: 'conn_a', workspaceId, providerKey: 'rest-api', displayName: 'Private source',
+      health: { status: 'healthy' }, config: config.value,
+      capabilities: defineCapabilities({ orders: true, payments: true }),
+    } as unknown as Connection
+  }
+
+  it('reports supported types from each connected integration without granting provider reads', async () => {
+    const { app, workspaceId, store, meter } = await setup({ role: 'owner', cloudRu: true })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([
+        sourceOf(workspaceId), sourceOf('ws_foreign'),
+      ])
+      return repo
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('Model/provider network must not be used')
+    })
+    try {
+      const result = await invoke(app, workspaceId, { tool: 'sources.capabilities' })
+      expect(result.status).toBe(200)
+      const body = await result.json() as {
+        state: string; capabilityInventory: {
+          connectionCount: number
+          connections: Array<{ connectionId: string
+            declaredCanonicalTypes: string[]; providerTokenPermissions: string
+            rawProviderReadInAsk: boolean }>
+        }
+      }
+      expect(body.state).toBe('unverified')
+      expect(body.capabilityInventory.connectionCount).toBe(1)
+      expect(body.capabilityInventory.connections[0]).toMatchObject({
+        connectionId: 'conn_a', providerTokenPermissions: 'not_verified',
+        rawProviderReadInAsk: false,
+        declaredCanonicalTypes: expect.arrayContaining(['order', 'payment']),
+      })
+      expect(JSON.stringify(body)).not.toContain('ws_foreign')
+      expect(meter.consumeCalls).toBe(0)
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally { spy.mockRestore(); fetchSpy.mockRestore() }
+  })
+
+  it('rejects arbitrary fields/provider paths and filters 30-day rows without PII leakage', async () => {
+    const { app, workspaceId, store, meter } = await setup({ role: 'owner' })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([sourceOf(workspaceId)])
+      vi.spyOn(repo, 'listRecords').mockResolvedValue([
+        { workspaceId, connectionId: 'conn_a', canonicalType: 'order',
+          occurredAt: '2026-10-17T12:00:00.000Z', deleted: false,
+          state: 'completed', identifiers: [{ value: 'CLIENT_PRIVATE_INFO' }],
+          attributes: { displayLabel: 'CLIENT_PRIVATE_INFO' } },
+        { workspaceId: 'ws_foreign', connectionId: 'conn_a', canonicalType: 'order',
+          occurredAt: '2026-10-17T12:00:00.000Z', deleted: false,
+          identifiers: [{ value: 'FOREIGN_PRIVATE_INFO' }] },
+      ] as never)
+      return repo
+    })
+    try {
+      expect((await invoke(app, workspaceId, { tool: 'records.aggregate',
+        url: 'https://example.test' })).status).toBe(400)
+      expect((await invoke(app, workspaceId, { tool: 'records.aggregate',
+        canonicalType: 'customer', fields: ['email'] })).status).toBe(400)
+      expect((await invoke(app, workspaceId, { tool: 'records.aggregate',
+        days: 365 })).status).toBe(400)
+      expect((await invoke(app, workspaceId, { tool: 'sources.capabilities',
+        fields: ['password'] })).status).toBe(400)
+      const response = await invoke(app, workspaceId, {
+        tool: 'records.aggregate', days: 30, canonicalType: 'order',
+        connectionId: 'conn_a',
+      })
+      expect(response.status).toBe(200)
+      const body = await response.json() as {
+        canonicalAggregate: { rows: Array<{ observedRecords: number }>,
+          providerScopesVerified: boolean; moneyReconciled: boolean }
+      }
+      expect(body.canonicalAggregate.rows[0]?.observedRecords).toBe(1)
+      expect(body.canonicalAggregate.providerScopesVerified).toBe(false)
+      expect(body.canonicalAggregate.moneyReconciled).toBe(false)
+      expect(JSON.stringify(body)).not.toMatch(/CLIENT_PRIVATE_INFO|FOREIGN_PRIVATE_INFO/)
+      expect(meter.consumeCalls).toBe(0)
+
+      const counts = await ask(app, workspaceId, {
+        message: 'Сколько записей по типам во всех интеграциях за 30 дней?', locale: 'ru',
+      })
+      expect(counts.status).toBe(200)
+      const answer = await counts.json() as { kind: string; answer: string }
+      expect(answer.kind).toBe('sources')
+      expect(answer.answer).toContain('conn_a / order: 1')
+      expect(answer.answer).not.toMatch(/CLIENT_PRIVATE_INFO|FOREIGN_PRIVATE_INFO/)
+    } finally { spy.mockRestore() }
+  })
+
+  it('enforces compound RBAC before reading any source records', async () => {
+    const { app, workspaceId, store } = await setup({ role: 'member' })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockImplementation(async () => {
+        throw new Error('must not enumerate unauthorized sources')
+      })
+      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
+        throw new Error('must not read unauthorized records')
+      })
+      return repo
+    })
+    try {
+      expect((await invoke(app, workspaceId, { tool: 'sources.capabilities' })).status).toBe(403)
+      expect((await invoke(app, workspaceId, { tool: 'records.aggregate' })).status).toBe(403)
+      const question = await ask(app, workspaceId, {
+        message: 'Сколько записей по типам во всех интеграциях?', locale: 'ru',
+      })
+      expect(question.status).toBe(200)
+      expect((await question.text())).toContain('Нет прав на анализ')
+    } finally { spy.mockRestore() }
+  })
+
+  it('drops aggregate result when session changes while records are being read', async () => {
+    const session = { id: 'session_before' }
+    const { app, workspaceId, store } = await setup({ role: 'owner', session })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
+        session.id = 'session_after'
+        return []
+      })
+      return repo
+    })
+    try {
+      const response = await invoke(app, workspaceId, { tool: 'records.aggregate' })
+      expect(response.status).toBe(403)
+      expect((await response.text())).not.toContain('canonicalAggregate')
     } finally { spy.mockRestore() }
   })
 })
