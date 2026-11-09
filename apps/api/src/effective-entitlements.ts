@@ -344,15 +344,9 @@ export function registerEffectiveEntitlementRoutes(
       await requireProductAccess(repo.workspaceId, 'write', {
         ...(deps.billing ? { billing: deps.billing } : {}), now,
       })
-      await recordValueEvent(repo, {
-        actorId: userId, kind: 'ASK_AERA',
-        targetType: 'ask_aera_field_consent', targetId: body.connectionId,
-        at, details: { action: 'grant', canonicalType: body.canonicalType,
-          fieldCount: body.fields.length, purpose: 'first_party_answer' },
-      })
     } catch (error) {
-      // Never leave an unacknowledged, unaudited owner grant active after
-      // mid-request session revocation or audit failure. The revision CAS must
+      // Never leave an unacknowledged owner grant active after
+      // mid-request session revocation or entitlement loss. The revision CAS must
       // not invalidate a newer grant from another valid owner.
       await deps.askFieldReader.invalidateRevision({
         workspaceId: repo.workspaceId, connectionId: body.connectionId,
@@ -446,11 +440,6 @@ export function registerEffectiveEntitlementRoutes(
       await deps.askFieldReader.revoke({
         workspaceId: repo.workspaceId, connectionId,
         canonicalType, at: at.toISOString(), revokedBy: userId,
-      })
-      await recordValueEvent(repo, {
-        actorId: userId, kind: 'ASK_AERA',
-        targetType: 'ask_aera_field_consent', targetId: connectionId,
-        at, details: { action: 'revoke', canonicalType },
       })
       c.header('Cache-Control', 'no-store, private')
       return c.json({ state: 'revoked', modelDisclosureAllowed: false })
