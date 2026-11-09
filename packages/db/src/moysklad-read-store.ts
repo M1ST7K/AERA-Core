@@ -341,28 +341,41 @@ export class DrizzleMoyskladReadStore {
             .returning({ providerId: moyskladReadObjects.providerId })
           tombstoned = gone.length
 
-          // Source deletion also revokes the corresponding encrypted line items
-          // and their resumable cursors. Otherwise products can inherit phantom
-          // sales/returns from a document no longer present at the provider.
-          // Always enforce the same tenant + connection scope. Chunk large
-          // rescans to avoid exceeding PostgreSQL's bind parameter budget.
+          // A stable full pass also cleans *legacy* nested scopes whose parent
+          // was tombstoned in a prior run (before this fix). Only provider IDs
+          // are selected, using keyset batches to avoid unbounded loading and
+          // PostgreSQL bind limits. This is transactionally serialized by consent.
           if (POSITION_DOCUMENT_COLLECTIONS.has(page.collection)) {
-            const nestedKeys = gone.flatMap(({ providerId }) => {
-              const key = moyskladArchivePositionsKey(page.collection, providerId)
-              return key ? [key] : []
-            })
-            for (let offset = 0; offset < nestedKeys.length; offset += 100) {
-              const batch = nestedKeys.slice(offset, offset + 100)
-              await tx.delete(moyskladReadObjects).where(and(
+            let afterId: string | null = null
+            while (true) {
+              const parents = await tx.select({
+                providerId: moyskladReadObjects.providerId,
+              }).from(moyskladReadObjects).where(and(
                 eq(moyskladReadObjects.workspaceId, page.workspaceId),
                 eq(moyskladReadObjects.connectionId, page.connectionId),
-                inArray(moyskladReadObjects.collection, batch),
-              ))
-              await tx.delete(moyskladReadProgress).where(and(
-                eq(moyskladReadProgress.workspaceId, page.workspaceId),
-                eq(moyskladReadProgress.connectionId, page.connectionId),
-                inArray(moyskladReadProgress.collection, batch),
-              ))
+                eq(moyskladReadObjects.collection, page.collection),
+                isNotNull(moyskladReadObjects.deletedAt),
+                ...(afterId ? [gt(moyskladReadObjects.providerId, afterId)] : []),
+              )).orderBy(asc(moyskladReadObjects.providerId)).limit(100)
+              if (!parents.length) break
+              const nestedKeys = parents.flatMap(({ providerId }) => {
+                const key = moyskladArchivePositionsKey(page.collection, providerId)
+                return key ? [key] : []
+              })
+              if (nestedKeys.length) {
+                await tx.delete(moyskladReadObjects).where(and(
+                  eq(moyskladReadObjects.workspaceId, page.workspaceId),
+                  eq(moyskladReadObjects.connectionId, page.connectionId),
+                  inArray(moyskladReadObjects.collection, nestedKeys),
+                ))
+                await tx.delete(moyskladReadProgress).where(and(
+                  eq(moyskladReadProgress.workspaceId, page.workspaceId),
+                  eq(moyskladReadProgress.connectionId, page.connectionId),
+                  inArray(moyskladReadProgress.collection, nestedKeys),
+                ))
+              }
+              if (parents.length < 100) break
+              afterId = parents[parents.length - 1]!.providerId
             }
           }
         }
