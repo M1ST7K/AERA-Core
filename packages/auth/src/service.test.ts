@@ -53,9 +53,10 @@ const OWNER = {
 }
 
 async function registerVerified(ctx: ReturnType<typeof setup>) {
-  const result = await ctx.auth.register(OWNER, 'desktop')
+  const registered = await ctx.auth.register(OWNER, 'desktop')
   await ctx.verifyLatest(ctx.auth)
-  return result
+  // Registration tokens are permanently revoked at verification; use password/2FA login.
+  return ctx.auth.login({ email: OWNER.email, password: OWNER.password }, 'desktop')
 }
 
 describe('password hashing', () => {
@@ -84,15 +85,31 @@ describe('auth service', () => {
 
     const verified = await ctx.verifyLatest(ctx.auth)
     expect(verified.emailVerifiedAt).toBe(ctx.clock.now().toISOString())
-    expect(await ctx.auth.resolveAccess(session.accessToken)).toEqual({
-      userId: user.id,
-      sessionId: session.sessionId,
-    })
+    await expectAuthError(ctx.auth.resolveAccess(session.accessToken), 'SESSION_REVOKED')
+    await expectAuthError(ctx.auth.refresh(session.refreshToken), 'SESSION_REVOKED')
     const login = await ctx.auth.login(
       { email: 'OWNER@example.com', password: OWNER.password },
       'desktop',
     )
     expect(login.user.id).toBe(user.id)
+    expect((await ctx.auth.resolveAccess(login.session.accessToken)).userId).toBe(user.id)
+  })
+
+  it('an immediate verification callback cannot leave an active registration token', async () => {
+    const store = new MemoryAuthStore()
+    const identity = new PasswordIdentityProvider(store, { scrypt: FAST })
+    let auth: AuthService
+    auth = new AuthService(identity, store, {
+      registrationOpen: true,
+      verificationMailer: {
+        sendVerification: async (mail) => { await auth.verifyEmail(mail.token) },
+      },
+    })
+    const { session } = await auth.register(OWNER, 'website')
+    await expectAuthError(auth.resolveAccess(session.accessToken), 'SESSION_REVOKED')
+    await expectAuthError(auth.refresh(session.refreshToken), 'SESSION_REVOKED')
+    const login = await auth.login({ email: OWNER.email, password: OWNER.password }, 'website')
+    expect((await auth.resolveAccess(login.session.accessToken)).userId).toBe(login.user.id)
   })
 
   it('uses one-time expiring verification tokens and replaces them on resend', async () => {

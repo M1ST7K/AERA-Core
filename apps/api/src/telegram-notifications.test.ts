@@ -75,6 +75,7 @@ async function run(
   const stop = startTelegramNotificationScheduler({
     tenantStore: api.runtime.store,
     telegramStore: { listAccounts: async () => accounts } as unknown as TelegramStore,
+    isUserActive: (userId) => api.auth.isUserActive(userId),
     config,
     now: () => at,
     intervalMs: 60_000,
@@ -85,6 +86,7 @@ async function run(
     },
     first: () => vi.advanceTimersByTimeAsync(15_000),
     stop,
+    auth: api.auth,
   }
 }
 
@@ -117,6 +119,16 @@ describe('telegram notification scheduler', () => {
       okFetch(sent),
     )
     await s.first()
+    s.stop()
+    expect(sent).toEqual([])
+  })
+
+  it('does not deliver digest or alerts after the AERA account is disabled', async () => {
+    const sent: string[] = []
+    const s = await run([account()], okFetch(sent))
+    await s.auth.disableUser(DEMO_USER_ID)
+    await s.first()
+    await s.sweep()
     s.stop()
     expect(sent).toEqual([])
   })

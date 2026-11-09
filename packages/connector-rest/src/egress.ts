@@ -187,7 +187,8 @@ export function assertUrlAllowed(url: URL, policy: EgressPolicy): void {
     throw new EgressError('SCHEME_NOT_ALLOWED')
   const host = (url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname)
     .toLowerCase()
-    .replace(/\.$/, '')
+    // DNS accepts arbitrarily many trailing root dots; normalize every one before deny rules.
+    .replace(/\.+$/, '')
   if (!host) throw new EgressError('INVALID_URL')
   if (FORBIDDEN_HOSTNAMES.some((p) => p.test(host))) throw new EgressError('HOST_NOT_ALLOWED')
   if (!allowlisted && LOCAL_HOSTNAMES.some((p) => p.test(host)))

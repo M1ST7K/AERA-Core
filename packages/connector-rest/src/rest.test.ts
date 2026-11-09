@@ -244,6 +244,32 @@ describe('paths and money', () => {
   })
 })
 
+describe('mapping prototype safety', () => {
+  it('rejects dangerous REST resource keys before constructing mapping objects', () => {
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      const raw = JSON.parse(JSON.stringify({ __key: { label: { path: 'title' } } }).replace('"__key"', JSON.stringify(key)))
+      const mapped = parseFieldMaps(raw)
+      expect(mapped.ok).toBe(false)
+      if (!mapped.ok) expect(mapped.errors[`fieldMaps.${key}`]).toBe('INVALID_KEY')
+      const config = parseRestConfig({
+        baseUrl: 'https://erp.example.com',
+        auth: { kind: 'bearer' },
+        resources: [resource({ key })],
+      })
+      expect(config.ok).toBe(false)
+    }
+    expect(Object.prototype).not.toHaveProperty('label')
+  })
+
+  it('preserves provider native status keys without altering object prototypes', () => {
+    const parsed = parseStatusMaps(JSON.parse('{"order":{"__proto__":"committed","constructor":"completed"}}'))
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(Object.getPrototypeOf(parsed.value.order)).toBeNull()
+    expect(Object.keys(parsed.value.order ?? {}).sort()).toEqual(['__proto__', 'constructor'])
+  })
+})
+
 describe('mapping validation', () => {
   const config = parseRestConfig({
     baseUrl: 'https://erp.example.com',

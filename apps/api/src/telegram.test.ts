@@ -35,6 +35,17 @@ describe('validateTelegramInitData', () => {
     expect(() => validateTelegramInitData(payload, token, now)).toThrow('TELEGRAM_INIT_INVALID')
   })
 
+  it('rejects duplicate signed fields, malformed JSON and invalid Telegram user IDs', () => {
+    const duplicate = new URLSearchParams(signedInit())
+    duplicate.append('user', JSON.stringify({ id: 987, first_name: 'Another' }))
+    expect(() => validateTelegramInitData(duplicate.toString(), token, now)).toThrow('TELEGRAM_INIT_INVALID')
+    expect(() => validateTelegramInitData(signedInit({ user: '{invalid-json' }), token, now)).toThrow('TELEGRAM_INIT_INVALID')
+    for (const id of [0, -123, 'not-a-number']) {
+      const bad = signedInit({ user: JSON.stringify({ id, first_name: 'Max' }) })
+      expect(() => validateTelegramInitData(bad, token, now)).toThrow('TELEGRAM_INIT_INVALID')
+    }
+  })
+
   it('rejects stale init data', () => {
     const old = String(Math.floor(now.getTime() / 1000) - 7 * 60 * 60)
     expect(() => validateTelegramInitData(signedInit({ auth_date: old }), token, now)).toThrow(

@@ -259,10 +259,20 @@ export class AuthService {
       displayName: input.displayName,
       legalConsent: input.legalConsent ? { ...input.legalConsent, client: ctx.client } : undefined,
     })
-    await this.sendVerification(user, false)
-    // Compatibility bridge for existing clients: with a real mailer this is a pending session,
-    // and every access/refresh path rejects it until emailVerifiedAt is set.
-    return { user, session: await this.createSession(user.id, ctx) }
+    // Registration credentials are pending-only. They must exist BEFORE a verification
+    // message can be consumed, so even an immediate email callback cannot create an
+    // access token after the atomic verify-and-revoke transaction has committed.
+    // Legacy demo without mail transport still auto-verifies its synthetic principal.
+    const pending = this.options.verificationMailer
+      ? await this.createSession(user.id, ctx)
+      : null
+    try {
+      await this.sendVerification(user, false)
+    } catch (error) {
+      if (pending) await this.store.revokeSession(pending.sessionId, this.now().toISOString(), 'verification_delivery_failed')
+      throw error
+    }
+    return { user, session: pending ?? await this.createSession(user.id, ctx) }
   }
 
   async resendVerification(email: string): Promise<void> {

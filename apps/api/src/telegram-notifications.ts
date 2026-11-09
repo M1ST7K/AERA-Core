@@ -64,6 +64,8 @@ export function configureTelegramExtraAlerts(provider: ExtraAlertProvider | unde
 }
 
 type SchedulerOptions = {
+  /** Identity authority check: disabled/deleted AERA users must receive no bot messages. */
+  isUserActive?: (userId: string) => Promise<boolean>
   /** True for a workspace frozen after its trial: it receives no digests or alerts. */
   isFrozen?: (workspaceId: string) => Promise<boolean>
   tenantStore: TenantStore
@@ -183,6 +185,8 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
       for (const account of accounts) {
         if (!account.notificationsEnabled) continue
         try {
+          // Bot delivery must honor the AERA identity authority, not just membership.
+          if (options.isUserActive && !(await options.isUserActive(account.userId))) continue
           // Telegram delivery is workspace access: suspended/removed users must stop receiving
           // business data immediately, even if their linked Telegram account remains enabled.
           const membership = (await options.tenantStore.listMemberships(account.userId)).find(
@@ -194,6 +198,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
 
           const repo = await options.tenantStore.forWorkspace(account.workspaceId)
           const workspace = await repo.getWorkspace()
+          if ((workspace.status ?? 'active') !== 'active') continue
           const state = await getState(account.telegramUserId)
           const lang = account.language
 

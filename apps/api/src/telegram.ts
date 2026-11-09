@@ -188,10 +188,17 @@ export function validateTelegramInitData(
 ): ValidatedTelegramInit {
   if (!initData || initData.length > 8192) throw new Error('TELEGRAM_INIT_INVALID')
   const params = new URLSearchParams(initData)
+  // Telegram signs a map of unique fields; duplicate keys must not be allowed
+  // to give validation and downstream consumers different interpretations.
+  const keys = new Set<string>()
+  const pairs: string[] = []
+  for (const [key, value] of params.entries()) {
+    if (keys.has(key)) throw new Error('TELEGRAM_INIT_INVALID')
+    keys.add(key)
+    if (key !== 'hash') pairs.push(`${key}=${value}`)
+  }
   const hash = params.get('hash')
   if (!hash) throw new Error('TELEGRAM_INIT_INVALID')
-  const pairs: string[] = []
-  for (const [key, value] of params.entries()) if (key !== 'hash') pairs.push(`${key}=${value}`)
   pairs.sort()
   const secret = createHmac('sha256', 'WebAppData').update(botToken).digest()
   const calculated = createHmac('sha256', secret).update(pairs.join('\n')).digest('hex')
@@ -203,9 +210,14 @@ export function validateTelegramInitData(
   if (age < -60 || age > MAX_INIT_AGE_SECONDS) throw new Error('TELEGRAM_INIT_EXPIRED')
   const rawUser = params.get('user')
   if (!rawUser) throw new Error('TELEGRAM_INIT_INVALID')
-  const user = JSON.parse(rawUser) as TgUser
-  if (!Number.isSafeInteger(user.id) || !user.first_name) throw new Error('TELEGRAM_INIT_INVALID')
-  return { user, authDate, queryId: params.get('query_id') }
+  let user: unknown
+  try { user = JSON.parse(rawUser) } catch { throw new Error('TELEGRAM_INIT_INVALID') }
+  if (!user || typeof user !== 'object' || Array.isArray(user)) throw new Error('TELEGRAM_INIT_INVALID')
+  const parsed = user as Partial<TgUser>
+  if (typeof parsed.id !== 'number' || !Number.isSafeInteger(parsed.id) || parsed.id <= 0 ||
+      typeof parsed.first_name !== 'string' || !parsed.first_name.trim())
+    throw new Error('TELEGRAM_INIT_INVALID')
+  return { user: parsed as TgUser, authDate, queryId: params.get('query_id') }
 }
 
 class TelegramBotApi {
@@ -369,6 +381,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   const resolveAccount = async (telegramUserId: string) => {
     const account = await options.telegramStore.getAccount(telegramUserId)
     if (!account) return undefined
+    const user = await options.auth.store.getUser(account.userId)
+    // Revoking an AERA account revokes Telegram data access, not just
+    // credential minting at /telegram/api/session.
+    if (!user || user.disabledAt || !user.emailVerifiedAt) return undefined
     const memberships = await activeMembershipsForUser(account.userId)
     let membership = memberships.find((item) => item.workspaceId === account.workspaceId)
     if (!membership && memberships[0]) {
@@ -383,8 +399,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     return { account: { ...account, workspaceId: membership.workspaceId }, membership, memberships }
   }
 
+  // Platform authority is revocable only by changing the trusted deployment allowlist.
+  // Historical DB isPlatformAdmin flags and leaked /claim codes never authorize access.
   const isAdmin = (telegramUserId: string, account?: TelegramAccount) =>
-    configuredAdmins.has(telegramUserId) || account?.isPlatformAdmin === true
+    Boolean(account && configuredAdmins.has(telegramUserId))
 
   const requireTelegramAccount = async (header: string | undefined) => {
     const init = initFromHeader(header)
@@ -403,7 +421,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   const linkAccount = async (init: ValidatedTelegramInit, userId: string, workspaceId: string) => {
     // A re-link keeps the language the user chose; a first link follows Telegram's language.
     const previous = await options.telegramStore.getAccount(String(init.user.id))
-    await options.telegramStore.upsertAccount({
+    const linked = await options.telegramStore.linkAccountOnce({
       telegramUserId: String(init.user.id),
       workspaceId,
       userId,
@@ -414,18 +432,24 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       digestEnabled: true,
       criticalAlertsEnabled: true,
       language: previous?.language ?? languageFromCode(init.user.language_code),
-      isPlatformAdmin: configuredAdmins.has(String(init.user.id)),
+      // Legacy persistence field only: never cache platform authority in the user row.
+      isPlatformAdmin: false,
       lastSeenAt: now().toISOString(),
     })
+    if (linked === 'conflict') throw new Error('TELEGRAM_ACCOUNT_ALREADY_LINKED')
+    return linked
   }
 
   /** Each admin gets the alert in their own language; admins without an account get Russian. */
   const sendAdminAlert = async (text: (lang: Lang) => string) => {
     const accounts = await options.telegramStore.listAccounts()
     const recipients = new Map<string, Lang>([...configuredAdmins].map((id) => [id, 'ru']))
-    for (const item of accounts)
-      if (item.isPlatformAdmin || recipients.has(item.telegramUserId))
-        recipients.set(item.telegramUserId, item.language)
+    for (const item of accounts) {
+      if (!recipients.has(item.telegramUserId)) continue
+      // Disabled AERA users must not receive support-ticket PII through an old chat.
+      if (!(await options.auth.isUserActive(item.userId))) recipients.delete(item.telegramUserId)
+      else recipients.set(item.telegramUserId, item.language)
+    }
     await Promise.allSettled([...recipients].map(([id, lang]) => bot.sendMessage(id, text(lang))))
   }
 
@@ -533,7 +557,9 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         })
       }
     } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : 'LINK_FAILED' }, 401)
+      if (error instanceof Error && error.message === 'TELEGRAM_ACCOUNT_ALREADY_LINKED')
+        return c.json({ error: 'TELEGRAM_ACCOUNT_ALREADY_LINKED' }, 409)
+      return c.json({ error: 'LINK_FAILED' }, 401)
     }
   })
 
@@ -576,10 +602,12 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       if (current?.userId === userId) return c.json({ ok: true, linked: 'existing' })
       const membership = (await activeMembershipsForUser(userId))[0]
       if (!membership) return c.json({ error: 'WORKSPACE_NOT_FOUND' }, 404)
-      await linkAccount(init, userId, membership.workspaceId)
-      return c.json({ ok: true, linked: 'new' })
+      const linked = await linkAccount(init, userId, membership.workspaceId)
+      return c.json({ ok: true, linked })
     } catch (error) {
-      return c.json({ error: error instanceof Error ? error.message : 'TELEGRAM_ERROR' }, 401)
+      if (error instanceof Error && error.message === 'TELEGRAM_ACCOUNT_ALREADY_LINKED')
+        return c.json({ error: 'TELEGRAM_ACCOUNT_ALREADY_LINKED' }, 409)
+      return c.json({ error: 'TELEGRAM_ERROR' }, 401)
     }
   })
 
@@ -802,7 +830,10 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         await bot.call('answerCallbackQuery', { callback_query_id: query.id })
         const tgId = String(query.from.id)
         const resolved = await resolveAccount(tgId)
-        if (!query.message) return c.json({ ok: true })
+        // Inline keyboards can be copied into group chats. Never send tenant
+        // summaries, source health or callback-task results to a group.
+        if (!query.message || query.message.chat.type !== 'private' ||
+            query.message.chat.id !== query.from.id) return c.json({ ok: true })
         const lang = resolved?.account.language ?? languageFromCode(query.from.language_code)
         const chosen = query.data?.startsWith('language:') ? query.data.slice(9) : null
         if (chosen !== null) {
@@ -883,23 +914,12 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       const t = BOT_TEXT[lang]
 
       if (command === '/claim') {
-        const code = text.slice(text.indexOf(' ') + 1).trim()
-        if (!resolved) {
-          await bot.sendMessage(message.chat.id, t.signInFirst, mainKeyboard(options.config, lang))
-        } else if (
-          !options.config.adminBootstrapCode ||
-          code !== options.config.adminBootstrapCode
-        ) {
-          await bot.sendMessage(message.chat.id, t.wrongAdminCode)
-        } else if (
-          (await options.telegramStore.countPlatformAdmins()) > 0 &&
-          !resolved.account.isPlatformAdmin
-        ) {
-          await bot.sendMessage(message.chat.id, t.adminTaken)
-        } else {
-          await options.telegramStore.setPlatformAdmin(tgId, true, now().toISOString())
+        // Legacy bootstrap command is display-only for explicitly configured admins.
+        // Neither a retained code nor the absence of an old admin link can grant rights.
+        if (!isAdmin(tgId, resolved?.account))
+          await bot.sendMessage(message.chat.id, t.adminOnly)
+        else
           await bot.sendMessage(message.chat.id, t.adminOn, mainKeyboard(options.config, lang))
-        }
         return c.json({ ok: true })
       }
 

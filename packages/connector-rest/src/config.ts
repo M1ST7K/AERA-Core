@@ -225,6 +225,7 @@ const MAX_STATIC_HEADERS = 10
 const MAX_QUERY_PARAMS = 10
 
 const KEY = /^[a-z][a-z0-9_]{0,39}$/
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 /** Catalog template ids (`config.template`): also hyphenated, e.g. `yandex-direct`. */
 const TEMPLATE_ID = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const HEADER_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/
@@ -586,7 +587,8 @@ export function parseResource(
   }
   const before = Object.keys(errors).length
   const key = str(raw['key'], 40)
-  if (!key || !KEY.test(key)) errors[`${prefix}.key`] = key ? 'INVALID_KEY' : 'REQUIRED'
+  if (!key || !KEY.test(key) || UNSAFE_OBJECT_KEYS.has(key))
+    errors[`${prefix}.key`] = key ? 'INVALID_KEY' : 'REQUIRED'
   const entityType = raw['entityType']
   if (!REST_ENTITY_TYPES.includes(entityType as RestEntityType))
     errors[`${prefix}.entityType`] = 'UNSUPPORTED_ENTITY_TYPE'
