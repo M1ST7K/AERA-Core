@@ -53,7 +53,7 @@ const OWNER = {
 }
 
 async function registerVerified(ctx: ReturnType<typeof setup>) {
-  const registered = await ctx.auth.register(OWNER, 'desktop')
+  await ctx.auth.register(OWNER, 'desktop')
   await ctx.verifyLatest(ctx.auth)
   // Registration tokens are permanently revoked at verification; use password/2FA login.
   return ctx.auth.login({ email: OWNER.email, password: OWNER.password }, 'desktop')
