@@ -77,7 +77,7 @@ describe('ASK first-party field consent persistence', () => {
       })
       expect(grant.revision).toMatch(/^[0-9a-f-]{36}$/i)
       const result = await store.inspect({
-        ...identity, recordId: 'rec_allowed',
+        ...identity, actorId: ownerId, recordId: 'rec_allowed',
         requestedFields: ['amount', 'direction'], at,
       })
       expect(result).toMatchObject({
@@ -95,19 +95,19 @@ describe('ASK first-party field consent persistence', () => {
         /PRIVATE|SHOULD_NEVER_ESCAPE|referrer|campaignName|nativeStatus/,
       )
       expect(await store.inspect({
-        ...identity, recordId: 'rec_allowed',
+        ...identity, actorId: ownerId, recordId: 'rec_allowed',
         requestedFields: ['confirmed'], at,
       })).toBeNull()
       expect(await store.inspect({
-        ...identity, recordId: 'rec_deleted',
+        ...identity, actorId: ownerId, recordId: 'rec_deleted',
         requestedFields: ['amount'], at,
       })).toBeNull()
       expect(await store.inspect({
-        ...identity, recordId: 'somebody_elses_record',
+        ...identity, actorId: ownerId, recordId: 'somebody_elses_record',
         requestedFields: ['amount'], at,
       })).toBeNull()
       const label = await store.inspect({
-        ...identity, recordId: 'rec_allowed',
+        ...identity, actorId: ownerId, recordId: 'rec_allowed',
         requestedFields: ['displayLabel'], at,
       })
       expect(label?.fields.displayLabel).toBe('PRIVATE CLIENT NAME')
@@ -146,6 +146,20 @@ describe('ASK first-party field consent persistence', () => {
       await expect(store.revoke({
         ...identity, revokedBy: ownerId, at,
       })).rejects.toThrow('ASK_FIELD_OWNER_PERMISSION_DENIED')
+      // An old valid grant must also stop exposing data when the actor loses
+      // ownership; no HTTP role claim can bypass the persistent membership.
+      await pg.db.update(s.workspaceMemberships).set({ role: 'owner' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      await store.grant({
+        ...identity, fields: ['amount'], approvedBy: ownerId,
+        approvedAt: at, expiresAt,
+      })
+      await pg.db.update(s.workspaceMemberships).set({ role: 'member' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      expect(await store.inspect({
+        ...identity, actorId: ownerId, recordId: 'rec_allowed',
+        requestedFields: ['amount'], at,
+      })).toBeNull()
     } finally { await pg.close() }
   })
 
@@ -183,7 +197,7 @@ describe('ASK first-party field consent persistence', () => {
       })).toBeNull()
       await store.revoke({ ...identity, at, revokedBy: ownerId })
       expect(await store.inspect({
-        ...identity, recordId: 'rec_allowed', requestedFields: ['amount'], at,
+        ...identity, actorId: ownerId, recordId: 'rec_allowed', requestedFields: ['amount'], at,
       })).toBeNull()
       const [record] = await pg.db.select({ id: s.canonicalRecords.id })
         .from(s.canonicalRecords).where(eq(s.canonicalRecords.id, 'rec_allowed'))
