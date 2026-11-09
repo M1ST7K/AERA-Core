@@ -459,13 +459,22 @@ async function setup(oauth?: OAuthRuntimeConfig) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ email, password: 'long enough password', displayName: 'Owner' }),
     })
-    const token = ((await reg.json()) as AuthSessionDto).accessToken
-    await api.app.request('/v1/auth/email-verification/verify', {
+    if (reg.status !== 201) throw new Error('Synthetic OAuth test registration failed')
+    const verified = await api.app.request('/v1/auth/email-verification/verify', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ token: verification.get(email) }),
     })
-    return token
+    if (verified.status !== 200) throw new Error('Synthetic OAuth test verification failed')
+    // Registration sessions are revoked by email verification; use a newly authenticated
+    // session, just as the real website does. Never weaken that security property.
+    const login = await api.app.request('/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: 'long enough password' }),
+    })
+    if (login.status !== 200) throw new Error('Synthetic OAuth test login failed')
+    return ((await login.json()) as AuthSessionDto).accessToken
   }
   const call = async <T>(token: string, method: string, path: string, body?: unknown) => {
     const res = await api.app.request(`/v1${path}`, {
