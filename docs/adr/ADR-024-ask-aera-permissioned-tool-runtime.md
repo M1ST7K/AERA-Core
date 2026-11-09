@@ -191,6 +191,58 @@ field grants nor this audit authorize external model use. PGlite tests cover
 successful reads, denied reads, deletion and source-update races; these fixtures
 must still be **executed on the exact SHA** before release. Production unchanged.
 
+## Cross-provider native REST resource reads (2026-11-09, feature OFF)
+
+The REST connector is common to catalog integrations: CRM, commerce, ads,
+analytics and service providers. The new **`sources.resource_page`** read tool
+works over a server-validated resource **saved with the specific connection**.
+It is not a MoySklad-specific endpoint. Read candidates are included alongside
+all other, including non-REST/native providers, in `sources.capabilities`.
+Non-REST systems still have the shared canonical count/timeline/field reads
+and explicitly remain `canonical_only_native_adapter` for native-only detail
+until their own adapter is implemented.
+
+A separate `ask_source_native_consents` grant (migration **0085**, not yet
+deployed) requires a current owner + active workspace, exact connection,
+saved REST resource key, top-level scalar fields, first-party purpose
+`first_party_answer`, ≤30-day expiry, immutable config/source-identity digest,
+versioned consent and transactional audit. Where a legacy connection lacks a
+verified source identity, the grant also pins the ciphertext IV/authentication
+tag/key version and credential rotation epoch; replacing or refreshing those
+credentials requires re-consent rather than silently switching accounts.
+Reconnecting or changing a
+resource, downgrading the owner, deleting/disconnecting the source, revoking
+the grant or rotating authorization invalidates access; mid-request grant
+revocation discards fetched rows. Consent POST/GET/DELETE never exposes
+revision or configuration digest. Production binding
+`AERA_ASK_REST_NATIVE_ENABLED` is **OFF by default**. Any deployment or
+switch needs separate owner approval and a real source security review.
+
+Execution only uses the existing REST connector's HTTPS egress and vault.
+The client cannot supply a URL, HTTP method, SQL query, nested JSON path or
+credential. Only existing **GET** list resources with supported page/offset
+pagination or a single page are admitted. POST-to-search endpoints,
+cursor/next-URL sources, daily/TSV reports and unsupported auth flows are
+explicitly not available through this phase; never claim they are empty.
+Up to 25 scalar rows, 16 approved top-level fields and a bounded page number
+are accepted, and extra provider rows fail rather than being silently dropped.
+Secrets, contact/medical fields and nested objects are excluded. The tool
+rechecks the owner grant after the provider call and independently projects
+the returned DTO before the authenticated HTTP response. Provider 403
+(permission), 429 (backoff), expired OAuth and unavailable resources produce
+different non-affirmative states. There is no automated action, external
+mutation, raw document upload or LLM disclosure.
+
+**Important:** a successful page is not proof of complete source coverage,
+a token's full read scopes, a reliable paid-sale metric, a confirmed account
+identity or privacy/legal acceptance. `modelDisclosureAllowed=false`,
+`sourceCompletenessVerified=false` and
+`providerTokenScopesVerified=false` are compulsory. This does **NOT**
+close epic #402, archive #368 or verified products #401. A provider-by-provider
+live 200/403/429/large-paging matrix, native-only adapter support, typed
+cursor/POST-report read adapters, privacy/retention acceptance, exact-SHA
+executed tests/migrations and a separately authorized deploy remain required.
+
 ## External model boundary
 
 Automatic fact enrichment for Cloud.ru supplies only labelled KPI metrics,

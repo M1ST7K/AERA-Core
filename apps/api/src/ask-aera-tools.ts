@@ -12,6 +12,12 @@ import { isConnectedMoysklad } from './ask-aera-product-coverage'
 import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import type { DrizzleAskMoyskladNativeStore, AskMoyskladNativeRow } from '@aera/db'
 import {
+  validAskRestResourceArgs,
+  projectAskRestResourceResult,
+  type AskRestResourceArgs,
+  type AskRestResourceResult,
+} from './ask-aera-source-native'
+import {
   projectMoyskladNativeRow,
   validMoyskladNativeToolArgs,
   type AskMoyskladNativeToolArgs,
@@ -52,6 +58,7 @@ export const ASK_READ_TOOLS = {
   'records.timeline': 'records.read',
   'records.inspect': 'records.read',
   'moysklad.native_inspect': 'records.read',
+  'sources.resource_page': 'records.read',
 } as const satisfies Record<string, WorkspacePermission>
 
 export type AskReadTool = keyof typeof ASK_READ_TOOLS
@@ -107,6 +114,7 @@ export type AskReadToolResult = {
   canonicalTimeline?: AskTimelineResult
   fieldInspection?: AskFieldInspectionDto
   nativeMoyskladRecord?: AskMoyskladNativeRow
+  liveRestResource?: AskRestResourceResult
   retailImportEvidence?: RetailImportEvidence[]
   metrics?: ReturnType<typeof metricsDto>
   period?: ReturnType<typeof windowFor>['period']
@@ -123,10 +131,10 @@ export function isAskReadTool(value: string): value is AskReadTool {
  */
 export function canRunAskReadTool(role: WorkspaceRole, tool: AskReadTool): boolean {
   return workspaceRoleHasPermission(role, ASK_READ_TOOLS[tool]) &&
-    (!['records.inspect', 'moysklad.native_inspect'].includes(tool) || (
+    (!['records.inspect', 'moysklad.native_inspect', 'sources.resource_page'].includes(tool) || (
       role === 'owner' &&
       workspaceRoleHasPermission(role, 'integrations.manage'))) &&
-    (!['records.aggregate', 'records.timeline', 'records.inspect', 'moysklad.native_inspect'].includes(tool) || (
+    (!['records.aggregate', 'records.timeline', 'records.inspect', 'moysklad.native_inspect', 'sources.resource_page'].includes(tool) || (
       workspaceRoleHasPermission(role, 'analytics.read') &&
       workspaceRoleHasPermission(role, 'integrations.read')))
 }
@@ -142,7 +150,8 @@ export function permittedAskReadTools(role: WorkspaceRole): Array<{
       requiredPermission: ASK_READ_TOOLS[id],
       state: id === 'products.sales_coverage' || id === 'sources.capabilities' ||
         id === 'records.aggregate' || id === 'records.timeline' ||
-        id === 'records.inspect' || id === 'moysklad.native_inspect'
+        id === 'records.inspect' || id === 'moysklad.native_inspect' ||
+        id === 'sources.resource_page'
           ? 'unverified' : 'ready',
     }))
 }
@@ -183,6 +192,12 @@ export async function runAskReadTool(input: {
   fieldReader?: AskFieldReadReader
   nativeMoyskladArgs?: AskMoyskladNativeToolArgs
   nativeMoyskladReader?: Pick<DrizzleAskMoyskladNativeStore, 'inspect'>
+  liveRestArgs?: AskRestResourceArgs
+  liveRestReader?: (input: {
+    repo: WorkspaceRepository
+    actorId: string
+    args: AskRestResourceArgs
+  }) => Promise<AskRestResourceResult>
   sourceAfter?: string
 }): Promise<AskReadToolResult> {
   if (!isAskReadTool(input.tool) || !canRunAskReadTool(input.role, input.tool))
@@ -196,6 +211,12 @@ export async function runAskReadTool(input: {
   if (input.tool !== 'moysklad.native_inspect' &&
       input.nativeMoyskladArgs !== undefined)
     throw new Error('ASK_TOOL_MOYSKLAD_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool !== 'sources.resource_page' &&
+      input.liveRestArgs !== undefined)
+    throw new Error('ASK_TOOL_REST_ARGUMENTS_NOT_ALLOWED')
+  if (input.tool === 'sources.resource_page' &&
+      !validAskRestResourceArgs(input.liveRestArgs))
+    throw new Error('ASK_TOOL_REST_ARGUMENTS_INVALID')
   if (input.tool === 'moysklad.native_inspect' &&
       !validMoyskladNativeToolArgs(input.nativeMoyskladArgs))
     throw new Error('ASK_TOOL_MOYSKLAD_ARGUMENTS_INVALID')
@@ -317,6 +338,30 @@ export async function runAskReadTool(input: {
       ...(row ? {
         nativeMoyskladRecord: projectMoyskladNativeRow(row, args),
       } : {}),
+    }
+  }
+
+  if (input.tool === 'sources.resource_page') {
+    if (!input.actorId) throw new Error('ASK_REST_ACTOR_MISSING')
+    if (!input.liveRestReader) return {
+      workspaceId: input.repo.workspaceId,
+      tool: input.tool, state: 'unverified',
+      reason: 'REST_NATIVE_READ_NOT_ENABLED',
+      sources: [],
+    }
+    const result = await input.liveRestReader({
+      repo: input.repo, actorId: input.actorId,
+      args: input.liveRestArgs!,
+    })
+    const safe = projectAskRestResourceResult(
+      result, input.repo.workspaceId, input.liveRestArgs!,
+    )
+    return {
+      workspaceId: input.repo.workspaceId, tool: input.tool,
+      state: 'unverified',
+      reason: safe.reason,
+      sources: [],
+      liveRestResource: safe,
     }
   }
 
