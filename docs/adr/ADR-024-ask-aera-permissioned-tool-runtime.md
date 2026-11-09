@@ -61,6 +61,43 @@ acceptance, and executed exact-head Vitest/TS/build/DB E2E. Do not call the
 new tools "all provider records available", turn unverified into verified,
 or deploy without separate signoff.
 
+## Follow-up: timeline and explicit first-party field consent (2026-11-09)
+
+Core #477 adds `records.timeline`: tenant-scoped SQL/keyset pages of already
+stored canonical events across all connected source families. It exposes only
+canonical record ID/type/state/times and never source payloads, PII attributes
+or financial values. It is not provider-native live read or proof of completeness.
+
+The next scoped Core phase adds `records.inspect` for an **explicitly
+owner-authorized list of canonical fields on one existing stored record**.
+Its catalog is defined in `@aera/domain`, not dynamically by prompts; the
+actor must be the current workspace owner with
+`records.read ∩ analytics.read ∩ integrations.read ∩ integrations.manage`.
+A separate authenticated `POST /ask-aera/field-consents` requires exact
+confirmation, entity/type/field scope and a TTL ≤30 days. Grants are separate
+from normal sync consent and limited to `first_party_answer`. The database
+revalidates active owner membership under a row lock and guards revisions across
+reconsent/revoke; mid-request auth/audit failures use revision CAS compensation.
+The reader checks the grant before and after fetching a single tenant- and
+connection-scoped canonical row; private fields not explicitly requested are
+omitted from the response. Revocation invalidates the read permission, not the
+original integration sync data.
+
+Explicitly consented display labels/native statuses/campaign identifiers may
+themselves be business-sensitive or personal text and must be displayed **only
+to the authenticated first-party owner**. No permission for external model
+disclosure, general-purpose search, provider-native documents, export,
+automated actions or raw attachments is implied. `modelDisclosureAllowed=false`,
+`providerTokenPermissionsVerified=false`, and
+`sourceCompletenessVerified=false` remain mandatory. Field inspection cannot
+produce verified product sold units or paid revenue without independent
+source reconciliation (#401/#368).
+
+Code-only milestone pending exact-SHA Vitest, PostgreSQL migration tests, live
+provider token/field reconciliation and legal acceptance. Do not deploy until
+separately authorized. Universal #402 and the provider-native adapters remain
+OPEN after this phase.
+
 ## External model boundary
 
 Automatic fact enrichment for Cloud.ru supplies only labelled KPI metrics,
