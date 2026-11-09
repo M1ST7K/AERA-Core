@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
+import type { AskFieldReadReader } from './ask-aera-field-read'
 import { askArchiveScopeHistoryFixture } from '../../../packages/connector-rest/src/ask-scope-history.fixture'
 
 const NOW = new Date('2026-10-18T09:00:00.000Z')
@@ -112,6 +113,7 @@ async function setup(
     session?: { id: string }
     askHistory?: MemoryAskAeraHistoryStore
     moyskladScopeReader?: AskMoyskladScopeReader
+    askFieldReader?: AskFieldReadReader
     role?: WorkspaceRole
   } = {},
 ) {
@@ -146,6 +148,7 @@ async function setup(
       : {}),
     ...(input.askHistory ? { askHistory: input.askHistory } : {}),
     ...(input.moyskladScopeReader ? { moyskladScopeReader: input.moyskladScopeReader } : {}),
+    ...(input.askFieldReader ? { askFieldReader: input.askFieldReader } : {}),
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
