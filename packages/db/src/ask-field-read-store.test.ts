@@ -118,6 +118,34 @@ describe('ASK first-party field consent persistence', () => {
       })
       expect(label?.fields.displayLabel).toBe('PRIVATE CLIENT NAME')
       expect(label?.modelDisclosureAllowed).toBe(false)
+      const fieldAudits = await pg.db.select({
+        actorId: s.auditLog.actorId,
+        action: s.auditLog.action,
+        targetId: s.auditLog.targetId,
+        details: s.auditLog.details,
+      }).from(s.auditLog).where(eq(s.auditLog.action, 'ASK_FIELD_READ'))
+      expect(fieldAudits).toHaveLength(2)
+      expect(fieldAudits).toEqual([
+        expect.objectContaining({
+          actorId: ownerId, action: 'ASK_FIELD_READ',
+          targetId: connectionId + ':payment',
+          details: {
+            purpose: 'first_party_answer', fieldCount: 2,
+            recordScope: 'one_canonical_record',
+          },
+        }),
+        expect.objectContaining({
+          actorId: ownerId, action: 'ASK_FIELD_READ',
+          targetId: connectionId + ':payment',
+          details: {
+            purpose: 'first_party_answer', fieldCount: 1,
+            recordScope: 'one_canonical_record',
+          },
+        }),
+      ])
+      expect(JSON.stringify(fieldAudits)).not.toMatch(
+        /PRIVATE|12500|displayLabel|direction|rec_allowed|currency|amountMinor|accessToken/,
+      )
     } finally { await pg.close() }
   })
 
@@ -243,6 +271,9 @@ describe('ASK first-party field consent persistence', () => {
       const [record] = await pg.db.select({ id: s.canonicalRecords.id })
         .from(s.canonicalRecords).where(eq(s.canonicalRecords.id, 'rec_allowed'))
       expect(record?.id).toBe('rec_allowed')
+      const readAudits = await pg.db.select({ action: s.auditLog.action })
+        .from(s.auditLog).where(eq(s.auditLog.action, 'ASK_FIELD_READ'))
+      expect(readAudits).toEqual([])
     } finally { await pg.close() }
   })
 })
