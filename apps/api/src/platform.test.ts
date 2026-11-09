@@ -237,6 +237,21 @@ describe('platform routes', () => {
     expect(((await after.json()) as { completed: boolean }).completed).toBe(true)
   })
 
+  it('does not mint an SSO session for suspended or deleted workspaces', async () => {
+    for (const status of ['suspended', 'deleted'] as const) {
+      const store = new MemoryTenantStore()
+      await store.createOwnedWorkspace({ ...workspace('ws_sso_' + status), status }, 'owner')
+      const owner = appFor(store, 'owner')
+      const response = await call(owner, '/workspaces/ws_sso_' + status + '/sso/complete', {
+        method: 'POST',
+        body: JSON.stringify({ assertionId: 'a_fake_assertion' }),
+      })
+      expect(response.status).toBe(404)
+      const payload = (await response.json()) as { error: { code: string } }
+      expect(payload.error.code).toBe('WORKSPACE_NOT_FOUND')
+    }
+  })
+
   it('does not publish a draft page', async () => {
     const store = new MemoryTenantStore()
     await store.createOwnedWorkspace(workspace('ws_platform'), 'owner')

@@ -56,7 +56,11 @@ async function registerAndVerify(email: string, displayName: string): Promise<Au
     { body: { email, code } },
   )
   expect(verified.status).toBe(200)
-  return registered.body
+  const login = await call<AuthSessionDto>('POST', '/auth/login', {
+    body: { email, password: 'long enough password' },
+  })
+  expect(login.status).toBe(200)
+  return login.body
 }
 
 beforeAll(async () => {
@@ -113,7 +117,19 @@ describe('email verification HTTP flow', () => {
       status: 200,
       body: { verified: true, email: 'verify@example.com' },
     })
-    expect((await call('GET', '/me', { token: registered.body.accessToken })).status).toBe(200)
+    const staleAccess = await call<ApiErrorDto>('GET', '/me', { token: registered.body.accessToken })
+    expect(staleAccess.status).toBe(401)
+    expect(staleAccess.body.error.code).toBe('SESSION_REVOKED')
+    const staleRefresh = await call<ApiErrorDto>('POST', '/auth/refresh', {
+      body: { refreshToken: registered.body.refreshToken },
+    })
+    expect(staleRefresh.status).toBe(401)
+    expect(staleRefresh.body.error.code).toBe('SESSION_REVOKED')
+    const signedIn = await call<AuthSessionDto>('POST', '/auth/login', {
+      body: { email: 'verify@example.com', password: 'long enough password' },
+    })
+    expect(signedIn.status).toBe(200)
+    expect((await call('GET', '/me', { token: signedIn.body.accessToken })).status).toBe(200)
 
     const replay = await call<ApiErrorDto>('POST', '/auth/email-verification/verify', {
       body: { email: 'verify@example.com', code },

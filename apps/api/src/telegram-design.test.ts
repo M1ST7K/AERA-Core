@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import { defaultOverviewDashboardLayout, withPinnedKpis } from './dashboard-layout'
@@ -198,13 +198,21 @@ describe('cabinet inside Telegram', () => {
         headers: { 'x-telegram-init-data': init, authorization: `Bearer ${token}` },
       })
     expect(await (await link(initData())).json()).toMatchObject({ linked: 'existing' })
-    expect(await (await link(initData({ id: 5151 }))).json()).toMatchObject({ linked: 'new' })
+    const secondLink = await link(initData({ id: 5151 }))
+    expect(secondLink.status).toBe(409)
+    expect(await secondLink.json()).toMatchObject({ error: 'TELEGRAM_ACCOUNT_ALREADY_LINKED' })
     expect((await link(initData({ id: 5252 }), 'aat_wrong')).status).toBe(401)
     const session = await api.app.request('/v1/telegram/api/session', {
       method: 'POST',
       headers: { 'x-telegram-init-data': initData({ id: 5151 }) },
     })
-    expect(session.status).toBe(200)
+    expect(session.status).toBe(404)
+    // The original Telegram identity must still own the active AERA binding.
+    const original = await api.app.request('/v1/telegram/api/session', {
+      method: 'POST',
+      headers: { 'x-telegram-init-data': initData() },
+    })
+    expect(original.status).toBe(200)
   })
 
   it('hands the Mini App over to the website cabinet only when one is configured', async () => {
@@ -286,6 +294,115 @@ describe('Mini App state', () => {
     if (dashboard.insights.some((i) => i.kind === 'data'))
       expect(dashboard.dataState.ok).toBe(false)
   })
+})
+
+describe('platform admin authority', () => {
+  it('does not grant admin to a linked user when an old bootstrap code is presented', async () => {
+    const before = await api.telegramStore!.getAccount('4242')
+    expect(before?.isPlatformAdmin).toBe(false)
+    const original = config.adminBootstrapCode
+    config.adminBootstrapCode = 'legacy-claim-code'
+    try {
+      const reply = await webhook({
+        update_id: 3191,
+        message: {
+          message_id: 3191,
+          chat: { id: 4242, type: 'private' },
+          from: { id: 4242, first_name: 'Анна' },
+          text: '/claim legacy-claim-code',
+        },
+      })
+      expect(reply.status).toBe(200)
+      expect((await api.telegramStore!.getAccount('4242'))?.isPlatformAdmin).toBe(false)
+      expect(sent.some((item) => String(item.payload['text']).includes('только администратору'))).toBe(true)
+      const admin = await api.app.request('/v1/telegram/api/admin', {
+        headers: { 'x-telegram-init-data': initData() },
+      })
+      expect(admin.status).toBe(403)
+    } finally {
+      // An omitted bootstrap code is different from a configured empty value.
+      if (original === undefined) delete config.adminBootstrapCode
+      else config.adminBootstrapCode = original
+    }
+  })
+  it('sends support-ticket PII only to linked active admins and excludes disabled users from broadcasts', async () => {
+    const adminApi = await bootstrapDemoApi({
+      telegram: { ...config, adminUserIds: ['4242', '9999'] },
+    })
+    const at = new Date().toISOString()
+    const account = {
+      workspaceId: DEMO_WORKSPACE_ID,
+      username: null,
+      firstName: 'Анна',
+      lastName: null,
+      notificationsEnabled: true,
+      digestEnabled: true,
+      criticalAlertsEnabled: true,
+      language: 'ru' as const,
+      isPlatformAdmin: false,
+      lastSeenAt: at,
+    }
+    await adminApi.telegramStore!.upsertAccount({
+      ...account,
+      telegramUserId: '4242',
+      userId: DEMO_USER_ID,
+    })
+    await adminApi.auth.store.ensureUser({
+      id: 'usr_disabled_broadcast',
+      email: 'disabled-broadcast@aera.invalid',
+      displayName: 'Disabled recipient',
+      createdAt: at,
+      emailVerifiedAt: at,
+      disabledAt: at,
+    })
+    await adminApi.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'usr_disabled_broadcast',
+      role: 'member',
+    })
+    await adminApi.telegramStore!.upsertAccount({
+      ...account,
+      telegramUserId: '5151',
+      userId: 'usr_disabled_broadcast',
+    })
+
+    sent = []
+    const support = await adminApi.app.request('/v1/telegram/api/support', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-telegram-init-data': initData() },
+      body: JSON.stringify({ subject: 'Confidential subject', message: 'Confidential ticket text' }),
+    })
+    expect(support.status).toBe(200)
+    const piiRecipients = sent
+      .filter((item) => item.method === 'sendMessage' && String(item.payload['text']).includes('Confidential ticket text'))
+      .map((item) => String(item.payload['chat_id']))
+    expect(piiRecipients).toEqual(['4242']) // '9999' is allowlisted but NOT linked.
+
+    sent = []
+    const broadcast = await adminApi.app.request('/v1/telegram/webhook', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-telegram-bot-api-secret-token': config.webhookSecret,
+      },
+      body: JSON.stringify({
+        update_id: 91002,
+        message: {
+          message_id: 91002,
+          chat: { id: 4242, type: 'private' },
+          from: { id: 4242, first_name: 'Анна' },
+          text: '/broadcast Private operational message',
+        },
+      }),
+    })
+    expect(broadcast.status).toBe(200)
+    const broadcastRecipients = sent.filter(
+      (item) => item.method === 'sendMessage' &&
+        String(item.payload['text']).includes('Private operational message'),
+    ).map((item) => String(item.payload['chat_id']))
+    expect(broadcastRecipients).toEqual(['4242'])
+  })
+
 })
 
 describe('chat menu', () => {
