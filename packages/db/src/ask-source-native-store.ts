@@ -89,15 +89,19 @@ export class DrizzleAskSourceNativeStore {
         const [credential] = await tx.select({
           createdAt: connectorCredentials.createdAt,
           rotatedAt: connectorCredentials.rotatedAt,
+          iv: connectorCredentials.iv,
+          authTag: connectorCredentials.authTag,
+          keyVersion: connectorCredentials.keyVersion,
         }).from(connectorCredentials).where(and(
           eq(connectorCredentials.workspaceId, input.workspaceId),
           eq(connectorCredentials.connectionId, input.connectionId),
         )).for('update').limit(1)
         if (!credential)
           throw new Error('ASK_SOURCE_NATIVE_ACCOUNT_NOT_VERIFIED')
-        legacyCredentialEpoch = new Date(
-          credential.rotatedAt ?? credential.createdAt,
-        ).toISOString()
+        legacyCredentialEpoch = [
+          credential.keyVersion, credential.iv, credential.authTag,
+          new Date(credential.rotatedAt ?? credential.createdAt).toISOString(),
+        ].join(':')
       }
       const pinnedDigest = digest([
         connection.config, connection.sourceIdentity,
@@ -184,14 +188,18 @@ export class DrizzleAskSourceNativeStore {
       const [credential] = await this.db.select({
         createdAt: connectorCredentials.createdAt,
         rotatedAt: connectorCredentials.rotatedAt,
+          iv: connectorCredentials.iv,
+          authTag: connectorCredentials.authTag,
+          keyVersion: connectorCredentials.keyVersion,
       }).from(connectorCredentials).where(and(
         eq(connectorCredentials.workspaceId, input.workspaceId),
         eq(connectorCredentials.connectionId, input.connectionId),
       )).limit(1)
       if (!credential) return null
-      legacyCredentialEpoch = new Date(
-        credential.rotatedAt ?? credential.createdAt,
-      ).toISOString()
+      legacyCredentialEpoch = [
+          credential.keyVersion, credential.iv, credential.authTag,
+          new Date(credential.rotatedAt ?? credential.createdAt).toISOString(),
+        ].join(':')
     }
     if (digest([
       row.connectionConfig, row.connectionSourceIdentity,
