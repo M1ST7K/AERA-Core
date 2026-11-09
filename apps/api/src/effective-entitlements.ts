@@ -24,7 +24,6 @@ import { randomUUID } from 'node:crypto'
 import {
   answerWorkspaceQuestion,
   openQuestionFacts,
-  verifiedFactsForLlm,
   type AskAeraQuestionContext,
 } from './ask-aera'
 import {
@@ -32,7 +31,6 @@ import {
   asksAboutAssistantOrigin,
   assistantIdentityAnswer,
   cloudRuFoundationModelsConfigFromEnv,
-  improveWithCloudRu,
   type CloudRuFoundationModelsConfig,
   type LlmUsage,
 } from './gigachat'
@@ -376,6 +374,19 @@ export function registerEffectiveEntitlementRoutes(
       ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
       ...(Object.keys(askContext).length > 0 ? { context: askContext } : {}),
     })
+    // A long semantic-layer query cannot authorize a response using a role or
+    // session captured before a downgrade, logout or subscription freeze.
+    const assertCurrentAskAccess = async () => {
+      const fresh = await requireWorkspaceRead(c)
+      if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
+          fresh.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      await requireProductAccess(workspace.id, 'write', {
+        ...(deps.billing ? { billing: deps.billing } : {}), now,
+      })
+    }
+    await assertCurrentAskAccess()
+
     if (result.state === 'meter-unavailable')
       throw new HttpError(503, 'AI_REQUEST_METER_UNAVAILABLE', 'errors.aiRequestsUnavailable')
     if (result.state === 'limit')
@@ -400,6 +411,9 @@ export function registerEffectiveEntitlementRoutes(
       moyskladScopeQuestion(message) !== null && result.response.kind === 'open'
     const archiveAnswerFromHistory =
       /Владелец AERA разрешил архивное чтение|Сохранённые строки \/ число, сообщённое API|Страницы прочитаны до конца для \d+ из \d+|Owner approved archive reads|Stored rows \/ API-reported totals/iu
+    // Only prior free-form Q/A pairs may be reused by the model. The old
+    // filter also forwarded deterministic insight/brief/metric answers whose
+    // server-side text may contain names that were NEVER approved for AI use.
     const modelSafeHistory = (
       turns: ReadonlyArray<{
         role: 'user' | 'assistant'
@@ -407,39 +421,26 @@ export function registerEffectiveEntitlementRoutes(
         kind: string | null
       }>,
     ) => {
-      let suppressFollowingAssistant = false
-      return turns.filter((turn) => {
+      const safe: Array<{ role: 'user' | 'assistant'; text: string; kind: string | null }> = []
+      let question: { role: 'user' | 'assistant'; text: string; kind: string | null } | null = null
+      for (const turn of turns) {
         if (turn.role === 'user') {
-          suppressFollowingAssistant = moyskladScopeQuestion(turn.text) !== null
-          return !suppressFollowingAssistant
+          question = turn
+          continue
         }
-        if (suppressFollowingAssistant) {
-          suppressFollowingAssistant = false
-          return false
+        if (question && turn.kind === 'open' &&
+            moyskladScopeQuestion(question.text) === null &&
+            !isProductSalesRankingQuestion(question.text) &&
+            !archiveAnswerFromHistory.test(turn.text)) {
+          safe.push(question, turn)
         }
-        return (
-          turn.kind !== 'sources' &&
-          !archiveAnswerFromHistory.test(turn.text) &&
-          moyskladScopeQuestion(turn.text) === null
-        )
-      })
-    }
-
-    // Every path, including deterministic fallback and history persistence,
-    // rechecks the same authenticated identity, live role and product entitlement.
-    // Failing this check must never be converted into a successful fallback.
-    const requireFreshAskAccess = async () => {
-      const fresh = await requireWorkspaceRead(c)
-      if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
-          fresh.actorRole !== actorRole)
-        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
-      await requireProductAccess(workspace.id, 'write', {
-        ...(deps.billing ? { billing: deps.billing } : {}), now,
-      })
+        question = null
+      }
+      return safe
     }
 
     const remember = async (response: AskAeraResponseDto): Promise<AskAeraResponseDto> => {
-      await requireFreshAskAccess()
+      await assertCurrentAskAccess()
       if (!deps.askHistory) return response
       const at = now()
       try {
@@ -481,13 +482,9 @@ export function registerEffectiveEntitlementRoutes(
     if (result.response.kind === 'confirmation_required')
       return c.json<AskAeraResponseDto>(await remember(result.response))
 
-    // A scope/grant response must not be rewritten by a model or delivered after role loss.
-    if (moyskladScopeQuestion(message) && result.response.kind === 'open') {
-      const fresh = await requireWorkspaceRead(c)
-      if (fresh.userId !== userId || fresh.sessionId !== sessionId || fresh.actorRole !== actorRole)
-        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    // Scope/grant answers remain first-party only; never rewrite them with a model.
+    if (moyskladScopeQuestion(message) && result.response.kind === 'open')
       return c.json<AskAeraResponseDto>(await remember(result.response))
-    }
 
     // The coverage verdict must remain deterministic: asking a model to improvise
     // a ranking from generic revenue/deal counts would reintroduce the iPhone bug.
@@ -525,7 +522,7 @@ export function registerEffectiveEntitlementRoutes(
           ? await deps.askHistory.listSession(workspace.id, userId, sessionId, ASK_CONTEXT_TURNS)
           : []
         // Do not send generated facts to an external model after role loss.
-        await requireFreshAskAccess()
+        await assertCurrentAskAccess()
         const answer = await answerOpenWithCloudRu({
           question: message,
           facts: open.facts,
@@ -537,6 +534,7 @@ export function registerEffectiveEntitlementRoutes(
           config: cloudRu,
           onUsage: recordAskSpend(workspace.id, at),
         })
+        await assertCurrentAskAccess()
         const quota = await deps.aiRequests.consume(workspace.id, at)
         return c.json<AskAeraResponseDto>(
           await remember({
@@ -550,6 +548,9 @@ export function registerEffectiveEntitlementRoutes(
           }),
         )
       } catch (error) {
+        // Do not turn a revoked session/role or frozen subscription into a
+        // successful fallback response: the catch also covers security gates.
+        await assertCurrentAskAccess()
         console.error(
           '[ask-aera] Cloud.ru open answer failed; using semantic help:',
           error instanceof Error ? error.message : error,
@@ -558,41 +559,10 @@ export function registerEffectiveEntitlementRoutes(
       }
     }
 
-    if (!cloudRu || !result.response.recognized || result.response.kind === 'sources')
-      return c.json<AskAeraResponseDto>(await remember(result.response))
-
-    try {
-      const tier =
-        result.response.kind === 'changes' ||
-        result.response.kind === 'insight' ||
-        result.response.kind === 'brief'
-          ? 'quality'
-          : 'fast'
-      // The template answer plus the same business details a free question gets, so a
-      // recognised question is explained with real customers and deals, not a fixed template.
-      const details = await openQuestionFacts({ repo, at: now(), locale, actorRole })
-        .then((open) => open.facts)
-        .catch(() => '')
-      const boundFacts = [verifiedFactsForLlm(result.response.context), details]
-        .filter(Boolean)
-        .join('\n')
-      await requireFreshAskAccess()
-      const answer = await improveWithCloudRu({
-        question: message,
-        factualAnswer: result.response.answer,
-        locale,
-        tier,
-        config: cloudRu,
-        ...(boundFacts ? { boundFacts } : {}),
-        onUsage: recordAskSpend(workspace.id, now()),
-      })
-      return c.json<AskAeraResponseDto>(await remember({ ...result.response, answer }))
-    } catch (error) {
-      console.error(
-        '[ask-aera] Cloud.ru presentation failed; using semantic fallback:',
-        error instanceof Error ? error.message : error,
-      )
-      return c.json<AskAeraResponseDto>(await remember(result.response))
-    }
+    // Recognized insight, brief, changes and metric answers are authoritative
+    // Core outputs. Their free-text labels may contain personal data. Never
+    // transmit these answers as "factualAnswer" in a second Cloud.ru call
+    // without an independently approved AI-use purpose and field-level gate.
+    return c.json<AskAeraResponseDto>(await remember(result.response))
   })
 }

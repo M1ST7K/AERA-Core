@@ -477,6 +477,62 @@ describe('Ask Aera open questions and history', () => {
     })
   }
 
+
+  it('returns a recognized financial answer directly without exposing it to Cloud.ru', async () => {
+    const calls = stubModel('Should never see a recognized KPI answer')
+    const { app, workspaceId } = await setup({ cloudRu: true, role: 'owner' })
+    const response = await ask(app, workspaceId, { message: 'выручка за неделю', locale: 'ru' })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as { kind: string; recognized: boolean }
+    expect(payload.kind).toBe('metric')
+    expect(payload.recognized).toBe(true)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('does not forward prior recognized business answers as free-form model history', async () => {
+    const calls = stubModel('Понятно')
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const { app, workspaceId } = await setup({ cloudRu: true, askHistory, role: 'owner' })
+    await askHistory.append([
+      {
+        id: 'recognized_user', workspaceId, userId: USER_ID,
+        sessionId: 'session_ask_aera', role: 'user', kind: null,
+        text: 'Подведи итоги по клиентам',
+        createdAt: '2026-10-18T08:00:00.000Z',
+      },
+      {
+        id: 'recognized_answer', workspaceId, userId: USER_ID,
+        sessionId: 'session_ask_aera', role: 'assistant', kind: 'changes',
+        text: 'PRIVATE_CUSTOMER_DETAIL_FROM_DIRECT_REPORT',
+        createdAt: '2026-10-18T08:00:01.000Z',
+      },
+    ])
+    const response = await ask(app, workspaceId, {
+      message: 'Дай общие рекомендации по работе', locale: 'ru',
+    })
+    expect(response.status).toBe(200)
+    expect(calls).toHaveLength(1)
+    const request = JSON.stringify(calls[0])
+    expect(request).not.toContain('PRIVATE_CUSTOMER_DETAIL_FROM_DIRECT_REPORT')
+    expect(request).not.toContain('Подведи итоги по клиентам')
+  })
+
+  it('does not return a model result when role is revoked mid-inference', async () => {
+    const { app, workspaceId, store } = await setup({ cloudRu: true, role: 'owner' })
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      await store.addMembership({
+        workspaceId, userId: USER_ID, role: 'member',
+        status: 'active', joinedAt: NOW.toISOString(),
+      })
+      return Response.json({ choices: [{ message: { content: 'Sensitive model response' } }] })
+    }))
+    const response = await ask(app, workspaceId, {
+      message: 'Дай общие рекомендации по работе', locale: 'ru',
+    })
+    expect(response.status).toBe(403)
+    expect(await response.text()).not.toContain('Sensitive model response')
+  })
+
   it('keeps owner source-grant inventory out of later Cloud.ru prompts, including old stored answers', async () => {
     const fixture = askArchiveScopeHistoryFixture()
     const calls = stubModel('Новый ответ без архивной сводки.')
