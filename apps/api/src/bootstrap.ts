@@ -937,7 +937,14 @@ export async function bootstrapProductionApi(
   }
 
   const nativeImportProjectionScheduler = startNativeImportProjectionScheduler(
-    runtime.store, nativeRecords, now, 60_000,
+    runtime.store,
+    nativeRecords,
+    async (actorId) => {
+      const actor = await authStore.getUser(actorId)
+      return Boolean(actor && !actor.disabledAt && actor.emailVerifiedAt)
+    },
+    now,
+    60_000,
     async (workspaceId) => !(await isFrozen(workspaceId)),
   )
 
