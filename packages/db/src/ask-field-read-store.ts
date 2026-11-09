@@ -272,14 +272,27 @@ export class DrizzleAskFieldReadStore {
   }
 
   async inspect(input: AskFieldReadIdentity & {
+    actorId: string
     recordId: string
     requestedFields: AskCanonicalField[]
     at: string
   }): Promise<AskFieldReadResult | null> {
+    if (!input.actorId || input.actorId.length > 128) return null
     if (input.recordId.length < 1 || input.recordId.length > 256 ||
         /[\u0000-\u001f\u007f]/u.test(input.recordId) ||
         !isAskCanonicalFieldScope(input.canonicalType, input.requestedFields))
       return null
+    const permittedOwner = async () => {
+      const [membership] = await this.db.select({
+        role: workspaceMemberships.role,
+        status: workspaceMemberships.status,
+      }).from(workspaceMemberships).where(and(
+        eq(workspaceMemberships.workspaceId, input.workspaceId),
+        eq(workspaceMemberships.userId, input.actorId),
+      )).limit(1)
+      return membership?.role === 'owner' && membership.status === 'active'
+    }
+    if (!(await permittedOwner())) return null
     const original = await this.grantSummary(input)
     if (!original ||
         input.requestedFields.some((field) => !original.fields.includes(field)))
@@ -308,7 +321,8 @@ export class DrizzleAskFieldReadStore {
     const latest = await this.grantSummary({
       ...input, at: new Date().toISOString(),
     })
-    if (!latest || latest.revision !== original.revision ||
+    if (!(await permittedOwner()) ||
+        !latest || latest.revision !== original.revision ||
         latest.expiresAt !== original.expiresAt ||
         latest.fields.length !== original.fields.length ||
         latest.fields.some((value, i) => value !== original.fields[i]))
