@@ -336,19 +336,31 @@ export function registerEffectiveEntitlementRoutes(
       approvedAt: at.toISOString(),
       expiresAt: body.expiresAt,
     })
-    const after = await requireWorkspaceRead(c)
-    if (after.userId !== userId || after.sessionId !== sessionId ||
-        after.actorRole !== actorRole)
-      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
-    await requireProductAccess(repo.workspaceId, 'write', {
-      ...(deps.billing ? { billing: deps.billing } : {}), now,
-    })
-    await recordValueEvent(repo, {
-      actorId: userId, kind: 'ASK_AERA',
-      targetType: 'ask_aera_field_consent', targetId: body.connectionId,
-      at, details: { action: 'grant', canonicalType: body.canonicalType,
-        fieldCount: body.fields.length, purpose: 'first_party_answer' },
-    })
+    try {
+      const after = await requireWorkspaceRead(c)
+      if (after.userId !== userId || after.sessionId !== sessionId ||
+          after.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      await requireProductAccess(repo.workspaceId, 'write', {
+        ...(deps.billing ? { billing: deps.billing } : {}), now,
+      })
+      await recordValueEvent(repo, {
+        actorId: userId, kind: 'ASK_AERA',
+        targetType: 'ask_aera_field_consent', targetId: body.connectionId,
+        at, details: { action: 'grant', canonicalType: body.canonicalType,
+          fieldCount: body.fields.length, purpose: 'first_party_answer' },
+      })
+    } catch (error) {
+      // Never leave an unacknowledged, unaudited owner grant active after
+      // mid-request session revocation or audit failure. The revision CAS must
+      // not invalidate a newer grant from another valid owner.
+      await deps.askFieldReader.invalidateRevision({
+        workspaceId: repo.workspaceId, connectionId: body.connectionId,
+        canonicalType: body.canonicalType, revision: grant.revision,
+        at: now().toISOString(),
+      })
+      throw error
+    }
     c.header('Cache-Control', 'no-store, private')
     return c.json({ ...grant, modelDisclosureAllowed: false,
       providerTokenPermissionsVerified: false })
@@ -356,7 +368,7 @@ export function registerEffectiveEntitlementRoutes(
 
   app.get('/workspaces/:workspaceId/ask-aera/field-consents/:connectionId/:canonicalType',
     async (c) => {
-      const { repo, actorRole } = await requireWorkspaceRead(c)
+      const { repo, actorRole, userId, sessionId } = await requireWorkspaceRead(c)
       if (actorRole !== 'owner')
         throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
       if (!deps.askFieldReader)
@@ -377,6 +389,10 @@ export function registerEffectiveEntitlementRoutes(
         workspaceId: repo.workspaceId, connectionId,
         canonicalType, at: now().toISOString(),
       })
+      const fresh = await requireWorkspaceRead(c)
+      if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
+          fresh.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
       c.header('Cache-Control', 'no-store, private')
       return c.json({
         state: grant ? 'consented' : 'not_consented',
