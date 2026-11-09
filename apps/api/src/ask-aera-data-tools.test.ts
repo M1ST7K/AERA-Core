@@ -8,7 +8,6 @@ import {
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { parseRestConfig } from '@aera/connector-rest'
 import {
-  ASK_AGGREGATE_SCAN_LIMIT,
   aggregateAskCanonicalRecords,
   askRecordCountDays,
   askSourceCapabilityInventory,
@@ -59,7 +58,28 @@ const repoOf = (
     entitlements: { ...MVP_ENTITLEMENTS, historyDays: 30 },
   }),
   listConnections: async () => connections,
-  listRecords: async () => rows,
+  listRecords: async () => { throw new Error('Raw records may not be read by Ask aggregate') },
+  aggregateCanonicalRecords: async (query: {
+    connectionIds: string[]; from: string; to: string; canonicalType?: string
+  }) => {
+    const groups = new Map<string, {
+      connectionId: string; canonicalType: CanonicalRecord['canonicalType']
+      state: CanonicalRecord['state'] | null; observedRecords: number
+    }>()
+    for (const row of rows) {
+      if (row.workspaceId !== 'ws_owner' || row.deleted ||
+          !query.connectionIds.includes(row.connectionId) ||
+          (query.canonicalType && row.canonicalType !== query.canonicalType) ||
+          row.occurredAt < query.from || row.occurredAt >= query.to) continue
+      const state = row.state ?? null
+      const key = JSON.stringify([row.connectionId, row.canonicalType, state])
+      const old = groups.get(key)
+      if (old) old.observedRecords++
+      else groups.set(key, { connectionId: row.connectionId, canonicalType: row.canonicalType,
+        state, observedRecords: 1 })
+    }
+    return [...groups.values()]
+  },
 } as unknown as WorkspaceRepository)
 
 describe('Ask cross-provider capability inventory and canonical aggregates', () => {
@@ -125,7 +145,7 @@ describe('Ask cross-provider capability inventory and canonical aggregates', () 
       provenance: 'stored_canonical_records',
       state: 'unverified',
       sourceCompletenessVerified: false, moneyReconciled: false,
-      providerScopesVerified: false, scannedRows: 6,
+      providerScopesVerified: false, countedRecords: 3,
     })
     expect(result.rows).toEqual([
       { connectionId: 'conn_1', canonicalType: 'order',
@@ -151,17 +171,15 @@ describe('Ask cross-provider capability inventory and canonical aggregates', () 
     expect(askRecordCountDays('Сколько записей за 90 дней по типам?')).toBe(90)
   })
 
-  it('does not publish a complete count when the canonical scan budget is exhausted', async () => {
-    const data = Array.from({ length: ASK_AGGREGATE_SCAN_LIMIT + 1 }, (_, i) =>
-      record('ws_owner', 'conn_1', 'order', '2026-11-08T10:00:00.000Z',
-        { id: String(i) }))
+  it('reports bounded source truncation rather than pretending to cover 51 integrations', async () => {
+    const sources = Array.from({ length: 51 }, (_, i) =>
+      source('ws_owner', 'conn_' + String(i).padStart(3, '0')))
     const result = await aggregateAskCanonicalRecords({
-      repo: repoOf(data), at: NOW, args: {},
+      repo: repoOf([], sources), at: NOW, args: {},
     })
-    expect(result.scanTruncated).toBe(true)
+    expect(result.connectionsTruncated).toBe(true)
     expect(result.state).toBe('partial')
-    expect(result.reason).toBe('SCAN_LIMIT_REACHED')
-    expect(result.rows[0]?.observedRecords).toBe(ASK_AGGREGATE_SCAN_LIMIT)
+    expect(result.countedRecords).toBe(0)
     expect(result.sourceCompletenessVerified).toBe(false)
   })
 })
