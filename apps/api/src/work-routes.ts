@@ -776,7 +776,13 @@ export async function reconcilePendingNativeImports(
       total += await projectPendingNativeImports(
         records, workspaceId, repo, now, undefined, 50,
         async (actorId) => (await store.listMemberships(actorId)).some(
-          (membership) => membership.workspaceId === workspaceId && membership.status === 'active',
+          (membership) =>
+            membership.workspaceId === workspaceId &&
+            membership.status === 'active' &&
+            // A still-active member may have been demoted after submitting an import.
+            // The outbox bypasses HTTP gates, so recheck both permissions on every replay.
+            workspaceRoleHasPermission(membership.role, 'imports.create') &&
+            workspaceRoleHasPermission(membership.role, 'records.write'),
         ),
       )
     } catch (error) {
