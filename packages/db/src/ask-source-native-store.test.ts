@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { createPgliteDb } from './index'
+import { DrizzleAskSourceNativeStore } from './ask-source-native-store'
+import * as s from './schema'
+
+const workspaceId = 'ws_source_native'
+const connectionId = 'conn_shopify'
+const ownerId = 'owner_native_source'
+const scope = { workspaceId, connectionId, resourceKey: 'orders' }
+const resource = {
+  key: 'orders', entityType: 'order',
+  path: '/orders', responseRoot: 'rows', idPath: 'id',
+  pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
+  pageSize: 25,
+}
+async function fixture() {
+  const pg = await createPgliteDb()
+  await pg.db.insert(s.workspaces).values({
+    id: workspaceId, name: 'Source grant test',
+    baseCurrency: 'RUB', timezone: 'Europe/Moscow', locale: 'ru',
+  })
+  await pg.db.insert(s.workspaceMemberships).values({
+    id: 'membership_native_rest', workspaceId,
+    userId: ownerId, role: 'owner', status: 'active',
+  })
+  await pg.db.insert(s.connections).values({
+    id: connectionId, workspaceId, kind: 'business',
+    position: 0, providerKey: 'rest-api', providerVersion: '1',
+    displayName: 'Protected Shopify', accountDescriptor: 'private',
+    category: 'ecommerce', capabilities: { orders: true },
+    status: 'healthy',
+    config: {
+      baseUrl: 'https://api.shopify.com',
+      template: 'shopify',
+      auth: { kind: 'bearer' },
+      resources: [resource],
+    },
+  })
+  const store = new DrizzleAskSourceNativeStore(pg.db as never)
+  const at = new Date().toISOString()
+  const expiresAt = new Date(Date.parse(at) + 1_800_000).toISOString()
+  return { pg, store, at, expiresAt }
+}
+
+describe('Tenant- and resource-scoped REST native first-party consent', () => {
+  it('never authorizes source fields before an owner grant and audits grant/revoke atomically', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      expect(await store.grantSummary({ ...scope, at })).toBeNull()
+      const grant = await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name', 'amount'],
+      })
+      expect(grant).toMatchObject({
+        ...scope, fields: ['name', 'amount'],
+        purpose: 'first_party_answer',
+      })
+      expect(grant.configDigest).toMatch(/^[a-f0-9]{64}$/)
+      expect((await store.grantSummary({ ...scope, at }))?.revision)
+        .toBe(grant.revision)
+      expect(await store.grantSummary({
+        workspaceId: 'foreign_workspace', connectionId,
+        resourceKey: 'orders', at,
+      })).toBeNull()
+      expect(await store.grantSummary({
+        ...scope, resourceKey: 'customers', at,
+      })).toBeNull()
+      await store.revoke({ ...scope, revokedBy: ownerId, at })
+      expect(await store.grantSummary({ ...scope, at })).toBeNull()
+      const logs = await pg.db.select().from(s.auditLog)
+      expect(logs.map((row) => row.action)).toEqual([
+        'ASK_SOURCE_NATIVE_GRANT', 'ASK_SOURCE_NATIVE_REVOKE',
+      ])
+      expect(JSON.stringify(logs)).not.toMatch(/PROVIDER_PRIVATE_ACCESS_TOKEN/)
+    } finally { await pg.close() }
+  })
+
+  it('denies grants if the actor lost owner status or resource uses a POST action', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      await pg.db.update(s.workspaceMemberships).set({ role: 'member' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      await expect(store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name'],
+      })).rejects.toThrow('ASK_SOURCE_NATIVE_OWNER_DENIED')
+      await pg.db.update(s.workspaceMemberships).set({ role: 'owner' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      await pg.db.update(s.connections).set({
+        config: {
+          baseUrl: 'https://api.shopify.com',
+          resources: [{ ...resource, method: 'POST' }],
+        },
+      }).where(eq(s.connections.id, connectionId))
+      await expect(store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name'],
+      })).rejects.toThrow('ASK_SOURCE_NATIVE_RESOURCE_UNAVAILABLE')
+    } finally { await pg.close() }
+  })
+
+  it('immediately invalidates permissions on config change, disconnect and owner downgrade', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['name'],
+      })
+      expect(await store.grantSummary({ ...scope, at })).not.toBeNull()
+      await pg.db.update(s.connections).set({
+        config: {
+          baseUrl: 'https://other-account.example.com',
+          auth: { kind: 'bearer' },
+          resources: [resource],
+        },
+      }).where(eq(s.connections.id, connectionId))
+      expect(await store.grantSummary({ ...scope, at })).toBeNull()
+      await pg.db.update(s.connections).set({
+        config: {
+          baseUrl: 'https://api.shopify.com',
+          template: 'shopify', auth: { kind: 'bearer' },
+          resources: [resource],
+        },
+      }).where(eq(s.connections.id, connectionId))
+      expect(await store.grantSummary({ ...scope, at })).not.toBeNull()
+      await pg.db.update(s.workspaceMemberships).set({ role: 'admin' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      expect(await store.grantSummary({ ...scope, at })).toBeNull()
+      await pg.db.update(s.workspaceMemberships).set({ role: 'owner' })
+        .where(eq(s.workspaceMemberships.userId, ownerId))
+      await pg.db.update(s.connections).set({ status: 'disconnected' })
+        .where(eq(s.connections.id, connectionId))
+      expect(await store.grantSummary({ ...scope, at })).toBeNull()
+    } finally { await pg.close() }
+  })
+
+  it('revision-CAS compensation never revokes a newer valid consent', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      const first = await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['amount', 'name'],
+      })
+      const second = await store.grant({
+        ...scope, approvedBy: ownerId,
+        approvedAt: new Date(Date.parse(at) + 100).toISOString(),
+        expiresAt, fields: ['amount'],
+      })
+      expect(second.revision).not.toBe(first.revision)
+      expect(await store.invalidateRevision({
+        ...scope, revision: first.revision, at,
+      })).toBe(false)
+      expect((await store.grantSummary({ ...scope, at }))?.fields)
+        .toEqual(['amount'])
+      expect(await store.invalidateRevision({
+        ...scope, revision: second.revision, at,
+      })).toBe(true)
+      expect(await store.grantSummary({ ...scope, at })).toBeNull()
+    } finally { await pg.close() }
+  })
+
+  it('never gives permission for expired grants or arbitrary sensitive keys', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      await expect(store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['accessToken'],
+      })).rejects.toThrow()
+      await expect(store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['email'],
+      })).rejects.toThrow()
+      await store.grant({
+        ...scope, approvedBy: ownerId, approvedAt: at,
+        expiresAt, fields: ['amount'],
+      })
+      const expired = new Date(Date.parse(expiresAt) + 1).toISOString()
+      expect(await store.grantSummary({ ...scope, at: expired })).toBeNull()
+    } finally { await pg.close() }
+  })
+})
