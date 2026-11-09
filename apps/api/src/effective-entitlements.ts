@@ -321,13 +321,32 @@ export function registerEffectiveEntitlementRoutes(
     if (!canRunAskReadTool(actorRole, tool))
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
     const at = now()
-    const result = await runAskReadTool({
-      repo, role: actorRole, tool, at,
-      ...(args ? { args } : {}),
-      ...(timelineArgs ? { timelineArgs } : {}),
-      ...(sourceAfter ? { sourceAfter } : {}),
-      ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
-    })
+    if (tool === 'records.timeline' && timelineArgs?.snapshotAt &&
+        (Date.parse(timelineArgs.snapshotAt) > at.getTime() ||
+         at.getTime() - Date.parse(timelineArgs.snapshotAt) > 60 * 60_000))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+        snapshotAt: 'EXPIRED_OR_FUTURE',
+      })
+    let result: Awaited<ReturnType<typeof runAskReadTool>>
+    try {
+      result = await runAskReadTool({
+        repo, role: actorRole, tool, at,
+        ...(args ? { args } : {}),
+        ...(timelineArgs ? { timelineArgs } : {}),
+        ...(sourceAfter ? { sourceAfter } : {}),
+        ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
+      })
+    } catch (error) {
+      // A cursor outside the entitlement-bounded period is client validation,
+      // not an internal error or a signal that provider records were empty.
+      if (tool === 'records.timeline' && error instanceof Error &&
+          (error.message === 'Invalid canonical timeline cursor' ||
+           error.message === 'ASK_TIMELINE_SNAPSHOT_EXPIRED'))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          cursor: 'INVALID_OR_EXPIRED',
+        })
+      throw error
+    }
     // Resolve session and membership once again after potentially slow analysis.
     // A revoked user, downgraded member or rotated login must get no result.
     const fresh = await requireWorkspaceRead(c)
