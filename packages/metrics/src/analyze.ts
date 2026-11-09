@@ -327,8 +327,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     'marketing_performance',
   )
 
-  const sum = (values: Array<number | null>) =>
-    values.some((v) => v === null) ? null : values.reduce<number>((total, v) => total + v!, 0)
+  const sum = (values: Array<number | null>): number | null =>
+    values.reduce<number | null>((total, value) => addKnownAmounts(total, value), 0)
   const ratio = (a: number | null, b: number | null) =>
     a === null || b === null || b === 0 ? null : a / b
 
@@ -677,7 +677,10 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
 
 /** A missing monetary input invalidates its bucket rather than silently becoming 0. */
 function addKnownAmounts(left: number | null, right: number | null): number | null {
-  return left === null || right === null ? null : left + right
+  if (left === null || right === null || !Number.isSafeInteger(left) || !Number.isSafeInteger(right))
+    return null
+  const result = left + right
+  return Number.isSafeInteger(result) ? result : null
 }
 
 /** Adaptive funnel: stages come from capabilities, never from a fixed template (blueprint §35). */
