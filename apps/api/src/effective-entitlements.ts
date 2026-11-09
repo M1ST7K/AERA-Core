@@ -558,7 +558,8 @@ export function registerEffectiveEntitlementRoutes(
         connectionId: c.req.param('connectionId'),
         resourceKey: c.req.param('resourceKey') }
       if (!validAskRestResourceArgs({
-        ...scope, fields: ['id'],
+        connectionId: scope.connectionId, resourceKey: scope.resourceKey,
+        fields: ['id'],
       }))
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
       await requireProductAccess(repo.workspaceId, 'read', {
@@ -592,7 +593,10 @@ export function registerEffectiveEntitlementRoutes(
       const scope = { workspaceId: repo.workspaceId,
         connectionId: c.req.param('connectionId'),
         resourceKey: c.req.param('resourceKey') }
-      if (!validAskRestResourceArgs({ ...scope, fields: ['id'] }))
+      if (!validAskRestResourceArgs({
+        connectionId: scope.connectionId, resourceKey: scope.resourceKey,
+        fields: ['id'],
+      }))
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
       await requireProductAccess(repo.workspaceId, 'write', {
         ...(deps.billing ? { billing: deps.billing } : {}), now,
