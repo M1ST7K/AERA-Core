@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
-import { and, asc, count, eq, gt, inArray, isNotNull, isNull, like, lt, lte, or } from 'drizzle-orm'
+import { and, asc, count, eq, gt, inArray, isNotNull, isNull, like, lt, lte, or, sql } from 'drizzle-orm'
 import { connections, moyskladReadConsents, moyskladReadObjects, moyskladReadProgress } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -256,6 +256,25 @@ export class DrizzleMoyskladReadStore {
           (connection.config as Record<string, unknown>)['template'] !== 'moysklad')
         return false
 
+      // Never let a delayed document-position response resurrect rows belonging
+      // to a parent removed by a newer stable rescan. Both parent and nested
+      // commits lock the same consent row; the additional parent row lock makes
+      // this safe if archive locking is later refactored. A missing parent is
+      // allowed for explicit manual import, but a tombstoned one is not.
+      const nestedParent = ARCHIVE_POSITION_SCOPE.exec(page.collection)
+      if (nestedParent) {
+        const [parent] = await tx.select({
+          deletedAt: moyskladReadObjects.deletedAt,
+        }).from(moyskladReadObjects).where(and(
+          eq(moyskladReadObjects.workspaceId, page.workspaceId),
+          eq(moyskladReadObjects.connectionId, page.connectionId),
+          eq(moyskladReadObjects.collection, nestedParent[1]!),
+          eq(sql<string>`lower(${moyskladReadObjects.providerId})`,
+            nestedParent[2]!.toLowerCase()),
+        )).for('update').limit(1)
+        if (parent?.deletedAt) return false
+      }
+
       await tx.insert(moyskladReadProgress).values({
         workspaceId: page.workspaceId, connectionId: page.connectionId,
         collection: page.collection, nextOffset: 0, fetchedCount: 0,
@@ -321,6 +340,31 @@ export class DrizzleMoyskladReadStore {
             ))
             .returning({ providerId: moyskladReadObjects.providerId })
           tombstoned = gone.length
+
+          // Source deletion also revokes the corresponding encrypted line items
+          // and their resumable cursors. Otherwise products can inherit phantom
+          // sales/returns from a document no longer present at the provider.
+          // Always enforce the same tenant + connection scope. Chunk large
+          // rescans to avoid exceeding PostgreSQL's bind parameter budget.
+          if (POSITION_DOCUMENT_COLLECTIONS.has(page.collection)) {
+            const nestedKeys = gone.flatMap(({ providerId }) => {
+              const key = moyskladArchivePositionsKey(page.collection, providerId)
+              return key ? [key] : []
+            })
+            for (let offset = 0; offset < nestedKeys.length; offset += 100) {
+              const batch = nestedKeys.slice(offset, offset + 100)
+              await tx.delete(moyskladReadObjects).where(and(
+                eq(moyskladReadObjects.workspaceId, page.workspaceId),
+                eq(moyskladReadObjects.connectionId, page.connectionId),
+                inArray(moyskladReadObjects.collection, batch),
+              ))
+              await tx.delete(moyskladReadProgress).where(and(
+                eq(moyskladReadProgress.workspaceId, page.workspaceId),
+                eq(moyskladReadProgress.connectionId, page.connectionId),
+                inArray(moyskladReadProgress.collection, batch),
+              ))
+            }
+          }
         }
         completion = {
           lastCompletedAt: page.checkedAt,
