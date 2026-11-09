@@ -425,7 +425,21 @@ export function registerEffectiveEntitlementRoutes(
       })
     }
 
+    // Every path, including deterministic fallback and history persistence,
+    // rechecks the same authenticated identity, live role and product entitlement.
+    // Failing this check must never be converted into a successful fallback.
+    const requireFreshAskAccess = async () => {
+      const fresh = await requireWorkspaceRead(c)
+      if (fresh.userId !== userId || fresh.sessionId !== sessionId ||
+          fresh.actorRole !== actorRole)
+        throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+      await requireProductAccess(workspace.id, 'write', {
+        ...(deps.billing ? { billing: deps.billing } : {}), now,
+      })
+    }
+
     const remember = async (response: AskAeraResponseDto): Promise<AskAeraResponseDto> => {
+      await requireFreshAskAccess()
       if (!deps.askHistory) return response
       const at = now()
       try {
@@ -510,6 +524,8 @@ export function registerEffectiveEntitlementRoutes(
         const history = deps.askHistory
           ? await deps.askHistory.listSession(workspace.id, userId, sessionId, ASK_CONTEXT_TURNS)
           : []
+        // Do not send generated facts to an external model after role loss.
+        await requireFreshAskAccess()
         const answer = await answerOpenWithCloudRu({
           question: message,
           facts: open.facts,
@@ -560,6 +576,7 @@ export function registerEffectiveEntitlementRoutes(
       const boundFacts = [verifiedFactsForLlm(result.response.context), details]
         .filter(Boolean)
         .join('\n')
+      await requireFreshAskAccess()
       const answer = await improveWithCloudRu({
         question: message,
         factualAnswer: result.response.answer,

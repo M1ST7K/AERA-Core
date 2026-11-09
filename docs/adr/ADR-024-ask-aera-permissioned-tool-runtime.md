@@ -11,7 +11,8 @@ A new allowlisted, read-only HTTP surface exposes exactly three typed tools:
 `products.sales_coverage` (analytics.read, explicitly unverified).
 The server enforces a live authenticated session, active workspace membership,
 workspace role permissions, current product entitlement and repeat authorization
-before returning the answer. No user-supplied SQL, provider URL, generic
+before returning the answer. Ordinary Ask replies and model-bound calls also
+recheck the live session, role and product entitlement. No user-supplied SQL, provider URL, generic
 command, archived row or delegated provider operation is accepted.
 
 `products.sales_coverage` reports only configured source health, NEVER paid
