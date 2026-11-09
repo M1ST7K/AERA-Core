@@ -3,7 +3,8 @@ import type { WorkspaceRepository } from '@aera/ingestion'
 import { isConnectedMoysklad } from './ask-aera-product-coverage'
 import { moyskladCollection } from './moysklad-read'
 
-export type AskMoyskladScopeReader = Pick<DrizzleMoyskladReadStore, 'grantSummary' | 'coverage'>
+export type AskMoyskladScopeReader = Pick<DrizzleMoyskladReadStore, 'grantSummary' | 'coverage'> &
+  Partial<Pick<DrizzleMoyskladReadStore, 'retailPositionCoverage'>>
 
 export type AskMoyskladScopeMode = 'permissions' | 'coverage'
 

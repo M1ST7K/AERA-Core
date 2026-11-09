@@ -9,6 +9,7 @@ import { analyzeWorkspace } from '@aera/semantic-layer'
 import { metricsDto } from './present'
 import { windowFor } from './telegram-text'
 import { isConnectedMoysklad } from './ask-aera-product-coverage'
+import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 
 /**
  * ADR-024, current-main phase 0: server-owned read-only tools, not a dynamic
@@ -32,6 +33,34 @@ type SourceSummary = {
   isMoysklad: boolean
 }
 
+type RetailImportEvidence = {
+  connectionId: string
+  checkedAt: string
+  provenance: 'encrypted_moysklad_archive_metadata'
+  requiredCollections: string[]
+  missingConsentCollections: string[]
+  collections: Array<{
+    collection: string
+    state: string
+    storedRows: number
+    providerReportedRows: number | null
+    complete: false
+  }>
+  positions: Array<{
+    collection: 'retaildemand' | 'retailsalesreturn'
+    documentsScheduled: number
+    documentsReadToEnd: number
+    documentsPending: number
+    storedPositionRows: number
+    providerPositionsReconciled: false
+  }>
+  verifiedTopSellers: false
+}
+
+const RETAIL_REQUIRED_COLLECTIONS = [
+  'product', 'variant', 'retaildemand', 'retailsalesreturn',
+] as const
+
 export type AskReadToolResult = {
   workspaceId: string
   tool: AskReadTool
@@ -40,6 +69,7 @@ export type AskReadToolResult = {
   sources: SourceSummary[]
   sourceList?: { activeTotal: number; returned: number; truncated: boolean }
   hasMoysklad?: boolean
+  retailImportEvidence?: RetailImportEvidence[]
   metrics?: ReturnType<typeof metricsDto>
   period?: ReturnType<typeof windowFor>['period']
 }
@@ -82,13 +112,14 @@ function safeSource(connection: Connection): SourceSummary {
 }
 
 /** All results are tenant/role scoped. Source identities are not exposed to a role
- * with analytics.read alone. No provider/archived rows are read by these tools.
+ * with analytics.read alone. Only bounded archive metadata is read; no provider/archived plaintext rows are exposed.
  */
 export async function runAskReadTool(input: {
   repo: WorkspaceRepository
   role: WorkspaceRole
   tool: AskReadTool
   at?: Date
+  scopeReader?: AskMoyskladScopeReader
 }): Promise<AskReadToolResult> {
   if (!isAskReadTool(input.tool) ||
       !workspaceRoleHasPermission(input.role, ASK_READ_TOOLS[input.tool]))
@@ -137,20 +168,98 @@ export async function runAskReadTool(input: {
     .sort((x, y) => x.id.localeCompare(y.id))
   const visible = allActive.slice(0, 50).map(safeSource)
   const truncated = allActive.length > visible.length
+  const moysklad = allActive.filter(providerIdentity)
+  let reason: string | null = truncated ? 'SOURCE_LIST_TRUNCATED' : null
+  let retailImportEvidence: RetailImportEvidence[] | undefined
+  if (input.tool === 'products.sales_coverage') {
+    // The role and tenant are checked before any archive access. Consent is
+    // further checked by the store on every retail position aggregate.
+    reason = 'PRODUCT_SALES_POSITIONS_NOT_VERIFIED'
+    if (moysklad.length === 0) reason = 'MOYSKLAD_NOT_CONNECTED'
+    else if (moysklad.length > 1) reason = 'MULTIPLE_MOYSKLAD_CONNECTIONS'
+    else if (input.role !== 'owner' ||
+             !workspaceRoleHasPermission(input.role, 'integrations.manage'))
+      reason = 'OWNER_ARCHIVE_INSPECTION_REQUIRED'
+    else if (!input.scopeReader?.retailPositionCoverage)
+      reason = 'ARCHIVE_POSITION_COVERAGE_READER_UNAVAILABLE'
+    else {
+      const reader = input.scopeReader
+      const identity = {
+        workspaceId: input.repo.workspaceId,
+        connectionId: moysklad[0]!.id,
+      }
+      const at = (input.at ?? new Date()).toISOString()
+      const grant = await reader.grantSummary({ ...identity, at })
+      if (!grant) reason = 'OWNER_ARCHIVE_CONSENT_MISSING'
+      else {
+        const missingConsentCollections = RETAIL_REQUIRED_COLLECTIONS
+          .filter((collection) => !grant.collections.includes(collection))
+        const allowed = RETAIL_REQUIRED_COLLECTIONS
+          .filter((collection) => grant.collections.includes(collection))
+        const collections: RetailImportEvidence['collections'] = []
+        for (const collection of allowed) {
+          const status = await reader.coverage({ ...identity, collection })
+          collections.push({
+            collection,
+            state: status.state,
+            storedRows: status.storedCount,
+            providerReportedRows: status.reportedTotal,
+            complete: false,
+          })
+        }
+        const positions: RetailImportEvidence['positions'] = []
+        let revoked = false
+        for (const collection of ['retaildemand', 'retailsalesreturn'] as const) {
+          if (!grant.collections.includes(collection)) continue
+          const result = await reader.retailPositionCoverage!({ ...identity, collection, at })
+          if (!result) { revoked = true; break }
+          positions.push({ collection, ...result })
+        }
+        // A permission can expire or be replaced while a slow DB aggregate is
+        // running. Do not release even metadata from the previous owner grant.
+        const latest = await reader.grantSummary({
+          ...identity, at: new Date().toISOString(),
+        })
+        if (revoked || !latest ||
+            latest.approvedAt !== grant.approvedAt ||
+            latest.expiresAt !== grant.expiresAt ||
+            latest.collections.length !== grant.collections.length ||
+            latest.collections.some((value, i) => value !== grant.collections[i]))
+          reason = 'ARCHIVE_GRANT_CHANGED_DURING_READ'
+        else {
+          retailImportEvidence = [{
+            ...identity,
+            checkedAt: at,
+            provenance: 'encrypted_moysklad_archive_metadata',
+            requiredCollections: [...RETAIL_REQUIRED_COLLECTIONS],
+            missingConsentCollections,
+            collections,
+            positions,
+            verifiedTopSellers: false,
+          }]
+          reason = missingConsentCollections.length > 0
+            ? 'ARCHIVE_COLLECTIONS_NOT_GRANTED'
+            : positions.some((value) => value.documentsPending > 0 ||
+                value.documentsScheduled === 0)
+              ? 'RETAIL_POSITIONS_NOT_FULLY_IMPORTED'
+              : 'PRODUCT_SALES_RECONCILIATION_NOT_VERIFIED'
+        }
+      }
+    }
+  }
   return {
     workspaceId: input.repo.workspaceId,
     tool: input.tool,
     state: input.tool === 'products.sales_coverage' ? 'unverified'
       : truncated ? 'partial' : 'available',
-    reason: input.tool === 'products.sales_coverage'
-      ? 'PRODUCT_SALES_POSITIONS_NOT_VERIFIED'
-      : truncated ? 'SOURCE_LIST_TRUNCATED' : null,
+    reason,
     sources: visible,
     sourceList: {
       activeTotal: allActive.length,
       returned: visible.length,
       truncated,
     },
-    hasMoysklad: allActive.some(providerIdentity),
+    hasMoysklad: moysklad.length > 0,
+    ...(retailImportEvidence ? { retailImportEvidence } : {}),
   }
 }

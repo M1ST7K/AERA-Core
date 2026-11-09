@@ -846,3 +846,125 @@ describe('ADR-024 model input minimization', () => {
     } finally { spy.mockRestore() }
   })
 })
+
+
+describe('Ask AERA product coverage evidence (owner-only, no model disclosure)', () => {
+  const grant = {
+    collections: ['product', 'variant', 'retaildemand', 'retailsalesreturn'],
+    approvedAt: '2026-10-01T10:00:00.000Z',
+    expiresAt: '2026-12-01T10:00:00.000Z',
+  }
+  const connectionFor = (workspaceId: string): Connection => {
+    const config = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad', auth: { kind: 'bearer' },
+      resources: [{
+        key: 'retail', entityType: 'payment',
+        path: '/entity/retaildemand', idPath: 'id',
+      }],
+    })
+    if (!config.ok) throw new Error('invalid MoySklad fixture')
+    return {
+      id: 'conn_moysklad', workspaceId, providerKey: 'rest-api',
+      displayName: 'MoySklad', health: { status: 'healthy' },
+      config: config.value,
+    } as unknown as Connection
+  }
+  const invokeCoverage = (app: ReturnType<typeof createApp>, workspaceId: string) =>
+    app.request(`http://aera.test/v1/workspaces/${workspaceId}/ask-aera/tools`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ tool: 'products.sales_coverage' }),
+    })
+
+  it('returns true import counters, not customer payloads or verified top sellers', async () => {
+    const reader = {
+      grantSummary: vi.fn(async () => grant),
+      coverage: vi.fn(async ({ collection }: { collection: string }) => ({
+        state: 'page_exhausted_unverified',
+        storedCount: collection === 'product' ? 30 : 2,
+        reportedTotal: collection === 'product' ? 30 : 2,
+      })),
+      retailPositionCoverage: vi.fn(async ({ collection }: {
+        collection: 'retaildemand' | 'retailsalesreturn'
+      }) => ({
+        documentsScheduled: 2,
+        documentsReadToEnd: collection === 'retaildemand' ? 2 : 1,
+        documentsPending: collection === 'retaildemand' ? 0 : 1,
+        storedPositionRows: 9,
+        providerPositionsReconciled: false as const,
+      })),
+    } as unknown as AskMoyskladScopeReader
+    const { app, workspaceId, store, meter } = await setup({
+      role: 'owner', moyskladScopeReader: reader,
+    })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([connectionFor(workspaceId)])
+      return repo
+    })
+    try {
+      const response = await invokeCoverage(app, workspaceId)
+      const json = await response.json() as {
+        state: string; reason: string; retailImportEvidence: Array<{
+          verifiedTopSellers: boolean
+          missingConsentCollections: string[]
+          collections: Array<{ collection: string; storedRows: number; complete: boolean }>
+          positions: Array<{ collection: string; documentsPending: number }>
+        }>
+      }
+      expect(response.status).toBe(200)
+      expect(response.headers.get('cache-control')).toContain('no-store')
+      expect(json.state).toBe('unverified')
+      expect(json.reason).toBe('RETAIL_POSITIONS_NOT_FULLY_IMPORTED')
+      expect(json.retailImportEvidence[0]).toMatchObject({
+        connectionId: 'conn_moysklad', provenance: 'encrypted_moysklad_archive_metadata',
+        missingConsentCollections: [], verifiedTopSellers: false,
+      })
+      expect(json.retailImportEvidence[0]!.positions).toEqual([
+        expect.objectContaining({ collection: 'retaildemand', documentsPending: 0 }),
+        expect.objectContaining({ collection: 'retailsalesreturn', documentsPending: 1 }),
+      ])
+      expect(json.retailImportEvidence[0]!.collections[0]).toMatchObject({
+        collection: 'product', storedRows: 30, complete: false,
+      })
+      expect(JSON.stringify(json)).not.toMatch(/PERSONAL INFO|PRIVATE CUSTOMER|accessToken|ciphertext/)
+      expect(meter.consumeCalls).toBe(0)
+      expect(reader.coverage).toHaveBeenCalledTimes(4)
+    } finally { spy.mockRestore() }
+  })
+
+  it('discards archive counters when the owner grant is revoked during inspection', async () => {
+    const reader = {
+      grantSummary: vi.fn().mockResolvedValueOnce(grant).mockResolvedValueOnce(null),
+      coverage: vi.fn(async () => ({
+        state: 'partial', storedCount: 3, reportedTotal: null,
+      })),
+      retailPositionCoverage: vi.fn(async () => ({
+        documentsScheduled: 1, documentsReadToEnd: 0,
+        documentsPending: 1, storedPositionRows: 14,
+        providerPositionsReconciled: false as const,
+      })),
+    } as unknown as AskMoyskladScopeReader
+    const { app, workspaceId, store } = await setup({
+      role: 'owner', moyskladScopeReader: reader,
+    })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([connectionFor(workspaceId)])
+      return repo
+    })
+    try {
+      const response = await invokeCoverage(app, workspaceId)
+      const payload = await response.json() as {
+        reason: string; retailImportEvidence?: unknown
+      }
+      expect(response.status).toBe(200)
+      expect(payload.reason).toBe('ARCHIVE_GRANT_CHANGED_DURING_READ')
+      expect(payload.retailImportEvidence).toBeUndefined()
+      expect(JSON.stringify(payload)).not.toContain('storedRows')
+    } finally { spy.mockRestore() }
+  })
+})

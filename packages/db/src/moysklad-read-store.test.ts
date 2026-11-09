@@ -329,3 +329,57 @@ describe('MoySklad full-fidelity encrypted store foundation (0077)', () => {
   })
 
 })
+
+
+describe('retail position import coverage without decrypting provider records', () => {
+  it('distinguishes scheduled, unfinished and exhausted line items within an active grant', async () => {
+    const { pg, store } = await initialized()
+    try {
+      const document = '12345678-1234-1234-1234-123456789abc'
+      const scope = moyskladArchivePositionsKey('retaildemand', document)!
+      expect(await store.retailPositionCoverage({
+        ...identity, collection: 'retaildemand', at,
+      })).toBeNull()
+      await store.grant({ ...identity, approvedBy: 'owner', approvedAt: at,
+        expiresAt: '2026-12-01T10:00:00.000Z', collections: ['retaildemand'] })
+      expect(await store.retailPositionCoverage({
+        ...identity, collection: 'retailsalesreturn', at,
+      })).toBeNull()
+      expect(await store.commitPage({
+        ...identity, collection: 'retaildemand', expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: document, value: { id: document, applicable: true,
+          agent: { name: 'PRIVATE CUSTOMER NAME' } } }],
+      })).toBe(true)
+      expect(await store.retailPositionCoverage({
+        ...identity, collection: 'retaildemand', at,
+      })).toEqual({
+        documentsScheduled: 1, documentsReadToEnd: 0,
+        documentsPending: 1, storedPositionRows: 0,
+        providerPositionsReconciled: false,
+      })
+      expect(await store.commitPage({
+        ...identity, collection: scope, expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: 'position-1', value: { id: 'position-1', quantity: 2,
+          agent: { name: 'PRIVATE CUSTOMER NAME' } } }],
+      })).toBe(true)
+      const evidence = await store.retailPositionCoverage({
+        ...identity, collection: 'retaildemand', at,
+      })
+      expect(evidence).toEqual({
+        documentsScheduled: 1, documentsReadToEnd: 1,
+        documentsPending: 0, storedPositionRows: 1,
+        providerPositionsReconciled: false,
+      })
+      expect(JSON.stringify(evidence)).not.toContain('PRIVATE CUSTOMER NAME')
+      expect(await store.retailPositionCoverage({
+        ...identity, workspaceId: 'foreign', collection: 'retaildemand', at,
+      })).toBeNull()
+      await store.revoke({ ...identity, at: '2026-11-06T11:00:00.000Z' })
+      expect(await store.retailPositionCoverage({
+        ...identity, collection: 'retaildemand', at: '2026-11-06T11:00:01.000Z',
+      })).toBeNull()
+    } finally { await pg.close() }
+  })
+})
