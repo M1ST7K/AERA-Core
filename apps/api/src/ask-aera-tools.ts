@@ -13,6 +13,7 @@ import type { AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
 import type { DrizzleAskMoyskladNativeStore, AskMoyskladNativeRow } from '@aera/db'
 import {
   validAskRestResourceArgs,
+  projectAskRestResourceResult,
   type AskRestResourceArgs,
   type AskRestResourceResult,
 } from './ask-aera-source-native'
@@ -355,14 +356,15 @@ export async function runAskReadTool(input: {
         liveRestResource.connectionId !== input.liveRestArgs!.connectionId ||
         liveRestResource.resourceKey !== input.liveRestArgs!.resourceKey)
       throw new Error('ASK_SOURCE_RESOURCE_SCOPE_VIOLATION')
+    const safe = projectAskRestResourceResult(
+      liveRestResource, input.repo.workspaceId, input.liveRestArgs!,
+    )
     return {
       workspaceId: input.repo.workspaceId, tool: input.tool,
-      // The common tool state expresses source truth, not provider HTTP codes.
-      // Detailed provider denial/rate/unknown lives in the typed live result.
       state: 'unverified',
-      reason: liveRestResource.reason,
+      reason: safe.reason,
       sources: [],
-      liveRestResource,
+      liveRestResource: safe,
     }
   }
 
