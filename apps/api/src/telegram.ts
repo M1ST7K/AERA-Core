@@ -440,17 +440,22 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     return linked
   }
 
-  /** Each admin gets the alert in their own language; admins without an account get Russian. */
+  /** Support-ticket PII is delivered only to currently linked, active AERA admins. */
   const sendAdminAlert = async (text: (lang: Lang) => string) => {
-    const accounts = await options.telegramStore.listAccounts()
-    const recipients = new Map<string, Lang>([...configuredAdmins].map((id) => [id, 'ru']))
-    for (const item of accounts) {
-      if (!recipients.has(item.telegramUserId)) continue
-      // Disabled AERA users must not receive support-ticket PII through an old chat.
-      if (!(await options.auth.isUserActive(item.userId))) recipients.delete(item.telegramUserId)
-      else recipients.set(item.telegramUserId, item.language)
-    }
-    await Promise.allSettled([...recipients].map(([id, lang]) => bot.sendMessage(id, text(lang))))
+    const recipients = await Promise.all([...configuredAdmins].map(async (id) => {
+      try {
+        // A configured Telegram ID alone is not enough: the same identity and
+        // active workspace membership gate protects the privileged admin API.
+        const linked = await resolveAccount(id)
+        return linked ? { id, language: linked.account.language } : null
+      } catch {
+        return null // Identity lookup failure must not cause a privileged delivery.
+      }
+    }))
+    await Promise.allSettled(
+      recipients.filter((row): row is { id: string; language: Lang } => row !== null)
+        .map(({ id, language }) => bot.sendMessage(id, text(language))),
+    )
   }
 
   const languageOf = async (telegramUserId: string): Promise<Lang> =>
@@ -973,8 +978,18 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           const accounts = (await options.telegramStore.listAccounts()).filter(
             (x) => x.notificationsEnabled,
           )
+          // Bulk delivery must obey current AERA identity and tenant membership
+          // just like individual state, sessions and scheduled notifications.
+          const eligible = await Promise.all(accounts.map(async (account) => {
+            try {
+              return (await resolveAccount(account.telegramUserId))?.account ?? null
+            } catch {
+              return null
+            }
+          }))
+          const recipients = eligible.filter((row): row is TelegramAccount => row !== null)
           const results = await Promise.allSettled(
-            accounts.map((x) =>
+            recipients.map((x) =>
               bot.sendMessage(
                 x.telegramUserId,
                 `<b>AERA</b>\n\n${escapeHtml(body)}`,
@@ -986,7 +1001,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
             message.chat.id,
             t.broadcastDone(
               results.filter((x) => x.status === 'fulfilled').length,
-              accounts.length,
+              recipients.length,
             ),
           )
         }
