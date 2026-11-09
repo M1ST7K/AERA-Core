@@ -247,7 +247,8 @@ describe('authenticated account verification', () => {
     const oauth = config('pipedrive', 'https://acme.pipedrive.com/api/v2', '/deals', {
       auth: { kind: 'oauth2', client: 'pipedrive' },
     })
-    const transport = (company_id: unknown, domain: unknown, status = 200): RestTransport =>
+    const transport =
+      (company_id: unknown, domain: unknown, status = 200): RestTransport =>
       async () => ({
         status,
         body: { success: true, data: { company_id, company_domain: domain } },
@@ -743,7 +744,10 @@ describe('legacy active connection dedup preflight', () => {
       status: 200,
       body: {
         success: true,
-        data: { company_id: req.headers['authorization'] === 'Bearer different' ? 67890 : 12345, company_domain: 'acme' },
+        data: {
+          company_id: req.headers['authorization'] === 'Bearer different' ? 67890 : 12345,
+          company_domain: 'acme',
+        },
       },
       headers: {},
       bytes: 0,

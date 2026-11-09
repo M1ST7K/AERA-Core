@@ -340,8 +340,7 @@ export async function verifiedRemoteAccountIdentity(
       (config.auth.kind !== 'oauth2' && !apiKey)
     )
       throw new AccountIdentityVerificationError()
-    const token =
-      config.auth.kind === 'oauth2' ? credentials['accessToken'] : credentials['apiKey']
+    const token = config.auth.kind === 'oauth2' ? credentials['accessToken'] : credentials['apiKey']
     if (!token) throw new AccountIdentityVerificationError()
     let response: Awaited<ReturnType<RestTransport>>
     try {
@@ -377,9 +376,7 @@ export async function verifiedRemoteAccountIdentity(
           ? rawId
           : ''
     const reportedDomain =
-      typeof data['company_domain'] === 'string'
-        ? data['company_domain'].toLowerCase()
-        : ''
+      typeof data['company_domain'] === 'string' ? data['company_domain'].toLowerCase() : ''
     const expectedAccount = origin.hostname.slice(0, -'.pipedrive.com'.length)
     if (
       response.status !== 200 ||
