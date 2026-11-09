@@ -82,6 +82,37 @@ describe('PostgreSQL-backed count-only Ask data plane', () => {
       await expect(repo.aggregateCanonicalRecords({
         connectionIds: ['conn_one', 'conn_one'], from, to,
       })).rejects.toThrow()
+
+      const first = await repo.listCanonicalTimeline({
+        connectionIds: ['conn_one', 'conn_foreign'], from, to, limit: 2,
+      })
+      expect(first.hasMore).toBe(true)
+      expect(first.rows.map((row) => row.id)).toEqual(['record_2', 'record_3'])
+      expect(first.rows[0]).toEqual({
+        id: 'record_2', connectionId: 'conn_one', canonicalType: 'order',
+        state: 'completed', occurredAt: '2026-11-06T10:00:00.000Z',
+        updatedAt: '2026-11-05T10:00:00.000Z',
+      })
+      expect(JSON.stringify(first)).not.toMatch(
+        /PRIVATE CUSTOMER|doc_2|pay_1|foreign_1|providerEntityType|attributes/,
+      )
+      const last = first.rows.at(-1)!
+      const second = await repo.listCanonicalTimeline({
+        connectionIds: ['conn_one', 'conn_foreign'], from, to, limit: 2,
+        beforeOccurredAt: last.occurredAt, beforeId: last.id,
+      })
+      expect(second.rows.map((row) => row.id)).toEqual(['record_1'])
+      expect(second.hasMore).toBe(false)
+      expect((await repo.listCanonicalTimeline({
+        connectionIds: ['conn_one'], canonicalType: 'payment', from, to, limit: 10,
+      })).rows.map((row) => row.id)).toEqual(['record_3'])
+      await expect(repo.listCanonicalTimeline({
+        connectionIds: ['conn_one'], from, to, limit: 51,
+      })).rejects.toThrow()
+      await expect(repo.listCanonicalTimeline({
+        connectionIds: ['conn_one'], from, to, limit: 1,
+        beforeOccurredAt: '2026-11-04T10:00:00.000Z',
+      })).rejects.toThrow()
     } finally { await pg.close() }
   })
 })
