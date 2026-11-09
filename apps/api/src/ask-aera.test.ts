@@ -1322,4 +1322,37 @@ describe('Ask AERA typed cross-provider timeline HTTP boundary', () => {
       expect(await response.text()).not.toContain('canonicalTimeline')
     } finally { spy.mockRestore() }
   })
+
+  it('answers recent orders in natural language using only Core SQL facts, not Cloud.ru', async () => {
+    const { app, workspaceId, store, meter } = await setup({ role: 'owner', cloudRu: true })
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([item(workspaceId)])
+      vi.spyOn(repo, 'listRecords').mockImplementation(async () => {
+        throw new Error('Natural-language timeline must not read PII')
+      })
+      vi.spyOn(repo, 'listCanonicalTimeline').mockResolvedValue({
+        rows: [row('rec_1')], hasMore: false,
+      })
+      return repo
+    })
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('Natural-language Core timeline must not access external AI')
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Покажи последние заказы за 7 дней', locale: 'ru',
+      })
+      expect(response.status).toBe(200)
+      const payload = await response.json() as { answer: string; kind: string }
+      expect(payload.kind).toBe('sources')
+      expect(payload.answer).toContain('source_1 / order / rec_1')
+      expect(payload.answer).toContain('Имена, ПДн, исходные документы')
+      expect(payload.answer).not.toContain('SECRET_')
+      expect(fetchSpy).not.toHaveBeenCalled()
+      expect(meter.consumeCalls).toBe(0)
+    } finally { spy.mockRestore(); fetchSpy.mockRestore() }
+  })
+
 })
