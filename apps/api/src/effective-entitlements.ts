@@ -38,6 +38,7 @@ import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
 import { canRunAskReadTool, isAskReadTool, permittedAskReadTools, runAskReadTool } from './ask-aera-tools'
 import { validAskRecordAggregateArgs, type AskRecordAggregateArgs } from './ask-aera-data-tools'
+import { validAskTimelineArgs, type AskTimelineArgs } from './ask-aera-timeline'
 import { recordValueEvent } from './value-events'
 import { RateLimiter } from './rate-limit'
 import { moyskladScopeQuestion, type AskMoyskladScopeReader } from './ask-aera-moysklad-scope'
@@ -309,8 +310,11 @@ export function registerEffectiveEntitlementRoutes(
       typeof query['after'] === 'string' &&
       /^[A-Za-z0-9_-]{1,128}$/.test(query['after'])
         ? query['after'] : undefined
-    if (Object.keys(body).length > 5 ||
+    const timelineArgs: AskTimelineArgs | undefined = tool === 'records.timeline' &&
+      validAskTimelineArgs(query) ? query : undefined
+    if (Object.keys(body).length > 9 ||
         (tool === 'records.aggregate' ? !args :
+          tool === 'records.timeline' ? !timelineArgs :
           tool === 'sources.capabilities' ? (Object.keys(query).length > 0 && !sourceAfter) :
           Object.keys(query).length !== 0))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { tool: 'INVALID' })
@@ -320,6 +324,7 @@ export function registerEffectiveEntitlementRoutes(
     const result = await runAskReadTool({
       repo, role: actorRole, tool, at,
       ...(args ? { args } : {}),
+      ...(timelineArgs ? { timelineArgs } : {}),
       ...(sourceAfter ? { sourceAfter } : {}),
       ...(deps.moyskladScopeReader ? { scopeReader: deps.moyskladScopeReader } : {}),
     })
