@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { createPgliteDb } from './index'
 import * as s from './schema'
@@ -244,6 +244,35 @@ describe('ASK first-party field consent persistence', () => {
       const actions = (await pg.db.select({ action: s.auditLog.action })
         .from(s.auditLog)).map((row) => row.action)
       expect(actions).toContain('ASK_FIELD_GRANT_INVALIDATED')
+    } finally { await pg.close() }
+  })
+
+  it('suppresses a projected field if its record was deleted before final audited read', async () => {
+    const { pg, store, at, expiresAt } = await fixture()
+    try {
+      await store.grant({
+        ...identity, fields: ['amount'], approvedBy: ownerId,
+        approvedAt: at, expiresAt,
+      })
+      const original = store.grantSummary.bind(store)
+      let calls = 0
+      const spy = vi.spyOn(store, 'grantSummary').mockImplementation(async (input) => {
+        calls++
+        if (calls === 2) {
+          await pg.db.update(s.canonicalRecords).set({ deleted: true })
+            .where(eq(s.canonicalRecords.id, 'rec_allowed'))
+        }
+        return original(input)
+      })
+      try {
+        expect(await store.inspect({
+          ...identity, actorId: ownerId, recordId: 'rec_allowed',
+          requestedFields: ['amount'], at,
+        })).toBeNull()
+      } finally { spy.mockRestore() }
+      const audits = await pg.db.select({ action: s.auditLog.action })
+        .from(s.auditLog).where(eq(s.auditLog.action, 'ASK_FIELD_READ'))
+      expect(audits).toEqual([])
     } finally { await pg.close() }
   })
 
