@@ -2,9 +2,8 @@ import { createHash } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { MVP_ENTITLEMENTS } from '@aera/domain'
 import { CredentialVault } from '@aera/integration-runtime'
-import { DurableAirtableSelections } from '../../../apps/api/src/airtable-durable-selections'
-import { createPgliteDb, DrizzleTenantStore } from './index'
-import { airtablePendingSelections, users } from './schema'
+import { airtablePendingSelections, createPgliteDb, DrizzleTenantStore, users } from '@aera/db'
+import { DurableAirtableSelections } from './airtable-durable-selections'
 
 describe('Airtable encrypted selection migration 0087 (PGlite Drizzle parity)', () => {
   let pg: Awaited<ReturnType<typeof createPgliteDb>>
