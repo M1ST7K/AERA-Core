@@ -1984,7 +1984,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(done.body.bases).toEqual([{ id: 'app12345678901234', name: 'Sales workspace' }])
     expect(done.body.selectionId).toMatch(/^[A-Za-z0-9_-]{32}$/)
     expect(done.text).not.toMatch(/air-access|air-refresh|air-test-only/)
-    const exchange = adsRequests.find(
+    // Several tests share the transport log. Inspect this consent's latest exchange,
+    // not an unrelated earlier Airtable authorization.
+    const exchange = adsRequests.findLast(
       (request) =>
         request.url.host === 'airtable.com' && request.url.pathname === '/oauth2/v1/token',
     )!
