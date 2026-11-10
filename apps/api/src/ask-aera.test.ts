@@ -2785,7 +2785,7 @@ describe('Ask AERA ordinary cross-provider REST records chat', () => {
 })
 
 describe('ASK provider-specific observed traffic HTTP boundary', () => {
-  it('answers Yandex Metrica from stored tenant records instead of a generic no-data message', async () => {
+  it('honors a requested seven-day Metrica period without mixing older canonical rows', async () => {
     const { app, workspaceId, store } = await setup({ role: 'owner' })
     const source = {
       id: 'conn_ym_test',
@@ -2804,24 +2804,33 @@ describe('ASK provider-specific observed traffic HTTP boundary', () => {
       occurredAt: '2026-10-17T09:00:00.000Z',
       attributes: { sessions: 12, views: 43 },
     } as unknown as CanonicalRecord
+    const olderRow = {
+      ...row,
+      id: 'row_ym_older',
+      occurredAt: '2026-10-01T09:00:00.000Z',
+      attributes: { sessions: 999, views: 999 },
+    } as CanonicalRecord
     const original = store.forWorkspace.bind(store)
     const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
       const repo = await original(id)
       vi.spyOn(repo, 'listConnections').mockResolvedValue([source])
-      vi.spyOn(repo, 'listRecords').mockResolvedValue([row])
+      vi.spyOn(repo, 'listRecords').mockResolvedValue([row, olderRow])
       return repo
     })
     try {
       const response = await ask(app, workspaceId, {
-        message: 'Покажи посещения Яндекс Метрики за месяц',
+        message: 'Покажи посещения Яндекс Метрики за 7 дней',
       })
       expect(response.status).toBe(200)
       const body = (await response.json()) as {
         kind: string
+        periodDays: number | null
         answer: string
         sources: Array<{ id: string }>
       }
       expect(body.kind).toBe('metric')
+      expect(body.periodDays).toBe(7)
+      expect(body.answer).toContain('за последние 7 дней')
       expect(body.answer).toContain('посещения — 12')
       expect(body.answer).toContain('просмотры страниц — 43')
       expect(body.sources).toEqual([
