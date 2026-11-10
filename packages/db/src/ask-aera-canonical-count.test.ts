@@ -35,7 +35,8 @@ describe('PostgreSQL-backed count-only Ask data plane', () => {
         { ...base, id: 'record_1', workspaceId: 'ws_one',
           connectionId: 'conn_one', canonicalType: 'order',
           providerEntityType: 'orders', providerEntityId: 'doc_1',
-          state: 'completed', occurredAt: '2026-11-05T10:00:00.000Z' },
+          state: 'completed', nativeStatus: 'closed',
+          occurredAt: '2026-11-05T10:00:00.000Z' },
         { ...base, id: 'record_2', workspaceId: 'ws_one',
           connectionId: 'conn_one', canonicalType: 'order',
           providerEntityType: 'orders', providerEntityId: 'doc_2',
@@ -51,7 +52,8 @@ describe('PostgreSQL-backed count-only Ask data plane', () => {
         { ...base, id: 'record_deleted', workspaceId: 'ws_one',
           connectionId: 'conn_one', canonicalType: 'order',
           providerEntityType: 'orders', providerEntityId: 'deleted',
-          deleted: true, occurredAt: '2026-11-05T10:00:00.000Z' },
+          nativeStatus: 'closed', deleted: true,
+          occurredAt: '2026-11-05T10:00:00.000Z' },
         { ...base, id: 'product_old', workspaceId: 'ws_one',
           connectionId: 'conn_one', canonicalType: 'product_or_service',
           providerEntityType: 'products', providerEntityId: 'product_older_than_1_year',
@@ -74,6 +76,26 @@ describe('PostgreSQL-backed count-only Ask data plane', () => {
       // the time-limited canonical aggregate query used by other Ask tools.
       // Counts source-scoped rows for UI without ever reading unrelated
       // tenant records/attributes or assuming a bounded time range.
+      // Impact semantics include historical deleted rows, but NEVER foreign
+      // tenant/source rows. Overlapping field+status predicates count once.
+      expect(await repo.countMappingImpactRecords('conn_one', {
+        fieldResources: [], statuses: { orders: ['closed'] },
+      })).toBe(2)
+      expect(await repo.countMappingImpactRecords('conn_one', {
+        fieldResources: ['orders'], statuses: { orders: ['closed'] },
+      })).toBe(4)
+      expect(await repo.countMappingImpactRecords('conn_one', {
+        fieldResources: [], statuses: { unknown: ['closed'] },
+      })).toBe(0)
+      expect(await repo.countMappingImpactRecords('conn_foreign', {
+        fieldResources: ['orders'], statuses: {},
+      })).toBe(0)
+      expect(await repo.countMappingImpactRecords('conn_one', {
+        fieldResources: [], statuses: {},
+      })).toBe(0)
+      await expect(repo.countMappingImpactRecords('', {
+        fieldResources: ['orders'], statuses: {},
+      })).rejects.toThrow('Invalid mapping source scope')
       expect(await repo.countActiveCanonicalRecords('conn_one')).toBe(4)
       expect(await repo.countActiveCanonicalRecords('conn_foreign')).toBe(0)
       expect(await repo.countActiveCanonicalRecords('conn_missing')).toBe(0)

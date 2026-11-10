@@ -1235,6 +1235,33 @@ export class DrizzleTenantStore implements TenantStore {
           throw new Error('Invalid canonical source count')
         return total
       },
+      async countMappingImpactRecords(connectionId, filter) {
+        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
+            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+          throw new Error('Invalid mapping source scope')
+        const rules = [
+          ...(filter.fieldResources.length
+            ? [inArray(s.canonicalRecords.providerEntityType, [...filter.fieldResources])]
+            : []),
+          ...Object.entries(filter.statuses)
+            .filter(([, statuses]) => statuses.length > 0)
+            .map(([resource, statuses]) => and(
+              eq(s.canonicalRecords.providerEntityType, resource),
+              inArray(s.canonicalRecords.nativeStatus, [...statuses]),
+            )),
+        ]
+        if (rules.length === 0) return 0
+        const [row] = await db.select({ total: count() })
+          .from(s.canonicalRecords).where(and(
+            W(s.canonicalRecords),
+            eq(s.canonicalRecords.connectionId, connectionId),
+            or(...rules),
+          ))
+        const total = Number(row?.total ?? 0)
+        if (!Number.isSafeInteger(total) || total < 0)
+          throw new Error('Invalid mapping impact count')
+        return total
+      },
       async countStoredProductCards(connectionId) {
         if (typeof connectionId !== 'string' || connectionId.length < 1 ||
             connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))

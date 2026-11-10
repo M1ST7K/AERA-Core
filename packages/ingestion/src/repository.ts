@@ -446,6 +446,16 @@ export interface WorkspaceRepository extends PlatformRepository {
   listRecords(): Promise<CanonicalRecord[]>
   /** Tenant/source-scoped all-time active canonical row COUNT; no PII materialization. */
   countActiveCanonicalRecords(connectionId: string): Promise<number>
+  /** Mapping impact only needs a deduplicated count. A status change maps to one
+   * source resource and native status; a field change affects the entire resource.
+   * Historical deleted rows are included to match the original impact semantics. */
+  countMappingImpactRecords(
+    connectionId: string,
+    filter: {
+      fieldResources: readonly string[]
+      statuses: Readonly<Record<string, readonly string[]>>
+    },
+  ): Promise<number>
   /** Tenant/source-scoped all-time canonical product-card COUNT only. No PII rows. */
   countStoredProductCards(connectionId: string): Promise<number>
   /**
@@ -1056,6 +1066,25 @@ export class MemoryTenantStore implements TenantStore {
         for (const record of d.records.values()) {
           if (record.workspaceId === workspaceId &&
               record.connectionId === connectionId && !record.deleted)
+            total += 1
+        }
+        return total
+      },
+      countMappingImpactRecords: async (connectionId, filter) => {
+        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
+            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+          throw new Error('Invalid mapping source scope')
+        const resources = new Set(filter.fieldResources)
+        const statuses = new Map(Object.entries(filter.statuses).map(
+          ([resource, names]) => [resource, new Set(names)],
+        ))
+        let total = 0
+        for (const record of d.records.values()) {
+          if (record.workspaceId !== workspaceId || record.connectionId !== connectionId)
+            continue
+          if (resources.has(record.source.providerEntityType) ||
+              (record.nativeStatus !== undefined && record.nativeStatus !== null &&
+               statuses.get(record.source.providerEntityType)?.has(record.nativeStatus)))
             total += 1
         }
         return total

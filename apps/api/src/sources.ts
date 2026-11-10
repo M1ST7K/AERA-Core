@@ -47,7 +47,6 @@ import {
   EntitlementError,
   isOutcomeBearing,
   type AuditAction,
-  type CanonicalRecord,
   type Connection,
   type ConnectionCategory,
   type MappingProfile,
@@ -494,24 +493,34 @@ async function enqueueRecovery(
   return { connection: recovered, job }
 }
 
-/** Records whose meaning would change under the new mapping version. */
-function affectedRecords(
-  records: readonly CanonicalRecord[],
+/** Mapping preview reports semantic impact from source/tenant-scoped SQL,
+ * never fetches unrelated canonical records or their attributes into the API. */
+async function affectedRecords(
+  repo: WorkspaceRepository,
   connection: Connection,
   config: RestConfig,
   changes: readonly MappingChange[],
-): number {
-  const typeOf = new Map(config.resources.map((r) => [r.key, r.entityType]))
-  return records.filter(
-    (r) =>
-      r.connectionId === connection.id &&
-      changes.some((change) =>
-        change.scope === 'field'
-          ? r.source.providerEntityType === change.resourceOrType
-          : typeOf.get(r.source.providerEntityType) === change.resourceOrType &&
-            r.nativeStatus === change.field,
-      ),
-  ).length
+): Promise<number> {
+  const fieldResources = new Set<string>()
+  const statuses = new Map<string, Set<string>>()
+  for (const change of changes) {
+    if (change.scope === 'field') {
+      fieldResources.add(change.resourceOrType)
+      continue
+    }
+    for (const resource of config.resources) {
+      if (resource.entityType !== change.resourceOrType) continue
+      const names = statuses.get(resource.key) ?? new Set<string>()
+      names.add(change.field)
+      statuses.set(resource.key, names)
+    }
+  }
+  return repo.countMappingImpactRecords(connection.id, {
+    fieldResources: [...fieldResources],
+    statuses: Object.fromEntries(
+      [...statuses].map(([key, names]) => [key, [...names]]),
+    ),
+  })
 }
 
 async function validateLinks(
@@ -1428,7 +1437,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const validation = validateMapping(config, fieldMaps.value, statusMaps.value, samples)
     const next = { fieldMaps: fieldMaps.value, statusMaps: statusMaps.value }
     const changes = diffMappings(current, next)
-    const affected = affectedRecords(await repo.listRecords(), connection, config, changes)
+    const affected = await affectedRecords(repo, connection, config, changes)
     return {
       config,
       current,
