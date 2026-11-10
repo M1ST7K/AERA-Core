@@ -96,6 +96,26 @@ describe('Airtable sealed OAuth selection across two API instances', () => {
     expect(await a.peek(selectionId, 'owner', recoveredAt)).toBeNull()
   })
 
+  it('does not purge an expired consent while a legitimate batch still holds its lease', async () => {
+    const { a, b, consent } = fixture()
+    const { selectionId } = await a.create(consent, start)
+    expect(await a.rememberTables(selectionId, 'owner', FIRST, [table(1)], at(8))).toBe(true)
+    const selected = [{ baseId: FIRST, tableId: table(1).id }]
+    const claimed = await a.reserveBatch(selectionId, 'owner', selected, at(9))
+    expect(claimed?.reservationKey).toBeDefined()
+    // The session TTL ends at 10 minutes; this in-flight lease expires at 14.
+    // Creating another selection after minute 10 may prune old, idle rows only.
+    await b.create(consent, at(11))
+    // The old request may finish successfully and extend the inactivity window.
+    expect(await a.release(selectionId, 'owner', at(11), claimed?.reservationKey))
+      .toBe(true)
+    const renewed = await b.peek(selectionId, 'owner', at(11))
+    expect(renewed?.expiresAt).toBe(at(21).getTime())
+    const retried = await b.reserveBatch(selectionId, 'owner', selected, at(11))
+    expect(retried?.sharedOauthGrantId).toBe(claimed?.sharedOauthGrantId)
+    expect(await b.commit(selectionId, 'owner', retried?.reservationKey)).toBe(true)
+  })
+
   it('renews a live lease without extending OAuth consent or letting a stale owner renew', async () => {
     const { a, b, consent } = fixture()
     const { selectionId } = await a.create(consent, start)
