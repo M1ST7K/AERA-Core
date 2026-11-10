@@ -234,13 +234,19 @@ export class IntegrationRuntime {
         if (members[0]?.id === connectionId && members[1]) {
           const next = members[1]
           const tokens = await this.vault.get(repo, {
-            workspaceId: repo.workspaceId, connectionId,
-          })
-          await this.vault.put(repo, {
             workspaceId: repo.workspaceId,
-            connectionId: next.id,
-            providerKey: next.providerKey,
-          }, tokens, this.now().toISOString())
+            connectionId,
+          })
+          await this.vault.put(
+            repo,
+            {
+              workspaceId: repo.workspaceId,
+              connectionId: next.id,
+              providerKey: next.providerKey,
+            },
+            tokens,
+            this.now().toISOString(),
+          )
         }
       }
       await this.vault.delete(repo, { workspaceId: repo.workspaceId, connectionId })
@@ -251,10 +257,8 @@ export class IntegrationRuntime {
       })
     }
     const grantId = this.airtableGrantId(connection)
-    if (grantId)
-      await repo.withCredentialLock('airtable-grant:' + grantId, disconnect)
-    else
-      await disconnect()
+    if (grantId) await repo.withCredentialLock('airtable-grant:' + grantId, disconnect)
+    else await disconnect()
     await repo.appendAudit({
       id: randomUUID(),
       actorId,
@@ -294,13 +298,17 @@ export class IntegrationRuntime {
     const config = connection.config
     const auth = config?.['auth']
     const raw = config?.['oauthGrantId']
-    if (connection.providerKey !== 'rest-api' ||
-        config?.['template'] !== 'airtable' ||
-        !auth || typeof auth !== 'object' || Array.isArray(auth) ||
-        (auth as Record<string, unknown>)['kind'] !== 'oauth2' ||
-        (auth as Record<string, unknown>)['client'] !== 'airtable' ||
-        typeof raw !== 'string' ||
-        !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw))
+    if (
+      connection.providerKey !== 'rest-api' ||
+      config?.['template'] !== 'airtable' ||
+      !auth ||
+      typeof auth !== 'object' ||
+      Array.isArray(auth) ||
+      (auth as Record<string, unknown>)['kind'] !== 'oauth2' ||
+      (auth as Record<string, unknown>)['client'] !== 'airtable' ||
+      typeof raw !== 'string' ||
+      !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw)
+    )
       return null
     return raw
   }
@@ -311,14 +319,19 @@ export class IntegrationRuntime {
     grantId: string,
   ): Promise<Connection[]> {
     const members = (await repo.listConnections())
-      .filter((member) =>
-        member.workspaceId === repo.workspaceId &&
-        member.health.status !== 'disconnected' &&
-        this.airtableGrantId(member) === grantId,
+      .filter(
+        (member) =>
+          member.workspaceId === repo.workspaceId &&
+          member.health.status !== 'disconnected' &&
+          this.airtableGrantId(member) === grantId,
       )
       // Keep the earliest active source as the grant token custodian.
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) ||
-        left.position - right.position || left.id.localeCompare(right.id))
+      .sort(
+        (left, right) =>
+          left.createdAt.localeCompare(right.createdAt) ||
+          left.position - right.position ||
+          left.id.localeCompare(right.id),
+      )
     if (!members.some((member) => member.id === connection.id))
       throw new Error('Active Airtable OAuth grant membership is unavailable')
     return members
@@ -329,17 +342,18 @@ export class IntegrationRuntime {
   credentialStore(repo: WorkspaceRepository, connection: Connection): CredentialStore {
     const ref = { workspaceId: repo.workspaceId, connectionId: connection.id }
     const grantId = this.airtableGrantId(connection)
-    if (!grantId) return {
-      load: () => this.vault.get(repo, ref),
-      save: (credentials) =>
-        this.vault.put(
-          repo,
-          { ...ref, providerKey: connection.providerKey },
-          credentials,
-          this.now().toISOString(),
-        ),
-      exclusive: (fn) => repo.withCredentialLock(connection.id, fn),
-    }
+    if (!grantId)
+      return {
+        load: () => this.vault.get(repo, ref),
+        save: (credentials) =>
+          this.vault.put(
+            repo,
+            { ...ref, providerKey: connection.providerKey },
+            credentials,
+            this.now().toISOString(),
+          ),
+        exclusive: (fn) => repo.withCredentialLock(connection.id, fn),
+      }
 
     // One authoritative encrypted token row per consented OAuth grant.
     // Rotation is a single durable write, not a fanout proportional to table count.
@@ -350,18 +364,24 @@ export class IntegrationRuntime {
       return first
     }
     return {
-      load: async () => this.vault.get(repo, {
-        workspaceId: repo.workspaceId,
-        connectionId: (await custodian()).id,
-      }),
+      load: async () =>
+        this.vault.get(repo, {
+          workspaceId: repo.workspaceId,
+          connectionId: (await custodian()).id,
+        }),
       save: async (credentials) => {
         // OAuth refresh calls this under the shared exclusive grant lock.
         const keeper = await custodian()
-        await this.vault.put(repo, {
-          workspaceId: repo.workspaceId,
-          connectionId: keeper.id,
-          providerKey: keeper.providerKey,
-        }, credentials, this.now().toISOString())
+        await this.vault.put(
+          repo,
+          {
+            workspaceId: repo.workspaceId,
+            connectionId: keeper.id,
+            providerKey: keeper.providerKey,
+          },
+          credentials,
+          this.now().toISOString(),
+        )
       },
       exclusive: (fn) => repo.withCredentialLock('airtable-grant:' + grantId, fn),
     }

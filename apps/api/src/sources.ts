@@ -239,21 +239,26 @@ export function airtableGroupRequiresBatchReconnect(
 ): boolean {
   const group = target.config?.['oauthGrantId']
   const auth = target.config?.['auth']
-  if (target.providerKey !== 'rest-api' ||
-      target.config?.['template'] !== 'airtable' ||
-      !auth || typeof auth !== 'object' || Array.isArray(auth) ||
-      (auth as Record<string, unknown>)['kind'] !== 'oauth2' ||
-      (auth as Record<string, unknown>)['client'] !== 'airtable' ||
-      typeof group !== 'string' ||
-      !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(group))
+  if (
+    target.providerKey !== 'rest-api' ||
+    target.config?.['template'] !== 'airtable' ||
+    !auth ||
+    typeof auth !== 'object' ||
+    Array.isArray(auth) ||
+    (auth as Record<string, unknown>)['kind'] !== 'oauth2' ||
+    (auth as Record<string, unknown>)['client'] !== 'airtable' ||
+    typeof group !== 'string' ||
+    !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(group)
+  )
     return false
-  return connections.some((connection) =>
-    connection.workspaceId === target.workspaceId &&
-    connection.id !== target.id &&
-    connection.health.status !== 'disconnected' &&
-    connection.providerKey === target.providerKey &&
-    connection.config?.['template'] === 'airtable' &&
-    connection.config?.['oauthGrantId'] === group,
+  return connections.some(
+    (connection) =>
+      connection.workspaceId === target.workspaceId &&
+      connection.id !== target.id &&
+      connection.health.status !== 'disconnected' &&
+      connection.providerKey === target.providerKey &&
+      connection.config?.['template'] === 'airtable' &&
+      connection.config?.['oauthGrantId'] === group,
   )
 }
 
@@ -275,27 +280,35 @@ export async function replaceAirtableGrantCredentials(
   grantedScopes?: readonly string[],
 ): Promise<ActivatedSourceDto> {
   const grantId = target.config?.['oauthGrantId']
-  if (typeof grantId !== 'string' ||
-      !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(grantId) ||
-      target.workspaceId !== repo.workspaceId || expectedMemberIds.length < 2)
+  if (
+    typeof grantId !== 'string' ||
+    !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(grantId) ||
+    target.workspaceId !== repo.workspaceId ||
+    expectedMemberIds.length < 2
+  )
     throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
 
   const required = [...expectedMemberIds].sort()
   const updated = await repo.withCredentialLock('airtable-grant:' + grantId, async () => {
     const members = (await repo.listConnections())
-      .filter((connection) =>
-        connection.workspaceId === repo.workspaceId &&
-        connection.providerKey === REST_CONNECTOR_KEY &&
-        connection.health.status !== 'disconnected' &&
-        connection.config?.['template'] === 'airtable' &&
-        connection.config?.['oauthGrantId'] === grantId &&
-        (connection.config?.['auth'] as { kind?: unknown; client?: unknown } | undefined)?.kind === 'oauth2' &&
-        (connection.config?.['auth'] as { kind?: unknown; client?: unknown } | undefined)?.client === 'airtable',
+      .filter(
+        (connection) =>
+          connection.workspaceId === repo.workspaceId &&
+          connection.providerKey === REST_CONNECTOR_KEY &&
+          connection.health.status !== 'disconnected' &&
+          connection.config?.['template'] === 'airtable' &&
+          connection.config?.['oauthGrantId'] === grantId &&
+          (connection.config?.['auth'] as { kind?: unknown; client?: unknown } | undefined)
+            ?.kind === 'oauth2' &&
+          (connection.config?.['auth'] as { kind?: unknown; client?: unknown } | undefined)
+            ?.client === 'airtable',
       )
       .sort((left, right) => left.id.localeCompare(right.id))
-    if (members.length !== required.length ||
-        members.some((connection, index) => connection.id !== required[index]) ||
-        !members.some((connection) => connection.id === target.id))
+    if (
+      members.length !== required.length ||
+      members.some((connection, index) => connection.id !== required[index]) ||
+      !members.some((connection) => connection.id === target.id)
+    )
       throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
 
     // Validate and build EVERY member before changing the shared token custodian.
@@ -325,8 +338,12 @@ export async function replaceAirtableGrantCredentials(
     for (const { connection, connector } of prepared) {
       deps.runtime.bindConnector(connection.id, connector)
       await repo.appendAudit({
-        id: randomUUID(), actorId, action: 'credential_changed',
-        targetType: 'connection', targetId: connection.id, at,
+        id: randomUUID(),
+        actorId,
+        action: 'credential_changed',
+        targetType: 'connection',
+        targetId: connection.id,
+        at,
         details: grantedScopeAuditDetails(grantedScopes),
       })
       const recovery = await enqueueRecovery(repo, connection, deps)
@@ -419,8 +436,10 @@ export async function replaceSourceCredentials(
   )
   const at = deps.now().toISOString()
   const grant = connection.config?.['oauthGrantId']
-  const sharedGrant = config.template === 'airtable' &&
-    config.auth.kind === 'oauth2' && config.auth.client === 'airtable' &&
+  const sharedGrant =
+    config.template === 'airtable' &&
+    config.auth.kind === 'oauth2' &&
+    config.auth.client === 'airtable' &&
     typeof grant === 'string' &&
     /^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(grant)
   const persist = async () => {
@@ -439,10 +458,8 @@ export async function replaceSourceCredentials(
       at,
     )
   }
-  if (sharedGrant)
-    await repo.withCredentialLock('airtable-grant:' + grant, persist)
-  else
-    await persist()
+  if (sharedGrant) await repo.withCredentialLock('airtable-grant:' + grant, persist)
+  else await persist()
   await repo.appendAudit({
     id: randomUUID(),
     actorId,
@@ -517,9 +534,7 @@ async function affectedRecords(
   }
   return repo.countMappingImpactRecords(connection.id, {
     fieldResources: [...fieldResources],
-    statuses: Object.fromEntries(
-      [...statuses].map(([key, names]) => [key, [...names]]),
-    ),
+    statuses: Object.fromEntries([...statuses].map(([key, names]) => [key, [...names]])),
   })
 }
 
@@ -610,11 +625,15 @@ export async function activateRestSource(
 ): Promise<ActivatedSourceDto> {
   const { draft, now } = { ...input, now: deps.now }
   // This non-secret token-family key originates exclusively in the OAuth batch route.
-  if (input.sharedOauthGrantId &&
-      (draft.config.template !== 'airtable' ||
-       draft.config.auth.kind !== 'oauth2' ||
-       draft.config.auth.client !== 'airtable' ||
-       !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.sharedOauthGrantId)))
+  if (
+    input.sharedOauthGrantId &&
+    (draft.config.template !== 'airtable' ||
+      draft.config.auth.kind !== 'oauth2' ||
+      draft.config.auth.client !== 'airtable' ||
+      !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        input.sharedOauthGrantId,
+      ))
+  )
     throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
   const connector = createRestConnector({
     config: draft.config,
@@ -827,7 +846,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const { repo } = await access(c, 'integrations.manage')
     if (!probeLimiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const stored = storedConfig(connection)
     if (
       stored.template !== 'moysklad' ||
@@ -835,10 +854,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       (stored.auth.kind !== 'bearer' && stored.auth.kind !== 'basic')
     )
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
-    const collection = moyskladCollection(c.req.param('collection'))
+    const collection = moyskladCollection(c.req.param('collection') ?? '')
     if (!collection) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     const path = positions
-      ? moyskladPositionsPath(collection.key, c.req.param('documentId'))
+      ? moyskladPositionsPath(collection.key, c.req.param('documentId') ?? '')
       : collection.path
     if (!path) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     // One-row provider probe: no customer data returned and no implied import.
@@ -918,7 +937,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         state: 'read',
         connectionId: connection.id,
         collection: collection.key,
-        ...(positions ? { documentId: c.req.param('documentId') } : {}),
+        ...(positions ? { documentId: c.req.param('documentId') ?? '' } : {}),
         rows: page.records,
         offset,
         limit,
@@ -974,7 +993,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const { repo } = await access(c, 'integrations.manage')
     if (!probeLimiter.allow(c.get('userId')))
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const stored = storedConfig(connection)
     if (
       stored.template !== 'moysklad' ||
@@ -1034,7 +1053,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
 
   app.get('/workspaces/:workspaceId/connections/:connectionId/moysklad/collections', async (c) => {
     const { repo } = await access(c, 'integrations.manage')
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const config = storedConfig(connection)
     if (config.template !== 'moysklad')
       throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
@@ -1064,7 +1083,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
 
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.read')
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const [recordCount, jobs, mapping, versions, rules, issues, audit] = await Promise.all([
       repo.countActiveCanonicalRecords(connection.id),
       repo.listSyncJobs(connection.id),
@@ -1092,7 +1111,12 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
       .slice(0, 10)
     return c.json<ConnectionOperationsDetailDto>({
-      connection: connectionDto(connection, recordCount, now(), latestJobs(jobs).get(connection.id)),
+      connection: connectionDto(
+        connection,
+        recordCount,
+        now(),
+        latestJobs(jobs).get(connection.id),
+      ),
       owner: created ? { id: created.actorId } : null,
       grantedScopes:
         source?.authKind === 'oauth2'
@@ -1129,7 +1153,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
 
   app.get('/workspaces/:workspaceId/connections/:connectionId/jobs', async (c) => {
     const { repo } = await access(c, 'integrations.read')
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
     const jobs = [...(await repo.listSyncJobs(connection.id))].sort(
       (a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id),
@@ -1165,7 +1189,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
 
   app.put('/workspaces/:workspaceId/connections/:connectionId/credentials', async (c) => {
     const { repo, body } = await probe(c)
-    const { connection, config } = await reconnectTarget(repo, c.req.param('connectionId'))
+    const { connection, config } = await reconnectTarget(repo, c.req.param('connectionId') ?? '')
     // OAuth tokens are only ever written by the consent flow; reconnecting means re-consenting.
     if (config.auth.kind === 'oauth2')
       throw new HttpError(409, 'OAUTH_REAUTH_REQUIRED', 'errors.oauthReauthRequired')
@@ -1213,7 +1237,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
 
   app.put('/workspaces/:workspaceId/connections/:connectionId/config', async (c) => {
     const { repo, body } = await probe(c)
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const currentConfig = storedConfig(connection)
     const rawConnection = body['connection']
     if (!rawConnection || typeof rawConnection !== 'object' || Array.isArray(rawConnection))
@@ -1347,14 +1371,19 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     })
     const recovery = await enqueueRecovery(repo, updated, deps, 'initial')
     return c.json<ConnectionMutationDto>({
-      connection: connectionDto(recovery.connection, await repo.countActiveCanonicalRecords(updated.id), now(), recovery.job),
+      connection: connectionDto(
+        recovery.connection,
+        await repo.countActiveCanonicalRecords(updated.id),
+        now(),
+        recovery.job,
+      ),
       jobId: recovery.job.id,
     })
   })
 
   app.post('/workspaces/:workspaceId/connections/:connectionId/recover', async (c) => {
     const { repo } = await probe(c)
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const config = storedConfig(connection)
     const mapping = await repo.getMapping(connection.id)
     if (!mapping) throw new HttpError(409, 'MAPPING_MISSING', 'errors.mappingMissing')
@@ -1393,14 +1422,19 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     })
     const recovery = await enqueueRecovery(repo, connection, deps)
     return c.json<ConnectionMutationDto>({
-      connection: connectionDto(recovery.connection, await repo.countActiveCanonicalRecords(connection.id), now(), recovery.job),
+      connection: connectionDto(
+        recovery.connection,
+        await repo.countActiveCanonicalRecords(connection.id),
+        now(),
+        recovery.job,
+      ),
       jobId: recovery.job.id,
     })
   })
 
   app.delete('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.manage')
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     storedConfig(connection)
     await runtime.removeConnection(repo, connection.id, c.get('userId'))
     return c.body(null, 204)
@@ -1457,13 +1491,13 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
 
   app.post('/workspaces/:workspaceId/connections/:connectionId/mapping/preview', async (c) => {
     const { repo, body } = await probe(c)
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     return c.json<MappingImpactDto>((await impactOf(repo, connection, body)).impact)
   })
 
   app.put('/workspaces/:workspaceId/connections/:connectionId/mapping', async (c) => {
     const { repo, body } = await probe(c)
-    const connection = await restConnection(repo, c.req.param('connectionId'))
+    const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const { config, current, next, impact } = await impactOf(repo, connection, body)
     if (body['baseVersion'] !== current.version)
       throw new HttpError(409, 'MAPPING_VERSION_CONFLICT', 'errors.mappingVersionConflict')

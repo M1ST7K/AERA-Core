@@ -35,19 +35,31 @@ describe('Smart Connect attempt state machine', () => {
 
   it('allows a bounded retryable failure annotation without reopening terminal attempts', () => {
     expect(canTransitionAttempt('WAITING_PROVIDER_AUTH', 'WAITING_PROVIDER_AUTH')).toBe(false)
-    expect(canAnnotateRetryableAttempt('WAITING_PROVIDER_AUTH', {
-      state: 'WAITING_PROVIDER_AUTH', failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
-    })).toBe(true)
-    expect(canAnnotateRetryableAttempt('WAITING_PROVIDER_AUTH', {
-      state: 'WAITING_PROVIDER_AUTH', failureCode: 'source_token=SECRET',
-    })).toBe(false)
-    expect(canAnnotateRetryableAttempt('WAITING_PROVIDER_AUTH', {
-      state: 'WAITING_PROVIDER_AUTH', failureCode: 'SOURCE_CONNECT_FAILED',
-      connectionId: 'conn_foreign',
-    })).toBe(false)
-    expect(canAnnotateRetryableAttempt('COMPLETED_AUTHORIZED', {
-      state: 'WAITING_PROVIDER_AUTH', failureCode: 'SOURCE_CONNECT_FAILED',
-    })).toBe(false)
+    expect(
+      canAnnotateRetryableAttempt('WAITING_PROVIDER_AUTH', {
+        state: 'WAITING_PROVIDER_AUTH',
+        failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
+      }),
+    ).toBe(true)
+    expect(
+      canAnnotateRetryableAttempt('WAITING_PROVIDER_AUTH', {
+        state: 'WAITING_PROVIDER_AUTH',
+        failureCode: 'source_token=SECRET',
+      }),
+    ).toBe(false)
+    expect(
+      canAnnotateRetryableAttempt('WAITING_PROVIDER_AUTH', {
+        state: 'WAITING_PROVIDER_AUTH',
+        failureCode: 'SOURCE_CONNECT_FAILED',
+        connectionId: 'conn_foreign',
+      }),
+    ).toBe(false)
+    expect(
+      canAnnotateRetryableAttempt('COMPLETED_AUTHORIZED', {
+        state: 'WAITING_PROVIDER_AUTH',
+        failureCode: 'SOURCE_CONNECT_FAILED',
+      }),
+    ).toBe(false)
   })
 
   it('reports an overdue waiting attempt as expired', () => {

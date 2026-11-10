@@ -13,29 +13,34 @@ const validConfig = {
   baseUrl: 'https://api.airtable.com/v0',
   auth: { kind: 'oauth2', client: 'airtable' },
   staticHeaders: {},
-  resources: [{
-    key: 'records',
-    entityType: 'customer',
-    path: '/app11111111111111/tbl11111111111111',
-    query: { returnFieldsByFieldId: 'true' },
-    responseRoot: 'records',
-    pagination: {
-      kind: 'cursor', cursorParam: 'offset',
-      nextCursorPath: 'offset', sizeParam: 'pageSize',
+  resources: [
+    {
+      key: 'records',
+      entityType: 'customer',
+      path: '/app11111111111111/tbl11111111111111',
+      query: { returnFieldsByFieldId: 'true' },
+      responseRoot: 'records',
+      pagination: {
+        kind: 'cursor',
+        cursorParam: 'offset',
+        nextCursorPath: 'offset',
+        sizeParam: 'pageSize',
+      },
+      pageSize: 100,
+      idPath: 'id',
+      createdAtPath: 'createdTime',
     },
-    pageSize: 100,
-    idPath: 'id',
-    createdAtPath: 'createdTime',
-  }],
+  ],
 }
 
-const member = (id: string, config: Record<string, unknown>) => ({
-  id,
-  workspaceId: 'ws_airtable_preflight',
-  providerKey: 'rest-api',
-  health: { status: 'healthy' },
-  config,
-}) as unknown as Connection
+const member = (id: string, config: Record<string, unknown>) =>
+  ({
+    id,
+    workspaceId: 'ws_airtable_preflight',
+    providerKey: 'rest-api',
+    health: { status: 'healthy' },
+    config,
+  }) as unknown as Connection
 
 describe('Airtable all-member reauthorization preflight', () => {
   it('never writes a new shared token when one sibling has an invalid REST config', async () => {
@@ -59,15 +64,16 @@ describe('Airtable all-member reauthorization preflight', () => {
       withCredentialLock,
     } as unknown as WorkspaceRepository
 
-    await expect(replaceAirtableGrantCredentials(
-      repo,
-      { runtime, restEgress: {} as never, now: () => new Date(),
-        restTransport: undefined, oauthClients: undefined },
-      good,
-      [broken.id, good.id],
-      { accessToken: 'SYNTHETIC-new-token', refreshToken: 'SYNTHETIC-new-refresh' },
-      'owner',
-    )).rejects.toMatchObject({ code: 'SOURCE_GROUP_RECONNECT_REQUIRED' })
+    await expect(
+      replaceAirtableGrantCredentials(
+        repo,
+        { runtime, restEgress: {} as never, now: () => new Date() },
+        good,
+        [broken.id, good.id],
+        { accessToken: 'SYNTHETIC-new-token', refreshToken: 'SYNTHETIC-new-refresh' },
+        'owner',
+      ),
+    ).rejects.toMatchObject({ code: 'SOURCE_GROUP_RECONNECT_REQUIRED' })
 
     expect(withCredentialLock).toHaveBeenCalledOnce()
     expect(credentialStore).not.toHaveBeenCalled()

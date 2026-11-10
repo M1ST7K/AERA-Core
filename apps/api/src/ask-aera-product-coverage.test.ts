@@ -1,18 +1,35 @@
 import { parseRestConfig } from '@aera/connector-rest'
 import type { CanonicalRecord, Connection } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
-import { isConnectedMoysklad, isProductSalesRankingQuestion, moyskladCatalogQuestion, storedMoyskladProductCount, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
+import {
+  isConnectedMoysklad,
+  isProductSalesRankingQuestion,
+  moyskladCatalogQuestion,
+  storedMoyskladProductCount,
+  unverifiedProductSalesMessage,
+} from './ask-aera-product-coverage'
 
-function connection(template = 'moysklad', health = 'healthy', providerKey = 'rest-api'): Connection {
+function connection(
+  template = 'moysklad',
+  health = 'healthy',
+  providerKey = 'rest-api',
+): Connection {
   const parsed = parseRestConfig({
     baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
-    template, auth: { kind: 'bearer' },
-    resources: [{ key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' }],
+    template,
+    auth: { kind: 'bearer' },
+    resources: [
+      { key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' },
+    ],
   })
   if (!parsed.ok) throw new Error('invalid test fixture')
-  return { id: 'conn_a', workspaceId: 'ws_a',
+  return {
+    id: 'conn_a',
+    workspaceId: 'ws_a',
     displayName: 'User-supplied name',
-    providerKey, config: parsed.value, health: { status: health },
+    providerKey,
+    config: parsed.value,
+    health: { status: health },
   } as unknown as Connection
 }
 
@@ -57,7 +74,6 @@ describe('ASK AERA deterministic product coverage', () => {
   })
 })
 
-
 describe('ASK first-party stored MoySklad catalog routing', () => {
   it.each([
     ['Сколько товаров в МойСклад?', 'count'],
@@ -80,10 +96,20 @@ describe('ASK first-party stored MoySklad catalog routing', () => {
   })
 
   it('counts only this tenant, this source, active canonical product cards', () => {
-    const row = (id: string, workspaceId: string, connectionId: string,
-      canonicalType: string, deleted = false) => ({
-      id, workspaceId, connectionId, canonicalType, deleted,
-    }) as CanonicalRecord
+    const row = (
+      id: string,
+      workspaceId: string,
+      connectionId: string,
+      canonicalType: string,
+      deleted = false,
+    ) =>
+      ({
+        id,
+        workspaceId,
+        connectionId,
+        canonicalType,
+        deleted,
+      }) as CanonicalRecord
     const rows = [
       row('a', 'ws_a', 'conn_a', 'product_or_service'),
       row('b', 'ws_a', 'conn_a', 'product_or_service'),

@@ -294,26 +294,32 @@ export type CanonicalCountGroup = {
 /** All-time active canonical group counts, suitable for source-coverage labels.
  * Does not expose raw rows, provider identifiers, attributes or customer data. */
 export type StoredCanonicalCountGroup = Pick<
-  CanonicalCountGroup, 'connectionId' | 'canonicalType' | 'observedRecords'
+  CanonicalCountGroup,
+  'connectionId' | 'canonicalType' | 'observedRecords'
 >
 
 export function validateCanonicalCountQuery(query: CanonicalCountQuery): void {
   const ids = query.connectionIds
-  if (!Array.isArray(ids) || ids.length < 1 ||
-      ids.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
-      new Set(ids).size !== ids.length ||
-      ids.some((id) => typeof id !== 'string' || id.length > 128 || id.length === 0))
+  if (
+    !Array.isArray(ids) ||
+    ids.length < 1 ||
+    ids.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
+    new Set(ids).size !== ids.length ||
+    ids.some((id) => typeof id !== 'string' || id.length > 128 || id.length === 0)
+  )
     throw new Error('Invalid canonical count source scope')
   const validTime = (value: string) =>
     typeof value === 'string' &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
     Number.isFinite(Date.parse(value))
-  if (!validTime(query.from) || !validTime(query.to) ||
-      Date.parse(query.from) >= Date.parse(query.to) ||
-      Date.parse(query.to) - Date.parse(query.from) > 366 * 86_400_000)
+  if (
+    !validTime(query.from) ||
+    !validTime(query.to) ||
+    Date.parse(query.from) >= Date.parse(query.to) ||
+    Date.parse(query.to) - Date.parse(query.from) > 366 * 86_400_000
+  )
     throw new Error('Invalid canonical count time scope')
-  if (query.canonicalType &&
-      !(CANONICAL_TYPES as readonly string[]).includes(query.canonicalType))
+  if (query.canonicalType && !(CANONICAL_TYPES as readonly string[]).includes(query.canonicalType))
     throw new Error('Invalid canonical count entity type')
 }
 
@@ -344,21 +350,28 @@ export type CanonicalTimelinePage = {
 /** Fail closed at both SQL and in-memory storage boundaries. */
 export function validateCanonicalTimelineQuery(query: CanonicalTimelineQuery): void {
   validateCanonicalCountQuery(query)
-  if (!Number.isInteger(query.limit) || query.limit < 1 ||
-      query.limit > MAX_CANONICAL_TIMELINE_ROWS)
+  if (
+    !Number.isInteger(query.limit) ||
+    query.limit < 1 ||
+    query.limit > MAX_CANONICAL_TIMELINE_ROWS
+  )
     throw new Error('Invalid canonical timeline page size')
   const hasTime = query.beforeOccurredAt !== undefined
   const hasId = query.beforeId !== undefined
   if (hasTime !== hasId) throw new Error('Incomplete canonical timeline cursor')
   if (hasTime) {
     const cursor = query.beforeOccurredAt!
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(cursor) ||
-        !Number.isFinite(Date.parse(cursor)) ||
-        Date.parse(cursor) < Date.parse(query.from) ||
-        Date.parse(cursor) >= Date.parse(query.to) ||
-        query.beforeId!.length > 256 ||
-        query.beforeId!.length < 1 ||
-        /[\x00-\x1f\x7f]/.test(query.beforeId!))
+    if (
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(cursor) ||
+      !Number.isFinite(Date.parse(cursor)) ||
+      Date.parse(cursor) < Date.parse(query.from) ||
+      Date.parse(cursor) >= Date.parse(query.to) ||
+      query.beforeId!.length > 256 ||
+      query.beforeId!.length < 1 ||
+      Array.from(query.beforeId!).some(
+        (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+      )
+    )
       throw new Error('Invalid canonical timeline cursor')
   }
 }
@@ -412,7 +425,8 @@ export interface WorkspaceRepository extends PlatformRepository {
    * Only invoke with a syntactically validated Airtable base ID.
    */
   withAirtableRequestGate<T extends { status: number }>(
-    baseId: string, send: () => Promise<T>,
+    baseId: string,
+    send: () => Promise<T>,
   ): Promise<T>
   /** Atomic, durable one-time OAuth callback acceptance in this workspace. No token is stored. */
   consumeOAuthState(input: OAuthStateConsumption): Promise<boolean>
@@ -453,7 +467,9 @@ export interface WorkspaceRepository extends PlatformRepository {
   /** Tenant/source-scoped all-time active canonical row COUNT; no PII materialization. */
   countActiveCanonicalRecords(connectionId: string): Promise<number>
   /** Bounded source-id selection; all-time, tenant-scoped, count-only groups. */
-  aggregateStoredCanonicalRows(connectionIds: readonly string[]): Promise<StoredCanonicalCountGroup[]>
+  aggregateStoredCanonicalRows(
+    connectionIds: readonly string[],
+  ): Promise<StoredCanonicalCountGroup[]>
   /** Mapping impact only needs a deduplicated count. A status change maps to one
    * source resource and native status; a field change affects the entire resource.
    * Historical deleted rows are included to match the original impact semantics. */
@@ -1067,72 +1083,114 @@ export class MemoryTenantStore implements TenantStore {
       },
       listRecords: async () => [...d.records.values()].map(clone),
       aggregateStoredCanonicalRows: async (connectionIds) => {
-        if (!Array.isArray(connectionIds) || connectionIds.length < 1 ||
-            connectionIds.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
-            new Set(connectionIds).size !== connectionIds.length ||
-            connectionIds.some((id) => typeof id !== 'string' || id.length < 1 ||
-              id.length > 128 || /[\x00-\x1f\x7f]/.test(id)))
+        if (
+          !Array.isArray(connectionIds) ||
+          connectionIds.length < 1 ||
+          connectionIds.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
+          new Set(connectionIds).size !== connectionIds.length ||
+          connectionIds.some(
+            (id) =>
+              typeof id !== 'string' ||
+              id.length < 1 ||
+              id.length > 128 ||
+              Array.from(id).some(
+                (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+              ),
+          )
+        )
           throw new Error('Invalid stored source count scope')
         const selected = new Set(connectionIds)
         const groups = new Map<string, StoredCanonicalCountGroup>()
         for (const record of d.records.values()) {
-          if (record.workspaceId !== workspaceId || record.deleted ||
-              !selected.has(record.connectionId) ||
-              !(CANONICAL_TYPES as readonly string[]).includes(record.canonicalType))
+          if (
+            record.workspaceId !== workspaceId ||
+            record.deleted ||
+            !selected.has(record.connectionId) ||
+            !(CANONICAL_TYPES as readonly string[]).includes(record.canonicalType)
+          )
             continue
           const key = record.connectionId + '\0' + record.canonicalType
           const existing = groups.get(key)
           if (existing) existing.observedRecords += 1
-          else groups.set(key, {
-            connectionId: record.connectionId,
-            canonicalType: record.canonicalType,
-            observedRecords: 1,
-          })
+          else
+            groups.set(key, {
+              connectionId: record.connectionId,
+              canonicalType: record.canonicalType,
+              observedRecords: 1,
+            })
         }
-        return [...groups.values()].sort((a, b) =>
-          a.connectionId.localeCompare(b.connectionId) ||
-          a.canonicalType.localeCompare(b.canonicalType))
+        return [...groups.values()].sort(
+          (a, b) =>
+            a.connectionId.localeCompare(b.connectionId) ||
+            a.canonicalType.localeCompare(b.canonicalType),
+        )
       },
       countActiveCanonicalRecords: async (connectionId) => {
-        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
-            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+        if (
+          typeof connectionId !== 'string' ||
+          connectionId.length < 1 ||
+          connectionId.length > 128 ||
+          Array.from(connectionId).some(
+            (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+          )
+        )
           throw new Error('Invalid canonical source scope')
         let total = 0
         for (const record of d.records.values()) {
-          if (record.workspaceId === workspaceId &&
-              record.connectionId === connectionId && !record.deleted)
+          if (
+            record.workspaceId === workspaceId &&
+            record.connectionId === connectionId &&
+            !record.deleted
+          )
             total += 1
         }
         return total
       },
       countMappingImpactRecords: async (connectionId, filter) => {
-        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
-            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+        if (
+          typeof connectionId !== 'string' ||
+          connectionId.length < 1 ||
+          connectionId.length > 128 ||
+          Array.from(connectionId).some(
+            (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+          )
+        )
           throw new Error('Invalid mapping source scope')
         const resources = new Set(filter.fieldResources)
-        const statuses = new Map(Object.entries(filter.statuses).map(
-          ([resource, names]) => [resource, new Set(names)],
-        ))
+        const statuses = new Map(
+          Object.entries(filter.statuses).map(([resource, names]) => [resource, new Set(names)]),
+        )
         let total = 0
         for (const record of d.records.values()) {
-          if (record.workspaceId !== workspaceId || record.connectionId !== connectionId)
-            continue
-          if (resources.has(record.source.providerEntityType) ||
-              (record.nativeStatus !== undefined && record.nativeStatus !== null &&
-               statuses.get(record.source.providerEntityType)?.has(record.nativeStatus)))
+          if (record.workspaceId !== workspaceId || record.connectionId !== connectionId) continue
+          if (
+            resources.has(record.source.providerEntityType) ||
+            (record.nativeStatus !== undefined &&
+              record.nativeStatus !== null &&
+              statuses.get(record.source.providerEntityType)?.has(record.nativeStatus))
+          )
             total += 1
         }
         return total
       },
       countStoredProductCards: async (connectionId) => {
-        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
-            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+        if (
+          typeof connectionId !== 'string' ||
+          connectionId.length < 1 ||
+          connectionId.length > 128 ||
+          Array.from(connectionId).some(
+            (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+          )
+        )
           throw new Error('Invalid product source scope')
         let count = 0
         for (const record of d.records.values()) {
-          if (record.workspaceId === workspaceId &&
-              record.connectionId === connectionId &&
-              record.canonicalType === 'product_or_service' && !record.deleted)
+          if (
+            record.workspaceId === workspaceId &&
+            record.connectionId === connectionId &&
+            record.canonicalType === 'product_or_service' &&
+            !record.deleted
+          )
             count += 1
         }
         return count
@@ -1144,10 +1202,13 @@ export class MemoryTenantStore implements TenantStore {
         const to = Date.parse(query.to)
         const groups = new Map<string, CanonicalCountGroup>()
         for (const record of d.records.values()) {
-          if (record.workspaceId !== workspaceId || record.deleted ||
-              !scope.has(record.connectionId) ||
-              !(CANONICAL_TYPES as readonly string[]).includes(record.canonicalType) ||
-              (query.canonicalType && record.canonicalType !== query.canonicalType))
+          if (
+            record.workspaceId !== workspaceId ||
+            record.deleted ||
+            !scope.has(record.connectionId) ||
+            !(CANONICAL_TYPES as readonly string[]).includes(record.canonicalType) ||
+            (query.canonicalType && record.canonicalType !== query.canonicalType)
+          )
             continue
           const occurred = Date.parse(record.occurredAt)
           if (!Number.isFinite(occurred) || occurred < from || occurred >= to) continue
@@ -1155,12 +1216,13 @@ export class MemoryTenantStore implements TenantStore {
           const key = JSON.stringify([record.connectionId, record.canonicalType, state])
           const current = groups.get(key)
           if (current) current.observedRecords += 1
-          else groups.set(key, {
-            connectionId: record.connectionId,
-            canonicalType: record.canonicalType,
-            state,
-            observedRecords: 1,
-          })
+          else
+            groups.set(key, {
+              connectionId: record.connectionId,
+              canonicalType: record.canonicalType,
+              state,
+              observedRecords: 1,
+            })
         }
         return [...groups.values()]
       },
@@ -1172,30 +1234,46 @@ export class MemoryTenantStore implements TenantStore {
         const to = Date.parse(query.to)
         const candidates: CanonicalTimelineRow[] = []
         for (const record of d.records.values()) {
-          if (record.workspaceId !== workspaceId || record.deleted ||
-              !scope.has(record.connectionId) ||
-              (query.canonicalType && record.canonicalType !== query.canonicalType))
+          if (
+            record.workspaceId !== workspaceId ||
+            record.deleted ||
+            !scope.has(record.connectionId) ||
+            (query.canonicalType && record.canonicalType !== query.canonicalType)
+          )
             continue
           const occurred = Date.parse(record.occurredAt)
-          if (!Number.isFinite(occurred) || occurred < from || occurred >= to ||
-              (query.beforeOccurredAt &&
-                (record.occurredAt > query.beforeOccurredAt ||
-                  (record.occurredAt === query.beforeOccurredAt &&
-                    record.id >= query.beforeId!))))
+          if (
+            !Number.isFinite(occurred) ||
+            occurred < from ||
+            occurred >= to ||
+            (query.beforeOccurredAt &&
+              (record.occurredAt > query.beforeOccurredAt ||
+                (record.occurredAt === query.beforeOccurredAt && record.id >= query.beforeId!)))
+          )
             continue
           // Construct a fixed projection instead of cloning identifiers/relations.
           candidates.push({
-            id: record.id, connectionId: record.connectionId,
-            canonicalType: record.canonicalType, state: record.state ?? null,
-            occurredAt: record.occurredAt, updatedAt: record.updatedAt,
+            id: record.id,
+            connectionId: record.connectionId,
+            canonicalType: record.canonicalType,
+            state: record.state ?? null,
+            occurredAt: record.occurredAt,
+            updatedAt: record.updatedAt,
           })
         }
         // Match the keyset comparison (>, <) instead of localeCompare,
         // whose collation can reorder punctuation and duplicate/miss pages.
         candidates.sort((a, b) =>
           a.occurredAt === b.occurredAt
-            ? a.id === b.id ? 0 : a.id > b.id ? -1 : 1
-            : a.occurredAt > b.occurredAt ? -1 : 1)
+            ? a.id === b.id
+              ? 0
+              : a.id > b.id
+                ? -1
+                : 1
+            : a.occurredAt > b.occurredAt
+              ? -1
+              : 1,
+        )
         return {
           rows: candidates.slice(0, query.limit),
           hasMore: candidates.length > query.limit,
@@ -1289,15 +1367,21 @@ export class MemoryTenantStore implements TenantStore {
           .map(clone),
       transitionConnectAttempt: async (id, change) => {
         const current = d.connectAttempts.get(id)
-        if (!current || (!canTransitionAttempt(current.state, change.state) &&
-          !canAnnotateRetryableAttempt(current.state, change))) return undefined
+        if (
+          !current ||
+          (!canTransitionAttempt(current.state, change.state) &&
+            !canAnnotateRetryableAttempt(current.state, change))
+        )
+          return undefined
         const next: ConnectAttempt = {
           ...current,
           state: change.state,
           updatedAt: change.at,
           ...(change.state === 'COMPLETED_AUTHORIZED'
             ? { failureCode: null }
-            : change.failureCode !== undefined ? { failureCode: change.failureCode } : {}),
+            : change.failureCode !== undefined
+              ? { failureCode: change.failureCode }
+              : {}),
           ...(change.connectionId !== undefined ? { connectionId: change.connectionId } : {}),
         }
         d.connectAttempts.set(id, next)

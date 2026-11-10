@@ -223,7 +223,7 @@ async function createIntegratorSource(
   return createWebhookSource(repo, deps, {
     preset,
     entityTypes,
-    flowKey,
+    ...(flowKey !== undefined ? { flowKey } : {}),
     statusMaps: preset.statusMaps,
     // Spend is claimed only for ad cabinets whose route exports spend (ADR-018); analytics or
     // listing statistics never make spend look like a known 0.
@@ -265,7 +265,7 @@ async function createNativeWebhookSource(
   return createWebhookSource(repo, deps, {
     preset,
     entityTypes: [...new Set(entityTypes)],
-    flowKey: optionalFlowKey(values),
+    ...(optionalFlowKey(values) !== undefined ? { flowKey: optionalFlowKey(values)! } : {}),
     displayName,
     actorId,
   })

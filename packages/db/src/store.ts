@@ -877,27 +877,34 @@ export class DrizzleTenantStore implements TenantStore {
         // Global per-provider BASE budget: no workspace ID. Reserve in a short
         // row-locked transaction, never while sleeping or making a network call.
         const budget = s.airtableRequestBudgets
-        const reserve = () => db.transaction(async (tx) => {
-          const now = Date.now()
-          await tx.insert(budget).values({
-            baseId,
-            nextAt: new Date(now).toISOString(),
-            blockedUntil: new Date(0).toISOString(),
-            lastStartedAt: new Date(0).toISOString(),
-          }).onConflictDoNothing()
-          const [row] = await tx.select().from(budget)
-            .where(eq(budget.baseId, baseId)).for('update')
-          if (!row) throw new Error('Airtable request budget unavailable')
-          const at = Math.max(now, Date.parse(row.nextAt), Date.parse(row.blockedUntil))
-          await tx.update(budget)
-            .set({ nextAt: new Date(at + 230).toISOString() })
-            .where(eq(budget.baseId, baseId))
-          return at
-        })
+        const reserve = () =>
+          db.transaction(async (tx) => {
+            const now = Date.now()
+            await tx
+              .insert(budget)
+              .values({
+                baseId,
+                nextAt: new Date(now).toISOString(),
+                blockedUntil: new Date(0).toISOString(),
+                lastStartedAt: new Date(0).toISOString(),
+              })
+              .onConflictDoNothing()
+            const [row] = await tx
+              .select()
+              .from(budget)
+              .where(eq(budget.baseId, baseId))
+              .for('update')
+            if (!row) throw new Error('Airtable request budget unavailable')
+            const at = Math.max(now, Date.parse(row.nextAt), Date.parse(row.blockedUntil))
+            await tx
+              .update(budget)
+              .set({ nextAt: new Date(at + 230).toISOString() })
+              .where(eq(budget.baseId, baseId))
+            return at
+          })
         const sleepUntil = async (at: number) => {
           const remaining = at - Date.now()
-          if (remaining > 0)
-            await new Promise<void>((resolve) => setTimeout(resolve, remaining))
+          if (remaining > 0) await new Promise<void>((resolve) => setTimeout(resolve, remaining))
         }
         for (;;) {
           // Any number of independent workers may reserve; only the short DB
@@ -908,8 +915,11 @@ export class DrizzleTenantStore implements TenantStore {
           // second tiny transaction so delayed requests cannot start in a burst.
           for (;;) {
             const delayedUntil = await db.transaction(async (tx) => {
-              const [row] = await tx.select().from(budget)
-                .where(eq(budget.baseId, baseId)).for('update')
+              const [row] = await tx
+                .select()
+                .from(budget)
+                .where(eq(budget.baseId, baseId))
+                .for('update')
               if (!row) throw new Error('Airtable request budget unavailable')
               const actualNext = Math.max(
                 Date.parse(row.blockedUntil),
@@ -917,7 +927,8 @@ export class DrizzleTenantStore implements TenantStore {
               )
               const now = Date.now()
               if (actualNext > now) return actualNext
-              await tx.update(budget)
+              await tx
+                .update(budget)
                 .set({ lastStartedAt: new Date(now).toISOString() })
                 .where(eq(budget.baseId, baseId))
               return null
@@ -928,17 +939,20 @@ export class DrizzleTenantStore implements TenantStore {
           const response = await send()
           if (response.status === 429) {
             await db.transaction(async (tx) => {
-              const [row] = await tx.select().from(budget)
-                .where(eq(budget.baseId, baseId)).for('update')
+              const [row] = await tx
+                .select()
+                .from(budget)
+                .where(eq(budget.baseId, baseId))
+                .for('update')
               if (!row) throw new Error('Airtable request budget unavailable')
-              const blockedUntil = Math.max(
-                Date.parse(row.blockedUntil),
-                Date.now() + 30_000,
-              )
-              await tx.update(budget).set({
-                blockedUntil: new Date(blockedUntil).toISOString(),
-                nextAt: new Date(Math.max(blockedUntil, Date.parse(row.nextAt))).toISOString(),
-              }).where(eq(budget.baseId, baseId))
+              const blockedUntil = Math.max(Date.parse(row.blockedUntil), Date.now() + 30_000)
+              await tx
+                .update(budget)
+                .set({
+                  blockedUntil: new Date(blockedUntil).toISOString(),
+                  nextAt: new Date(Math.max(blockedUntil, Date.parse(row.nextAt))).toISOString(),
+                })
+                .where(eq(budget.baseId, baseId))
             })
           }
           return response
@@ -1220,58 +1234,93 @@ export class DrizzleTenantStore implements TenantStore {
         return rows.map((row) => toRecord(row, identifiers.get(row.id) ?? []))
       },
       async aggregateStoredCanonicalRows(connectionIds) {
-        if (!Array.isArray(connectionIds) || connectionIds.length < 1 ||
-            connectionIds.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
-            new Set(connectionIds).size !== connectionIds.length ||
-            connectionIds.some((id) => typeof id !== 'string' || id.length < 1 ||
-              id.length > 128 || /[\x00-\x1f\x7f]/.test(id)))
+        if (
+          !Array.isArray(connectionIds) ||
+          connectionIds.length < 1 ||
+          connectionIds.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
+          new Set(connectionIds).size !== connectionIds.length ||
+          connectionIds.some(
+            (id) =>
+              typeof id !== 'string' ||
+              id.length < 1 ||
+              id.length > 128 ||
+              Array.from(id).some(
+                (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+              ),
+          )
+        )
           throw new Error('Invalid stored source count scope')
         // Exactly the source-id/type/count triplets; no record attributes or
         // personally identifying fields leave PostgreSQL for source coverage.
-        const groups = await db.select({
-          connectionId: s.canonicalRecords.connectionId,
-          canonicalType: s.canonicalRecords.canonicalType,
-          observedRecords: count(),
-        }).from(s.canonicalRecords).where(and(
-          W(s.canonicalRecords),
-          eq(s.canonicalRecords.deleted, false),
-          inArray(s.canonicalRecords.connectionId, [...connectionIds]),
-          inArray(s.canonicalRecords.canonicalType, [...CANONICAL_TYPES]),
-        )).groupBy(
-          s.canonicalRecords.connectionId, s.canonicalRecords.canonicalType,
-        )
-        return groups.map((group) => {
-          const observedRecords = Number(group.observedRecords)
-          if (!Number.isSafeInteger(observedRecords) || observedRecords < 0)
-            throw new Error('Invalid stored canonical source count')
-          return {
-            connectionId: group.connectionId,
-            canonicalType: group.canonicalType as CanonicalType,
-            observedRecords,
-          }
-        }).sort((a, b) => a.connectionId.localeCompare(b.connectionId) ||
-          a.canonicalType.localeCompare(b.canonicalType))
+        const groups = await db
+          .select({
+            connectionId: s.canonicalRecords.connectionId,
+            canonicalType: s.canonicalRecords.canonicalType,
+            observedRecords: count(),
+          })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.deleted, false),
+              inArray(s.canonicalRecords.connectionId, [...connectionIds]),
+              inArray(s.canonicalRecords.canonicalType, [...CANONICAL_TYPES]),
+            ),
+          )
+          .groupBy(s.canonicalRecords.connectionId, s.canonicalRecords.canonicalType)
+        return groups
+          .map((group) => {
+            const observedRecords = Number(group.observedRecords)
+            if (!Number.isSafeInteger(observedRecords) || observedRecords < 0)
+              throw new Error('Invalid stored canonical source count')
+            return {
+              connectionId: group.connectionId,
+              canonicalType: group.canonicalType as CanonicalType,
+              observedRecords,
+            }
+          })
+          .sort(
+            (a, b) =>
+              a.connectionId.localeCompare(b.connectionId) ||
+              a.canonicalType.localeCompare(b.canonicalType),
+          )
       },
       async countActiveCanonicalRecords(connectionId) {
-        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
-            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+        if (
+          typeof connectionId !== 'string' ||
+          connectionId.length < 1 ||
+          connectionId.length > 128 ||
+          Array.from(connectionId).some(
+            (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+          )
+        )
           throw new Error('Invalid canonical source scope')
         // The reauthorization response needs the source count, not every
         // canonical record across the tenant (potentially sensitive or huge).
-        const [row] = await db.select({ total: count() })
-          .from(s.canonicalRecords).where(and(
-            W(s.canonicalRecords),
-            eq(s.canonicalRecords.connectionId, connectionId),
-            eq(s.canonicalRecords.deleted, false),
-          ))
+        const [row] = await db
+          .select({ total: count() })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.connectionId, connectionId),
+              eq(s.canonicalRecords.deleted, false),
+            ),
+          )
         const total = Number(row?.total ?? 0)
         if (!Number.isSafeInteger(total) || total < 0)
           throw new Error('Invalid canonical source count')
         return total
       },
       async countMappingImpactRecords(connectionId, filter) {
-        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
-            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+        if (
+          typeof connectionId !== 'string' ||
+          connectionId.length < 1 ||
+          connectionId.length > 128 ||
+          Array.from(connectionId).some(
+            (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+          )
+        )
           throw new Error('Invalid mapping source scope')
         const rules = [
           ...(filter.fieldResources.length
@@ -1279,36 +1328,52 @@ export class DrizzleTenantStore implements TenantStore {
             : []),
           ...Object.entries(filter.statuses)
             .filter(([, statuses]) => statuses.length > 0)
-            .map(([resource, statuses]) => and(
-              eq(s.canonicalRecords.providerEntityType, resource),
-              inArray(s.canonicalRecords.nativeStatus, [...statuses]),
-            )),
+            .map(([resource, statuses]) =>
+              and(
+                eq(s.canonicalRecords.providerEntityType, resource),
+                inArray(s.canonicalRecords.nativeStatus, [...statuses]),
+              ),
+            ),
         ]
         if (rules.length === 0) return 0
-        const [row] = await db.select({ total: count() })
-          .from(s.canonicalRecords).where(and(
-            W(s.canonicalRecords),
-            eq(s.canonicalRecords.connectionId, connectionId),
-            or(...rules),
-          ))
+        const [row] = await db
+          .select({ total: count() })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.connectionId, connectionId),
+              or(...rules),
+            ),
+          )
         const total = Number(row?.total ?? 0)
         if (!Number.isSafeInteger(total) || total < 0)
           throw new Error('Invalid mapping impact count')
         return total
       },
       async countStoredProductCards(connectionId) {
-        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
-            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+        if (
+          typeof connectionId !== 'string' ||
+          connectionId.length < 1 ||
+          connectionId.length > 128 ||
+          Array.from(connectionId).some(
+            (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+          )
+        )
           throw new Error('Invalid product source scope')
         // Database-scoped COUNT: no canonical attributes, identifiers or raw
         // source records ever leave PostgreSQL for an Ask catalog count.
-        const [row] = await db.select({ total: count() })
-          .from(s.canonicalRecords).where(and(
-            W(s.canonicalRecords),
-            eq(s.canonicalRecords.connectionId, connectionId),
-            eq(s.canonicalRecords.canonicalType, 'product_or_service'),
-            eq(s.canonicalRecords.deleted, false),
-          ))
+        const [row] = await db
+          .select({ total: count() })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.connectionId, connectionId),
+              eq(s.canonicalRecords.canonicalType, 'product_or_service'),
+              eq(s.canonicalRecords.deleted, false),
+            ),
+          )
         const total = Number(row?.total ?? 0)
         if (!Number.isSafeInteger(total) || total < 0)
           throw new Error('Invalid canonical product count')
@@ -1319,28 +1384,36 @@ export class DrizzleTenantStore implements TenantStore {
         // This SELECT never loads canonical attributes, identifiers, relations,
         // provider texts, payment amounts or ciphertext. Filter in PostgreSQL
         // before grouping; do not materialize all records in the API process.
-        const rows = await db.select({
-          connectionId: s.canonicalRecords.connectionId,
-          canonicalType: s.canonicalRecords.canonicalType,
-          state: s.canonicalRecords.state,
-          observedRecords: count(),
-        }).from(s.canonicalRecords).where(and(
-          W(s.canonicalRecords),
-          eq(s.canonicalRecords.deleted, false),
-          inArray(s.canonicalRecords.connectionId, query.connectionIds),
-          gte(s.canonicalRecords.occurredAt, query.from),
-          lt(s.canonicalRecords.occurredAt, query.to),
-          ...(query.canonicalType ? [eq(s.canonicalRecords.canonicalType,
-            query.canonicalType)] : []),
-        )).groupBy(
-          s.canonicalRecords.connectionId,
-          s.canonicalRecords.canonicalType,
-          s.canonicalRecords.state,
-        ).orderBy(
-          asc(s.canonicalRecords.connectionId),
-          asc(s.canonicalRecords.canonicalType),
-          asc(s.canonicalRecords.state),
-        )
+        const rows = await db
+          .select({
+            connectionId: s.canonicalRecords.connectionId,
+            canonicalType: s.canonicalRecords.canonicalType,
+            state: s.canonicalRecords.state,
+            observedRecords: count(),
+          })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.deleted, false),
+              inArray(s.canonicalRecords.connectionId, query.connectionIds),
+              gte(s.canonicalRecords.occurredAt, query.from),
+              lt(s.canonicalRecords.occurredAt, query.to),
+              ...(query.canonicalType
+                ? [eq(s.canonicalRecords.canonicalType, query.canonicalType)]
+                : []),
+            ),
+          )
+          .groupBy(
+            s.canonicalRecords.connectionId,
+            s.canonicalRecords.canonicalType,
+            s.canonicalRecords.state,
+          )
+          .orderBy(
+            asc(s.canonicalRecords.connectionId),
+            asc(s.canonicalRecords.canonicalType),
+            asc(s.canonicalRecords.state),
+          )
         return rows.map((row): CanonicalCountGroup => ({
           connectionId: row.connectionId,
           canonicalType: row.canonicalType as CanonicalType,
@@ -1353,34 +1426,42 @@ export class DrizzleTenantStore implements TenantStore {
         validateCanonicalTimelineQuery(query)
         // Select only the fixed six unidentifiable evidence columns: no
         // attributes, identifiers, provider refs, names, relations or amounts.
-        const rows = await db.select({
-          id: s.canonicalRecords.id,
-          connectionId: s.canonicalRecords.connectionId,
-          canonicalType: s.canonicalRecords.canonicalType,
-          state: s.canonicalRecords.state,
-          occurredAt: s.canonicalRecords.occurredAt,
-          updatedAt: s.canonicalRecords.updatedAt,
-        }).from(s.canonicalRecords).where(and(
-          W(s.canonicalRecords),
-          eq(s.canonicalRecords.deleted, false),
-          inArray(s.canonicalRecords.connectionId, query.connectionIds),
-          inArray(s.canonicalRecords.canonicalType, [...CANONICAL_TYPES]),
-          gte(s.canonicalRecords.occurredAt, query.from),
-          lt(s.canonicalRecords.occurredAt, query.to),
-          ...(query.canonicalType ? [
-            eq(s.canonicalRecords.canonicalType, query.canonicalType),
-          ] : []),
-          ...(query.beforeOccurredAt ? [or(
-            lt(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
+        const rows = await db
+          .select({
+            id: s.canonicalRecords.id,
+            connectionId: s.canonicalRecords.connectionId,
+            canonicalType: s.canonicalRecords.canonicalType,
+            state: s.canonicalRecords.state,
+            occurredAt: s.canonicalRecords.occurredAt,
+            updatedAt: s.canonicalRecords.updatedAt,
+          })
+          .from(s.canonicalRecords)
+          .where(
             and(
-              eq(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
-              lt(s.canonicalRecords.id, query.beforeId!),
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.deleted, false),
+              inArray(s.canonicalRecords.connectionId, query.connectionIds),
+              inArray(s.canonicalRecords.canonicalType, [...CANONICAL_TYPES]),
+              gte(s.canonicalRecords.occurredAt, query.from),
+              lt(s.canonicalRecords.occurredAt, query.to),
+              ...(query.canonicalType
+                ? [eq(s.canonicalRecords.canonicalType, query.canonicalType)]
+                : []),
+              ...(query.beforeOccurredAt
+                ? [
+                    or(
+                      lt(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
+                      and(
+                        eq(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
+                        lt(s.canonicalRecords.id, query.beforeId!),
+                      ),
+                    ),
+                  ]
+                : []),
             ),
-          )] : []),
-        )).orderBy(
-          desc(s.canonicalRecords.occurredAt),
-          desc(s.canonicalRecords.id),
-        ).limit(query.limit + 1)
+          )
+          .orderBy(desc(s.canonicalRecords.occurredAt), desc(s.canonicalRecords.id))
+          .limit(query.limit + 1)
         return {
           rows: rows.slice(0, query.limit).map((row): CanonicalTimelineRow => ({
             id: row.id,
@@ -1596,8 +1677,11 @@ export class DrizzleTenantStore implements TenantStore {
             .limit(1)
           if (!row) return undefined
           const current = connectAttemptFromRow(row)
-          if (!canTransitionAttempt(current.state, change.state) &&
-            !canAnnotateRetryableAttempt(current.state, change)) return undefined
+          if (
+            !canTransitionAttempt(current.state, change.state) &&
+            !canAnnotateRetryableAttempt(current.state, change)
+          )
+            return undefined
           const updated = await db
             .update(s.connectAttempts)
             .set({
@@ -1605,7 +1689,9 @@ export class DrizzleTenantStore implements TenantStore {
               updatedAt: change.at,
               ...(change.state === 'COMPLETED_AUTHORIZED'
                 ? { failureCode: null }
-                : change.failureCode !== undefined ? { failureCode: change.failureCode } : {}),
+                : change.failureCode !== undefined
+                  ? { failureCode: change.failureCode }
+                  : {}),
               ...(change.connectionId !== undefined ? { connectionId: change.connectionId } : {}),
             })
             .where(

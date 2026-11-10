@@ -69,14 +69,16 @@ describe('Airtable probe error-class preservation', () => {
   })
 })
 
-
 describe('Airtable same-base batch pacing (no provider requests or credentials)', () => {
   it('spreads five reads on one base across the provider per-second window', async () => {
     let at = 1_000
     const waits: number[] = []
     const pace = createAirtableBatchPacer(
       () => at,
-      async (ms) => { waits.push(ms); at += ms },
+      async (ms) => {
+        waits.push(ms)
+        at += ms
+      },
     )
     const starts: number[] = []
     for (let i = 0; i < 5; i++) {
@@ -92,7 +94,10 @@ describe('Airtable same-base batch pacing (no provider requests or credentials)'
     const waits: number[] = []
     const pace = createAirtableBatchPacer(
       () => at,
-      async (ms) => { waits.push(ms); at += ms },
+      async (ms) => {
+        waits.push(ms)
+        at += ms
+      },
     )
     await pace('app11111111111111')
     await pace('app22222222222222')

@@ -100,26 +100,35 @@ describe('Smart Connect store parity (migration 0074)', () => {
         failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
       })
       expect(observed, name).toMatchObject({
-        state: 'WAITING_PROVIDER_AUTH', failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
+        state: 'WAITING_PROVIDER_AUTH',
+        failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
         connectionId: null,
       })
       const forbidden = await repo.transitionConnectAttempt(id, {
-        state: 'WAITING_PROVIDER_AUTH', at: '2026-11-06T10:03:00.000Z',
-        failureCode: 'LEAK_secret_token', connectionId: 'conn_other',
+        state: 'WAITING_PROVIDER_AUTH',
+        at: '2026-11-06T10:03:00.000Z',
+        failureCode: 'LEAK_secret_token',
+        connectionId: 'conn_other',
       })
       expect(forbidden, name).toBeUndefined()
       const completed = await repo.transitionConnectAttempt(id, {
-        state: 'COMPLETED_AUTHORIZED', at: '2026-11-06T10:04:00.000Z',
+        state: 'COMPLETED_AUTHORIZED',
+        at: '2026-11-06T10:04:00.000Z',
         connectionId: 'conn_recovered',
       })
       expect(completed, name).toMatchObject({
-        state: 'COMPLETED_AUTHORIZED', failureCode: null,
+        state: 'COMPLETED_AUTHORIZED',
+        failureCode: null,
         connectionId: 'conn_recovered',
       })
-      expect(await repo.transitionConnectAttempt(id, {
-        state: 'WAITING_PROVIDER_AUTH', at: '2026-11-06T10:05:00.000Z',
-        failureCode: 'SOURCE_CONNECT_FAILED',
-      }), name).toBeUndefined()
+      expect(
+        await repo.transitionConnectAttempt(id, {
+          state: 'WAITING_PROVIDER_AUTH',
+          at: '2026-11-06T10:05:00.000Z',
+          failureCode: 'SOURCE_CONNECT_FAILED',
+        }),
+        name,
+      ).toBeUndefined()
     }
   })
 

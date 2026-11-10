@@ -229,7 +229,13 @@ export class PendingAirtableSelections {
       if (item.expiresAt <= now.getTime()) this.items.delete(key)
   }
 
-  create(grant: Omit<PendingAirtableGrant, 'tables' | 'expiresAt' | 'reservedBy' | 'sharedOauthGrantId' | 'paceProbe'>, now: Date) {
+  create(
+    grant: Omit<
+      PendingAirtableGrant,
+      'tables' | 'expiresAt' | 'reservedBy' | 'sharedOauthGrantId' | 'paceProbe'
+    >,
+    now: Date,
+  ) {
     this.prune(now)
     if (this.items.size >= MAX_SELECTIONS) throw new Error('AIRTABLE_SELECTION_CAPACITY')
     const selectionId = randomBytes(24).toString('base64url')
@@ -314,15 +320,11 @@ export class PendingAirtableSelections {
     const item = this.items.get(id)
     if (!item?.reservedBy || !sameUser(item.reservedBy, userId)) return false
     if (connectedAt && Number.isFinite(connectedAt.getTime()))
-      item.expiresAt = Math.max(
-        item.expiresAt,
-        connectedAt.getTime() + AIRTABLE_SELECTION_TTL_MS,
-      )
+      item.expiresAt = Math.max(item.expiresAt, connectedAt.getTime() + AIRTABLE_SELECTION_TTL_MS)
     delete item.reservedBy
     return true
   }
 }
-
 
 /**
  * Airtable limits list-record reads to 5 requests/second per base; exceeding it
@@ -336,16 +338,15 @@ export class PendingAirtableSelections {
  */
 export function createAirtableBatchPacer(
   clock: () => number = Date.now,
-  sleep: (milliseconds: number) => Promise<void> =
-    (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+  sleep: (milliseconds: number) => Promise<void> = (milliseconds) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds)),
 ): (baseId: string) => Promise<void> {
   const nextByBase = new Map<string, number>()
   const intervalMs = 300
   return async (baseId) => {
     const at = clock()
     const previousNext = nextByBase.get(baseId)
-    if (previousNext !== undefined && previousNext > at)
-      await sleep(previousNext - at)
+    if (previousNext !== undefined && previousNext > at) await sleep(previousNext - at)
     nextByBase.set(baseId, clock() + intervalMs)
   }
 }

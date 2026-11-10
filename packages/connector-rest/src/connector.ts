@@ -554,24 +554,26 @@ export function createRestClient(options: RestConnectorOptions) {
       } else token = await accessToken(credentials, resource.timeoutMs, refresh)
       const clientHeaders =
         auth.kind === 'oauth2' ? (options.oauthClients?.[auth.client]?.headers ?? {}) : {}
-      const perform = () => call({
-        url: target,
-        ...(resource.method === 'POST'
-          ? {
-              method: 'POST' as const,
-              body: body ?? (form ? '' : '{}'),
-              ...(form ? { contentType: 'form' as const } : {}),
-            }
-          : {}),
-        ...(resource.responseFormat === 'tsv' ? { responseType: 'text' as const } : {}),
-        headers: { ...headersFor(credentials, token), ...clientHeaders },
-        timeoutMs: resource.timeoutMs,
-      })
+      const perform = () =>
+        call({
+          url: target,
+          ...(resource.method === 'POST'
+            ? {
+                method: 'POST' as const,
+                body: body ?? (form ? '' : '{}'),
+                ...(form ? { contentType: 'form' as const } : {}),
+              }
+            : {}),
+          ...(resource.responseFormat === 'tsv' ? { responseType: 'text' as const } : {}),
+          headers: { ...headersFor(credentials, token), ...clientHeaders },
+          timeoutMs: resource.timeoutMs,
+        })
       // A workspace can contain hundreds of tables. The budget is per physical
       // Airtable base, not per table or per worker process.
-      const table = config.template === 'airtable' &&
-        target.hostname === 'api.airtable.com' &&
-        target.pathname.match(/^\/v0\/(app[A-Za-z0-9]{14})\/(tbl[A-Za-z0-9]{14})(?:\/.*)?$/)
+      const table =
+        config.template === 'airtable' && target.hostname === 'api.airtable.com'
+          ? target.pathname.match(/^\/v0\/(app[A-Za-z0-9]{14})\/(tbl[A-Za-z0-9]{14})(?:\/.*)?$/)
+          : null
       return table?.[1] && oauth?.providerRequestGate
         ? oauth.providerRequestGate(table[1], perform)
         : perform()

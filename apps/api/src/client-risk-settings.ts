@@ -66,7 +66,7 @@ export function registerClientRiskSettingsRoutes(
       targetType: 'workspace',
       targetId: repo.workspaceId,
       at: now().toISOString(),
-      details: { clientRiskRules: input === null ? null : rules },
+      details: { clientRiskRules: input === null ? null : JSON.stringify(rules) },
     })
     return c.json({ rules })
   })
