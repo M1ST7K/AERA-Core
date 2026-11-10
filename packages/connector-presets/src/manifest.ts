@@ -78,7 +78,8 @@ export const PROVIDER_REGISTRATION: Readonly<
   planfix: {
     phase: 'APP_REGISTRATION_REQUIRED',
     checkedAt: '2026-11-10',
-    blocker: 'Owner test OAuth form prepared, no client issued; public partner app and live first read pending',
+    blocker:
+      'Owner test OAuth form prepared, no client issued; public partner app and live first read pending',
   },
   bitrix24: {
     phase: 'APP_REGISTRATION_REQUIRED',

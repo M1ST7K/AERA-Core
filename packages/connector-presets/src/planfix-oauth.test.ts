@@ -58,9 +58,13 @@ describe('Planfix: trusted OAuth account identity and least privilege', () => {
     const preset = presetById('planfix') as ApiPreset
     expect(preset.oauth?.tokenResponse?.values).toEqual({ account: 'account_url' })
     expect(preset.oauth?.authorize?.requireGrantedScopes).toBe(true)
-    const compiled = compileOAuthPresetWithContext(preset, {}, {
-      account: 'https://aera.planfix.nl',
-    })
+    const compiled = compileOAuthPresetWithContext(
+      preset,
+      {},
+      {
+        account: 'https://aera.planfix.nl',
+      },
+    )
     expect(compiled.config.baseUrl).toBe('https://aera.planfix.nl/rest')
     expect(compiled.config.auth).toMatchObject({ kind: 'oauth2', client: 'planfix' })
     expect(compiled.config.resources.map((resource) => resource.key)).toEqual(['tasks', 'contacts'])
@@ -68,8 +72,14 @@ describe('Planfix: trusted OAuth account identity and least privilege', () => {
 
   it('does not connect when the token response returns an arbitrary account host', () => {
     const preset = presetById('planfix') as ApiPreset
-    expect(() => compileOAuthPresetWithContext(preset, {}, {
-      account: 'https://localhost',
-    })).toThrow(expect.objectContaining({ name: 'PresetError' }))
+    expect(() =>
+      compileOAuthPresetWithContext(
+        preset,
+        {},
+        {
+          account: 'https://localhost',
+        },
+      ),
+    ).toThrow(expect.objectContaining({ name: 'PresetError' }))
   })
 })
