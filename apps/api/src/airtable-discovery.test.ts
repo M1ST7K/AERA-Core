@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   AIRTABLE_SELECTION_TTL_MS,
   AirtableMetadataHttpError,
@@ -129,6 +129,37 @@ describe('Airtable OAuth post-consent selection', () => {
     expect(laterReservation?.sharedOauthGrantId).toBe(firstReservation?.sharedOauthGrantId)
     expect(pending.commit(selectionId, 'owner')).toBe(true)
     expect(pending.peek(selectionId, 'owner', at)).toBeNull()
+  })
+
+  it('retains the per-base delay across released reservations and separate chunks', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(at)
+      const pending = new PendingAirtableSelections()
+      const { selectionId } = pending.create(grant(), at)
+      expect(pending.rememberTables(selectionId, 'owner', BASE,
+        [{ id: TABLE, name: 'Orders' }], at)).toBe(true)
+      const first = pending.reserveBatch(selectionId, 'owner',
+        [{ baseId: BASE, tableId: TABLE }], at)
+      expect(first).not.toBeNull()
+      await first!.paceProbe(BASE)
+      expect(pending.release(selectionId, 'owner')).toBe(true)
+
+      const second = pending.reserveBatch(selectionId, 'owner',
+        [{ baseId: BASE, tableId: TABLE }], at)
+      expect(second).not.toBeNull()
+      let permitted = false
+      const wait = second!.paceProbe(BASE).then(() => { permitted = true })
+      await vi.advanceTimersByTimeAsync(299)
+      expect(permitted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await wait
+      expect(permitted).toBe(true)
+      expect(pending.commit(selectionId, 'owner')).toBe(true)
+      expect(pending.peek(selectionId, 'owner', at)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('expires pending grants even when a user still owns a selection id', () => {
