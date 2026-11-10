@@ -230,11 +230,16 @@ export type RestConnectorOptions = {
 }
 
 /** Where an `oauth2` source persists rotated tokens; absent in pre-activation probes. */
-export type RestOAuthContext = { key: string; store?: CredentialStore | undefined }
+export type RestOAuthContext = {
+  key: string
+  store?: CredentialStore | undefined
+  providerRequestGate?: ConnectorContext['providerRequestGate']
+}
 
 export const oauthContextOf = (ctx: ConnectorContext): RestOAuthContext => ({
   key: `${ctx.workspaceId}:${ctx.connectionId}`,
   store: ctx.credentialStore,
+  providerRequestGate: ctx.providerRequestGate,
 })
 
 export type PageResult = { records: unknown[]; response: JsonResponse; next: PageState | null }
@@ -549,7 +554,7 @@ export function createRestClient(options: RestConnectorOptions) {
       } else token = await accessToken(credentials, resource.timeoutMs, refresh)
       const clientHeaders =
         auth.kind === 'oauth2' ? (options.oauthClients?.[auth.client]?.headers ?? {}) : {}
-      return call({
+      const perform = () => call({
         url: target,
         ...(resource.method === 'POST'
           ? {
@@ -562,6 +567,14 @@ export function createRestClient(options: RestConnectorOptions) {
         headers: { ...headersFor(credentials, token), ...clientHeaders },
         timeoutMs: resource.timeoutMs,
       })
+      // A workspace can contain hundreds of tables. The budget is per physical
+      // Airtable base, not per table or per worker process.
+      const table = config.template === 'airtable' &&
+        target.hostname === 'api.airtable.com' &&
+        target.pathname.match(/^\/v0\/(app[A-Za-z0-9]{14})\/(tbl[A-Za-z0-9]{14})(?:\/.*)?$/)
+      return table?.[1] && oauth?.providerRequestGate
+        ? oauth.providerRequestGate(table[1], perform)
+        : perform()
     }
     let response = await attempt(false)
     // An exchanged or OAuth token may expire early; one fresh token is tried before giving up.

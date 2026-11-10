@@ -870,6 +870,28 @@ export class DrizzleTenantStore implements TenantStore {
         })
       },
 
+      async withAirtableRequestGate(baseId, send) {
+        if (!/^app[A-Za-z0-9]{14}$/.test(baseId))
+          throw new Error('Invalid Airtable base for rate gate')
+        // This key intentionally excludes workspaceId: Airtable's 5rps budget
+        // belongs to the BASE, even if more than one tenant reads that base.
+        const lockKey = 'airtable_base_request:' + baseId
+        return db.transaction(async (tx) => {
+          await tx.execute(sql`set local lock_timeout = '120s'`)
+          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+          try {
+            const response = await send()
+            if (response.status === 429)
+              await new Promise((resolve) => setTimeout(resolve, 30_000))
+            return response
+          } finally {
+            // Keep the lock for >=230ms after every request so multiple workers
+            // cannot burst into the same provider base, even after a fast 200.
+            await new Promise((resolve) => setTimeout(resolve, 230))
+          }
+        })
+      },
+
       async consumeOAuthState(input) {
         if (!validOAuthStateConsumption(input)) return false
         return db.transaction(async (tx) => {

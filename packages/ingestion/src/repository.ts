@@ -400,6 +400,14 @@ export interface WorkspaceRepository extends PlatformRepository {
    * so a rotating OAuth refresh token is spent once. Not reentrant.
    */
   withCredentialLock<T>(connectionId: string, fn: () => Promise<T>): Promise<T>
+  /**
+   * Global per-Airtable-base request gate, shared across workspaces and worker
+   * processes (PostgreSQL advisory lock), including the provider's 429 cooldown.
+   * Only invoke with a syntactically validated Airtable base ID.
+   */
+  withAirtableRequestGate<T extends { status: number }>(
+    baseId: string, send: () => Promise<T>,
+  ): Promise<T>
   /** Atomic, durable one-time OAuth callback acceptance in this workspace. No token is stored. */
   consumeOAuthState(input: OAuthStateConsumption): Promise<boolean>
 
@@ -924,6 +932,19 @@ export class MemoryTenantStore implements TenantStore {
       },
       withCredentialLock: (connectionId, fn) =>
         memoryCredentialLock(`${workspaceId}:${connectionId}`, fn),
+      withAirtableRequestGate: (baseId, send) => {
+        if (!/^app[A-Za-z0-9]{14}$/.test(baseId))
+          throw new Error('Invalid Airtable base for rate gate')
+        return memoryCredentialLock('airtable-rate:' + baseId, async () => {
+          try {
+            const response = await send()
+            if (response.status === 429) await new Promise((resolve) => setTimeout(resolve, 30_000))
+            return response
+          } finally {
+            await new Promise((resolve) => setTimeout(resolve, 230))
+          }
+        })
+      },
       consumeOAuthState: async (input) => {
         if (!validOAuthStateConsumption(input)) return false
         for (const [key, value] of d.oauthStateConsumptions)
