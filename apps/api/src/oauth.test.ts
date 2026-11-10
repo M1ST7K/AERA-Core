@@ -18,6 +18,9 @@ import type {
   GoogleAnalyticsSelectedDto,
 } from '@aera/contracts/google-analytics'
 import { describe, expect, it } from 'vitest'
+import { MemoryAuthStore } from '@aera/auth'
+import { MemoryProfileDirectory } from './team'
+import { TeamMemoryTenantStore } from './team-memory-store'
 import { enqueueSyncJob } from '@aera/ingestion'
 import { bootstrapDemoApi } from './bootstrap'
 import { loadApiConfig } from './config'
@@ -483,9 +486,26 @@ async function bitrix(request: SafeRequest): Promise<JsonResponse> {
   return reply(200, { result: rows[request.url.pathname] ?? [], total: 1 })
 }
 
-async function setup(oauth?: OAuthRuntimeConfig) {
+/** Test-only store with five business slots; production entitlement enforcement is unchanged. */
+class FiveSourceTestStore extends TeamMemoryTenantStore {
+  override async createOwnedWorkspace(
+    workspace: Parameters<TeamMemoryTenantStore['createOwnedWorkspace']>[0],
+    ownerUserId: string,
+  ) {
+    return super.createOwnedWorkspace({
+      ...workspace,
+      entitlements: { ...workspace.entitlements, maxBusinessConnections: 5 },
+    }, ownerUserId)
+  }
+}
+
+async function setup(oauth?: OAuthRuntimeConfig, fiveSourceWorkspace = false) {
   const verification = new Map<string, string>()
+  const authStore = fiveSourceWorkspace ? new MemoryAuthStore() : undefined
+  const profiles = authStore ? new MemoryProfileDirectory(authStore) : undefined
+  const store = profiles ? new FiveSourceTestStore(profiles) : undefined
   const api = await bootstrapDemoApi({
+    ...(authStore && profiles && store ? { authStore, profiles, store } : {}),
     now,
     amoTransport: amo.transport,
     restTransport: bitrix,
@@ -1973,7 +1993,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
   })
 
   it('creates five real-shaped populated Airtable sources and imports their rows after OAuth consent', async () => {
-    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const { api, call, owner, workspaceId } = await setup(OAUTH, true)
     const begin = await call<OAuthStartDto>(
       owner,
       'POST',
