@@ -11,6 +11,7 @@ import {
   type Workspace,
   type WorkspaceRole,
   type Connection,
+  type CanonicalRecord,
 } from '@aera/domain'
 import { MemoryTenantStore } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -2205,5 +2206,45 @@ describe('Ask AERA ordinary cross-provider REST records chat', () => {
     const response = await reply(app, workspaceId)
     expect(response.status).toBe(403)
     expect(await response.text()).not.toMatch(/Утверждённое название|540|PRIVATE_TOKEN/)
+  })
+})
+
+describe('ASK provider-specific observed traffic HTTP boundary', () => {
+  it('answers Yandex Metrica from stored tenant records instead of a generic no-data message', async () => {
+    const { app, workspaceId, store } = await setup({ role: 'owner' })
+    const source = {
+      id: 'conn_ym_test', workspaceId, providerKey: 'rest-api',
+      displayName: 'Yandex Metrica test', config: { template: 'yandex_metrica' },
+      health: { status: 'healthy' },
+    } as unknown as Connection
+    const row = {
+      id: 'row_ym_test', workspaceId, connectionId: source.id,
+      canonicalType: 'marketing_performance', deleted: false,
+      occurredAt: '2026-10-17T09:00:00.000Z',
+      attributes: { sessions: 12, views: 43 },
+    } as unknown as CanonicalRecord
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([source])
+      vi.spyOn(repo, 'listRecords').mockResolvedValue([row])
+      return repo
+    })
+    try {
+      const response = await ask(app, workspaceId, {
+        message: 'Покажи посещения Яндекс Метрики за месяц',
+      })
+      expect(response.status).toBe(200)
+      const body = await response.json() as {
+        kind: string; answer: string; sources: Array<{ id: string }>
+      }
+      expect(body.kind).toBe('metric')
+      expect(body.answer).toContain('посещения — 12')
+      expect(body.answer).toContain('просмотры страниц — 43')
+      expect(body.sources).toEqual([{ id: source.id, displayName: source.displayName, status: 'healthy' }])
+      expect(body.answer).toContain('не прямое чтение кабинета')
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
