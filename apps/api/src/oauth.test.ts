@@ -110,6 +110,13 @@ const OAUTH: OAuthRuntimeConfig = {
       tokenRequest: 'form',
       clientAuth: 'basic',
     },
+    intercom: {
+      clientId: 'ic-client',
+      clientSecret: 'ic-fixture-secret',
+      redirectUri: 'https://aera-platform.ru/api/connect/callback/intercom',
+      tokenUrl: 'https://api.intercom.io/auth/eagle/token',
+      tokenRequest: 'form',
+    },
     'google-analytics': {
       clientId: 'ga-client',
       clientSecret: 'ga-secret',
@@ -152,6 +159,9 @@ function ads(request: SafeRequest): JsonResponse | null {
       'graph.facebook.com',
       'airtable.com',
       'api.airtable.com',
+      'api.intercom.io',
+      'api.eu.intercom.io',
+      'api.au.intercom.io',
     ].includes(host)
   )
     return null
@@ -228,6 +238,43 @@ function ads(request: SafeRequest): JsonResponse | null {
         ],
       })
     return reply(200, { records: [] })
+  }
+  if (host === 'api.intercom.io' && request.url.pathname === '/auth/eagle/token') {
+    const form = new URLSearchParams(request.body)
+    const code = form.get('code')
+    if (
+      request.method !== 'POST' ||
+      request.contentType !== 'form' ||
+      form.get('client_id') !== 'ic-client' ||
+      form.get('client_secret') !== 'ic-fixture-secret' ||
+      form.has('grant_type') ||
+      form.has('redirect_uri') ||
+      !['ic-eu', 'ic-foreign', 'ic-us'].includes(code ?? '')
+    )
+      return reply(401, { error: 'invalid_code' })
+    const token = code === 'ic-foreign' ? 'ic-foreign-token' : code === 'ic-us' ? 'ic-us-token' : 'ic-eu-token'
+    return reply(200, { token_type: 'Bearer', token, access_token: token })
+  }
+  if (['api.intercom.io', 'api.eu.intercom.io', 'api.au.intercom.io'].includes(host)) {
+    const access = request.headers['authorization']
+    if (!['Bearer ic-eu-token', 'Bearer ic-foreign-token', 'Bearer ic-us-token'].includes(access ?? ''))
+      return reply(401, { error: 'unauthorized' })
+    if (request.url.pathname === '/me')
+      return reply(200, {
+        type: 'admin',
+        id: 'admin_123',
+        app: {
+          type: 'app',
+          id_code: access === 'Bearer ic-foreign-token' ? 'workspace_foreign' : 'workspace_primary',
+          region: access === 'Bearer ic-us-token' ? 'US' : 'EU',
+        },
+      })
+    if (request.url.pathname === '/contacts')
+      return reply(200, {
+        data: [{ id: 'ic-contact-1', role: 'user', name: 'Synthetic Contact', created_at: 1_790_000_000, updated_at: 1_790_000_000 }],
+        pages: { next: null },
+      })
+    return reply(404, { error: 'not_found' })
   }
   if (host === 'oauth.pipedrive.com') {
     // Pipedrive wants HTTP Basic client authentication; the secret never travels in the body.
@@ -622,6 +669,7 @@ describe('api: oauth connect without configuration', () => {
       ['ecwid', false, false],
       ['airtable', false, false],
       [MERCHANT_OAUTH_TEST_CASE.id, false, false],
+      ['intercom', false, false],
       ['meta-ads', false, false],
       ['woocommerce', false, false],
     ])
@@ -658,6 +706,7 @@ describe('api: oauth connect', () => {
       true,
       true,
       true,
+      true, // Intercom configured only for the synthetic fixture; manifest still blocks public one-click
       false,
     ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
@@ -1205,6 +1254,12 @@ describe('api: generic oauth providers (ADR-018)', () => {
         fields: ['shop'],
       },
       {
+        id: 'intercom',
+        configured: true,
+        needsPortal: false,
+        fields: ['region'],
+      },
+      {
         id: 'meta-ads',
         configured: true,
         needsPortal: false,
@@ -1555,6 +1610,70 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(
       (await repo.listRecords()).some((record) => record.canonicalType === 'marketing_performance'),
     ).toBe(true)
+  })
+
+
+  it('connects regional Intercom with access-only OAuth and refuses duplicate or foreign reconnect', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const startPath = `/workspaces/${workspaceId}/sources/oauth/intercom/start`
+    const badRegion = await call<ApiErrorDto>(owner, 'POST', startPath, { values: { region: 'eu.evil.tld' } })
+    expect(badRegion.status).toBe(422)
+    const missingRegion = await call<ApiErrorDto>(owner, 'POST', startPath, {})
+    expect(missingRegion.status).toBe(422)
+    const begin = await call<OAuthStartDto>(owner, 'POST', startPath, { values: { region: 'eu' } })
+    expect(begin.status).toBe(200)
+    const auth = new URL(begin.body.authorizeUrl)
+    expect(auth.origin + auth.pathname).toBe('https://app.eu.intercom.com/oauth')
+    expect(auth.searchParams.get('client_id')).toBe('ic-client')
+    expect(auth.searchParams.get('scope')).toBeNull()
+    expect(auth.searchParams.get('state')).toBeTruthy()
+
+    const body = { code: 'ic-eu', state: stateOf(begin.body.authorizeUrl), nonce: begin.body.nonce }
+    const wrongNonce = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/intercom/complete', { ...body, nonce: 'wrong' })
+    expect(wrongNonce.status).toBe(400)
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/intercom/complete', body)
+    expect(done.status).toBe(201)
+    expect(done.text).not.toMatch(/ic-eu-token|ic-fixture-secret/)
+    const exchange = adsRequests.filter((r) => r.url.pathname === '/auth/eagle/token').at(-1)!
+    expect(exchange.method).toBe('POST')
+    expect(exchange.contentType).toBe('form')
+    const form = new URLSearchParams(exchange.body)
+    expect(form.get('client_id')).toBe('ic-client')
+    expect(form.get('client_secret')).toBe('ic-fixture-secret')
+    expect(form.get('code')).toBe('ic-eu')
+    expect(form.has('grant_type')).toBe(false)
+    expect(form.has('redirect_uri')).toBe(false)
+
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connected = await repo.getConnection(done.body.source.id)
+    expect(connected?.sourceIdentity).toContain('account:intercom:workspace_primary')
+    expect(connected?.config?.['baseUrl']).toBe('https://api.eu.intercom.io')
+    expect(connected?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'intercom' })
+    const stored = await api.runtime.vault.get(repo, { workspaceId, connectionId: done.body.source.id })
+    expect(stored['accessToken']).toBe('ic-eu-token')
+    expect(stored['refreshToken']).toBeUndefined()
+    expect(stored['expiresAt']).toBeUndefined()
+    expect(stored['oauthLifecycle']).toBe('access_only')
+
+    const again = await call<OAuthStartDto>(owner, 'POST', startPath, { values: { region: 'eu' } })
+    const duplicate = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/intercom/complete', {
+      code: 'ic-eu', state: stateOf(again.body.authorizeUrl), nonce: again.body.nonce,
+    })
+    expect(duplicate.status).toBe(409)
+    expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
+
+    const reconnect = await call<OAuthStartDto>(owner, 'POST', startPath, {
+      connectionId: done.body.source.id,
+      values: { region: 'eu' },
+    })
+    expect(reconnect.status).toBe(200)
+    const foreign = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/intercom/complete', {
+      code: 'ic-foreign', state: stateOf(reconnect.body.authorizeUrl), nonce: reconnect.body.nonce,
+    })
+    expect(foreign.status).toBe(409)
+    expect(foreign.body.error.code).toBe('SOURCE_ACCOUNT_MISMATCH')
+    const after = await api.runtime.vault.get(repo, { workspaceId, connectionId: done.body.source.id })
+    expect(after['accessToken']).toBe('ic-eu-token')
   })
 
   it('connects Pipedrive by consent with HTTP Basic client authentication at the token endpoint', async () => {

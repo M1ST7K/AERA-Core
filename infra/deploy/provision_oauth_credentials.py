@@ -25,6 +25,8 @@ PROVIDERS = {
     # characters while allowing provider-side changes in the exact identifier length.
     'yandex_metrica': (r'[A-Za-z0-9_-]{12,128}', r'[A-Za-z0-9_-]{16,256}'),
     'yandex_direct': (r'[A-Za-z0-9_-]{12,128}', r'[A-Za-z0-9_-]{16,256}'),
+    # Intercom uses UUID Client IDs and opaque ASCII secrets; exclude dotenv injection.
+    'intercom': (r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', r'[A-Za-z0-9._~+/=-]{8,512}'),
 }
 
 

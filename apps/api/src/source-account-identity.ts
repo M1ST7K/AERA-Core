@@ -317,6 +317,64 @@ export async function verifiedRemoteAccountIdentity(
     return 'account:uis:' + appId
   }
 
+
+  if (provider === 'intercom') {
+    // A shared API hostname and the authenticating admin do not identify a tenant.
+    // Authenticate GET /me and bind the immutable workspace app.id_code + region.
+    const regionalOrigins: Record<string, string> = {
+      'https://api.intercom.io': 'US',
+      'https://api.eu.intercom.io': 'EU',
+      'https://api.au.intercom.io': 'AU',
+    }
+    const expected = regionalOrigins[config.baseUrl]
+    if (
+      !expected ||
+      (config.auth.kind !== 'oauth2' && config.auth.kind !== 'bearer') ||
+      (config.auth.kind === 'oauth2' && config.auth.client !== 'intercom')
+    )
+      throw new AccountIdentityVerificationError()
+    const token = config.auth.kind === 'oauth2' ? credentials['accessToken'] : credentials['token']
+    if (!token) throw new AccountIdentityVerificationError()
+    let response: Awaited<ReturnType<RestTransport>>
+    try {
+      response = await transport({
+        url: new URL('/me', config.baseUrl),
+        headers: {
+          accept: 'application/json',
+          'Intercom-Version': '2.11',
+          ...authHeaders(
+            config.auth,
+            credentials,
+            config.auth.kind === 'oauth2' ? token : undefined,
+          ),
+        },
+        timeoutMs: 8_000,
+        policy,
+      })
+    } catch {
+      throw new AccountIdentityVerificationError()
+    }
+    const body =
+      response.body && typeof response.body === 'object' && !Array.isArray(response.body)
+        ? (response.body as Record<string, unknown>)
+        : {}
+    const app =
+      body['app'] && typeof body['app'] === 'object' && !Array.isArray(body['app'])
+        ? (body['app'] as Record<string, unknown>)
+        : {}
+    const id = app['id_code']
+    if (
+      response.status !== 200 ||
+      body['type'] !== 'admin' ||
+      app['type'] !== 'app' ||
+      app['region'] !== expected ||
+      typeof id !== 'string' ||
+      !/^[A-Za-z0-9_-]{4,128}$/.test(id)
+    )
+      throw new AccountIdentityVerificationError()
+    return `account:intercom:${id}`
+  }
+
   if (provider === 'pipedrive') {
     // The hostname can change when a Pipedrive company is renamed. Never use it,
     // the OAuth user id or an access token as the durable source identity.

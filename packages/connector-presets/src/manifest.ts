@@ -75,6 +75,11 @@ export const PROVIDER_REGISTRATION: Readonly<
   // The store's own approval screen issues the key; no central app.
   woocommerce: { phase: 'PRODUCTION_READY', checkedAt: '2026-11-05' },
   ecwid: { phase: 'REVIEW_PENDING', checkedAt: '2026-11-05' },
+  intercom: {
+    phase: 'APP_DRAFT_CREATED',
+    checkedAt: '2026-11-10',
+    blocker: 'Owner-reported read-only DEV app; public review, credentials, first consent and read not yet accepted',
+  },
   bitrix24: {
     phase: 'APP_REGISTRATION_REQUIRED',
     checkedAt: '2026-11-06',

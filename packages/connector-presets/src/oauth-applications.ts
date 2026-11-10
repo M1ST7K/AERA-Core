@@ -1,5 +1,6 @@
 import { AIRTABLE_OAUTH_APPLICATION } from './airtable-oauth'
 import { SHOPIFY_OAUTH_APPLICATION } from './shopify-oauth'
+import { INTERCOM_OAUTH_APPLICATION } from './intercom-oauth'
 
 /**
  * Provider-owned declarations for the generic integration runtime.
@@ -9,4 +10,5 @@ import { SHOPIFY_OAUTH_APPLICATION } from './shopify-oauth'
 export const CONNECTOR_OAUTH_APPLICATIONS = {
   [AIRTABLE_OAUTH_APPLICATION.id]: AIRTABLE_OAUTH_APPLICATION.provider,
   [SHOPIFY_OAUTH_APPLICATION.id]: SHOPIFY_OAUTH_APPLICATION.provider,
+  [INTERCOM_OAUTH_APPLICATION.id]: INTERCOM_OAUTH_APPLICATION.provider,
 } as const
