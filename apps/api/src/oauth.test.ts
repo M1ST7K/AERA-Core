@@ -837,9 +837,9 @@ describe('api: oauth connect', () => {
       true,
       true,
       true,
-      true,
       false, // Planfix has no client in this synthetic OAuth fixture
       true, // Intercom configured only for the synthetic fixture; manifest still blocks public one-click
+      true, // Meta Ads client is configured in this synthetic fixture
       false,
     ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
