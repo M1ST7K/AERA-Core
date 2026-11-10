@@ -1056,8 +1056,8 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId'))
-    const [records, jobs, mapping, versions, rules, issues, audit] = await Promise.all([
-      repo.listRecords(),
+    const [recordCount, jobs, mapping, versions, rules, issues, audit] = await Promise.all([
+      repo.countActiveCanonicalRecords(connection.id),
       repo.listSyncJobs(connection.id),
       repo.getMapping(connection.id),
       repo.listMappingVersions(connection.id),
@@ -1083,7 +1083,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
       .slice(0, 10)
     return c.json<ConnectionOperationsDetailDto>({
-      connection: connectionDto(connection, records, now(), latestJobs(jobs).get(connection.id)),
+      connection: connectionDto(connection, recordCount, now(), latestJobs(jobs).get(connection.id)),
       owner: created ? { id: created.actorId } : null,
       grantedScopes:
         source?.authKind === 'oauth2'
