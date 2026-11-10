@@ -68,6 +68,7 @@ import {
   AIRTABLE_BASE_ID,
   AIRTABLE_TABLE_ID,
   AIRTABLE_FIELD_ID,
+  AirtableMetadataHttpError,
   airtableFieldMappingAuthorized,
   airtablePrimaryLabelField,
   listAirtableBases,
@@ -1812,8 +1813,19 @@ async function verifyAirtableGroupConsent(
         accessToken: token, policy: deps.restEgress,
         ...(deps.restTransport ? { transport: deps.restTransport } : {}),
       }, baseId)
-    } catch {
-      throw new HttpError(422, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.validation')
+    } catch (error) {
+      if (error instanceof AirtableMetadataHttpError) {
+        if (error.status === 401)
+          throw new HttpError(422, 'SOURCE_AUTH_INVALID', 'errors.validation')
+        if (error.status === 403)
+          throw new HttpError(422, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.validation')
+        if (error.status === 429)
+          throw new HttpError(429, 'SOURCE_RATE_LIMITED', 'errors.rateLimited')
+        throw new HttpError(502, 'SOURCE_PROVIDER_UNAVAILABLE', 'errors.validation')
+      }
+      if (error instanceof Error && error.message === 'AIRTABLE_METADATA_INVALID')
+        throw new HttpError(422, 'SOURCE_PROVIDER_SCHEMA_CHANGED', 'errors.validation')
+      throw new HttpError(502, 'SOURCE_PROVIDER_UNAVAILABLE', 'errors.validation')
     }
     if ([...tables].some((tableId) => !authorized.some((table) => table.id === tableId)))
       throw new HttpError(422, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.validation')

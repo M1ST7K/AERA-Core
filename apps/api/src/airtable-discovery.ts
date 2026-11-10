@@ -18,6 +18,14 @@ const MAX_BASES = 200
 const MAX_TABLES = 200
 const MAX_FIELDS_PER_TABLE = 300
 
+/** Machine-readable metadata status, without provider text, payload or token. */
+export class AirtableMetadataHttpError extends Error {
+  constructor(readonly status: number) {
+    super('AIRTABLE_METADATA_UNAVAILABLE')
+    this.name = 'AirtableMetadataHttpError'
+  }
+}
+
 type MetadataContext = {
   accessToken: string
   policy: Parameters<typeof safeGetJson>[0]['policy']
@@ -71,7 +79,7 @@ export async function listAirtableBases(context: MetadataContext): Promise<Airta
       headers: { authorization: `Bearer ${context.accessToken}`, accept: 'application/json' },
       timeoutMs: 15_000,
     })
-    if (response.status !== 200) throw new Error('AIRTABLE_METADATA_UNAVAILABLE')
+    if (response.status !== 200) throw new AirtableMetadataHttpError(response.status)
     const payload = object(response.body)
     const page = parseItems(payload?.bases, AIRTABLE_BASE_ID, MAX_BASES)
     if (!page) throw new Error('AIRTABLE_METADATA_INVALID')
@@ -164,7 +172,7 @@ export async function listAirtableTables(
     headers: { authorization: `Bearer ${context.accessToken}`, accept: 'application/json' },
     timeoutMs: 15_000,
   })
-  if (response.status !== 200) throw new Error('AIRTABLE_METADATA_UNAVAILABLE')
+  if (response.status !== 200) throw new AirtableMetadataHttpError(response.status)
   const rawTables = object(response.body)?.tables
   const tables = parseItems(rawTables, AIRTABLE_TABLE_ID, MAX_TABLES)
   if (!tables) throw new Error('AIRTABLE_METADATA_INVALID')

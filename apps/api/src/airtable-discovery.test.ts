@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AIRTABLE_SELECTION_TTL_MS,
+  AirtableMetadataHttpError,
   listAirtableBases,
   listAirtableTables,
   PendingAirtableSelections,
@@ -170,6 +171,29 @@ describe('Airtable OAuth post-consent selection', () => {
     await expect(listAirtableTables(common, 'https://evil.example/')).rejects.toThrow(
       'AIRTABLE_BASE_INVALID',
     )
+  })
+
+  it('preserves only safe Airtable metadata HTTP status without exposing provider data', async () => {
+    for (const status of [401, 403, 429, 503]) {
+      const transport = async (_request: SafeRequest) => ({
+        status, headers: {}, bytes: 0, durationMs: 1,
+        body: { message: 'synthetic-provider-secret-must-not-appear' },
+      })
+      try {
+        await listAirtableTables({
+          accessToken: 'synthetic-token',
+          policy: {} as never,
+          transport,
+        }, BASE)
+        throw new Error('Expected metadata request to fail')
+      } catch (error) {
+        expect(error).toBeInstanceOf(AirtableMetadataHttpError)
+        expect((error as AirtableMetadataHttpError).status).toBe(status)
+        expect((error as Error).message).toBe('AIRTABLE_METADATA_UNAVAILABLE')
+        expect(String(error)).not.toContain('synthetic-provider-secret')
+        expect(String(error)).not.toContain('synthetic-token')
+      }
+    }
   })
 
   it('rejects an invalid metadata response rather than guessing a base/table', async () => {
