@@ -230,6 +230,35 @@ export async function reconnectTarget(repo: WorkspaceRepository, connectionId: s
 }
 
 /**
+ * A single-table reconnect must not replace credentials of just one member of an
+ * Airtable rotating refresh-token family. That would orphan the other table sources.
+ * A full-grant consent/validation must be added before batch reauthorization is enabled.
+ */
+export function airtableGroupRequiresBatchReconnect(
+  target: Connection,
+  connections: readonly Connection[],
+): boolean {
+  const group = target.config?.['oauthGrantId']
+  const auth = target.config?.['auth']
+  if (target.providerKey !== 'rest-api' ||
+      target.config?.['template'] !== 'airtable' ||
+      !auth || typeof auth !== 'object' || Array.isArray(auth) ||
+      (auth as Record<string, unknown>)['kind'] !== 'oauth2' ||
+      (auth as Record<string, unknown>)['client'] !== 'airtable' ||
+      typeof group !== 'string' ||
+      !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(group))
+    return false
+  return connections.some((connection) =>
+    connection.workspaceId === target.workspaceId &&
+    connection.id !== target.id &&
+    connection.health.status !== 'disconnected' &&
+    connection.providerKey === target.providerKey &&
+    connection.config?.['template'] === 'airtable' &&
+    connection.config?.['oauthGrantId'] === group,
+  )
+}
+
+/**
  * Stores a new vault payload on an existing source, audits it and queues the verification sync.
  * The connector is rebuilt, so no token cached from the old grant outlives the reconnect.
  */
@@ -245,6 +274,10 @@ export async function replaceSourceCredentials(
   actorId: string,
   grantedScopes?: readonly string[],
 ): Promise<ActivatedSourceDto> {
+  // Independent reauthorization of one table would revoke the other members'
+  // rotating token family. Fail closed rather than mutate just this vault entry.
+  if (airtableGroupRequiresBatchReconnect(connection, await repo.listConnections()))
+    throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
   // A running job already holds the old grant: it would fail after this reports success, and an
   // OAuth refresh from it could write the old tokens back over the new ones.
   if ((await repo.listSyncJobs(connection.id)).some((job) => job.state === 'running'))
@@ -291,16 +324,31 @@ export async function replaceSourceCredentials(
     }),
   )
   const at = deps.now().toISOString()
-  await deps.runtime.vault.put(
-    repo,
-    {
-      workspaceId: repo.workspaceId,
-      connectionId: connection.id,
-      providerKey: connection.providerKey,
-    },
-    credentials,
-    at,
-  )
+  const grant = connection.config?.['oauthGrantId']
+  const sharedGrant = config.template === 'airtable' &&
+    config.auth.kind === 'oauth2' && config.auth.client === 'airtable' &&
+    typeof grant === 'string' &&
+    /^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(grant)
+  const persist = async () => {
+    if ((await repo.listSyncJobs(connection.id)).some((job) => job.state === 'running'))
+      throw new HttpError(409, 'SYNC_IN_PROGRESS', 'errors.syncInProgress')
+    if (airtableGroupRequiresBatchReconnect(connection, await repo.listConnections()))
+      throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
+    await deps.runtime.vault.put(
+      repo,
+      {
+        workspaceId: repo.workspaceId,
+        connectionId: connection.id,
+        providerKey: connection.providerKey,
+      },
+      credentials,
+      at,
+    )
+  }
+  if (sharedGrant)
+    await repo.withCredentialLock('airtable-grant:' + grant, persist)
+  else
+    await persist()
   await repo.appendAudit({
     id: randomUUID(),
     actorId,

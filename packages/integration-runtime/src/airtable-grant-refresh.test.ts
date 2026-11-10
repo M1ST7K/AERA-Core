@@ -76,6 +76,27 @@ describe('Airtable OAuth grant-bound refresh across table sources', () => {
     }
   })
 
+  it('disconnects one table under the grant lock without leaving a stale vault entry', async () => {
+    const store = new MemoryTenantStore()
+    await store.createWorkspace(workspace('ws_air_remove'))
+    const repo = await store.forWorkspace('ws_air_remove')
+    const runtime = new IntegrationRuntime({ store, now: () => NOW })
+    const first = await runtime.addConnection(repo, {
+      connector, id: 'conn_rm_a', displayName: 'A',
+      actorId: 'owner', credentials: oauthCredentials(expired), config: config(GRANT),
+    })
+    const second = await runtime.addConnection(repo, {
+      connector, id: 'conn_rm_b', displayName: 'B',
+      actorId: 'owner', credentials: oauthCredentials(expired), config: config(GRANT),
+    })
+    await runtime.removeConnection(repo, first.id, 'owner')
+    expect(await runtime.vault.raw(repo, {
+      workspaceId: repo.workspaceId, connectionId: first.id,
+    })).toBeUndefined()
+    expect((await repo.getConnection(first.id))?.health.status).toBe('disconnected')
+    expect((await runtime.credentialStore(repo, second).load())['refreshToken']).toBe('old-refresh')
+  })
+
   it('never resolves a same-ID grant from another workspace', async () => {
     const store = new MemoryTenantStore()
     await store.createWorkspace(workspace('ws_air_x'))

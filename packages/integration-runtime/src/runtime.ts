@@ -225,12 +225,19 @@ export class IntegrationRuntime {
         .unregisterWebhooks(await this.contextFor(repo, connection))
         .catch(() => undefined)
     }
-    await this.vault.delete(repo, { workspaceId: repo.workspaceId, connectionId })
-    this.connectors.delete(connectionId)
-    await repo.saveConnection({
-      ...connection,
-      health: { ...connection.health, status: 'disconnected' },
-    })
+    const disconnect = async () => {
+      await this.vault.delete(repo, { workspaceId: repo.workspaceId, connectionId })
+      this.connectors.delete(connectionId)
+      await repo.saveConnection({
+        ...connection,
+        health: { ...connection.health, status: 'disconnected' },
+      })
+    }
+    const grantId = this.airtableGrantId(connection)
+    if (grantId)
+      await repo.withCredentialLock('airtable-grant:' + grantId, disconnect)
+    else
+      await disconnect()
     await repo.appendAudit({
       id: randomUUID(),
       actorId,
