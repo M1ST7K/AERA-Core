@@ -29,5 +29,8 @@ describe('Yandex Direct: provider errors must not become form validation errors'
     })).toBeNull()
     expect(yandexDirectProbePublicErrorCode({ 'resources.campaign_days': 'token-secret' })).toBeNull()
     expect(yandexDirectProbePublicErrorCode({ 'resources.campaign_days': '__proto__' })).toBeNull()
+    expect(yandexDirectProbePublicErrorCode({
+      'resources.campaign_days': 'VALIDATION_FAILED',
+    })).toBe('SOURCE_VALIDATION_FAILED')
   })
 })
