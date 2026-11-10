@@ -102,6 +102,8 @@ import {
   isSameSource,
   reconnectTarget,
   replaceSourceCredentials,
+  replaceAirtableGrantCredentials,
+  airtableGroupRequiresBatchReconnect,
   type SourceRouteDeps,
 } from './sources'
 
@@ -1754,6 +1756,78 @@ async function activateGenericPreset(
  * New consent for a source that already exists: the grant must reach the same account and
  * datasets, then only the stored tokens change and a verification sync is queued.
  */
+/**
+ * New OAuth consent must prove access to every member of the old Airtable
+ * rotating-token family BEFORE any existing encrypted credential is replaced.
+ * Fixed official provider origin and stored exact dataset paths only.
+ */
+async function verifyAirtableGroupConsent(
+  repo: WorkspaceRepository,
+  deps: OAuthRouteDeps,
+  credentials: Record<string, string>,
+  members: readonly { id: string; config?: Record<string, unknown> }[],
+): Promise<void> {
+  const token = credentials[OAUTH_FIELDS.accessToken]
+  if (!token) throw new HttpError(422, 'SOURCE_AUTH_INVALID', 'errors.validation')
+  const byBase = new Map<string, Set<string>>()
+  for (const member of members) {
+    const resources = member.config?.['resources']
+    const path = Array.isArray(resources) && resources.length === 1 &&
+      resources[0] && typeof resources[0] === 'object' ?
+      (resources[0] as Record<string, unknown>)['path'] : null
+    const pair = typeof path === 'string'
+      ? path.match(/^\/(app[A-Za-z0-9]{14})\/(tbl[A-Za-z0-9]{14})$/) : null
+    if (!pair || !pair[1] || !pair[2])
+      throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
+    if (!byBase.has(pair[1])) byBase.set(pair[1], new Set())
+    byBase.get(pair[1])!.add(pair[2])
+  }
+  if (members.length > 20 || byBase.size > 20)
+    throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
+
+  const pace = createAirtableBatchPacer()
+  const transport = deps.restTransport ?? safeGetJson
+  for (const [baseId, tables] of byBase) {
+    let authorized: Awaited<ReturnType<typeof listAirtableTables>>
+    try {
+      authorized = await listAirtableTables({
+        accessToken: token, policy: deps.restEgress,
+        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+      }, baseId)
+    } catch {
+      throw new HttpError(422, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.validation')
+    }
+    if ([...tables].some((tableId) => !authorized.some((table) => table.id === tableId)))
+      throw new HttpError(422, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.validation')
+    for (const tableId of tables) {
+      await pace(baseId)
+      let response: Awaited<ReturnType<typeof transport>>
+      try {
+        response = await transport({
+          url: new URL('https://api.airtable.com/v0/' + baseId + '/' + tableId + '?maxRecords=1'),
+          headers: { authorization: 'Bearer ' + token, accept: 'application/json' },
+          policy: deps.restEgress,
+          timeoutMs: 15_000,
+        })
+      } catch {
+        throw new HttpError(502, 'SOURCE_PROVIDER_UNAVAILABLE', 'errors.validation')
+      }
+      if (response.status === 401)
+        throw new HttpError(422, 'SOURCE_AUTH_INVALID', 'errors.validation')
+      if (response.status === 403)
+        throw new HttpError(422, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.validation')
+      if (response.status === 429)
+        throw new HttpError(429, 'SOURCE_RATE_LIMITED', 'errors.rateLimited')
+      if (response.status !== 200)
+        throw new HttpError(502, 'SOURCE_PROVIDER_UNAVAILABLE', 'errors.validation')
+      const payload = response.body
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+          !Array.isArray((payload as Record<string, unknown>)['records']))
+        throw new HttpError(422, 'SOURCE_PROVIDER_SCHEMA_CHANGED', 'errors.validation')
+    }
+  }
+}
+
 async function reconnectGenericPreset(
   repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
   deps: OAuthRouteDeps,
@@ -1768,6 +1842,22 @@ async function reconnectGenericPreset(
   const { connection, config } = await reconnectTarget(repo, connectionId)
   const { draft } = await probeGenericPreset(deps, provider, credentials, values, context)
   assertSameSource(config, draft.config)
+  if (provider === AIRTABLE_PROVIDER &&
+      airtableGroupRequiresBatchReconnect(connection, await repo.listConnections())) {
+    const grantId = connection.config?.['oauthGrantId']
+    const members = (await repo.listConnections()).filter((member) =>
+      member.workspaceId === repo.workspaceId &&
+      member.health.status !== 'disconnected' &&
+      member.providerKey === connection.providerKey &&
+      member.config?.['template'] === 'airtable' &&
+      member.config?.['oauthGrantId'] === grantId,
+    )
+    await verifyAirtableGroupConsent(repo, deps, credentials, members)
+    return replaceAirtableGrantCredentials(
+      repo, deps, connection, members.map((member) => member.id),
+      credentials, actorId, grantedScopes,
+    )
+  }
   const result = await replaceSourceCredentials(
     repo,
     deps,

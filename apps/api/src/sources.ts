@@ -259,6 +259,107 @@ export function airtableGroupRequiresBatchReconnect(
 }
 
 /**
+ * Replace an entire rotating Airtable grant under one tenant-scoped lock.
+ * The OAuth route first verifies the NEW grant can actually read EVERY exact table.
+ * A single-table token replacement must never leave sibling sources on revoked tokens.
+ */
+export async function replaceAirtableGrantCredentials(
+  repo: WorkspaceRepository,
+  deps: Pick<
+    SourceRouteDeps,
+    'runtime' | 'restEgress' | 'now' | 'onSyncEnqueued' | 'restTransport' | 'oauthClients'
+  >,
+  target: Connection,
+  expectedMemberIds: readonly string[],
+  credentials: Record<string, string>,
+  actorId: string,
+  grantedScopes?: readonly string[],
+): Promise<ActivatedSourceDto> {
+  const grantId = target.config?.['oauthGrantId']
+  const validId =
+    typeof grantId === 'string' &&
+    /^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(grantId)
+  if (!validId || target.workspaceId !== repo.workspaceId || expectedMemberIds.length < 2 ||
+      expectedMemberIds.length > 20)
+    throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
+
+  const required = [...expectedMemberIds].sort()
+  const updated = await repo.withCredentialLock('airtable-grant:' + grantId, async () => {
+    const members = (await repo.listConnections())
+      .filter((connection) =>
+        connection.workspaceId === repo.workspaceId &&
+        connection.providerKey === REST_CONNECTOR_KEY &&
+        connection.health.status !== 'disconnected' &&
+        connection.config?.['template'] === 'airtable' &&
+        connection.config?.['oauthGrantId'] === grantId &&
+        (connection.config?.['auth'] as { kind?: unknown; client?: unknown } | undefined)?.kind === 'oauth2' &&
+        (connection.config?.['auth'] as { kind?: unknown; client?: unknown } | undefined)?.client === 'airtable',
+      )
+      .sort((left, right) => left.id.localeCompare(right.id))
+    if (members.length !== required.length ||
+        members.some((connection, index) => connection.id !== required[index]) ||
+        !members.some((connection) => connection.id === target.id))
+      throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
+
+    for (const connection of members) {
+      if ((await repo.listSyncJobs(connection.id)).some((job) => job.state === 'running'))
+        throw new HttpError(409, 'SYNC_IN_PROGRESS', 'errors.syncInProgress')
+    }
+    const at = deps.now().toISOString()
+    // New token is persisted in the first encrypted vault entry before siblings;
+    // on partial failure the grant reader selects the newest rotated entry.
+    for (const connection of members)
+      await deps.runtime.vault.put(
+        repo,
+        {
+          workspaceId: repo.workspaceId,
+          connectionId: connection.id,
+          providerKey: connection.providerKey,
+        },
+        credentials,
+        at,
+      )
+
+    const outcomes = new Map<string, ActivatedSourceDto>()
+    for (const connection of members) {
+      const parsed = parseRestConfig(connection.config ?? {})
+      if (!parsed.ok) throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
+      deps.runtime.bindConnector(connection.id, createRestConnector({
+        config: parsed.value,
+        capabilities: connection.capabilities,
+        policy: deps.restEgress,
+        ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+        ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
+      }))
+      await repo.appendAudit({
+        id: randomUUID(), actorId, action: 'credential_changed',
+        targetType: 'connection', targetId: connection.id, at,
+        details: grantedScopeAuditDetails(grantedScopes),
+      })
+      const recovery = await enqueueRecovery(repo, connection, deps)
+      outcomes.set(connection.id, {
+        connection: connectionDto(recovery.connection, [], deps.now(), recovery.job),
+        jobId: recovery.job.id,
+        jobState: recovery.job.state,
+      })
+    }
+    return outcomes
+  })
+  const selected = updated.get(target.id)
+  if (!selected) throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
+  // Source DTO normally includes existing canonical records, not an empty preview.
+  return {
+    ...selected,
+    connection: connectionDto(
+      (await repo.getConnection(target.id)) ?? target,
+      await repo.listRecords(),
+      deps.now(),
+      (await repo.listSyncJobs(target.id)).find((job) => job.id === selected.jobId),
+    ),
+  }
+}
+
+/**
  * Stores a new vault payload on an existing source, audits it and queues the verification sync.
  * The connector is rebuilt, so no token cached from the old grant outlives the reconnect.
  */
