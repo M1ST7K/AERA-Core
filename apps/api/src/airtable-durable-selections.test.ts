@@ -89,6 +89,25 @@ describe('Airtable sealed OAuth selection across two API instances', () => {
     expect(await a.peek(selectionId, 'owner', recoveredAt)).toBeNull()
   })
 
+  it('renews a live lease without extending OAuth consent or letting a stale owner renew', async () => {
+    const { a, b, consent } = fixture()
+    const { selectionId } = await a.create(consent, start)
+    await a.rememberTables(selectionId, 'owner', FIRST, [table(1)], start)
+    const chosen = [{ baseId: FIRST, tableId: table(1).id }]
+    const acquired = await a.reserveBatch(selectionId, 'owner', chosen, start)
+    expect(await a.renewLease(selectionId, 'owner', acquired?.reservationKey, at(4)))
+      .toBe(true)
+    expect(await b.reserveBatch(selectionId, 'owner', chosen, at(6))).toBeNull()
+    expect((await b.peek(selectionId, 'owner', at(6)))?.expiresAt)
+      .toBe(start.getTime() + AIRTABLE_SELECTION_TTL_MS)
+    expect(await b.renewLease(selectionId, 'owner', 'wrong-fence', at(7))).toBe(false)
+    const replacement = await b.reserveBatch(selectionId, 'owner', chosen, at(9.1))
+    expect(replacement?.reservationKey).toBeDefined()
+    expect(await a.renewLease(selectionId, 'owner', acquired?.reservationKey, at(9.2)))
+      .toBe(false)
+    expect(await b.commit(selectionId, 'owner', replacement?.reservationKey)).toBe(true)
+  })
+
   it('keeps one grant across forty-one tables, nine chunks and eighteen simulated minutes', async () => {
     const { a, b, consent } = fixture()
     const { selectionId } = await a.create(consent, start)
