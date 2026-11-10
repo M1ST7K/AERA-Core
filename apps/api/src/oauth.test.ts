@@ -2219,6 +2219,66 @@ describe('api: generic oauth providers (ADR-018)', () => {
     }
   })
 
+  it('uses the rotated grant token for a later single-table selection under one consent', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH, true)
+    const start = await call<OAuthStartDto>(
+      owner, 'POST', '/workspaces/' + workspaceId + '/sources/oauth/airtable/start', {},
+    )
+    expect(start.status).toBe(200)
+    const consent = await call<{ selectionId: string; bases: Array<{ id: string }> }>(
+      owner, 'POST', '/sources/oauth/airtable/complete',
+      { code: 'air-five-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(consent.status).toBe(200)
+    for (const base of consent.body.bases) {
+      expect((await call(owner, 'GET',
+        '/sources/oauth/airtable/discovery/' + consent.body.selectionId +
+        '/tables/' + base.id)).status).toBe(200)
+    }
+    const [first, second] = AIRTABLE_FIVE_TABLES
+    expect(first).toBeDefined()
+    expect(second).toBeDefined()
+    const chosen = { baseId: first!.baseId, tableId: first!.tableId, entity: first!.entity }
+    const batch = await call<{ connected: number }>(
+      owner, 'POST', '/sources/oauth/airtable/select-batch',
+      { selectionId: consent.body.selectionId, tables: [chosen], keepOpen: true },
+    )
+    expect(batch.status).toBe(201)
+    expect(batch.body.connected).toBe(1)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const [source] = await repo.listConnections()
+    expect(source).toBeDefined()
+    const latest = await api.runtime.credentialStore(repo, source!).load()
+    await api.runtime.vault.put(repo, {
+      workspaceId, connectionId: source!.id, providerKey: source!.providerKey,
+    }, {
+      ...latest, accessToken: 'air-five-access-new', refreshToken: 'air-refresh-new',
+    }, now().toISOString())
+    try {
+      airtableTokenRotated.enabled = true
+      const selected = await call<{ source: { id: string } }>(
+        owner, 'POST', '/sources/oauth/airtable/select',
+        {
+          selectionId: consent.body.selectionId,
+          baseId: second!.baseId,
+          tableId: second!.tableId,
+          entity: second!.entity,
+        },
+      )
+      expect(selected.status).toBe(201)
+      expect(selected.body.source.id).not.toBe(source!.id)
+      const connections = await repo.listConnections()
+      expect(connections).toHaveLength(2)
+      expect(new Set(connections.map((item) => item.config?.['oauthGrantId'])).size).toBe(1)
+      for (const item of connections) {
+        const current = await api.runtime.credentialStore(repo, item).load()
+        expect(current['accessToken']).toBe('air-five-access-new')
+      }
+    } finally {
+      airtableTokenRotated.enabled = false
+    }
+  })
+
   it('persists the real 0/5 authorization failure and allows a no-new-consent retry', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH, true)
     const ws = '/workspaces/' + workspaceId
