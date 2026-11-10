@@ -51,6 +51,7 @@ import {
   isProductSalesRankingQuestion,
   isConnectedMoysklad,
   unverifiedProductSalesMessage,
+  productSalesCoverageDiagnostic,
 } from './ask-aera-product-coverage'
 import {
   answerMoyskladScope,
@@ -324,7 +325,20 @@ export async function answerWorkspaceQuestion(input: {
     // No source/provider identities are disclosed without the caller's intersection of grants.
     const connections = permitted ? await input.repo.listConnections() : []
     const moysklad = connections.filter(isConnectedMoysklad)
-    const answer = unverifiedProductSalesMessage(moysklad.length > 0, input.locale)
+    const coverage = permitted && input.actorRole &&
+      canRunAskReadTool(input.actorRole, 'products.sales_coverage')
+      ? await runAskReadTool({
+          repo: input.repo, role: input.actorRole, tool: 'products.sales_coverage',
+          at: input.at, ...(input.scopeReader ? { scopeReader: input.scopeReader } : {}),
+        })
+      : null
+    const evidence = coverage?.retailImportEvidence?.[0]
+    const answer = coverage
+      ? productSalesCoverageDiagnostic(
+          coverage.reason, input.locale,
+          evidence?.positions ?? [], evidence?.missingConsentCollections ?? [],
+        )
+      : unverifiedProductSalesMessage(moysklad.length > 0, input.locale)
     if (input.actorId) {
       await recordValueEvent(input.repo, {
         actorId: input.actorId,
