@@ -444,6 +444,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   getRecordByRef(connectionId: string, ref: ProviderRef): Promise<CanonicalRecord | undefined>
   saveRecord(record: CanonicalRecord): Promise<void>
   listRecords(): Promise<CanonicalRecord[]>
+  /** Tenant/source-scoped all-time canonical product-card COUNT only. No PII rows. */
+  countStoredProductCards(connectionId: string): Promise<number>
   /**
    * Count-only, database-scoped aggregate. Implementations MUST apply tenant,
    * connection, canonical type and time predicates before grouping; the Ask
@@ -1044,6 +1046,19 @@ export class MemoryTenantStore implements TenantStore {
         )
       },
       listRecords: async () => [...d.records.values()].map(clone),
+      countStoredProductCards: async (connectionId) => {
+        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
+            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+          throw new Error('Invalid product source scope')
+        let count = 0
+        for (const record of d.records.values()) {
+          if (record.workspaceId === workspaceId &&
+              record.connectionId === connectionId &&
+              record.canonicalType === 'product_or_service' && !record.deleted)
+            count += 1
+        }
+        return count
+      },
       aggregateCanonicalRecords: async (query) => {
         validateCanonicalCountQuery(query)
         const scope = new Set(query.connectionIds)

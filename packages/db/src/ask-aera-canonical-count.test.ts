@@ -52,12 +52,30 @@ describe('PostgreSQL-backed count-only Ask data plane', () => {
           connectionId: 'conn_one', canonicalType: 'order',
           providerEntityType: 'orders', providerEntityId: 'deleted',
           deleted: true, occurredAt: '2026-11-05T10:00:00.000Z' },
+        { ...base, id: 'product_old', workspaceId: 'ws_one',
+          connectionId: 'conn_one', canonicalType: 'product_or_service',
+          providerEntityType: 'products', providerEntityId: 'product_older_than_1_year',
+          occurredAt: '2022-01-15T10:00:00.000Z' },
+        { ...base, id: 'product_deleted', workspaceId: 'ws_one',
+          connectionId: 'conn_one', canonicalType: 'product_or_service',
+          providerEntityType: 'products', providerEntityId: 'product_deleted',
+          deleted: true, occurredAt: '2026-11-05T10:00:00.000Z' },
+        { ...base, id: 'product_foreign', workspaceId: 'ws_foreign',
+          connectionId: 'conn_foreign', canonicalType: 'product_or_service',
+          providerEntityType: 'products', providerEntityId: 'product_foreign',
+          occurredAt: '2026-11-05T10:00:00.000Z' },
         { ...base, id: 'foreign_1', workspaceId: 'ws_foreign',
           connectionId: 'conn_foreign', canonicalType: 'order',
           providerEntityType: 'orders', providerEntityId: 'foreign',
           occurredAt: '2026-11-05T10:00:00.000Z' },
       ])
       const repo = await new DrizzleTenantStore(pg.db as never).forWorkspace('ws_one')
+      // All-time, scoped product count must be correct even if cards predate
+      // the time-limited canonical aggregate query used by other Ask tools.
+      expect(await repo.countStoredProductCards('conn_one')).toBe(1)
+      expect(await repo.countStoredProductCards('conn_foreign')).toBe(0)
+      expect(await repo.countStoredProductCards('conn_missing')).toBe(0)
+      await expect(repo.countStoredProductCards('')).rejects.toThrow('Invalid product source scope')
       const result = await repo.aggregateCanonicalRecords({
         connectionIds: ['conn_one', 'conn_foreign'], from, to,
       })

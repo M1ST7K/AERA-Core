@@ -51,7 +51,6 @@ import {
   isProductSalesRankingQuestion,
   isConnectedMoysklad,
   moyskladCatalogQuestion,
-  storedMoyskladProductCount,
   unverifiedProductSalesMessage,
 } from './ask-aera-product-coverage'
 import {
@@ -357,8 +356,9 @@ export async function answerWorkspaceQuestion(input: {
       } else {
         const source = linked[0]!
         sources = sourceDtos([source])
-        const rows = await input.repo.listRecords()
-        const count = storedMoyskladProductCount(input.repo.workspaceId, source.id, rows)
+        // This answer scales with the source index, not with every tenant
+        // record (including Airtable/CRM PII) being loaded into Ask memory.
+        const count = await input.repo.countStoredProductCards(source.id)
         answer = input.locale === 'ru'
           ? 'По подключению МойСклад в AERA сохранено ' + count +
             ' активных канонических карточек товаров/услуг. Это количество записей, ' +

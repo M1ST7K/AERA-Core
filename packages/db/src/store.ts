@@ -1218,6 +1218,24 @@ export class DrizzleTenantStore implements TenantStore {
         ])
         return rows.map((row) => toRecord(row, identifiers.get(row.id) ?? []))
       },
+      async countStoredProductCards(connectionId) {
+        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
+            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+          throw new Error('Invalid product source scope')
+        // Database-scoped COUNT: no canonical attributes, identifiers or raw
+        // source records ever leave PostgreSQL for an Ask catalog count.
+        const [row] = await db.select({ total: count() })
+          .from(s.canonicalRecords).where(and(
+            W(s.canonicalRecords),
+            eq(s.canonicalRecords.connectionId, connectionId),
+            eq(s.canonicalRecords.canonicalType, 'product_or_service'),
+            eq(s.canonicalRecords.deleted, false),
+          ))
+        const total = Number(row?.total ?? 0)
+        if (!Number.isSafeInteger(total) || total < 0)
+          throw new Error('Invalid canonical product count')
+        return total
+      },
       async aggregateCanonicalRecords(query) {
         validateCanonicalCountQuery(query)
         // This SELECT never loads canonical attributes, identifiers, relations,
