@@ -471,6 +471,17 @@ function sourceError(error: unknown): never {
   throw error
 }
 
+/** The batch response must preserve Core-owned, normalized failure codes, never provider text.
+ * A generic thrown Error still receives an intentionally opaque safe fallback. */
+export function airtableBatchPublicErrorCode(error: unknown): string {
+  if (!(error instanceof HttpError)) return 'SOURCE_CONNECT_FAILED'
+  const code = error.code
+  if (['SOURCE_ALREADY_CONNECTED', 'ENTITLEMENT_EXCEEDED', 'MAPPING_INVALID',
+    'VALIDATION_FAILED', 'SOURCE_IDENTITY_UNVERIFIED', 'RATE_LIMITED',
+    'PERMISSION_DENIED'].includes(code)) return code
+  return /^SOURCE_[A-Z][A-Z0-9_]{0,70}$/.test(code) ? code : 'SOURCE_CONNECT_FAILED'
+}
+
 export async function authorizedWorkspace(
   deps: OAuthRouteDeps,
   userId: string,
@@ -1164,14 +1175,15 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           firstSourceId ??= activated.connection.id
           results.push({ baseId, tableId, status: 'connected', sourceId: activated.connection.id })
         } catch (error) {
-          const code = error instanceof HttpError ? error.code : 'SOURCE_CONNECT_FAILED'
+          // Core's normalized HttpError codes are explicitly safe diagnostic IDs.
+          // Never expose arbitrary Error.message, token, provider response or raw fields.
+          // Hiding MAPPING_INVALID / SOURCE_* here made all Airtable failures indistinguishable.
+          const code = airtableBatchPublicErrorCode(error)
           results.push({
             baseId,
             tableId,
             status: code === 'SOURCE_ALREADY_CONNECTED' ? 'already_connected' : 'failed',
-            code: ['SOURCE_ALREADY_CONNECTED', 'ENTITLEMENT_EXCEEDED'].includes(code)
-              ? code
-              : 'SOURCE_CONNECT_FAILED',
+            code,
           })
         }
       }
