@@ -173,6 +173,68 @@ describe('Airtable OAuth post-consent selection', () => {
     )
   })
 
+  it('honors supported Airtable base schema dimensions without truncating tables or fields', async () => {
+    const tables = Array.from({ length: 1_000 }, (_, i) => ({
+      id: 'tbl' + String(i).padStart(14, '0'),
+      name: 'Table ' + i,
+    }))
+    const fields = Array.from({ length: 500 }, (_, i) => ({
+      id: 'fld' + String(i).padStart(14, '0'),
+      name: 'Field ' + i,
+      type: 'singleLineText',
+    }))
+    tables[0] = { ...tables[0]!, fields } as (typeof tables)[number]
+    const transport = async (_request: SafeRequest) => ({
+      status: 200, headers: {}, bytes: 0, durationMs: 1, body: { tables },
+    })
+    const large = await listAirtableTables({
+      accessToken: 'synthetic', policy: {} as never, transport,
+    }, BASE)
+    expect(large).toHaveLength(1_000)
+    expect(large[0]?.fields).toHaveLength(500)
+    expect(large.at(-1)?.id).toBe('tbl00000000000999')
+
+    const extraTable = async (_request: SafeRequest) => ({
+      status: 200, headers: {}, bytes: 0, durationMs: 1,
+      body: { tables: [...tables, { id: 'tbl00000000001000', name: 'Too many' }] },
+    })
+    await expect(listAirtableTables({
+      accessToken: 'synthetic', policy: {} as never, transport: extraTable,
+    }, BASE)).rejects.toThrow('AIRTABLE_METADATA_INVALID')
+
+    const extraField = async (_request: SafeRequest) => ({
+      status: 200, headers: {}, bytes: 0, durationMs: 1,
+      body: { tables: [{ ...tables[0], fields: [...fields, {
+        id: 'fld00000000000500', name: 'Out of bounds', type: 'singleLineText',
+      }] }] },
+    })
+    await expect(listAirtableTables({
+      accessToken: 'synthetic', policy: {} as never, transport: extraField,
+    }, BASE)).rejects.toThrow('AIRTABLE_METADATA_INVALID')
+  })
+
+  it('reads 1500 accessible bases across pages without the obsolete 200-base limit', async () => {
+    const ids = Array.from({ length: 1_500 }, (_, i) => ({
+      id: 'app' + String(i).padStart(14, '0'), name: 'Base ' + i,
+    }))
+    const transport = async (request: SafeRequest) => {
+      const offset = Number(request.url.searchParams.get('offset') ?? '0')
+      return {
+        status: 200, headers: {}, bytes: 0, durationMs: 1,
+        body: {
+          bases: ids.slice(offset, offset + 100),
+          ...(offset + 100 < ids.length ? { offset: String(offset + 100) } : {}),
+        },
+      }
+    }
+    const bases = await listAirtableBases({
+      accessToken: 'synthetic', policy: {} as never, transport,
+    })
+    expect(bases).toHaveLength(1_500)
+    expect(bases[0]?.id).toBe('app00000000000000')
+    expect(bases.at(-1)?.id).toBe('app00000000001499')
+  })
+
   it('preserves only safe Airtable metadata HTTP status without exposing provider data', async () => {
     for (const status of [401, 403, 429, 503]) {
       const transport = async (_request: SafeRequest) => ({

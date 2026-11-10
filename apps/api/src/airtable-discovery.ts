@@ -14,9 +14,11 @@ export const AIRTABLE_SELECTION_TTL_MS = 10 * 60_000
 export const AIRTABLE_BASE_ID = /^app[A-Za-z0-9]{14}$/
 export const AIRTABLE_TABLE_ID = /^tbl[A-Za-z0-9]{14}$/
 const MAX_SELECTIONS = 128
-const MAX_BASES = 200
-const MAX_TABLES = 200
-const MAX_FIELDS_PER_TABLE = 300
+// Airtable's supported base schema can contain 1000 tables with 500 fields each.
+// Rejecting the 201st table / 301st field is an artificial importer failure.
+const MAX_BASES = 1_500
+const MAX_TABLES = 1_000
+const MAX_FIELDS_PER_TABLE = 500
 
 /** Machine-readable metadata status, without provider text, payload or token. */
 export class AirtableMetadataHttpError extends Error {
