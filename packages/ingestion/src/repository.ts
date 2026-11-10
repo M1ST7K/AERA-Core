@@ -754,7 +754,11 @@ export class MemoryTenantStore implements TenantStore {
 
   async createAirtableSelection(row: SealedAirtableSelection, now: Date): Promise<boolean> {
     for (const [key, value] of this.airtableSelections)
-      if (Date.parse(value.expiresAt) <= now.getTime()) this.airtableSelections.delete(key)
+      if (
+        Date.parse(value.expiresAt) <= now.getTime() &&
+        (!value.reservationKey || !value.reservedUntil ||
+          Date.parse(value.reservedUntil) <= now.getTime())
+      ) this.airtableSelections.delete(key)
     if (this.airtableSelections.size >= 128 || this.airtableSelections.has(row.selectionHash))
       return false
     this.airtableSelections.set(row.selectionHash, clone(row))

@@ -376,8 +376,16 @@ export class DrizzleTenantStore implements TenantStore {
     return this.db.transaction(async (tx) => {
       // Serialize capacity enforcement across API replicas; do not lock for network calls.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('airtable-selection-capacity'))`)
+      // An expiring consent may still have a legitimate in-flight batch. Never
+      // delete its ciphertext while the fenced reservation remains live.
       await tx.delete(s.airtablePendingSelections)
-        .where(lte(s.airtablePendingSelections.expiresAt, now.toISOString()))
+        .where(and(
+          lte(s.airtablePendingSelections.expiresAt, now.toISOString()),
+          or(
+            isNull(s.airtablePendingSelections.reservationKey),
+            lte(s.airtablePendingSelections.reservedUntil, now.toISOString()),
+          ),
+        ))
       const [total] = await tx.select({ total: count() }).from(s.airtablePendingSelections)
       if ((total?.total ?? 0) >= 128) return false
       const inserted = await tx.insert(s.airtablePendingSelections).values(row)
