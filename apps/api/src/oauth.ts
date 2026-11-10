@@ -1181,7 +1181,6 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const grant = await airtableSelections.reserveBatch(selectionId, userId, entries, deps.now())
     if (!grant) throw invalidSelection()
 
-    const workspace = await repo.getWorkspace()
     const results: Array<{
       baseId: string
       tableId: string
@@ -1190,10 +1189,12 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       code?: string
     }> = []
     let firstSourceId: string | null = null
-    // The grant owns the pacing clock even when this is chunk 21 or a retry.
-    // Stable across retries of the same consented selection, never per HTTP request.
+    // The shared grant ID is stable across independently handled chunks and
+    // retries; actual provider reads use the PostgreSQL per-base rate gate.
     const sharedOauthGrantId = grant.sharedOauthGrantId
     try {
+      // A failed workspace read must still release the fenced reservation.
+      const workspace = await repo.getWorkspace()
       // The OAuth selection is user-bound and every request is limited to
       // 20 provider-authorized tables; across requests the same grant may
       // own more sources without multiplying refresh token writes.
