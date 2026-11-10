@@ -197,7 +197,7 @@ export async function listAirtableTables(
   })
 }
 
-type PendingAirtableGrant = {
+export type PendingAirtableGrant = {
   /** One token family per verified consent, including a no-success selection retry. */
   sharedOauthGrantId: string
   /** One per-consent per-base throttle, carried across all 20-row chunks and retries. */
@@ -212,6 +212,7 @@ type PendingAirtableGrant = {
   tables: Record<string, AirtableTable[]>
   expiresAt: number
   reservedBy?: string
+  reservationKey?: string
 }
 
 function sameUser(left: string, right: string) {
@@ -232,7 +233,7 @@ export class PendingAirtableSelections {
   create(
     grant: Omit<
       PendingAirtableGrant,
-      'tables' | 'expiresAt' | 'reservedBy' | 'sharedOauthGrantId' | 'paceProbe'
+      'tables' | 'expiresAt' | 'reservedBy' | 'reservationKey' | 'sharedOauthGrantId' | 'paceProbe'
     >,
     now: Date,
   ) {
@@ -273,6 +274,7 @@ export class PendingAirtableSelections {
     )
       return null
     item.reservedBy = userId
+    item.reservationKey = randomBytes(24).toString('base64url')
     return item
   }
 
@@ -300,12 +302,14 @@ export class PendingAirtableSelections {
       seen.add(key)
     }
     item.reservedBy = userId
+    item.reservationKey = randomBytes(24).toString('base64url')
     return item
   }
 
-  commit(id: string, userId: string) {
+  commit(id: string, userId: string, reservationKey?: string) {
     const item = this.items.get(id)
-    if (!item?.reservedBy || !sameUser(item.reservedBy, userId)) return false
+    if (!item?.reservedBy || !sameUser(item.reservedBy, userId) ||
+      (reservationKey !== undefined && item.reservationKey !== reservationKey)) return false
     this.items.delete(id)
     return true
   }
@@ -316,12 +320,14 @@ export class PendingAirtableSelections {
    * only a newly activated source may renew the owner-bound selection. Failed,
    * duplicate, foreign or idle requests cannot prolong the credential grant.
    */
-  release(id: string, userId: string, connectedAt?: Date) {
+  release(id: string, userId: string, connectedAt?: Date, reservationKey?: string) {
     const item = this.items.get(id)
-    if (!item?.reservedBy || !sameUser(item.reservedBy, userId)) return false
+    if (!item?.reservedBy || !sameUser(item.reservedBy, userId) ||
+      (reservationKey !== undefined && item.reservationKey !== reservationKey)) return false
     if (connectedAt && Number.isFinite(connectedAt.getTime()))
       item.expiresAt = Math.max(item.expiresAt, connectedAt.getTime() + AIRTABLE_SELECTION_TTL_MS)
     delete item.reservedBy
+    delete item.reservationKey
     return true
   }
 }

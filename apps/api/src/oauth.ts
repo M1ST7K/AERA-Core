@@ -73,9 +73,8 @@ import {
   airtablePrimaryLabelField,
   listAirtableBases,
   listAirtableTables,
-  PendingAirtableSelections,
-  createAirtableBatchPacer,
 } from './airtable-discovery'
+import { DurableAirtableSelections } from './airtable-durable-selections'
 import { listGoogleAnalyticsProperties } from './google-analytics'
 import {
   listYandexMetricaCounters,
@@ -557,7 +556,10 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
   const googleSelections = new PendingGoogleAnalyticsSelections()
   const googleDiscoveries = new PendingGoogleAnalyticsDiscoveries()
-  const airtableSelections = new PendingAirtableSelections()
+  const airtableSelections = new DurableAirtableSelections(
+    deps.runtime.store,
+    deps.runtime.vault,
+  )
   const metricaSelections = new PendingYandexMetricaSelections()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
@@ -930,7 +932,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   app.get('/sources/oauth/airtable/discovery/:selectionId', async (c) => {
     const userId = await deps.requireUser(c)
     const id = c.req.param('selectionId')
-    const pending = airtableSelections.peek(id, userId, deps.now())
+    const pending = await airtableSelections.peek(id, userId, deps.now())
     if (!pending) throw invalidSelection()
     await authorizedWorkspace(deps, userId, pending.workspaceId)
     return c.json({
@@ -946,7 +948,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const id = c.req.param('selectionId')
     const baseId = c.req.param('baseId')
-    const pending = airtableSelections.peek(id, userId, deps.now())
+    const pending = await airtableSelections.peek(id, userId, deps.now())
     if (
       !pending ||
       !AIRTABLE_BASE_ID.test(baseId) ||
@@ -968,7 +970,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       ).catch(() => {
         throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
       })
-      if (!airtableSelections.rememberTables(id, userId, baseId, tables, deps.now()))
+      if (!await airtableSelections.rememberTables(id, userId, baseId, tables, deps.now()))
         throw invalidSelection()
     }
     return c.json({ selectionId: id, baseId, tables })
@@ -1007,10 +1009,10 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       ].includes(entity)
     )
       throw invalidSelection()
-    const pending = airtableSelections.peek(selectionId, userId, deps.now())
+    const pending = await airtableSelections.peek(selectionId, userId, deps.now())
     if (!pending) throw invalidSelection()
     const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
-    const grant = airtableSelections.reserve(selectionId, userId, baseId, tableId, deps.now())
+    const grant = await airtableSelections.reserve(selectionId, userId, baseId, tableId, deps.now())
     if (!grant) throw invalidSelection()
     try {
       const table = grant.tables[baseId]?.find((item) => item.id === tableId)
@@ -1077,7 +1079,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             )
       }
       const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate, true)
-      if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
+      if (!await airtableSelections.commit(selectionId, userId, grant.reservationKey)) throw invalidSelection()
       return c.json(
         {
           workspaceId: grant.workspaceId,
@@ -1086,7 +1088,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         201,
       )
     } catch (error) {
-      airtableSelections.release(selectionId, userId)
+      await airtableSelections.release(selectionId, userId, undefined, grant.reservationKey)
       throw error
     }
   })
@@ -1158,7 +1160,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (selected.some((item) => item === null))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
     const entries = selected.filter((item): item is NonNullable<typeof item> => item !== null)
-    const pending = airtableSelections.peek(selectionId, userId, deps.now())
+    const pending = await airtableSelections.peek(selectionId, userId, deps.now())
     if (!pending) throw invalidSelection()
     const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
     if (
@@ -1175,7 +1177,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       throw invalidSelection()
     // Renewals must target a single existing dataset. Batch activation never mutates that source.
     if (pending.reconnectId) throw invalidSelection()
-    const grant = airtableSelections.reserveBatch(selectionId, userId, entries, deps.now())
+    const grant = await airtableSelections.reserveBatch(selectionId, userId, entries, deps.now())
     if (!grant) throw invalidSelection()
 
     const workspace = await repo.getWorkspace()
@@ -1331,8 +1333,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         const progressAt = results.some((result) => result.status === 'connected')
           ? deps.now()
           : undefined
-        if (!airtableSelections.release(selectionId, userId, progressAt)) throw invalidSelection()
-      } else if (!airtableSelections.commit(selectionId, userId)) {
+        if (!await airtableSelections.release(selectionId, userId, progressAt, grant.reservationKey)) throw invalidSelection()
+      } else if (!await airtableSelections.commit(selectionId, userId, grant.reservationKey)) {
         throw invalidSelection()
       }
       return c.json(
@@ -1346,10 +1348,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     } catch (error) {
       // A post-activation bookkeeping failure must not discard progress when
       // a retry still needs the original OAuth grant and token family.
-      airtableSelections.release(
+      await airtableSelections.release(
         selectionId,
         userId,
         results.some((result) => result.status === 'connected') ? deps.now() : undefined,
+        grant.reservationKey,
       )
       throw error
     }
@@ -1492,7 +1495,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
         })
         if (!bases.length) throw new HttpError(422, 'AIRTABLE_NO_BASES', 'errors.validation')
-        const selection = airtableSelections.create(
+        const selection = await airtableSelections.create(
           {
             workspaceId: state.w,
             userId,
