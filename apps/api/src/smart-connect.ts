@@ -268,7 +268,9 @@ export function registerSmartConnectRoutes(app: Hono<Env>, deps: SmartConnectDep
     // A direct webhook attempt may complete only after a verified secret-bearing delivery.
     if (
       attempt.method === 'integrator' ||
-      (attempt.method === 'webhook' && !connection.health.lastWebhookAt)
+      (attempt.method === 'webhook' &&
+        (!connection.health.lastWebhookAt ||
+          Date.parse(connection.health.lastWebhookAt) < Date.parse(attempt.createdAt)))
     )
       throw new HttpError(409, 'CONNECT_ATTEMPT_UNVERIFIED', 'errors.connectAttemptInvalid')
     const linked = await repo.transitionConnectAttempt(attempt.id, {
