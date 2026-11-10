@@ -46,7 +46,7 @@ describe('Airtable activation TypeError server diagnostics', () => {
       '    at fetch (https://provider.invalid?token=secret)',
       '    at app (src/values.ts:42:7)',
       '    at unsafe (oauth.js:21:3) token=secret',
-    ].join('\\n')
+    ].join('\n')
     const detail = airtableBatchTypeErrorDiagnostic(failure, 'persistence')
     expect(detail).toEqual({
       kind: 'TypeError',
