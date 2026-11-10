@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { MVP_ENTITLEMENTS } from '@aera/domain'
 import { createPgliteDb, DrizzleTenantStore } from './index'
