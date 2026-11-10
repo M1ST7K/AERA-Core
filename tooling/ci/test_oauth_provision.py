@@ -81,6 +81,23 @@ class OAuthProvisionTests(unittest.TestCase):
             module.provision('yandex_metrica', 'yandexMetricaClientID012345678901', self.path, lambda _: 'abc\\nINJECTED=true')
         self.assertEqual(self.path.read_bytes(), original)
 
+
+    def test_planfix_provisions_confidential_client_with_exact_callback(self):
+        self.capture('planfix', 'pf-client_0123-abc', 'planfix-secr+/et==')
+        contents = self.path.read_text()
+        self.assertIn('PLANFIX_CLIENT_ID=pf-client_0123-abc', contents)
+        self.assertIn('PLANFIX_CLIENT_SECRET=planfix-secr+/et==', contents)
+        self.assertIn('PLANFIX_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/planfix', contents)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+
+    def test_planfix_rejects_env_injection_without_writing(self):
+        original = self.path.read_bytes()
+        for malicious in ('line\nINJECTED=1', 'secret$ENV', 'secret with spaces'):
+            with self.subTest(malicious=malicious):
+                with self.assertRaisesRegex(ValueError, 'Client Secret format'):
+                    module.provision('planfix', 'pf-client_0123-abc', self.path, lambda _: malicious)
+                self.assertEqual(self.path.read_bytes(), original)
+
     def test_refresh_overwrites_one_provider_and_preserves_others(self):
         aid = '15c5b474-a140-4eb0-ba73-dc46e4ac61a5'
         self.capture('airtable', aid, 'a' * 64)

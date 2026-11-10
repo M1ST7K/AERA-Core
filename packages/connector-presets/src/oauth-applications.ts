@@ -1,5 +1,6 @@
 import { AIRTABLE_OAUTH_APPLICATION } from './airtable-oauth'
 import { SHOPIFY_OAUTH_APPLICATION } from './shopify-oauth'
+import { PLANFIX_OAUTH_APPLICATION } from './planfix-oauth'
 
 /**
  * Provider-owned declarations for the generic integration runtime.
@@ -9,4 +10,5 @@ import { SHOPIFY_OAUTH_APPLICATION } from './shopify-oauth'
 export const CONNECTOR_OAUTH_APPLICATIONS = {
   [AIRTABLE_OAUTH_APPLICATION.id]: AIRTABLE_OAUTH_APPLICATION.provider,
   [SHOPIFY_OAUTH_APPLICATION.id]: SHOPIFY_OAUTH_APPLICATION.provider,
+  [PLANFIX_OAUTH_APPLICATION.id]: PLANFIX_OAUTH_APPLICATION.provider,
 } as const
