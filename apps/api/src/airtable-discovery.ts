@@ -11,6 +11,14 @@ export type AirtableTable = {
 }
 export const AIRTABLE_FIELD_ID = /^fld[A-Za-z0-9]{14}$/
 export const AIRTABLE_SELECTION_TTL_MS = 10 * 60_000
+/** Durable member bound across repeated <=20-table requests within one OAuth consent. */
+export const MAX_AIRTABLE_GRANT_SOURCES = 40
+
+export function airtableGrantCanFit(activeCount: number, additionalCount: number): boolean {
+  return Number.isInteger(activeCount) && Number.isInteger(additionalCount) &&
+    activeCount >= 0 && additionalCount >= 0 &&
+    activeCount + additionalCount <= MAX_AIRTABLE_GRANT_SOURCES
+}
 export const AIRTABLE_BASE_ID = /^app[A-Za-z0-9]{14}$/
 export const AIRTABLE_TABLE_ID = /^tbl[A-Za-z0-9]{14}$/
 const MAX_SELECTIONS = 128

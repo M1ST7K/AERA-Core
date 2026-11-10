@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   AIRTABLE_SELECTION_TTL_MS,
+  MAX_AIRTABLE_GRANT_SOURCES,
+  airtableGrantCanFit,
   AirtableMetadataHttpError,
   listAirtableBases,
   listAirtableTables,
@@ -25,6 +27,17 @@ function grant() {
 }
 
 describe('Airtable OAuth post-consent selection', () => {
+  it('bounds one rotating grant across sequential batches, not just each HTTP request', () => {
+    expect(MAX_AIRTABLE_GRANT_SOURCES).toBe(40)
+    expect(airtableGrantCanFit(0, 20)).toBe(true)
+    expect(airtableGrantCanFit(20, 20)).toBe(true)
+    expect(airtableGrantCanFit(40, 0)).toBe(true)
+    expect(airtableGrantCanFit(40, 1)).toBe(false)
+    expect(airtableGrantCanFit(21, 20)).toBe(false)
+    expect(airtableGrantCanFit(-1, 20)).toBe(false)
+    expect(airtableGrantCanFit(3.5, 1)).toBe(false)
+  })
+
   it('chooses only the provider-declared authorized primary text field as a display label', async () => {
     const primaryFieldId = 'fld11111111111111'
     const statusFieldId = 'fld22222222222222'

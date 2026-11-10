@@ -58,6 +58,7 @@ import { enqueueSyncJob, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { STALE_AFTER_SECONDS } from '@aera/metrics'
 import type { Context, Hono } from 'hono'
+import { MAX_AIRTABLE_GRANT_SOURCES } from './airtable-discovery'
 import { HttpError, jsonObject, type Env } from './http'
 import { connectionDto, issueDto, latestJobs, sourceDescription, syncJobDto } from './present'
 import { RateLimiter } from './rate-limit'
@@ -279,7 +280,7 @@ export async function replaceAirtableGrantCredentials(
   if (typeof grantId !== 'string' ||
       !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(grantId) ||
       target.workspaceId !== repo.workspaceId || expectedMemberIds.length < 2 ||
-      expectedMemberIds.length > 20)
+      expectedMemberIds.length > MAX_AIRTABLE_GRANT_SOURCES)
     throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
 
   const required = [...expectedMemberIds].sort()

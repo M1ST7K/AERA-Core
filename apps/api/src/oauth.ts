@@ -68,6 +68,8 @@ import {
   AIRTABLE_BASE_ID,
   AIRTABLE_TABLE_ID,
   AIRTABLE_FIELD_ID,
+  MAX_AIRTABLE_GRANT_SOURCES,
+  airtableGrantCanFit,
   AirtableMetadataHttpError,
   airtableFieldMappingAuthorized,
   airtablePrimaryLabelField,
@@ -1169,6 +1171,25 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     // Stable across retries of the same consented selection, never per HTTP request.
     const sharedOauthGrantId = grant.sharedOauthGrantId
     try {
+      // Bound a grant across *all* its sequential <=20-table chunks. Without
+      // this the group refresh/re-consent fanout could grow without any limit.
+      const active = (await repo.listConnections()).filter((connection) =>
+        connection.health.status !== 'disconnected' &&
+        connection.providerKey === 'rest-api' &&
+        connection.config?.['template'] === AIRTABLE_PROVIDER,
+      )
+      const members = active.filter((connection) =>
+        connection.config?.['oauthGrantId'] === sharedOauthGrantId,
+      )
+      const newCount = entries.filter((entry) => !active.some((connection) =>
+        Array.isArray(connection.config?.['resources']) &&
+        connection.config['resources'].some((resource) =>
+          resource !== null && typeof resource === 'object' && !Array.isArray(resource) &&
+          (resource as { path?: unknown }).path === '/' + entry.baseId + '/' + entry.tableId,
+        ),
+      )).length
+      if (!airtableGrantCanFit(members.length, newCount))
+        throw new HttpError(422, 'AIRTABLE_SELECTION_LIMIT', 'errors.validation')
       for (const { baseId, tableId, entity, amountField, statusField } of entries) {
         try {
           // The durable PostgreSQL unique index prevents races; this read also makes
@@ -1821,7 +1842,7 @@ async function verifyAirtableGroupConsent(
     if (!byBase.has(pair[1])) byBase.set(pair[1], new Set())
     byBase.get(pair[1])!.add(pair[2])
   }
-  if (members.length > 20 || byBase.size > 20)
+  if (members.length > MAX_AIRTABLE_GRANT_SOURCES || byBase.size > MAX_AIRTABLE_GRANT_SOURCES)
     throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
 
   const pace = createAirtableBatchPacer()
