@@ -47,7 +47,7 @@ image under a timestamped rollback tag. Success requires healthy API/worker and 
 
 `~/.config/aera/runtime.env` (mode 600) always carries `AERA_OAUTH_STATE_SECRET` and the Google
 Analytics client. Every other OAuth application (amoCRM, Kommo, Bitrix24, Yandex Direct, Yandex Metrica,
-VK Ads, Google Ads, HubSpot, Pipedrive, Zendesk Sell, Keap, Ecwid, Meta Ads, Airtable, Shopify, Planfix) is optional: add its
+VK Ads, Google Ads, HubSpot, Pipedrive, Zendesk Sell, Keap, Ecwid, Meta Ads, Airtable, Shopify, Planfix, Intercom) is optional: add its
 `<PREFIX>_CLIENT_ID`, `_CLIENT_SECRET` and `_REDIRECT_URI` together, plus
 `GOOGLE_ADS_DEVELOPER_TOKEN` for Google Ads. The helper copies complete sets to the API and worker,
 names the enabled clients in its log, and stops before any Docker call on a partial set. The site
@@ -66,6 +66,20 @@ WooCommerce needs no application: set `WOOCOMMERCE_CALLBACK_URL`
 (`https://<api host>/v1/sources/oauth/woocommerce/keys`) and `WOOCOMMERCE_RETURN_URL`
 (`https://<site>/api/connect/callback/woocommerce`) together. They reach the API only. The store
 posts a read-only key to the callback after the owner approves AERA in WooCommerce.
+
+For Intercom, the owner enters the Client ID via trusted interactive SSH as `aera-deploy`:
+`cd /srv/aera && python3 infra/deploy/provision_oauth_credentials.py intercom
+'<client_id>'`. The secret prompt is hidden; the protected file
+`/home/aera-deploy/.config/aera/runtime.env` is mode 0600. The script supplies exact redirect
+`https://aera-platform.ru/api/connect/callback/intercom`; the deploy helper
+forwards only a complete `INTERCOM_*` triplet to API and worker. This does not deploy.
+Never send credentials via chat, GitHub or Obsidian. Intercom read-only
+contacts requires "Read and list users and companies"; verification of the
+workspace identity at GET /me additionally requires "Read admins".
+Select the correct authorization and API region for every customer.
+Intercom does not document a refresh token for this integration; a rejected
+access-only grant requires renewed consent. An Intercom DEV app is not a
+reviewed public app.
 
 ## Failure
 

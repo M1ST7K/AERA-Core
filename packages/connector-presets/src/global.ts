@@ -14,6 +14,7 @@ import {
   adChannelFields,
   adUtmMap,
 } from './compile'
+import { intercomApiOrigin } from './intercom-oauth'
 import type { ApiPreset, Preset } from './types'
 
 /**
@@ -1425,17 +1426,38 @@ const intercom: ApiPreset = {
     'Contacts: leads as leads, users as customers.',
   ),
   fields: [
+    {
+      key: 'region',
+      label: L('Регион данных Intercom', 'Intercom data region'),
+      help: L(
+        'Выберите регион workspace: США, Европа или Австралия. Для Google входа регион должен совпадать.',
+        'Choose the workspace region: US, Europe or Australia. Google sign-in needs the matching region.',
+      ),
+      options: [
+        { value: 'us', label: L('США', 'US') },
+        { value: 'eu', label: L('Европа', 'Europe') },
+        { value: 'au', label: L('Австралия', 'Australia') },
+      ],
+      default: 'us',
+    },
     secret(
       'token',
       'token',
       L('Access token', 'Access token'),
       L(
-        'Developer Hub → ваше приложение → Configure → Authentication → Access token (права Read contacts).',
-        'Developer Hub → your app → Configure → Authentication → Access token (Read contacts).',
+        'Developer Hub → ваше приложение → Configure → Authentication → Access token (права только на чтение).',
+        'Developer Hub → your app → Configure → Authentication → Access token (read-only permissions).',
       ),
     ),
   ],
-  build: () => {
+  account: ['region'],
+  manualTokenAllowed: false,
+  oauth: {
+    client: 'intercom',
+    tokenRequest: { grantTypeParam: false, redirectUriParam: false },
+    tokenResponse: { refreshTokenPath: false, expiresInPath: false },
+  },
+  build: (values) => {
     const contacts = (key: string, entityType: string, role: string) => ({
       key,
       entityType,
@@ -1454,7 +1476,7 @@ const intercom: ApiPreset = {
       recordFilter: { path: 'role', values: [role] },
     })
     return {
-      baseUrl: 'https://api.intercom.io',
+      baseUrl: intercomApiOrigin(values['region']),
       auth: { kind: 'bearer' },
       staticHeaders: { 'Intercom-Version': '2.11' },
       resources: [contacts('users', 'customer', 'user'), contacts('leads', 'lead', 'lead')],

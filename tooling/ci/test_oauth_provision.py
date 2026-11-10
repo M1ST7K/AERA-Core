@@ -98,6 +98,25 @@ class OAuthProvisionTests(unittest.TestCase):
                     module.provision('planfix', 'pf-client_0123-abc', self.path, lambda _: malicious)
                 self.assertEqual(self.path.read_bytes(), original)
 
+
+    def test_intercom_provisions_exact_callback_and_preserves_other_keys(self):
+        cid = 'fa086577-6da6-49b5-a338-111111111111'
+        self.capture('intercom', cid, 'intercom-fixture-secret_+/==')
+        contents = self.path.read_text()
+        self.assertIn('INTERCOM_CLIENT_ID=' + cid, contents)
+        self.assertIn('INTERCOM_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/intercom', contents)
+        self.assertIn('OTHER_SECRET=synthetic', contents)
+        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+
+    def test_intercom_rejects_secret_injection_without_writing(self):
+        original = self.path.read_bytes()
+        cid = 'fa086577-6da6-49b5-a338-111111111111'
+        for value in ('line\nBAD=1', 'secret$INJECT', 'space in secret'):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, 'Client Secret format'):
+                    module.provision('intercom', cid, self.path, lambda _: value)
+                self.assertEqual(self.path.read_bytes(), original)
+
     def test_refresh_overwrites_one_provider_and_preserves_others(self):
         aid = '15c5b474-a140-4eb0-ba73-dc46e4ac61a5'
         self.capture('airtable', aid, 'a' * 64)

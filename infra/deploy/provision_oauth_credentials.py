@@ -28,6 +28,8 @@ PROVIDERS = {
     # Planfix does not document fixed credential lengths. Accept opaque ASCII tokens,
     # but exclude whitespace, interpolation and line breaks from Docker env values.
     'planfix': (r'[A-Za-z0-9._~:-]{1,256}', r'[A-Za-z0-9._~+/=-]{1,512}'),
+    # Intercom uses UUID Client IDs and opaque ASCII secrets; exclude dotenv injection.
+    'intercom': (r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', r'[A-Za-z0-9._~+/=-]{8,512}'),
 }
 
 

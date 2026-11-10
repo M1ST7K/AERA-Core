@@ -210,6 +210,67 @@ describe('all-resource catalog scope identity', () => {
 })
 
 describe('authenticated account verification', () => {
+
+  it('binds Intercom OAuth to authenticated app.id_code and requires the matching data region', async () => {
+    const policy = {} as never
+    const oauth = config('intercom', 'https://api.eu.intercom.io', '/contacts', {
+      auth: { kind: 'oauth2', client: 'intercom' },
+    })
+    const calls: Array<{ url: URL; headers: Readonly<Record<string, string>> }> = []
+    const response = (region: unknown, id: unknown, status = 200): RestTransport =>
+      async (req) => {
+        calls.push(req)
+        return {
+          status,
+          body: {
+            type: 'admin',
+            id: 'representative_1',
+            app: { type: 'app', id_code: id, region },
+          },
+          headers: {},
+          bytes: 0,
+          durationMs: 0,
+        }
+      }
+    expect(catalogDatasetIdentity(oauth)).toBeUndefined()
+    const trusted = response('EU', 'workspace_Alpha')
+    expect(await verifiedRemoteAccountIdentity(oauth, { accessToken: 'token-one' }, policy, trusted))
+      .toBe('account:intercom:eu:workspace_Alpha')
+    expect(await verifiedRemoteAccountIdentity(oauth, { accessToken: 'token-two' }, policy, trusted))
+      .toBe('account:intercom:eu:workspace_Alpha')
+    expect(calls[0]?.url.href).toBe('https://api.eu.intercom.io/me')
+    expect(calls[0]?.headers['authorization']).toBe('Bearer token-one')
+    expect(await reconnectMatchesAccount(
+      oauth, 'rest-api:account:intercom:eu:workspace_Alpha', undefined,
+      { accessToken: 'new-token' }, policy, trusted,
+    )).toBe(true)
+    expect(await reconnectMatchesAccount(
+      oauth, 'rest-api:account:intercom:eu:workspace_Alpha', undefined,
+      { accessToken: 'other-token' }, policy, response('EU', 'workspace_Foreign'),
+    )).toBe(false)
+    for (const [region, id, status] of [
+      ['US', 'workspace_Alpha', 200],
+      ['EU', '../../evil', 200],
+      ['EU', 'workspace_Alpha', 403],
+      [undefined, 'workspace_Alpha', 200],
+    ] as const)
+      await expect(
+        verifiedRemoteAccountIdentity(oauth, { accessToken: 'token' }, policy, response(region, id, status)),
+      ).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+    await expect(
+      verifiedRemoteAccountIdentity(
+        { ...oauth, baseUrl: 'https://api.eu.intercom.io.evil.test' },
+        { accessToken: 'token' }, policy, trusted,
+      ),
+    ).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+    await expect(
+      verifiedRemoteAccountIdentity(
+        { ...oauth, auth: { kind: 'oauth2', client: 'pipedrive' } },
+        { accessToken: 'token' }, policy, trusted,
+      ),
+    ).rejects.toBeInstanceOf(AccountIdentityVerificationError)
+  })
+
   it('binds Pipedrive OAuth and API-key users to the verified company ID, not a mutable host', async () => {
     const policy = {} as never
     const seen: Array<{ url: URL; headers: Readonly<Record<string, string>> }> = []
