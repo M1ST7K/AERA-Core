@@ -6,6 +6,9 @@ export function asksForMetricaData(message: string): boolean {
   if (!message.trim() || message.length > 500) return false
   if (!/(?:яндекс\s*метрик|метрик[аиеуы]|yandex[\s._-]*metrica|metrica)/iu.test(message))
     return false
+  // Never answer a sales/revenue/order question with traffic counters.
+  if (/(?:продаж|выручк|доход|товар|заказ|покупк|оплат|profit|revenu|sales|orders?|purchases?)/iu.test(message))
+    return false
   // A multi-provider investigation should use the general source router.
   return !/(?:мой\s*склад|moysklad|airtable|ga4|google\s*analytics)/iu.test(message)
 }
