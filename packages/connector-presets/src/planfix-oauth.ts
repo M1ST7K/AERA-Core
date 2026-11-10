@@ -6,11 +6,10 @@ import { PresetError } from './compile'
  * probe: the OAuth callback must never authorize a request to an arbitrary origin.
  *
  * The legacy API-key form also accepts a short account name. Preserve the former
- * .planfix.ru default so previously saved manual-account configurations are unchanged; the OAuth exchange always supplies an explicit account_url
- * and never uses that fallback.
+ * .planfix.ru default so previously saved manual-account configurations are unchanged; the OAuth exchange always supplies an explicit account_url and never uses that fallback.
  */
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
-const ACCOUNT_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.planfix\.(?:com|ru|nl)$/
+const ACCOUNT_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.planfix\.(?:com|ru|ua|nl)$/
 
 export function planfixRestAccountHost(input: string | undefined): string {
   const invalid = () => new PresetError({ account: 'INVALID_PLANFIX_ACCOUNT_URL' })
