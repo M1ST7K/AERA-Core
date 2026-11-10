@@ -882,6 +882,7 @@ export class DrizzleTenantStore implements TenantStore {
             baseId,
             nextAt: new Date(now).toISOString(),
             blockedUntil: new Date(0).toISOString(),
+            lastStartedAt: new Date(0).toISOString(),
           }).onConflictDoNothing()
           const [row] = await tx.select().from(budget)
             .where(eq(budget.baseId, baseId)).for('update')
@@ -901,12 +902,28 @@ export class DrizzleTenantStore implements TenantStore {
           // Any number of independent workers may reserve; only the short DB
           // transaction uses a pool connection. Network calls never hold it.
           await sleepUntil(await reserve())
-          // A 429 might have arrived AFTER this slot was reserved. Rebook under
-          // the new cooldown instead of stampeding the provider at expiry.
-          const [latest] = await db.select({ blockedUntil: budget.blockedUntil })
-            .from(budget).where(eq(budget.baseId, baseId))
-          if (!latest) throw new Error('Airtable request budget unavailable')
-          if (Date.parse(latest.blockedUntil) > Date.now()) continue
+          // Reservations prevent ordinary contention, but a paused worker can
+          // wake with an EXPIRED reservation. Claim actual HTTP dispatch in a
+          // second tiny transaction so delayed requests cannot start in a burst.
+          for (;;) {
+            const delayedUntil = await db.transaction(async (tx) => {
+              const [row] = await tx.select().from(budget)
+                .where(eq(budget.baseId, baseId)).for('update')
+              if (!row) throw new Error('Airtable request budget unavailable')
+              const actualNext = Math.max(
+                Date.parse(row.blockedUntil),
+                Date.parse(row.lastStartedAt) + 230,
+              )
+              const now = Date.now()
+              if (actualNext > now) return actualNext
+              await tx.update(budget)
+                .set({ lastStartedAt: new Date(now).toISOString() })
+                .where(eq(budget.baseId, baseId))
+              return null
+            })
+            if (delayedUntil === null) break
+            await sleepUntil(delayedUntil)
+          }
           const response = await send()
           if (response.status === 429) {
             await db.transaction(async (tx) => {

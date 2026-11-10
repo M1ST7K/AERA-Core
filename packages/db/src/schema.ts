@@ -2179,4 +2179,6 @@ export const airtableRequestBudgets = pgTable('airtable_request_budgets', {
   baseId: text('base_id').primaryKey(),
   nextAt: tstz('next_at').notNull(),
   blockedUntil: tstz('blocked_until').notNull(),
+  /** Actual last HTTP dispatch, not just an allocated future reservation. */
+  lastStartedAt: tstz('last_started_at').notNull(),
 })
