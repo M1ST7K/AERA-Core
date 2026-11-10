@@ -95,6 +95,7 @@ import {
   oauthPkceVerifier,
 } from './oauth-generic'
 import { RateLimiter } from './rate-limit'
+import { airtableProbeTransport } from './airtable-probe-gate'
 import { registerSmartConnectRoutes } from './smart-connect'
 import {
   activateRestSource,
@@ -1796,7 +1797,7 @@ async function activateGenericPreset(
   context: Record<string, string> = {},
   options: GenericActivationOptions = {},
 ): Promise<ActivatedSourceDto> {
-  const { preset, draft } = await probeGenericPreset(deps, provider, credentials, values, context)
+  const { preset, draft } = await probeGenericPreset(deps, provider, credentials, values, context, repo)
   return activateRestSource(repo, deps, {
     draft,
     secrets: {},
@@ -1906,7 +1907,7 @@ async function reconnectGenericPreset(
   grantedScopes?: readonly string[],
 ): Promise<ActivatedSourceDto> {
   const { connection, config } = await reconnectTarget(repo, connectionId)
-  const { draft } = await probeGenericPreset(deps, provider, credentials, values, context)
+  const { draft } = await probeGenericPreset(deps, provider, credentials, values, context, repo)
   assertSameSource(config, draft.config)
   if (provider === AIRTABLE_PROVIDER &&
       airtableGroupRequiresBatchReconnect(connection, await repo.listConnections())) {
@@ -1943,6 +1944,7 @@ async function probeGenericPreset(
   credentials: Record<string, string>,
   values: Record<string, string>,
   context: Record<string, string>,
+  repo: WorkspaceRepository,
 ) {
   const preset = oauthPreset(provider)
   if (!preset) throw exchangeFailed()
@@ -1953,7 +1955,12 @@ async function probeGenericPreset(
       return sourceError(error)
     }
   })()
-  const transport = deps.restTransport ? { transport: deps.restTransport } : {}
+  // OAuth first-page probes must share the worker's cross-process per-base
+  // request budget; a per-consent 300ms pacer cannot protect two owners.
+  const transport =
+    provider === AIRTABLE_PROVIDER
+      ? { transport: airtableProbeTransport(repo, deps.restTransport ?? safeGetJson) }
+      : deps.restTransport ? { transport: deps.restTransport } : {}
   const draft = await validateRestDraft(
     {
       connection: {
