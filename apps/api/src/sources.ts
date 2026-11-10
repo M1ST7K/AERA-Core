@@ -299,27 +299,32 @@ export async function replaceAirtableGrantCredentials(
         !members.some((connection) => connection.id === target.id))
       throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
 
+    // Validate and build EVERY member before changing the shared token custodian.
+    // One corrupt or unsupported sibling must leave the old, still-valid grant
+    // untouched; otherwise a failed reconnect poisons all other table sources.
+    const prepared = []
     for (const connection of members) {
       if ((await repo.listSyncJobs(connection.id)).some((job) => job.state === 'running'))
         throw new HttpError(409, 'SYNC_IN_PROGRESS', 'errors.syncInProgress')
-    }
-    const at = deps.now().toISOString()
-    // One grant-wide encrypted token row is written atomically. All member
-    // connections resolve the same custodian through IntegrationRuntime.
-    // The grant advisory lock is already held by this callback.
-    await deps.runtime.credentialStore(repo, target).save(credentials)
-
-    const outcomes = new Map<string, ActivatedSourceDto>()
-    for (const connection of members) {
       const parsed = parseRestConfig(connection.config ?? {})
       if (!parsed.ok) throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
-      deps.runtime.bindConnector(connection.id, createRestConnector({
+      const connector = createRestConnector({
         config: parsed.value,
         capabilities: connection.capabilities,
         policy: deps.restEgress,
         ...(deps.restTransport ? { transport: deps.restTransport } : {}),
         ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
-      }))
+      })
+      prepared.push({ connection, connector })
+    }
+    const at = deps.now().toISOString()
+    // One authoritative encrypted token row: update only after all preflight
+    // validations pass and while the shared grant lock remains held.
+    await deps.runtime.credentialStore(repo, target).save(credentials)
+
+    const outcomes = new Map<string, ActivatedSourceDto>()
+    for (const { connection, connector } of prepared) {
+      deps.runtime.bindConnector(connection.id, connector)
       await repo.appendAudit({
         id: randomUUID(), actorId, action: 'credential_changed',
         targetType: 'connection', targetId: connection.id, at,
