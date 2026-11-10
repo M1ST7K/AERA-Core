@@ -1077,6 +1077,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const body = await jsonObject(c)
     const selectionId = bodyString(body, 'selectionId', 128)
     const raw = body['tables']
+    // Only a bounded chunk goes over the wire; additional chunks reuse this
+    // owner's same unexpired OAuth consent, token family and selected table metadata.
+    const keepSelectionOpen = body['keepOpen']
+    if (keepSelectionOpen !== undefined && typeof keepSelectionOpen !== 'boolean')
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
     if (!selectionId || !Array.isArray(raw) || raw.length < 1 || raw.length > 20)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
 
@@ -1264,7 +1269,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             at: deps.now().toISOString(),
             failureCode: sharedCode ? failures[0]!.code! : 'SOURCE_CONNECT_FAILED',
           })
-        } else {
+        } else if (keepSelectionOpen !== true) {
+          // The caller explicitly marks non-final chunks. Completing this attempt
+          // here would hide tables that are not yet sent from a larger selection.
           const firstSelected = entries[0]
           const existing = firstSelected && (await repo.listConnections()).find((connection) =>
             connection.health.status !== 'disconnected' &&
@@ -1288,7 +1295,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       }
       // Partial success retains the same OAuth grant and original TTL. A second
       // request sees completed datasets as already_connected, without duplicates.
-      if (failures.length > 0) {
+      if (failures.length > 0 || keepSelectionOpen === true) {
         if (!airtableSelections.release(selectionId, userId)) throw invalidSelection()
       } else if (!airtableSelections.commit(selectionId, userId)) {
         throw invalidSelection()

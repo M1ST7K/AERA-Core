@@ -2062,6 +2062,69 @@ describe('api: generic oauth providers (ADR-018)', () => {
       expect(imported.some((record) => record.connectionId === connection.id && !record.deleted)).toBe(true)
   })
 
+  it('connects one consent in multiple chunks and completes only on the final chunk', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH, true)
+    const ws = '/workspaces/' + workspaceId
+    const attempt = await call<SmartConnectAttemptCreatedDto>(
+      owner, 'POST', ws + '/smart-connect/attempts',
+      { providerId: 'airtable', idempotencyKey: 'airtable-multiple-chunks' },
+    )
+    expect(attempt.status).toBe(201)
+    const started = await call<OAuthStartDto>(
+      owner, 'POST', ws + '/sources/oauth/airtable/start',
+      { attemptId: attempt.body.attempt.id },
+    )
+    const consent = await call<{ selectionId: string; bases: Array<{ id: string }> }>(
+      owner, 'POST', '/sources/oauth/airtable/complete',
+      { code: 'air-five-code', state: stateOf(started.body.authorizeUrl),
+        nonce: started.body.nonce },
+    )
+    for (const base of consent.body.bases) {
+      const tables = await call(owner, 'GET',
+        '/sources/oauth/airtable/discovery/' + consent.body.selectionId +
+        '/tables/' + base.id)
+      expect(tables.status).toBe(200)
+    }
+    const chosen = AIRTABLE_FIVE_TABLES.map(({ baseId, tableId, entity }) => ({
+      baseId, tableId, entity,
+    }))
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const first = await call<{ connected: number; results: unknown[] }>(
+      owner, 'POST', '/sources/oauth/airtable/select-batch',
+      { selectionId: consent.body.selectionId, tables: chosen.slice(0, 2), keepOpen: true },
+    )
+    expect(first.status).toBe(201)
+    expect(first.body.connected).toBe(2)
+    expect(await repo.getConnectAttempt(attempt.body.attempt.id)).toMatchObject({
+      state: 'WAITING_PROVIDER_AUTH',
+    })
+    expect(await repo.listConnections()).toHaveLength(2)
+    // A malformed "keepOpen" must fail before touching the grant or sources.
+    const malformed = await call(
+      owner, 'POST', '/sources/oauth/airtable/select-batch',
+      { selectionId: consent.body.selectionId, tables: chosen.slice(2, 3), keepOpen: 'true' },
+    )
+    expect(malformed.status).toBe(422)
+    expect(await repo.listConnections()).toHaveLength(2)
+    const second = await call<{ connected: number; results: unknown[] }>(
+      owner, 'POST', '/sources/oauth/airtable/select-batch',
+      { selectionId: consent.body.selectionId, tables: chosen.slice(2) },
+    )
+    expect(second.status).toBe(201)
+    expect(second.body.connected).toBe(3)
+    const all = await repo.listConnections()
+    expect(all).toHaveLength(5)
+    expect(new Set(all.map((source) => source.config?.['oauthGrantId'])).size).toBe(1)
+    expect(await repo.getConnectAttempt(attempt.body.attempt.id)).toMatchObject({
+      state: 'COMPLETED_AUTHORIZED',
+      failureCode: null,
+    })
+    const replay = await call(owner, 'POST', '/sources/oauth/airtable/select-batch',
+      { selectionId: consent.body.selectionId, tables: chosen.slice(2) })
+    expect(replay.status).toBeGreaterThanOrEqual(400)
+    expect(await repo.listConnections()).toHaveLength(5)
+  })
+
   it('recovers partial 4/5 Airtable batch under the same OAuth grant without duplicates', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH, true)
     const pending = await call<SmartConnectAttemptCreatedDto>(
