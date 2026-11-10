@@ -126,6 +126,7 @@ const OAUTH: OAuthRuntimeConfig = {
 /** Yandex ID / Google token servers and report APIs (docs shapes); no network. */
 /** Synthetic two-base, five-table Airtable consent fixture. Mirrors the observed shapes,
  * never actual customer record contents or credentials. */
+const airtableForceRead403 = { enabled: false }
 const AIRTABLE_FIVE_TABLES = [
   { baseId: 'app11111111111111', tableId: 'tbl11111111111111', labelFieldId: 'fld11111111111111', name: 'Личные задачи', label: 'Задача', entity: 'external_task' },
   { baseId: 'app22222222222222', tableId: 'tbl22222222222222', labelFieldId: 'fld22222222222222', name: 'Встречи', label: 'Название', entity: 'booking' },
@@ -248,6 +249,7 @@ function ads(request: SafeRequest): JsonResponse | null {
         (item) => request.url.pathname === `/v0/${item.baseId}/${item.tableId}`,
       )
       if (table) {
+        if (airtableForceRead403.enabled) return reply(403, { error: 'permission_denied' })
         const index = AIRTABLE_FIVE_TABLES.indexOf(table)
         return reply(200, { records: [{
           id: `rec${'0'.repeat(13)}${index + 1}`,
@@ -2046,6 +2048,72 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const imported = await repo.listRecords()
     for (const connection of connections)
       expect(imported.some((record) => record.connectionId === connection.id && !record.deleted)).toBe(true)
+  })
+
+  it('persists the real 0/5 authorization failure and allows a no-new-consent retry', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH, true)
+    const ws = '/workspaces/' + workspaceId
+    const opened = await call<SmartConnectAttemptCreatedDto>(
+      owner, 'POST', ws + '/smart-connect/attempts',
+      { providerId: 'airtable', idempotencyKey: 'airtable-five-read-denied-retry' },
+    )
+    expect(opened.status).toBe(201)
+    const attemptId = opened.body.attempt.id
+    const begin = await call<OAuthStartDto>(
+      owner, 'POST', ws + '/sources/oauth/airtable/start', { attemptId },
+    )
+    expect(begin.status).toBe(200)
+    const authorized = await call<{ selectionId: string; bases: Array<{ id: string }> }>(
+      owner, 'POST', '/sources/oauth/airtable/complete',
+      { code: 'air-five-code', state: stateOf(begin.body.authorizeUrl), nonce: begin.body.nonce },
+    )
+    expect(authorized.status).toBe(200)
+    for (const base of authorized.body.bases) {
+      expect((await call(owner, 'GET',
+        '/sources/oauth/airtable/discovery/' + authorized.body.selectionId +
+        '/tables/' + base.id)).status).toBe(200)
+    }
+    const tables = AIRTABLE_FIVE_TABLES.map(({ baseId, tableId, entity }) => ({
+      baseId, tableId, entity,
+    }))
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    try {
+      airtableForceRead403.enabled = true
+      const rejected = await call<{
+        connected: number
+        results: Array<{ status: string; code: string | null }>
+      }>(owner, 'POST', '/sources/oauth/airtable/select-batch', {
+        selectionId: authorized.body.selectionId, tables,
+      })
+      expect(rejected.status).toBe(207)
+      expect(rejected.body.connected).toBe(0)
+      expect(rejected.body.results).toHaveLength(5)
+      expect(rejected.body.results.every((result) =>
+        result.status === 'failed' && result.code === 'SOURCE_AUTH_SCOPE_MISSING',
+      )).toBe(true)
+      expect(await repo.listConnections()).toHaveLength(0)
+      const attempt = await repo.getConnectAttempt(attemptId)
+      expect(attempt).toMatchObject({
+        state: 'WAITING_PROVIDER_AUTH', failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
+        connectionId: null,
+      })
+      airtableForceRead403.enabled = false
+      const recovered = await call<{
+        connected: number
+        results: Array<{ status: string }>
+      }>(owner, 'POST', '/sources/oauth/airtable/select-batch', {
+        selectionId: authorized.body.selectionId, tables,
+      })
+      expect(recovered.status).toBe(201)
+      expect(recovered.body.connected).toBe(5)
+      expect(recovered.body.results.every((result) => result.status === 'connected')).toBe(true)
+      expect((await repo.listConnections())).toHaveLength(5)
+      expect(await repo.getConnectAttempt(attemptId)).toMatchObject({
+        state: 'COMPLETED_AUTHORIZED', failureCode: null,
+      })
+    } finally {
+      airtableForceRead403.enabled = false
+    }
   })
 
   it('marks the owned Airtable attempt FAILED when a consumed callback cannot exchange tokens', async () => {
