@@ -503,6 +503,24 @@ export function airtableBatchPublicErrorCode(error: unknown): string {
     ? error.code : 'SOURCE_CONNECT_FAILED'
 }
 
+/** The REST probe wraps read errors inside DraftError field codes before activation.
+ * Unwrap only known Airtable resource-read failures; never return arbitrary probe details. */
+export function airtableProbePublicErrorCode(errors: Readonly<Record<string, string>>): string | null {
+  const entries = Object.entries(errors)
+  if (entries.length !== 1 || entries[0]?.[0] !== 'resources.records') return null
+  const code = entries[0][1]
+  const safe: Record<string, string> = {
+    AUTH_INVALID: 'SOURCE_AUTH_INVALID',
+    AUTH_EXPIRED: 'SOURCE_AUTH_EXPIRED',
+    AUTH_REVOKED: 'SOURCE_AUTH_REVOKED',
+    AUTH_SCOPE_MISSING: 'SOURCE_AUTH_SCOPE_MISSING',
+    RATE_LIMITED: 'SOURCE_RATE_LIMITED',
+    PROVIDER_UNAVAILABLE: 'SOURCE_PROVIDER_UNAVAILABLE',
+    PROVIDER_SCHEMA_CHANGED: 'SOURCE_PROVIDER_SCHEMA_CHANGED',
+  }
+  return Object.prototype.hasOwnProperty.call(safe, code) ? safe[code] : null
+}
+
 export async function authorizedWorkspace(
   deps: OAuthRouteDeps,
   userId: string,
@@ -1772,7 +1790,13 @@ async function probeGenericPreset(
       ...transport,
       ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
     },
-  ).catch(sourceError)
+  ).catch((error: unknown) => {
+    if (provider === AIRTABLE_PROVIDER && error instanceof DraftError) {
+      const code = airtableProbePublicErrorCode(error.errors)
+      if (code) throw new HttpError(422, code, 'errors.validation')
+    }
+    return sourceError(error)
+  })
   assertDraftValid(draft)
   return { preset, draft }
 }
