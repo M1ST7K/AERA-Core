@@ -547,6 +547,9 @@ export function yandexDirectProbePublicErrorCode(
     RATE_LIMITED: 'SOURCE_RATE_LIMITED',
     PROVIDER_UNAVAILABLE: 'SOURCE_PROVIDER_UNAVAILABLE',
     PROVIDER_SCHEMA_CHANGED: 'SOURCE_PROVIDER_SCHEMA_CHANGED',
+    // An unrecognized 400 from Direct Reports is a provider/probe rejection,
+    // never an invalid field in the customer's OAuth setup form.
+    VALIDATION_FAILED: 'SOURCE_VALIDATION_FAILED',
   }
   return Object.prototype.hasOwnProperty.call(codes, only[1]) ? (codes[only[1]] ?? null) : null
 }
