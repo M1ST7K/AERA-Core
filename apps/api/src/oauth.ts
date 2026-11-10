@@ -507,8 +507,9 @@ export function airtableBatchPublicErrorCode(error: unknown): string {
  * Unwrap only known Airtable resource-read failures; never return arbitrary probe details. */
 export function airtableProbePublicErrorCode(errors: Readonly<Record<string, string>>): string | null {
   const entries = Object.entries(errors)
-  if (entries.length !== 1 || entries[0]?.[0] !== 'resources.records') return null
-  const code = entries[0][1]
+  const only = entries[0]
+  if (entries.length !== 1 || !only || only[0] !== 'resources.records') return null
+  const code = only[1]
   const safe: Record<string, string> = {
     AUTH_INVALID: 'SOURCE_AUTH_INVALID',
     AUTH_EXPIRED: 'SOURCE_AUTH_EXPIRED',
@@ -518,7 +519,7 @@ export function airtableProbePublicErrorCode(errors: Readonly<Record<string, str
     PROVIDER_UNAVAILABLE: 'SOURCE_PROVIDER_UNAVAILABLE',
     PROVIDER_SCHEMA_CHANGED: 'SOURCE_PROVIDER_SCHEMA_CHANGED',
   }
-  return Object.prototype.hasOwnProperty.call(safe, code) ? safe[code] : null
+  return Object.prototype.hasOwnProperty.call(safe, code) ? (safe[code] ?? null) : null
 }
 
 export async function authorizedWorkspace(
