@@ -529,6 +529,28 @@ export function airtableProbePublicErrorCode(
   return Object.prototype.hasOwnProperty.call(safe, code) ? (safe[code] ?? null) : null
 }
 
+/** A Direct Reports response is provider evidence, not a malformed customer form.
+ * The REST probe wraps its normalized provider failure in a field-keyed DraftError.
+ * Expose only allowlisted public codes, never the raw report response or token. */
+export function yandexDirectProbePublicErrorCode(
+  errors: Readonly<Record<string, string>>,
+): string | null {
+  const entries = Object.entries(errors)
+  const only = entries[0]
+  if (entries.length !== 1 || only?.[0] !== 'resources.campaign_days') return null
+  const codes: Record<string, string> = {
+    PROVIDER_APP_APPROVAL_REQUIRED: 'SOURCE_PROVIDER_APP_APPROVAL_REQUIRED',
+    AUTH_INVALID: 'SOURCE_AUTH_INVALID',
+    AUTH_EXPIRED: 'SOURCE_AUTH_EXPIRED',
+    AUTH_REVOKED: 'SOURCE_AUTH_REVOKED',
+    AUTH_SCOPE_MISSING: 'SOURCE_AUTH_SCOPE_MISSING',
+    RATE_LIMITED: 'SOURCE_RATE_LIMITED',
+    PROVIDER_UNAVAILABLE: 'SOURCE_PROVIDER_UNAVAILABLE',
+    PROVIDER_SCHEMA_CHANGED: 'SOURCE_PROVIDER_SCHEMA_CHANGED',
+  }
+  return Object.prototype.hasOwnProperty.call(codes, only[1]) ? (codes[only[1]] ?? null) : null
+}
+
 export async function authorizedWorkspace(
   deps: OAuthRouteDeps,
   userId: string,
@@ -2044,8 +2066,13 @@ async function probeGenericPreset(
       ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
     },
   ).catch((error: unknown) => {
-    if (provider === AIRTABLE_PROVIDER && error instanceof DraftError) {
-      const code = airtableProbePublicErrorCode(error.errors)
+    if (error instanceof DraftError) {
+      const code =
+        provider === AIRTABLE_PROVIDER
+          ? airtableProbePublicErrorCode(error.errors)
+          : provider === 'yandex-direct'
+            ? yandexDirectProbePublicErrorCode(error.errors)
+            : null
       if (code) throw new HttpError(422, code, 'errors.validation')
     }
     return sourceError(error)
