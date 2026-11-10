@@ -23,6 +23,7 @@ describe('Planfix: trusted OAuth account identity and least privilege', () => {
     ['https://aera.planfix.nl', 'aera.planfix.nl'],
     ['https://example.planfix.com/', 'example.planfix.com'],
     ['https://demo.planfix.ru', 'demo.planfix.ru'],
+    ['https://example.planfix.ua', 'example.planfix.ua'],
     ['aera.planfix.nl', 'aera.planfix.nl'],
     ['demo', 'demo.planfix.ru'],
   ])('accepts an exact Planfix REST account origin %s', (input, expected) => {
