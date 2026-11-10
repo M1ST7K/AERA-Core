@@ -200,6 +200,8 @@ export async function listAirtableTables(
 type PendingAirtableGrant = {
   /** One token family per verified consent, including a no-success selection retry. */
   sharedOauthGrantId: string
+  /** One per-consent per-base throttle, carried across all 20-row chunks and retries. */
+  paceProbe: (baseId: string) => Promise<void>
   workspaceId: string
   userId: string
   reconnectId?: string
@@ -227,12 +229,18 @@ export class PendingAirtableSelections {
       if (item.expiresAt <= now.getTime()) this.items.delete(key)
   }
 
-  create(grant: Omit<PendingAirtableGrant, 'tables' | 'expiresAt' | 'reservedBy' | 'sharedOauthGrantId'>, now: Date) {
+  create(grant: Omit<PendingAirtableGrant, 'tables' | 'expiresAt' | 'reservedBy' | 'sharedOauthGrantId' | 'paceProbe'>, now: Date) {
     this.prune(now)
     if (this.items.size >= MAX_SELECTIONS) throw new Error('AIRTABLE_SELECTION_CAPACITY')
     const selectionId = randomBytes(24).toString('base64url')
     const expiresAt = now.getTime() + AIRTABLE_SELECTION_TTL_MS
-    this.items.set(selectionId, { ...grant, sharedOauthGrantId: 'ag_' + randomUUID(), tables: {}, expiresAt })
+    this.items.set(selectionId, {
+      ...grant,
+      sharedOauthGrantId: 'ag_' + randomUUID(),
+      paceProbe: createAirtableBatchPacer(),
+      tables: {},
+      expiresAt,
+    })
     return { selectionId, expiresAt: new Date(expiresAt).toISOString() }
   }
 

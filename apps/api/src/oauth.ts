@@ -1024,6 +1024,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         ...(statusField ? { statusField } : {}),
       }
       const activate = async () => {
+        await grant.paceProbe(baseId)
         // A previous table in this consent may already have refreshed the
         // single-use Airtable token family. Never reuse the stale initial
         // callback credential when selecting another table individually.
@@ -1180,7 +1181,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       code?: string
     }> = []
     let firstSourceId: string | null = null
-    const paceAirtableProbe = createAirtableBatchPacer()
+    // The grant owns the pacing clock even when this is chunk 21 or a retry.
     // Stable across retries of the same consented selection, never per HTTP request.
     const sharedOauthGrantId = grant.sharedOauthGrantId
     try {
@@ -1220,7 +1221,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           const labelField = airtablePrimaryLabelField(authorizedTable)
           // Do not trigger the provider's per-base 429 lockout during a multi-table consent.
           // Any actual 429 still surfaces as SOURCE_RATE_LIMITED; never fake success.
-          await paceAirtableProbe(baseId)
+          await grant.paceProbe(baseId)
           // This consent's token may already have rotated in an earlier source.
           // Reuse the current encrypted grant family rather than the stale
           // token retained in the ten-minute OAuth selection.
