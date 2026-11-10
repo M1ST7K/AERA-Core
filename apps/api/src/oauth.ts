@@ -471,15 +471,36 @@ function sourceError(error: unknown): never {
   throw error
 }
 
-/** The batch response must preserve Core-owned, normalized failure codes, never provider text.
- * A generic thrown Error still receives an intentionally opaque safe fallback. */
+/** Only published, normalized Core error IDs can leave the Airtable batch boundary.
+ * Unknown HttpError codes, exception text and all provider responses are fail-closed. */
+const AIRTABLE_PUBLIC_BATCH_ERRORS = new Set([
+  'SOURCE_ALREADY_CONNECTED',
+  'ENTITLEMENT_EXCEEDED',
+  'MAPPING_INVALID',
+  'VALIDATION_FAILED',
+  'SOURCE_IDENTITY_UNVERIFIED',
+  'RATE_LIMITED',
+  'PERMISSION_DENIED',
+  'SOURCE_AUTH_INVALID',
+  'SOURCE_AUTH_EXPIRED',
+  'SOURCE_AUTH_REVOKED',
+  'SOURCE_AUTH_FAILED',
+  'SOURCE_AUTH_SCOPE_MISSING',
+  'SOURCE_RATE_LIMITED',
+  'SOURCE_PROVIDER_UNAVAILABLE',
+  'SOURCE_PROVIDER_SCHEMA_CHANGED',
+  'SOURCE_PROVIDER_APP_APPROVAL_REQUIRED',
+  'SOURCE_TIMEOUT',
+  'SOURCE_NETWORK',
+  'SOURCE_INVALID_JSON',
+  'SOURCE_RESOURCE_ACCESS_DENIED',
+  'SOURCE_RESOURCE_UNAVAILABLE',
+])
+
 export function airtableBatchPublicErrorCode(error: unknown): string {
   if (!(error instanceof HttpError)) return 'SOURCE_CONNECT_FAILED'
-  const code = error.code
-  if (['SOURCE_ALREADY_CONNECTED', 'ENTITLEMENT_EXCEEDED', 'MAPPING_INVALID',
-    'VALIDATION_FAILED', 'SOURCE_IDENTITY_UNVERIFIED', 'RATE_LIMITED',
-    'PERMISSION_DENIED'].includes(code)) return code
-  return /^SOURCE_[A-Z][A-Z0-9_]{0,70}$/.test(code) ? code : 'SOURCE_CONNECT_FAILED'
+  return AIRTABLE_PUBLIC_BATCH_ERRORS.has(error.code)
+    ? error.code : 'SOURCE_CONNECT_FAILED'
 }
 
 export async function authorizedWorkspace(
