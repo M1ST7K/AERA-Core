@@ -439,6 +439,25 @@ export class DrizzleTenantStore implements TenantStore {
     return row ? DrizzleTenantStore.selectionRow(row) : null
   }
 
+  async renewAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    reservedUntil: Date,
+    now: Date,
+  ) {
+    const b = s.airtablePendingSelections
+    const rows = await this.db.update(b).set({
+      reservedUntil: sql`greatest(${b.reservedUntil}, ${reservedUntil.toISOString()}::timestamptz)`,
+    }).where(and(
+      eq(b.selectionHash, selectionHash),
+      eq(b.userId, userId),
+      eq(b.reservationKey, reservationKey),
+      gt(b.reservedUntil, now.toISOString()),
+    )).returning({ selectionHash: b.selectionHash })
+    return rows.length === 1
+  }
+
   async finishAirtableSelection(
     selectionHash: string,
     userId: string,

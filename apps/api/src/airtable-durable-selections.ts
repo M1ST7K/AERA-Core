@@ -28,7 +28,7 @@ export class DurableAirtableSelections {
     private readonly store: Pick<
       TenantStore,
       'createAirtableSelection' | 'getAirtableSelection' | 'updateAirtableSelection' |
-      'claimAirtableSelection' | 'finishAirtableSelection'
+      'claimAirtableSelection' | 'renewAirtableSelection' | 'finishAirtableSelection'
     >,
     private readonly vault: CredentialVault,
   ) {}
@@ -202,6 +202,14 @@ export class DurableAirtableSelections {
       }
       return true
     })
+  }
+
+  /** Refresh the fencing lease between provider reads; never extend consent TTL. */
+  async renewLease(id: string, userId: string, key: string | undefined, now: Date) {
+    const hash = this.hash(id)
+    return Boolean(hash && key && await this.store.renewAirtableSelection(
+      hash, userId, key, new Date(now.getTime() + AIRTABLE_SELECTION_LEASE_MS), now,
+    ))
   }
 
   async commit(id: string, userId: string, key?: string) {

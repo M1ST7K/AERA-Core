@@ -640,6 +640,14 @@ export interface TenantStore {
     reservedUntil: Date,
     now: Date,
   ): Promise<SealedAirtableSelection | null>
+  /** Renew a live owner lease while a long 20-table batch is still active. */
+  renewAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    reservedUntil: Date,
+    now: Date,
+  ): Promise<boolean>
   /** Fenced release or terminal consume; stale workers cannot affect newer leases. */
   finishAirtableSelection(
     selectionHash: string,
@@ -798,6 +806,25 @@ export class MemoryTenantStore implements TenantStore {
     row.reservedUntil = reservedUntil.toISOString()
     this.airtableSelections.set(selectionHash, row)
     return clone(row)
+  }
+
+  async renewAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    reservedUntil: Date,
+    now: Date,
+  ) {
+    const row = this.airtableSelections.get(selectionHash)
+    if (!row || row.userId !== userId ||
+        row.reservationKey !== reservationKey ||
+        !row.reservedUntil || Date.parse(row.reservedUntil) <= now.getTime())
+      return false
+    row.reservedUntil = new Date(Math.max(
+      Date.parse(row.reservedUntil), reservedUntil.getTime(),
+    )).toISOString()
+    this.airtableSelections.set(selectionHash, row)
+    return true
   }
 
   async finishAirtableSelection(

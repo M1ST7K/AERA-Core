@@ -1198,6 +1198,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       // 20 provider-authorized tables; across requests the same grant may
       // own more sources without multiplying refresh token writes.
       for (const { baseId, tableId, entity, amountField, statusField } of entries) {
+        // A large batch may take longer than the initial crash-recovery lease.
+        // A lost fence must STOP the old owner from creating further sources.
+        if (!await airtableSelections.renewLease(
+          selectionId, userId, grant.reservationKey, deps.now(),
+        )) throw invalidSelection()
         try {
           // The durable PostgreSQL unique index prevents races; this read also makes
           // the result truthful in memory/test stores and before probing a duplicate.
