@@ -800,6 +800,7 @@ describe('api: oauth connect without configuration', () => {
       ['ecwid', false, false],
       ['airtable', false, false],
       [MERCHANT_OAUTH_TEST_CASE.id, false, false],
+      ['planfix', false, false],
       ['intercom', false, false],
       ['meta-ads', false, false],
       ['woocommerce', false, false],
@@ -836,8 +837,9 @@ describe('api: oauth connect', () => {
       true,
       true,
       true,
-      true,
+      false, // Planfix has no client in this synthetic OAuth fixture
       true, // Intercom configured only for the synthetic fixture; manifest still blocks public one-click
+      true, // Meta Ads client is configured in this synthetic fixture
       false,
     ])
     expect((await api.app.request('/v1/oauth/providers')).status).toBe(401)
@@ -1384,6 +1386,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
         needsPortal: false,
         fields: ['shop'],
       },
+      { id: 'planfix', configured: false, needsPortal: false, fields: [] },
       {
         id: 'intercom',
         configured: true,
