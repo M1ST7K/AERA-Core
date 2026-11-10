@@ -13,7 +13,7 @@ const base = {
   presentFields: [],
   deleted: false,
   provenance: { provider: 'test', connectorVersion: '1' },
-} as const
+}
 
 function record(
   partial: Partial<CanonicalRecord> & Pick<CanonicalRecord, 'id' | 'canonicalType'>,

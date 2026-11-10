@@ -225,12 +225,40 @@ export class IntegrationRuntime {
         .unregisterWebhooks(await this.contextFor(repo, connection))
         .catch(() => undefined)
     }
-    await this.vault.delete(repo, { workspaceId: repo.workspaceId, connectionId })
-    this.connectors.delete(connectionId)
-    await repo.saveConnection({
-      ...connection,
-      health: { ...connection.health, status: 'disconnected' },
-    })
+    const disconnect = async () => {
+      const group = this.airtableGrantId(connection)
+      if (group) {
+        const members = await this.airtableGrantMembers(repo, connection, group)
+        // Transfer the ONE current token row to a successor before deleting
+        // its custodian, under the same grant-wide advisory lock.
+        if (members[0]?.id === connectionId && members[1]) {
+          const next = members[1]
+          const tokens = await this.vault.get(repo, {
+            workspaceId: repo.workspaceId,
+            connectionId,
+          })
+          await this.vault.put(
+            repo,
+            {
+              workspaceId: repo.workspaceId,
+              connectionId: next.id,
+              providerKey: next.providerKey,
+            },
+            tokens,
+            this.now().toISOString(),
+          )
+        }
+      }
+      await this.vault.delete(repo, { workspaceId: repo.workspaceId, connectionId })
+      this.connectors.delete(connectionId)
+      await repo.saveConnection({
+        ...connection,
+        health: { ...connection.health, status: 'disconnected' },
+      })
+    }
+    const grantId = this.airtableGrantId(connection)
+    if (grantId) await repo.withCredentialLock('airtable-grant:' + grantId, disconnect)
+    else await disconnect()
     await repo.appendAudit({
       id: randomUUID(),
       actorId,
@@ -265,32 +293,114 @@ export class IntegrationRuntime {
     })
   }
 
-  /** The connection's vault entry, so connectors can persist rotated OAuth tokens. */
+  /** Airtable OAuth grants rotate refresh tokens; one grant must have one rotation lock. */
+  private airtableGrantId(connection: Connection): string | null {
+    const config = connection.config
+    const auth = config?.['auth']
+    const raw = config?.['oauthGrantId']
+    if (
+      connection.providerKey !== 'rest-api' ||
+      config?.['template'] !== 'airtable' ||
+      !auth ||
+      typeof auth !== 'object' ||
+      Array.isArray(auth) ||
+      (auth as Record<string, unknown>)['kind'] !== 'oauth2' ||
+      (auth as Record<string, unknown>)['client'] !== 'airtable' ||
+      typeof raw !== 'string' ||
+      !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw)
+    )
+      return null
+    return raw
+  }
+
+  private async airtableGrantMembers(
+    repo: WorkspaceRepository,
+    connection: Connection,
+    grantId: string,
+  ): Promise<Connection[]> {
+    const members = (await repo.listConnections())
+      .filter(
+        (member) =>
+          member.workspaceId === repo.workspaceId &&
+          member.health.status !== 'disconnected' &&
+          this.airtableGrantId(member) === grantId,
+      )
+      // Keep the earliest active source as the grant token custodian.
+      .sort(
+        (left, right) =>
+          left.createdAt.localeCompare(right.createdAt) ||
+          left.position - right.position ||
+          left.id.localeCompare(right.id),
+      )
+    if (!members.some((member) => member.id === connection.id))
+      throw new Error('Active Airtable OAuth grant membership is unavailable')
+    return members
+  }
+
+  /** Legacy/non-Airtable vault entries remain independent. A batch grant uses the
+   * same tenant-scoped lock across API/worker and all table connections. */
   credentialStore(repo: WorkspaceRepository, connection: Connection): CredentialStore {
     const ref = { workspaceId: repo.workspaceId, connectionId: connection.id }
+    const grantId = this.airtableGrantId(connection)
+    if (!grantId)
+      return {
+        load: () => this.vault.get(repo, ref),
+        save: (credentials) =>
+          this.vault.put(
+            repo,
+            { ...ref, providerKey: connection.providerKey },
+            credentials,
+            this.now().toISOString(),
+          ),
+        exclusive: (fn) => repo.withCredentialLock(connection.id, fn),
+      }
+
+    // One authoritative encrypted token row per consented OAuth grant.
+    // Rotation is a single durable write, not a fanout proportional to table count.
+    const custodian = async () => {
+      const members = await this.airtableGrantMembers(repo, connection, grantId)
+      const first = members[0]
+      if (!first) throw new Error('Active Airtable token custodian unavailable')
+      return first
+    }
     return {
-      load: () => this.vault.get(repo, ref),
-      save: (credentials) =>
-        this.vault.put(
+      load: async () =>
+        this.vault.get(repo, {
+          workspaceId: repo.workspaceId,
+          connectionId: (await custodian()).id,
+        }),
+      save: async (credentials) => {
+        // OAuth refresh calls this under the shared exclusive grant lock.
+        const keeper = await custodian()
+        await this.vault.put(
           repo,
-          { ...ref, providerKey: connection.providerKey },
+          {
+            workspaceId: repo.workspaceId,
+            connectionId: keeper.id,
+            providerKey: keeper.providerKey,
+          },
           credentials,
           this.now().toISOString(),
-        ),
-      exclusive: (fn) => repo.withCredentialLock(connection.id, fn),
+        )
+      },
+      exclusive: (fn) => repo.withCredentialLock('airtable-grant:' + grantId, fn),
     }
   }
 
   private async depsFor(repo: WorkspaceRepository, connectionId: string) {
     const connection = await repo.getConnection(connectionId)
     if (!connection) throw new Error('Connection not found in workspace')
-    const ref = { workspaceId: repo.workspaceId, connectionId }
+    const credentialStore = this.credentialStore(repo, connection)
     return {
       repo,
       connector: this.connectorFor(connection),
-      credentials: await this.vault.get(repo, ref),
-      credentialStore: this.credentialStore(repo, connection),
-      reloadCredentials: () => this.vault.get(repo, ref),
+      credentials: await credentialStore.load(),
+      credentialStore,
+      // Rates are scoped to the physical Airtable BASE across all workspaces and
+      // API/worker processes, not per source or per OAuth grant.
+      providerRequestGate: <T>(baseId: string, send: () => Promise<T & { status: number }>) =>
+        repo.withAirtableRequestGate(baseId, send),
+      reloadCredentials: () => credentialStore.load(),
       ...(this.afterSuccessfulSync ? { afterSuccessfulSync: this.afterSuccessfulSync } : {}),
       now: this.now,
       newId: randomUUID,
@@ -300,14 +410,12 @@ export class IntegrationRuntime {
   }
 
   private async contextFor(repo: WorkspaceRepository, connection: Connection) {
+    const credentialStore = this.credentialStore(repo, connection)
     return {
       workspaceId: repo.workspaceId,
       connectionId: connection.id,
-      credentials: await this.vault.get(repo, {
-        workspaceId: repo.workspaceId,
-        connectionId: connection.id,
-      }),
-      credentialStore: this.credentialStore(repo, connection),
+      credentials: await credentialStore.load(),
+      credentialStore,
       config: connection.config ?? {},
       historyFrom: this.now().toISOString(),
       now: this.now,

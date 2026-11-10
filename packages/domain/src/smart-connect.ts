@@ -80,6 +80,25 @@ export function canTransitionAttempt(from: ConnectAttemptState, to: ConnectAttem
   return false
 }
 
+/** Record only a normalized non-secret failure code while a pending OAuth selection can
+ * still be retried. This is NOT a state-machine transition or renewed authorization. */
+export function canAnnotateRetryableAttempt(
+  from: ConnectAttemptState,
+  change: {
+    state: ConnectAttemptState
+    failureCode?: string | null
+    connectionId?: string | null
+  },
+): boolean {
+  return (
+    from === 'WAITING_PROVIDER_AUTH' &&
+    change.state === 'WAITING_PROVIDER_AUTH' &&
+    typeof change.failureCode === 'string' &&
+    /^[A-Z][A-Z0-9_]{0,63}$/.test(change.failureCode) &&
+    change.connectionId === undefined
+  )
+}
+
 /** The stored state, with an overdue waiting attempt reported as expired. */
 export function effectiveAttemptState(attempt: ConnectAttempt, now: Date): ConnectAttemptState {
   if (!isTerminalAttempt(attempt.state) && Date.parse(attempt.expiresAt) <= now.getTime())

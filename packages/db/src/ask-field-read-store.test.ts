@@ -205,7 +205,7 @@ describe('ASK first-party field consent persistence', () => {
         .where(eq(s.workspaceMemberships.userId, ownerId))
       expect(await store.grantSummary({ ...identity, at })).toBeNull()
       expect(await store.inspect({
-        ...identity, recordId: 'rec_allowed',
+        ...identity, actorId: ownerId, recordId: 'rec_allowed',
         requestedFields: ['amount'], at,
       })).toBeNull()
       await pg.db.update(s.workspaceMemberships).set({ role: 'owner' })
@@ -215,7 +215,7 @@ describe('ASK first-party field consent persistence', () => {
         .where(eq(s.connections.id, connectionId))
       expect(await store.grantSummary({ ...identity, at })).toBeNull()
       expect(await store.inspect({
-        ...identity, recordId: 'rec_allowed',
+        ...identity, actorId: ownerId, recordId: 'rec_allowed',
         requestedFields: ['amount'], at,
       })).toBeNull()
     } finally { await pg.close() }

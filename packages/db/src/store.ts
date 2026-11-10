@@ -31,6 +31,7 @@ import {
   parseMailSlaPolicy,
   parseStaleDealPolicy,
   canTransitionAttempt,
+  canAnnotateRetryableAttempt,
   type ConnectAttempt,
   type ConnectAttemptState,
 } from '@aera/domain'
@@ -42,6 +43,7 @@ import {
   ConnectionUpdateError,
   validOAuthStateConsumption,
   PENDING_SYNC_STATES,
+  MAX_CANONICAL_AGGREGATE_SOURCES,
   validateCanonicalCountQuery,
   validateCanonicalTimelineQuery,
   type CanonicalCountGroup,
@@ -50,8 +52,9 @@ import {
   type StoredConnectorCredential,
   type TenantStore,
   type WorkspaceRepository,
+  type SealedAirtableSelection,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, gte, inArray, isNull, lt, lte, max, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, max, or, sql } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import { inheritRegistrationTrial } from './grant-registration-trial'
 import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
@@ -354,6 +357,141 @@ function pgErrorCode(error: unknown): string | undefined {
  */
 export class DrizzleTenantStore implements TenantStore {
   constructor(private readonly db: AeraDatabase) {}
+
+  private static selectionRow(row: typeof s.airtablePendingSelections.$inferSelect): SealedAirtableSelection {
+    return {
+      selectionHash: row.selectionHash,
+      workspaceId: row.workspaceId,
+      userId: row.userId,
+      sealed: row.sealed,
+      version: row.version,
+      expiresAt: iso(row.expiresAt),
+      createdAt: iso(row.createdAt),
+      reservationKey: row.reservationKey,
+      reservedUntil: isoOrNull(row.reservedUntil),
+    }
+  }
+
+  async createAirtableSelection(row: SealedAirtableSelection, now: Date): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      // Serialize capacity enforcement across API replicas; do not lock for network calls.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('airtable-selection-capacity'))`)
+      // An expiring consent may still have a legitimate in-flight batch. Never
+      // delete its ciphertext while the fenced reservation remains live.
+      await tx.delete(s.airtablePendingSelections)
+        .where(and(
+          lte(s.airtablePendingSelections.expiresAt, now.toISOString()),
+          or(
+            isNull(s.airtablePendingSelections.reservationKey),
+            lte(s.airtablePendingSelections.reservedUntil, now.toISOString()),
+          ),
+        ))
+      const [total] = await tx.select({ total: count() }).from(s.airtablePendingSelections)
+      if ((total?.total ?? 0) >= 128) return false
+      const inserted = await tx.insert(s.airtablePendingSelections).values(row)
+        .onConflictDoNothing().returning({ selectionHash: s.airtablePendingSelections.selectionHash })
+      return inserted.length === 1
+    })
+  }
+
+  async getAirtableSelection(selectionHash: string, userId: string, now: Date) {
+    const [row] = await this.db.select().from(s.airtablePendingSelections)
+      .where(and(
+        eq(s.airtablePendingSelections.selectionHash, selectionHash),
+        eq(s.airtablePendingSelections.userId, userId),
+        gt(s.airtablePendingSelections.expiresAt, now.toISOString()),
+      )).limit(1)
+    return row ? DrizzleTenantStore.selectionRow(row) : null
+  }
+
+  async updateAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    expectedVersion: number,
+    sealed: SealedAirtableSelection['sealed'],
+    now: Date,
+  ) {
+    const b = s.airtablePendingSelections
+    const rows = await this.db.update(b).set({
+      sealed,
+      version: sql`${b.version} + 1`,
+      reservationKey: null,
+      reservedUntil: null,
+    }).where(and(
+      eq(b.selectionHash, selectionHash),
+      eq(b.userId, userId),
+      eq(b.version, expectedVersion),
+      gt(b.expiresAt, now.toISOString()),
+      or(isNull(b.reservationKey), lte(b.reservedUntil, now.toISOString())),
+    )).returning({ selectionHash: b.selectionHash })
+    return rows.length === 1
+  }
+
+  async claimAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    reservedUntil: Date,
+    now: Date,
+  ) {
+    const b = s.airtablePendingSelections
+    const [row] = await this.db.update(b).set({
+      reservationKey,
+      reservedUntil: reservedUntil.toISOString(),
+    }).where(and(
+      eq(b.selectionHash, selectionHash),
+      eq(b.userId, userId),
+      gt(b.expiresAt, now.toISOString()),
+      or(isNull(b.reservationKey), lte(b.reservedUntil, now.toISOString())),
+    )).returning()
+    return row ? DrizzleTenantStore.selectionRow(row) : null
+  }
+
+  async renewAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    reservedUntil: Date,
+    now: Date,
+  ) {
+    const b = s.airtablePendingSelections
+    const rows = await this.db.update(b).set({
+      reservedUntil: sql`greatest(${b.reservedUntil}, ${reservedUntil.toISOString()}::timestamptz)`,
+    }).where(and(
+      eq(b.selectionHash, selectionHash),
+      eq(b.userId, userId),
+      eq(b.reservationKey, reservationKey),
+      gt(b.reservedUntil, now.toISOString()),
+    )).returning({ selectionHash: b.selectionHash })
+    return rows.length === 1
+  }
+
+  async finishAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    consume: boolean,
+    progressExpiresAt?: Date,
+  ) {
+    const b = s.airtablePendingSelections
+    const scope = and(
+      eq(b.selectionHash, selectionHash),
+      eq(b.userId, userId),
+      eq(b.reservationKey, reservationKey),
+    )
+    if (consume) {
+      const rows = await this.db.delete(b).where(scope).returning({ selectionHash: b.selectionHash })
+      return rows.length === 1
+    }
+    const rows = await this.db.update(b).set({
+      reservationKey: null,
+      reservedUntil: null,
+      ...(progressExpiresAt && Number.isFinite(progressExpiresAt.getTime())
+        ? { expiresAt: sql`greatest(${b.expiresAt}, ${progressExpiresAt.toISOString()}::timestamptz)` }
+        : {}),
+    }).where(scope).returning({ selectionHash: b.selectionHash })
+    return rows.length === 1
+  }
 
   async createWorkspace(workspace: Workspace): Promise<void> {
     await this.db.insert(s.workspaces).values(workspaceRow(workspace))
@@ -869,6 +1007,94 @@ export class DrizzleTenantStore implements TenantStore {
         })
       },
 
+      async withAirtableRequestGate(baseId, send) {
+        if (!/^app[A-Za-z0-9]{14}$/.test(baseId))
+          throw new Error('Invalid Airtable base for rate gate')
+        // Global per-provider BASE budget: no workspace ID. Reserve in a short
+        // row-locked transaction, never while sleeping or making a network call.
+        const budget = s.airtableRequestBudgets
+        const reserve = () =>
+          db.transaction(async (tx) => {
+            const now = Date.now()
+            await tx
+              .insert(budget)
+              .values({
+                baseId,
+                nextAt: new Date(now).toISOString(),
+                blockedUntil: new Date(0).toISOString(),
+                lastStartedAt: new Date(0).toISOString(),
+              })
+              .onConflictDoNothing()
+            const [row] = await tx
+              .select()
+              .from(budget)
+              .where(eq(budget.baseId, baseId))
+              .for('update')
+            if (!row) throw new Error('Airtable request budget unavailable')
+            const at = Math.max(now, Date.parse(row.nextAt), Date.parse(row.blockedUntil))
+            await tx
+              .update(budget)
+              .set({ nextAt: new Date(at + 230).toISOString() })
+              .where(eq(budget.baseId, baseId))
+            return at
+          })
+        const sleepUntil = async (at: number) => {
+          const remaining = at - Date.now()
+          if (remaining > 0) await new Promise<void>((resolve) => setTimeout(resolve, remaining))
+        }
+        for (;;) {
+          // Any number of independent workers may reserve; only the short DB
+          // transaction uses a pool connection. Network calls never hold it.
+          await sleepUntil(await reserve())
+          // Reservations prevent ordinary contention, but a paused worker can
+          // wake with an EXPIRED reservation. Claim actual HTTP dispatch in a
+          // second tiny transaction so delayed requests cannot start in a burst.
+          for (;;) {
+            const delayedUntil = await db.transaction(async (tx) => {
+              const [row] = await tx
+                .select()
+                .from(budget)
+                .where(eq(budget.baseId, baseId))
+                .for('update')
+              if (!row) throw new Error('Airtable request budget unavailable')
+              const actualNext = Math.max(
+                Date.parse(row.blockedUntil),
+                Date.parse(row.lastStartedAt) + 230,
+              )
+              const now = Date.now()
+              if (actualNext > now) return actualNext
+              await tx
+                .update(budget)
+                .set({ lastStartedAt: new Date(now).toISOString() })
+                .where(eq(budget.baseId, baseId))
+              return null
+            })
+            if (delayedUntil === null) break
+            await sleepUntil(delayedUntil)
+          }
+          const response = await send()
+          if (response.status === 429) {
+            await db.transaction(async (tx) => {
+              const [row] = await tx
+                .select()
+                .from(budget)
+                .where(eq(budget.baseId, baseId))
+                .for('update')
+              if (!row) throw new Error('Airtable request budget unavailable')
+              const blockedUntil = Math.max(Date.parse(row.blockedUntil), Date.now() + 30_000)
+              await tx
+                .update(budget)
+                .set({
+                  blockedUntil: new Date(blockedUntil).toISOString(),
+                  nextAt: new Date(Math.max(blockedUntil, Date.parse(row.nextAt))).toISOString(),
+                })
+                .where(eq(budget.baseId, baseId))
+            })
+          }
+          return response
+        }
+      },
+
       async consumeOAuthState(input) {
         if (!validOAuthStateConsumption(input)) return false
         return db.transaction(async (tx) => {
@@ -1143,33 +1369,187 @@ export class DrizzleTenantStore implements TenantStore {
         ])
         return rows.map((row) => toRecord(row, identifiers.get(row.id) ?? []))
       },
+      async aggregateStoredCanonicalRows(connectionIds) {
+        if (
+          !Array.isArray(connectionIds) ||
+          connectionIds.length < 1 ||
+          connectionIds.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
+          new Set(connectionIds).size !== connectionIds.length ||
+          connectionIds.some(
+            (id) =>
+              typeof id !== 'string' ||
+              id.length < 1 ||
+              id.length > 128 ||
+              Array.from(id).some(
+                (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+              ),
+          )
+        )
+          throw new Error('Invalid stored source count scope')
+        // Exactly the source-id/type/count triplets; no record attributes or
+        // personally identifying fields leave PostgreSQL for source coverage.
+        const groups = await db
+          .select({
+            connectionId: s.canonicalRecords.connectionId,
+            canonicalType: s.canonicalRecords.canonicalType,
+            observedRecords: count(),
+          })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.deleted, false),
+              inArray(s.canonicalRecords.connectionId, [...connectionIds]),
+              inArray(s.canonicalRecords.canonicalType, [...CANONICAL_TYPES]),
+            ),
+          )
+          .groupBy(s.canonicalRecords.connectionId, s.canonicalRecords.canonicalType)
+        return groups
+          .map((group) => {
+            const observedRecords = Number(group.observedRecords)
+            if (!Number.isSafeInteger(observedRecords) || observedRecords < 0)
+              throw new Error('Invalid stored canonical source count')
+            return {
+              connectionId: group.connectionId,
+              canonicalType: group.canonicalType as CanonicalType,
+              observedRecords,
+            }
+          })
+          .sort(
+            (a, b) =>
+              a.connectionId.localeCompare(b.connectionId) ||
+              a.canonicalType.localeCompare(b.canonicalType),
+          )
+      },
+      async countActiveCanonicalRecords(connectionId) {
+        if (
+          typeof connectionId !== 'string' ||
+          connectionId.length < 1 ||
+          connectionId.length > 128 ||
+          Array.from(connectionId).some(
+            (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+          )
+        )
+          throw new Error('Invalid canonical source scope')
+        // The reauthorization response needs the source count, not every
+        // canonical record across the tenant (potentially sensitive or huge).
+        const [row] = await db
+          .select({ total: count() })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.connectionId, connectionId),
+              eq(s.canonicalRecords.deleted, false),
+            ),
+          )
+        const total = Number(row?.total ?? 0)
+        if (!Number.isSafeInteger(total) || total < 0)
+          throw new Error('Invalid canonical source count')
+        return total
+      },
+      async countMappingImpactRecords(connectionId, filter) {
+        if (
+          typeof connectionId !== 'string' ||
+          connectionId.length < 1 ||
+          connectionId.length > 128 ||
+          Array.from(connectionId).some(
+            (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+          )
+        )
+          throw new Error('Invalid mapping source scope')
+        const rules = [
+          ...(filter.fieldResources.length
+            ? [inArray(s.canonicalRecords.providerEntityType, [...filter.fieldResources])]
+            : []),
+          ...Object.entries(filter.statuses)
+            .filter(([, statuses]) => statuses.length > 0)
+            .map(([resource, statuses]) =>
+              and(
+                eq(s.canonicalRecords.providerEntityType, resource),
+                inArray(s.canonicalRecords.nativeStatus, [...statuses]),
+              ),
+            ),
+        ]
+        if (rules.length === 0) return 0
+        const [row] = await db
+          .select({ total: count() })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.connectionId, connectionId),
+              or(...rules),
+            ),
+          )
+        const total = Number(row?.total ?? 0)
+        if (!Number.isSafeInteger(total) || total < 0)
+          throw new Error('Invalid mapping impact count')
+        return total
+      },
+      async countStoredProductCards(connectionId) {
+        if (
+          typeof connectionId !== 'string' ||
+          connectionId.length < 1 ||
+          connectionId.length > 128 ||
+          Array.from(connectionId).some(
+            (character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
+          )
+        )
+          throw new Error('Invalid product source scope')
+        // Database-scoped COUNT: no canonical attributes, identifiers or raw
+        // source records ever leave PostgreSQL for an Ask catalog count.
+        const [row] = await db
+          .select({ total: count() })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.connectionId, connectionId),
+              eq(s.canonicalRecords.canonicalType, 'product_or_service'),
+              eq(s.canonicalRecords.deleted, false),
+            ),
+          )
+        const total = Number(row?.total ?? 0)
+        if (!Number.isSafeInteger(total) || total < 0)
+          throw new Error('Invalid canonical product count')
+        return total
+      },
       async aggregateCanonicalRecords(query) {
         validateCanonicalCountQuery(query)
         // This SELECT never loads canonical attributes, identifiers, relations,
         // provider texts, payment amounts or ciphertext. Filter in PostgreSQL
         // before grouping; do not materialize all records in the API process.
-        const rows = await db.select({
-          connectionId: s.canonicalRecords.connectionId,
-          canonicalType: s.canonicalRecords.canonicalType,
-          state: s.canonicalRecords.state,
-          observedRecords: count(),
-        }).from(s.canonicalRecords).where(and(
-          W(s.canonicalRecords),
-          eq(s.canonicalRecords.deleted, false),
-          inArray(s.canonicalRecords.connectionId, query.connectionIds),
-          gte(s.canonicalRecords.occurredAt, query.from),
-          lt(s.canonicalRecords.occurredAt, query.to),
-          ...(query.canonicalType ? [eq(s.canonicalRecords.canonicalType,
-            query.canonicalType)] : []),
-        )).groupBy(
-          s.canonicalRecords.connectionId,
-          s.canonicalRecords.canonicalType,
-          s.canonicalRecords.state,
-        ).orderBy(
-          asc(s.canonicalRecords.connectionId),
-          asc(s.canonicalRecords.canonicalType),
-          asc(s.canonicalRecords.state),
-        )
+        const rows = await db
+          .select({
+            connectionId: s.canonicalRecords.connectionId,
+            canonicalType: s.canonicalRecords.canonicalType,
+            state: s.canonicalRecords.state,
+            observedRecords: count(),
+          })
+          .from(s.canonicalRecords)
+          .where(
+            and(
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.deleted, false),
+              inArray(s.canonicalRecords.connectionId, query.connectionIds),
+              gte(s.canonicalRecords.occurredAt, query.from),
+              lt(s.canonicalRecords.occurredAt, query.to),
+              ...(query.canonicalType
+                ? [eq(s.canonicalRecords.canonicalType, query.canonicalType)]
+                : []),
+            ),
+          )
+          .groupBy(
+            s.canonicalRecords.connectionId,
+            s.canonicalRecords.canonicalType,
+            s.canonicalRecords.state,
+          )
+          .orderBy(
+            asc(s.canonicalRecords.connectionId),
+            asc(s.canonicalRecords.canonicalType),
+            asc(s.canonicalRecords.state),
+          )
         return rows.map((row): CanonicalCountGroup => ({
           connectionId: row.connectionId,
           canonicalType: row.canonicalType as CanonicalType,
@@ -1182,34 +1562,42 @@ export class DrizzleTenantStore implements TenantStore {
         validateCanonicalTimelineQuery(query)
         // Select only the fixed six unidentifiable evidence columns: no
         // attributes, identifiers, provider refs, names, relations or amounts.
-        const rows = await db.select({
-          id: s.canonicalRecords.id,
-          connectionId: s.canonicalRecords.connectionId,
-          canonicalType: s.canonicalRecords.canonicalType,
-          state: s.canonicalRecords.state,
-          occurredAt: s.canonicalRecords.occurredAt,
-          updatedAt: s.canonicalRecords.updatedAt,
-        }).from(s.canonicalRecords).where(and(
-          W(s.canonicalRecords),
-          eq(s.canonicalRecords.deleted, false),
-          inArray(s.canonicalRecords.connectionId, query.connectionIds),
-          inArray(s.canonicalRecords.canonicalType, [...CANONICAL_TYPES]),
-          gte(s.canonicalRecords.occurredAt, query.from),
-          lt(s.canonicalRecords.occurredAt, query.to),
-          ...(query.canonicalType ? [
-            eq(s.canonicalRecords.canonicalType, query.canonicalType),
-          ] : []),
-          ...(query.beforeOccurredAt ? [or(
-            lt(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
+        const rows = await db
+          .select({
+            id: s.canonicalRecords.id,
+            connectionId: s.canonicalRecords.connectionId,
+            canonicalType: s.canonicalRecords.canonicalType,
+            state: s.canonicalRecords.state,
+            occurredAt: s.canonicalRecords.occurredAt,
+            updatedAt: s.canonicalRecords.updatedAt,
+          })
+          .from(s.canonicalRecords)
+          .where(
             and(
-              eq(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
-              lt(s.canonicalRecords.id, query.beforeId!),
+              W(s.canonicalRecords),
+              eq(s.canonicalRecords.deleted, false),
+              inArray(s.canonicalRecords.connectionId, query.connectionIds),
+              inArray(s.canonicalRecords.canonicalType, [...CANONICAL_TYPES]),
+              gte(s.canonicalRecords.occurredAt, query.from),
+              lt(s.canonicalRecords.occurredAt, query.to),
+              ...(query.canonicalType
+                ? [eq(s.canonicalRecords.canonicalType, query.canonicalType)]
+                : []),
+              ...(query.beforeOccurredAt
+                ? [
+                    or(
+                      lt(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
+                      and(
+                        eq(s.canonicalRecords.occurredAt, query.beforeOccurredAt),
+                        lt(s.canonicalRecords.id, query.beforeId!),
+                      ),
+                    ),
+                  ]
+                : []),
             ),
-          )] : []),
-        )).orderBy(
-          desc(s.canonicalRecords.occurredAt),
-          desc(s.canonicalRecords.id),
-        ).limit(query.limit + 1)
+          )
+          .orderBy(desc(s.canonicalRecords.occurredAt), desc(s.canonicalRecords.id))
+          .limit(query.limit + 1)
         return {
           rows: rows.slice(0, query.limit).map((row): CanonicalTimelineRow => ({
             id: row.id,
@@ -1425,13 +1813,21 @@ export class DrizzleTenantStore implements TenantStore {
             .limit(1)
           if (!row) return undefined
           const current = connectAttemptFromRow(row)
-          if (!canTransitionAttempt(current.state, change.state)) return undefined
+          if (
+            !canTransitionAttempt(current.state, change.state) &&
+            !canAnnotateRetryableAttempt(current.state, change)
+          )
+            return undefined
           const updated = await db
             .update(s.connectAttempts)
             .set({
               state: change.state,
               updatedAt: change.at,
-              ...(change.failureCode !== undefined ? { failureCode: change.failureCode } : {}),
+              ...(change.state === 'COMPLETED_AUTHORIZED'
+                ? { failureCode: null }
+                : change.failureCode !== undefined
+                  ? { failureCode: change.failureCode }
+                  : {}),
               ...(change.connectionId !== undefined ? { connectionId: change.connectionId } : {}),
             })
             .where(

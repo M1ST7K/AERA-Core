@@ -14,6 +14,8 @@ export const CALL_FOLLOWUP_LIMITS = {
   /** Уже существующая сделка клиента тоже означает, что звонок не потерян. */
   activityBeforeCallDays: 30,
   maxItems: 50,
+  /** Bound the owner-maintained phone exclusion list. */
+  maxExcludedPhones: 100,
 } as const
 
 /**

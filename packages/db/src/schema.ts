@@ -1843,7 +1843,42 @@ export const reportDeliveries = pgTable(
   ],
 )
 
+/** Pending Airtable OAuth selections are scoped by the authenticated user and workspace.
+ * The payload is entirely AES-256-GCM ciphertext with a per-session AAD; not a token or
+ * provider metadata is available in plaintext in PostgreSQL.
+ */
+export const airtablePendingSelections = pgTable(
+  'airtable_pending_selections',
+  {
+    selectionHash: text('selection_hash').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    sealed: jsonb('sealed_payload').notNull().$type<import('@aera/ingestion').StoredConnectorCredential>(),
+    version: integer('version').notNull().default(1),
+    expiresAt: tstz('expires_at').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    reservationKey: text('reservation_key'),
+    reservedUntil: tstz('reserved_until'),
+  },
+  (t) => [
+    index('airtable_pending_selections_expires_idx').on(t.expiresAt),
+    check(
+      'airtable_pending_selections_hash',
+      sql`${t.selectionHash} ~ '^[a-f0-9]{64}$'`,
+    ),
+    check(
+      'airtable_pending_selections_lease_pair',
+      sql`(${t.reservationKey} IS NULL AND ${t.reservedUntil} IS NULL) OR (${t.reservationKey} IS NOT NULL AND ${t.reservedUntil} IS NOT NULL)`,
+    ),
+  ],
+)
+
 export const TENANT_TABLES = [
+  airtablePendingSelections,
   reportSubscriptions,
   reportDeliveries,
   oauthStateConsumptions,
@@ -2168,3 +2203,17 @@ export const moyskladReadProgress = pgTable(
     ),
   ],
 )
+
+/**
+ * Airtable's request budget is global per provider base, not per workspace.
+ * A short row-lock transaction reserves each 230ms slot; external HTTP and
+ * provider 429 cooldown never hold a database connection or transaction.
+ * No credentials, personal data, workspace IDs or provider responses are stored.
+ */
+export const airtableRequestBudgets = pgTable('airtable_request_budgets', {
+  baseId: text('base_id').primaryKey(),
+  nextAt: tstz('next_at').notNull(),
+  blockedUntil: tstz('blocked_until').notNull(),
+  /** Actual last HTTP dispatch, not just an allocated future reservation. */
+  lastStartedAt: tstz('last_started_at').notNull(),
+})

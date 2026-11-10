@@ -47,11 +47,20 @@ image under a timestamped rollback tag. Success requires healthy API/worker and 
 
 `~/.config/aera/runtime.env` (mode 600) always carries `AERA_OAUTH_STATE_SECRET` and the Google
 Analytics client. Every other OAuth application (amoCRM, Kommo, Bitrix24, Yandex Direct, Yandex Metrica,
-VK Ads, Google Ads, HubSpot, Pipedrive, Zendesk Sell, Keap, Ecwid, Meta Ads, Airtable, Shopify, Intercom) is optional: add its
+VK Ads, Google Ads, HubSpot, Pipedrive, Zendesk Sell, Keap, Ecwid, Meta Ads, Airtable, Shopify, Planfix, Intercom) is optional: add its
 `<PREFIX>_CLIENT_ID`, `_CLIENT_SECRET` and `_REDIRECT_URI` together, plus
 `GOOGLE_ADS_DEVELOPER_TOKEN` for Google Ads. The helper copies complete sets to the API and worker,
 names the enabled clients in its log, and stops before any Docker call on a partial set. The site
 shows a provider's "Connect" button once Core reports it configured.
+
+For a confidential Planfix pilot app, the owner enters the public client ID in a trusted
+interactive SSH session as `aera-deploy` from `/srv/aera` using
+`python3 infra/deploy/provision_oauth_credentials.py planfix '<client_id>'`.
+The script prompts for the secret without echo and atomically writes
+`/home/aera-deploy/.config/aera/runtime.env` (mode 0600), along with the exact redirect
+`https://aera-platform.ru/api/connect/callback/planfix`. Never paste the secret into
+GitHub, Obsidian, shell arguments, chat or logs. This does not deploy the application
+and does not make an account-owned pilot app available to unrelated customers.
 
 WooCommerce needs no application: set `WOOCOMMERCE_CALLBACK_URL`
 (`https://<api host>/v1/sources/oauth/woocommerce/keys`) and `WOOCOMMERCE_RETURN_URL`

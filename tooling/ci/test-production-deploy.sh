@@ -174,6 +174,8 @@ write_runtime_env 'YANDEX_METRICA_CLIENT_ID=ym-id' 'YANDEX_METRICA_CLIENT_SECRET
   'GOOGLE_ADS_CLIENT_ID=ga-ads-id' 'GOOGLE_ADS_CLIENT_SECRET=ga-ads-secret' \
   'GOOGLE_ADS_REDIRECT_URI=https://aera.test/api/connect/callback/google-ads' \
   'GOOGLE_ADS_DEVELOPER_TOKEN=dev-token' 'UNRELATED_SECRET=never-copied' \
+  'PLANFIX_CLIENT_ID=pf-id' 'PLANFIX_CLIENT_SECRET=pf-secret' \
+  'PLANFIX_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/planfix' \
   'INTERCOM_CLIENT_ID=fa086577-6da6-49b5-a338-111111111111' \
   'INTERCOM_CLIENT_SECRET=intercom-fixture-secret' \
   'INTERCOM_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/intercom' \
@@ -185,10 +187,11 @@ oauth="$(run_runtime_deploy 2>&1)" || {
   fail "OAuth runtime env deploy failed"
 }
 [[ "$oauth" == *"OAuth clients: GOOGLE_ANALYTICS YANDEX_DIRECT"* ]] && fail "unset client reported"
-[[ "$oauth" == *"OAuth clients: GOOGLE_ANALYTICS YANDEX_METRICA GOOGLE_ADS INTERCOM, WooCommerce keys: disabled)"* ]] ||
+[[ "$oauth" == *"OAuth clients: GOOGLE_ANALYTICS YANDEX_METRICA GOOGLE_ADS PLANFIX INTERCOM, WooCommerce keys: disabled)"* ]] ||
   fail "configured OAuth clients were not reported"
 for key in YANDEX_METRICA_CLIENT_ID YANDEX_METRICA_CLIENT_SECRET YANDEX_METRICA_REDIRECT_URI \
   GOOGLE_ADS_CLIENT_ID GOOGLE_ADS_CLIENT_SECRET GOOGLE_ADS_REDIRECT_URI GOOGLE_ADS_DEVELOPER_TOKEN \
+  PLANFIX_CLIENT_ID PLANFIX_CLIENT_SECRET PLANFIX_REDIRECT_URI \
   INTERCOM_CLIENT_ID INTERCOM_CLIENT_SECRET INTERCOM_REDIRECT_URI \
   GOOGLE_ANALYTICS_CLIENT_ID AERA_OAUTH_STATE_SECRET; do
   grep -q "^${key}=" "$CAPTURE" || fail "$key did not reach the services"
@@ -250,6 +253,13 @@ expect_runtime_rejection 'must set AMOCRM_CLIENT_ID, AMOCRM_CLIENT_SECRET and AM
 expect_runtime_rejection 'exactly one GOOGLE_ADS_DEVELOPER_TOKEN' \
   'GOOGLE_ADS_CLIENT_ID=i' 'GOOGLE_ADS_CLIENT_SECRET=s' 'GOOGLE_ADS_REDIRECT_URI=https://aera.test/cb' \
   'GOOGLE_ADS_DEVELOPER_TOKEN='
+expect_runtime_rejection 'must set PLANFIX_CLIENT_ID, PLANFIX_CLIENT_SECRET and PLANFIX_REDIRECT_URI together' \
+  'PLANFIX_CLIENT_ID=pf-id' 'PLANFIX_CLIENT_SECRET=pf-secret'
+expect_runtime_rejection 'must set PLANFIX_CLIENT_ID, PLANFIX_CLIENT_SECRET and PLANFIX_REDIRECT_URI together' \
+  'PLANFIX_CLIENT_ID=pf-id' 'PLANFIX_CLIENT_SECRET=pf-secret' 'PLANFIX_REDIRECT_URI= '
+expect_runtime_rejection 'at most one PLANFIX_CLIENT_ID' \
+  'PLANFIX_CLIENT_ID=pf-one' 'PLANFIX_CLIENT_ID=pf-two' 'PLANFIX_CLIENT_SECRET=secret' \
+  'PLANFIX_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/planfix'
 expect_runtime_rejection 'must set INTERCOM_CLIENT_ID, INTERCOM_CLIENT_SECRET and INTERCOM_REDIRECT_URI together' \
   'INTERCOM_CLIENT_ID=client' 'INTERCOM_CLIENT_SECRET=secret'
 expect_runtime_rejection 'must set INTERCOM_CLIENT_ID, INTERCOM_CLIENT_SECRET and INTERCOM_REDIRECT_URI together' \
