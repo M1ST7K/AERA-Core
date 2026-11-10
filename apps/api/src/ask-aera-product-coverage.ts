@@ -1,5 +1,5 @@
 import { parseRestConfig, REST_CONNECTOR_KEY } from '@aera/connector-rest'
-import type { Connection } from '@aera/domain'
+import type { CanonicalRecord, Connection } from '@aera/domain'
 
 /** Exact business intent, not a generic revenue or completed-deals question. */
 export function isProductSalesRankingQuestion(message: string): boolean {
@@ -28,4 +28,38 @@ export function unverifiedProductSalesMessage(connected: boolean, locale: 'ru' |
   return connected
     ? 'МойСклад уже подключён. Наличие заказов и товарных позиций в AERA не доказывает, что продажи и возвраты за выбранный период независимо сверены с провайдером. Пока такой проверки нет, достоверный ТОП товаров назвать нельзя. Переподключать МойСклад не нужно: необходима проверка фактического покрытия архива и статуса сверки, а не предположение о продолжающейся загрузке.'
     : 'В AERA пока нет подтверждённых товарных позиций продаж и возвратов для расчёта рейтинга. Проверьте доступность источника, разрешения чтения и завершение загрузки. Без сверки называть товары-лидеры нельзя.'
+}
+
+
+/**
+ * Recognize a request for the *stored product catalog*, not sales rankings,
+ * quantity on hand, live stock, supplier prices, or a provider-wide total.
+ */
+export function moyskladCatalogQuestion(message: string): 'count' | 'coverage' | null {
+  if (!message.trim() || message.length > 500) return null
+  if (!/(?:мой[\s-]*склад|мо(?:ем|ём|ему|его|им)\s+склад|moy[\s-]*sklad)/iu.test(message))
+    return null
+  if (/(?:продаж|продан|продаю|продаёт|заказ|выруч|оборот|доход|платеж|оплат|отгруз|возврат|остатк|в\s+наличии|цена|цены|стоимост)/iu.test(message))
+    return null
+  if (/(?:сколько|количеств|число|посчитай|сосчитай)/iu.test(message) &&
+      /(?:товар|продукт|номенклатур|карточ)/iu.test(message))
+    return 'count'
+  if (/(?:какие\s+данные|какая\s+информац|что\s+(?:видно|загружено|сохранено|есть)|каков\s+состав\s+каталог|каталог\s+товар)/iu.test(message))
+    return 'coverage'
+  return null
+}
+
+/** Only observed, non-deleted canonical product rows of one tenant and source count.
+ * AERA canonical cards are not live warehouse balances or complete provider catalog. */
+export function storedMoyskladProductCount(
+  workspaceId: string,
+  connectionId: string,
+  records: readonly CanonicalRecord[],
+): number {
+  return records.filter((record) =>
+    record.workspaceId === workspaceId &&
+    record.connectionId === connectionId &&
+    record.canonicalType === 'product_or_service' &&
+    !record.deleted,
+  ).length
 }

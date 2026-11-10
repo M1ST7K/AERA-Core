@@ -1,7 +1,7 @@
 import { parseRestConfig } from '@aera/connector-rest'
-import type { Connection } from '@aera/domain'
+import type { CanonicalRecord, Connection } from '@aera/domain'
 import { describe, expect, it } from 'vitest'
-import { isConnectedMoysklad, isProductSalesRankingQuestion, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
+import { isConnectedMoysklad, isProductSalesRankingQuestion, moyskladCatalogQuestion, storedMoyskladProductCount, unverifiedProductSalesMessage } from './ask-aera-product-coverage'
 
 function connection(template = 'moysklad', health = 'healthy', providerKey = 'rest-api'): Connection {
   const parsed = parseRestConfig({
@@ -54,5 +54,45 @@ describe('ASK AERA deterministic product coverage', () => {
     expect(en).toContain('MoySklad is connected')
     expect(ru).not.toMatch(/938.?091|4.?719|топ-5 клиентов/)
     expect(en).not.toMatch(/938.?091|4.?719/)
+  })
+})
+
+
+describe('ASK first-party stored MoySklad catalog routing', () => {
+  it.each([
+    ['Сколько товаров в МойСклад?', 'count'],
+    ['Сколько карточек номенклатуры в моём складе?', 'count'],
+    ['Какие данные есть по моему складу?', 'coverage'],
+    ['What data is stored in MoySklad?', null],
+  ])('recognizes only supported intent: %s', (question, expected) => {
+    expect(moyskladCatalogQuestion(question)).toBe(expected)
+  })
+
+  it.each([
+    'Какой самый продаваемый товар в МойСклад?',
+    'Какие остатки товаров сейчас в МойСклад?',
+    'Сколько заказов из МойСклад?',
+    'Расскажи про МойСклад',
+    'Сколько товаров в Airtable?',
+    'Сколько товаров на складе?',
+  ])('does not mislabel sales, live balances or another source: %s', (question) => {
+    expect(moyskladCatalogQuestion(question)).toBeNull()
+  })
+
+  it('counts only this tenant, this source, active canonical product cards', () => {
+    const row = (id: string, workspaceId: string, connectionId: string,
+      canonicalType: string, deleted = false) => ({
+      id, workspaceId, connectionId, canonicalType, deleted,
+    }) as CanonicalRecord
+    const rows = [
+      row('a', 'ws_a', 'conn_a', 'product_or_service'),
+      row('b', 'ws_a', 'conn_a', 'product_or_service'),
+      row('c', 'ws_a', 'conn_a', 'order'),
+      row('d', 'ws_a', 'conn_a', 'product_or_service', true),
+      row('e', 'ws_other', 'conn_a', 'product_or_service'),
+      row('f', 'ws_a', 'conn_other', 'product_or_service'),
+    ]
+    expect(storedMoyskladProductCount('ws_a', 'conn_a', rows)).toBe(2)
+    expect(storedMoyskladProductCount('ws_a', 'conn_missing', rows)).toBe(0)
   })
 })

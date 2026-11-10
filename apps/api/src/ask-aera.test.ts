@@ -2254,3 +2254,59 @@ describe('ASK provider-specific observed traffic HTTP boundary', () => {
     }
   })
 })
+
+
+describe('ASK MoySklad stored catalog HTTP boundary', () => {
+  it('answers a connected owner from tenant products instead of generic help', async () => {
+    const { app, workspaceId, store } = await setup({ role: 'owner' })
+    const parsed = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2', template: 'moysklad',
+      auth: { kind: 'bearer' },
+      resources: [{ key: 'orders', entityType: 'order',
+        path: '/entity/customerorder', idPath: 'id' }],
+    })
+    if (!parsed.ok) throw new Error('bad fixture')
+    const source = {
+      id: 'conn_product_test', workspaceId, providerKey: 'rest-api',
+      config: parsed.value, displayName: 'MoySklad',
+      health: { status: 'healthy' },
+    } as unknown as Connection
+    const row = (id: string, connectionId: string, ws = workspaceId, deleted = false) => ({
+      id, workspaceId: ws, connectionId, deleted,
+      canonicalType: 'product_or_service', attributes: {},
+    }) as unknown as CanonicalRecord
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([source])
+      vi.spyOn(repo, 'listRecords').mockResolvedValue([
+        row('one', source.id), row('two', source.id),
+        row('deleted', source.id, workspaceId, true),
+        row('foreign', source.id, 'ws_not_ours'),
+        row('other-source', 'conn_other'),
+      ])
+      return repo
+    })
+    try {
+      const response = await ask(app, workspaceId, { message: 'Сколько товаров в МойСклад?' })
+      expect(response.status).toBe(200)
+      const body = await response.json() as {
+        kind: string; answer: string; sources: Array<{ id: string }>
+      }
+      expect(body.kind).toBe('open')
+      expect(body.answer).toContain('2 активных канонических карточек')
+      expect(body.answer).toContain('не текущие остатки')
+      expect(body.sources.map((item) => item.id)).toEqual([source.id])
+      expect(body.answer).not.toContain('ws_not_ours')
+      const inventory = await ask(app, workspaceId, {
+        message: 'Какие данные есть по моему складу?',
+      })
+      expect(inventory.status).toBe(200)
+      const inventoryBody = await inventory.json() as { kind: string; answer: string }
+      expect(inventoryBody.kind).toBe('open')
+      expect(inventoryBody.answer).toContain('складские остатки')
+    } finally {
+      spy.mockRestore()
+    }
+  })
+})

@@ -50,6 +50,8 @@ import type { AskRestResourceArgs, AskRestResourceResult } from './ask-aera-sour
 import {
   isProductSalesRankingQuestion,
   isConnectedMoysklad,
+  moyskladCatalogQuestion,
+  storedMoyskladProductCount,
   unverifiedProductSalesMessage,
 } from './ask-aera-product-coverage'
 import {
@@ -321,6 +323,89 @@ export async function answerWorkspaceQuestion(input: {
       response: {
         workspaceId: input.repo.workspaceId, recognized: true, kind: 'metric',
         answer, periodDays: days, sources, aiRequests: null, context: emptyContext(),
+      },
+    }
+  }
+
+
+  // A warehouse catalog question must read tenant-scoped stored facts instead of
+  // falling through to generic HELP. Imported cards never imply live stock balances.
+  const catalogMode = !hasStructuredBind(bind) ? moyskladCatalogQuestion(input.message) : null
+  if (catalogMode) {
+    if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+    const permitted = input.actorRole !== undefined &&
+      workspaceRoleHasPermission(input.actorRole, 'analytics.read') &&
+      workspaceRoleHasPermission(input.actorRole, 'integrations.read')
+    let answer: string
+    let sources: AskAeraSourceDto[] = []
+    if (!permitted) {
+      answer = input.locale === 'ru'
+        ? 'Для чтения данных каталога нужны права на интеграции и аналитику.'
+        : 'Reading stored catalog data requires integrations and analytics permissions.'
+    } else {
+      const connections = await input.repo.listConnections()
+      const linked = connections.filter((connection) =>
+        connection.workspaceId === input.repo.workspaceId && isConnectedMoysklad(connection))
+      if (linked.length !== 1) {
+        answer = input.locale === 'ru'
+          ? (linked.length === 0
+            ? 'В этом рабочем пространстве нет действующего подключения МойСклад.'
+            : 'Подключено несколько аккаунтов МойСклад. Уточните, каталог какого подключения нужен.')
+          : (linked.length === 0
+            ? 'No active MoySklad connection is available in this workspace.'
+            : 'Multiple MoySklad accounts are connected. Select the source to inspect.')
+      } else {
+        const source = linked[0]!
+        sources = sourceDtos([source])
+        const rows = await input.repo.listRecords()
+        const count = storedMoyskladProductCount(input.repo.workspaceId, source.id, rows)
+        answer = input.locale === 'ru'
+          ? 'По подключению МойСклад в AERA сохранено ' + count +
+            ' активных канонических карточек товаров/услуг. Это количество записей, ' +
+            'а не текущие остатки или подтверждённый полный каталог провайдера.'
+          : 'AERA has ' + count + ' active canonical product/service cards from MoySklad. ' +
+            'This is a count of stored records, not live stock balances or a verified complete catalog.'
+        if (input.actorRole && canRunAskReadTool(input.actorRole, 'products.sales_coverage')) {
+          try {
+            const coverage = await runAskReadTool({
+              repo: input.repo, role: input.actorRole,
+              tool: 'products.sales_coverage', at: input.at,
+              ...(input.scopeReader ? { scopeReader: input.scopeReader } : {}),
+            })
+            const evidence = coverage.retailImportEvidence?.[0]
+            if (evidence && evidence.connectionId === source.id) {
+              const product = evidence.collections.find((item) => item.collection === 'product')
+              if (product && Number.isSafeInteger(product.storedRows) && product.storedRows >= 0) {
+                answer += input.locale === 'ru'
+                  ? ' В отдельно разрешённом архиве сохранено ' + product.storedRows +
+                    ' записей коллекции product; это другой слой данных, не прибавляемый к каноническим карточкам.'
+                  : ' The separately consented archive has ' + product.storedRows +
+                    ' stored product collection rows, a distinct layer not added to canonical cards.'
+              }
+            }
+          } catch {
+            // A failed consented archive inspection never becomes a fabricated zero.
+          }
+        }
+        if (catalogMode === 'coverage') {
+          answer += input.locale === 'ru'
+            ? ' Состав хранимых данных зависит от настроенных ресурсов и прав; сырые поля и складские остатки из этого ответа недоступны.'
+            : 'Available fields depend on enabled resources and permissions; raw fields and inventory balances are not exposed here.'
+        }
+      }
+    }
+    if (input.actorId) {
+      await recordValueEvent(input.repo, {
+        actorId: input.actorId, kind: 'ASK_AERA',
+        targetType: 'ask_aera', targetId: input.repo.workspaceId, at: input.at,
+        details: { recognized: true, askKind: 'open', readTool: 'products.sales_coverage' },
+      })
+    }
+    return {
+      state: 'answered', telegramHtml: answer,
+      response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'open',
+        answer, periodDays: null, sources, aiRequests: null, context: emptyContext(),
       },
     }
   }
