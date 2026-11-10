@@ -73,6 +73,13 @@ export class CredentialVault {
     this.assertWorkspace(repo, ref.workspaceId)
     const item = await repo.getCredential(ref.connectionId)
     if (!item) throw new Error('No credentials for connection')
+    return this.unseal(item)
+  }
+
+  /** Unseal an independently persisted, tenant/AAD-bound encrypted payload. */
+  unseal(item: StoredConnectorCredential): ConnectorCredentials {
+    if (item.keyVersion !== this.keyVersion)
+      throw new Error('Unsupported credential key version')
     const decipher = createDecipheriv('aes-256-gcm', this.key, Buffer.from(item.iv, 'base64'))
     decipher.setAAD(Buffer.from(`${ref.workspaceId}:${ref.connectionId}`))
     decipher.setAuthTag(Buffer.from(item.tag, 'base64'))

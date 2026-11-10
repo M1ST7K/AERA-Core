@@ -246,6 +246,19 @@ export type StoredConnectorCredential = {
   expiresAt: string | null
 }
 
+/** Only encrypted server-side Airtable OAuth selection data enters the store. */
+export type SealedAirtableSelection = {
+  selectionHash: string
+  workspaceId: string
+  userId: string
+  sealed: StoredConnectorCredential
+  version: number
+  expiresAt: string
+  createdAt: string
+  reservationKey: string | null
+  reservedUntil: string | null
+}
+
 /**
  * All tenant data access goes through a repository bound to one workspace (blueprint §57).
  * There is deliberately no API that accepts a workspace id per call.
@@ -603,6 +616,39 @@ export interface WorkspaceRepository extends PlatformRepository {
 }
 
 export interface TenantStore {
+  /** Hashed random selection IDs only; plaintext OAuth secrets are AES-GCM sealed. */
+  createAirtableSelection(row: SealedAirtableSelection, now: Date): Promise<boolean>
+  /** Actor-filtered lookup; never resolves another user's selection. */
+  getAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    now: Date,
+  ): Promise<SealedAirtableSelection | null>
+  /** Optimistic metadata update, rejected while any live reservation exists. */
+  updateAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    expectedVersion: number,
+    sealed: StoredConnectorCredential,
+    now: Date,
+  ): Promise<boolean>
+  /** Exclusive, crash-recoverable lease across API instances; no DB transaction spans HTTP. */
+  claimAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    reservedUntil: Date,
+    now: Date,
+  ): Promise<SealedAirtableSelection | null>
+  /** Fenced release or terminal consume; stale workers cannot affect newer leases. */
+  finishAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    consume: boolean,
+    progressExpiresAt?: Date,
+  ): Promise<boolean>
+
   createWorkspace(workspace: Workspace): Promise<void>
   /** Creates a workspace and its owner membership as one write. */
   createOwnedWorkspace(workspace: Workspace, ownerUserId: string): Promise<void>
@@ -692,10 +738,82 @@ class SerialQueue {
 }
 
 export class MemoryTenantStore implements TenantStore {
+  private readonly airtableSelections = new Map<string, SealedAirtableSelection>()
   private readonly data = new Map<string, WorkspaceData>()
   private readonly memberships: WorkspaceMembership[] = []
   private readonly slotQueues = new Map<string, SerialQueue>()
   private issueSeq = 0
+
+  async createAirtableSelection(row: SealedAirtableSelection, now: Date): Promise<boolean> {
+    for (const [key, value] of this.airtableSelections)
+      if (Date.parse(value.expiresAt) <= now.getTime()) this.airtableSelections.delete(key)
+    if (this.airtableSelections.size >= 128 || this.airtableSelections.has(row.selectionHash))
+      return false
+    this.airtableSelections.set(row.selectionHash, clone(row))
+    return true
+  }
+
+  async getAirtableSelection(selectionHash: string, userId: string, now: Date) {
+    const row = this.airtableSelections.get(selectionHash)
+    return row && row.userId === userId && Date.parse(row.expiresAt) > now.getTime()
+      ? clone(row)
+      : null
+  }
+
+  async updateAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    expectedVersion: number,
+    sealed: StoredConnectorCredential,
+    now: Date,
+  ) {
+    const row = await this.getAirtableSelection(selectionHash, userId, now)
+    if (!row || row.version !== expectedVersion ||
+        (row.reservationKey && Date.parse(row.reservedUntil!) > now.getTime())) return false
+    row.sealed = clone(sealed)
+    row.version += 1
+    this.airtableSelections.set(selectionHash, row)
+    return true
+  }
+
+  async claimAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    reservedUntil: Date,
+    now: Date,
+  ) {
+    const row = await this.getAirtableSelection(selectionHash, userId, now)
+    if (!row || (row.reservationKey && Date.parse(row.reservedUntil!) > now.getTime()))
+      return null
+    row.reservationKey = reservationKey
+    row.reservedUntil = reservedUntil.toISOString()
+    this.airtableSelections.set(selectionHash, row)
+    return clone(row)
+  }
+
+  async finishAirtableSelection(
+    selectionHash: string,
+    userId: string,
+    reservationKey: string,
+    consume: boolean,
+    progressExpiresAt?: Date,
+  ) {
+    const row = this.airtableSelections.get(selectionHash)
+    if (!row || row.userId !== userId || row.reservationKey !== reservationKey)
+      return false
+    if (consume) this.airtableSelections.delete(selectionHash)
+    else {
+      if (progressExpiresAt && Number.isFinite(progressExpiresAt.getTime()))
+        row.expiresAt = new Date(Math.max(
+          Date.parse(row.expiresAt), progressExpiresAt.getTime(),
+        )).toISOString()
+      row.reservationKey = null
+      row.reservedUntil = null
+      this.airtableSelections.set(selectionHash, row)
+    }
+    return true
+  }
 
   async createWorkspace(workspace: Workspace): Promise<void> {
     if (this.data.has(workspace.id)) throw new Error(`Workspace ${workspace.id} exists`)
