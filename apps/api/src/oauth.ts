@@ -74,6 +74,7 @@ import {
   listAirtableTables,
   PendingAirtableSelections,
 } from './airtable-discovery'
+import { airtableBatchFailureCode } from './airtable-batch-failure'
 import { listGoogleAnalyticsProperties } from './google-analytics'
 import {
   listYandexMetricaCounters,
@@ -1164,14 +1165,14 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           firstSourceId ??= activated.connection.id
           results.push({ baseId, tableId, status: 'connected', sourceId: activated.connection.id })
         } catch (error) {
-          const code = error instanceof HttpError ? error.code : 'SOURCE_CONNECT_FAILED'
+          const code = airtableBatchFailureCode(
+            error instanceof HttpError ? error.code : 'SOURCE_CONNECT_FAILED',
+          )
           results.push({
             baseId,
             tableId,
             status: code === 'SOURCE_ALREADY_CONNECTED' ? 'already_connected' : 'failed',
-            code: ['SOURCE_ALREADY_CONNECTED', 'ENTITLEMENT_EXCEEDED'].includes(code)
-              ? code
-              : 'SOURCE_CONNECT_FAILED',
+            code,
           })
         }
       }
