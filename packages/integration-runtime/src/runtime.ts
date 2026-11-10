@@ -265,10 +265,45 @@ export class IntegrationRuntime {
     })
   }
 
-  /** The connection's vault entry, so connectors can persist rotated OAuth tokens. */
+  /** Airtable OAuth grants rotate refresh tokens; one grant must have one rotation lock. */
+  private airtableGrantId(connection: Connection): string | null {
+    const config = connection.config
+    const auth = config?.['auth']
+    const raw = config?.['oauthGrantId']
+    if (connection.providerKey !== 'rest-api' ||
+        config?.['template'] !== 'airtable' ||
+        !auth || typeof auth !== 'object' || Array.isArray(auth) ||
+        (auth as Record<string, unknown>)['kind'] !== 'oauth2' ||
+        (auth as Record<string, unknown>)['client'] !== 'airtable' ||
+        typeof raw !== 'string' ||
+        !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw))
+      return null
+    return raw
+  }
+
+  private async airtableGrantMembers(
+    repo: WorkspaceRepository,
+    connection: Connection,
+    grantId: string,
+  ): Promise<Connection[]> {
+    const members = (await repo.listConnections())
+      .filter((member) =>
+        member.workspaceId === repo.workspaceId &&
+        member.health.status !== 'disconnected' &&
+        this.airtableGrantId(member) === grantId,
+      )
+      .sort((left, right) => left.id.localeCompare(right.id))
+    if (!members.some((member) => member.id === connection.id))
+      throw new Error('Active Airtable OAuth grant membership is unavailable')
+    return members
+  }
+
+  /** Legacy/non-Airtable vault entries remain independent. A batch grant uses the
+   * same tenant-scoped lock across API/worker and all table connections. */
   credentialStore(repo: WorkspaceRepository, connection: Connection): CredentialStore {
     const ref = { workspaceId: repo.workspaceId, connectionId: connection.id }
-    return {
+    const grantId = this.airtableGrantId(connection)
+    if (!grantId) return {
       load: () => this.vault.get(repo, ref),
       save: (credentials) =>
         this.vault.put(
@@ -279,18 +314,53 @@ export class IntegrationRuntime {
         ),
       exclusive: (fn) => repo.withCredentialLock(connection.id, fn),
     }
+
+    const latest = async () => {
+      const members = await this.airtableGrantMembers(repo, connection, grantId)
+      const rows = await Promise.all(members.map(async (member) => ({
+        member,
+        stored: await repo.getCredential(member.id),
+      })))
+      // A crash during fanout can leave older encrypted siblings. Never reuse
+      // the spent refresh token if a more recently rotated vault entry exists.
+      const ordered = rows.filter((row) => row.stored).sort((left, right) => {
+        const a = left.stored!
+        const b = right.stored!
+        return (b.rotatedAt ?? b.createdAt).localeCompare(a.rotatedAt ?? a.createdAt) ||
+          left.member.id.localeCompare(right.member.id)
+      })
+      if (!ordered[0]) throw new Error('Airtable grant credentials unavailable')
+      return ordered[0].member
+    }
+    return {
+      load: async () => this.vault.get(repo, {
+        workspaceId: repo.workspaceId,
+        connectionId: (await latest()).id,
+      }),
+      save: async (credentials) => {
+        // Shared lock is held by usableOAuthTokens for the entire fanout.
+        const members = await this.airtableGrantMembers(repo, connection, grantId)
+        for (const member of members)
+          await this.vault.put(repo, {
+            workspaceId: repo.workspaceId,
+            connectionId: member.id,
+            providerKey: member.providerKey,
+          }, credentials, this.now().toISOString())
+      },
+      exclusive: (fn) => repo.withCredentialLock('airtable-grant:' + grantId, fn),
+    }
   }
 
   private async depsFor(repo: WorkspaceRepository, connectionId: string) {
     const connection = await repo.getConnection(connectionId)
     if (!connection) throw new Error('Connection not found in workspace')
-    const ref = { workspaceId: repo.workspaceId, connectionId }
+    const credentialStore = this.credentialStore(repo, connection)
     return {
       repo,
       connector: this.connectorFor(connection),
-      credentials: await this.vault.get(repo, ref),
-      credentialStore: this.credentialStore(repo, connection),
-      reloadCredentials: () => this.vault.get(repo, ref),
+      credentials: await credentialStore.load(),
+      credentialStore,
+      reloadCredentials: () => credentialStore.load(),
       ...(this.afterSuccessfulSync ? { afterSuccessfulSync: this.afterSuccessfulSync } : {}),
       now: this.now,
       newId: randomUUID,
@@ -300,14 +370,12 @@ export class IntegrationRuntime {
   }
 
   private async contextFor(repo: WorkspaceRepository, connection: Connection) {
+    const credentialStore = this.credentialStore(repo, connection)
     return {
       workspaceId: repo.workspaceId,
       connectionId: connection.id,
-      credentials: await this.vault.get(repo, {
-        workspaceId: repo.workspaceId,
-        connectionId: connection.id,
-      }),
-      credentialStore: this.credentialStore(repo, connection),
+      credentials: await credentialStore.load(),
+      credentialStore,
       config: connection.config ?? {},
       historyFrom: this.now().toISOString(),
       now: this.now,

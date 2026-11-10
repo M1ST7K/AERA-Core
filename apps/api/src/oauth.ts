@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   amoAuthorizeUrl,
   amoClientFor,
@@ -1157,6 +1157,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     }> = []
     let firstSourceId: string | null = null
     const paceAirtableProbe = createAirtableBatchPacer()
+    const sharedOauthGrantId = 'ag_' + randomUUID()
     try {
       for (const { baseId, tableId, entity, amountField, statusField } of entries) {
         try {
@@ -1215,6 +1216,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
                 ' / ' +
                 (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
               grantedScopes: grant.grantedScopes,
+              sharedOauthGrantId,
             },
           )
           firstSourceId ??= activated.connection.id
@@ -1717,6 +1719,8 @@ type GenericActivationOptions = {
   displayName?: string
   connectionId?: string
   grantedScopes?: readonly string[]
+  /** Internal server-generated Airtable OAuth token family, never client input. */
+  sharedOauthGrantId?: string
 }
 
 async function activateGenericPreset(
@@ -1740,6 +1744,7 @@ async function activateGenericPreset(
     category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
     ...(options.grantedScopes ? { grantedScopes: options.grantedScopes } : {}),
     ...(options.connectionId ? { connectionId: options.connectionId } : {}),
+    ...(options.sharedOauthGrantId ? { sharedOauthGrantId: options.sharedOauthGrantId } : {}),
   })
 }
 

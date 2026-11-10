@@ -453,9 +453,17 @@ export async function activateRestSource(
     grantedScopes?: readonly string[]
     /** Stable server-only identity used by retryable activation flows to resume after persistence. */
     connectionId?: string
+    sharedOauthGrantId?: string
   },
 ): Promise<ActivatedSourceDto> {
   const { draft, now } = { ...input, now: deps.now }
+  // This non-secret token-family key originates exclusively in the OAuth batch route.
+  if (input.sharedOauthGrantId &&
+      (draft.config.template !== 'airtable' ||
+       draft.config.auth.kind !== 'oauth2' ||
+       draft.config.auth.client !== 'airtable' ||
+       !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.sharedOauthGrantId)))
+    throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
   const connector = createRestConnector({
     config: draft.config,
     capabilities: draft.capabilities,
@@ -542,7 +550,10 @@ export async function activateRestSource(
         actorId: input.actorId,
         auditDetails: grantedScopeAuditDetails(input.grantedScopes),
         ...(input.connectionId ? { id: input.connectionId } : {}),
-        config: draft.config as unknown as Record<string, unknown>,
+        config: {
+          ...draft.config,
+          ...(input.sharedOauthGrantId ? { oauthGrantId: input.sharedOauthGrantId } : {}),
+        } as unknown as Record<string, unknown>,
         mapping: {
           statusMaps: draft.statusMaps,
           fieldMaps: draft.fieldMaps,
