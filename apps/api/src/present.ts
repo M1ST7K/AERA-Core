@@ -184,7 +184,7 @@ function resourcesOf(connection: Connection): StoredResource[] {
 
 export function connectionDto(
   connection: Connection,
-  records: readonly CanonicalRecord[],
+  records: readonly CanonicalRecord[] | number,
   now: Date,
   latestJob?: SyncJob,
 ): ConnectionDto {
@@ -210,7 +210,9 @@ export function connectionDto(
     stale,
     errorCount: connection.health.errorCount,
     lastErrorCode: connection.health.lastErrorCode ?? null,
-    recordCount: records.filter((r) => r.connectionId === connection.id && !r.deleted).length,
+    recordCount: typeof records === 'number'
+      ? records
+      : records.filter((r) => r.connectionId === connection.id && !r.deleted).length,
     syncState: syncUiState(connection, latestJob, stale),
     lastJob: latestJob ? syncJobDto(latestJob) : null,
     resources: resourcesOf(connection).map((r) => ({ key: r.key, entityType: r.entityType })),

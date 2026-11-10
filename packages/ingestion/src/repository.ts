@@ -444,6 +444,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   getRecordByRef(connectionId: string, ref: ProviderRef): Promise<CanonicalRecord | undefined>
   saveRecord(record: CanonicalRecord): Promise<void>
   listRecords(): Promise<CanonicalRecord[]>
+  /** Tenant/source-scoped all-time active canonical row COUNT; no PII materialization. */
+  countActiveCanonicalRecords(connectionId: string): Promise<number>
   /** Tenant/source-scoped all-time canonical product-card COUNT only. No PII rows. */
   countStoredProductCards(connectionId: string): Promise<number>
   /**
@@ -1046,6 +1048,18 @@ export class MemoryTenantStore implements TenantStore {
         )
       },
       listRecords: async () => [...d.records.values()].map(clone),
+      countActiveCanonicalRecords: async (connectionId) => {
+        if (typeof connectionId !== 'string' || connectionId.length < 1 ||
+            connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
+          throw new Error('Invalid canonical source scope')
+        let total = 0
+        for (const record of d.records.values()) {
+          if (record.workspaceId === workspaceId &&
+              record.connectionId === connectionId && !record.deleted)
+            total += 1
+        }
+        return total
+      },
       countStoredProductCards: async (connectionId) => {
         if (typeof connectionId !== 'string' || connectionId.length < 1 ||
             connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))

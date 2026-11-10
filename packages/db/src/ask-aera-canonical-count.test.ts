@@ -72,6 +72,12 @@ describe('PostgreSQL-backed count-only Ask data plane', () => {
       const repo = await new DrizzleTenantStore(pg.db as never).forWorkspace('ws_one')
       // All-time, scoped product count must be correct even if cards predate
       // the time-limited canonical aggregate query used by other Ask tools.
+      // Counts source-scoped rows for UI without ever reading unrelated
+      // tenant records/attributes or assuming a bounded time range.
+      expect(await repo.countActiveCanonicalRecords('conn_one')).toBe(4)
+      expect(await repo.countActiveCanonicalRecords('conn_foreign')).toBe(0)
+      expect(await repo.countActiveCanonicalRecords('conn_missing')).toBe(0)
+      await expect(repo.countActiveCanonicalRecords('')).rejects.toThrow('Invalid canonical source scope')
       expect(await repo.countStoredProductCards('conn_one')).toBe(1)
       expect(await repo.countStoredProductCards('conn_foreign')).toBe(0)
       expect(await repo.countStoredProductCards('conn_missing')).toBe(0)

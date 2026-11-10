@@ -346,7 +346,7 @@ export async function replaceAirtableGrantCredentials(
     ...selected,
     connection: connectionDto(
       (await repo.getConnection(target.id)) ?? target,
-      await repo.listRecords(),
+      await repo.countActiveCanonicalRecords(target.id),
       deps.now(),
       (await repo.listSyncJobs(target.id)).find((job) => job.id === selected.jobId),
     ),
