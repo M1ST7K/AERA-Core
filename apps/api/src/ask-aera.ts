@@ -31,6 +31,7 @@ import {
   workspaceFrozen,
 } from './telegram-text'
 import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
+import { analyticsTrafficQuestion, observedProviderTraffic } from './ask-aera-traffic'
 import {
   asksForAskDataInventory,
   asksForAskRecordCounts,
@@ -277,6 +278,53 @@ export async function answerWorkspaceQuestion(input: {
     }
   }
 
+  // Provider-specific traffic is already present as tenant-scoped, stored canonical
+  // observations. Answer those facts directly rather than claiming the integration
+  // is invisible or asking the LLM to invent channel/unique-user detail.
+  const trafficProvider = !hasStructuredBind(bind)
+    ? analyticsTrafficQuestion(input.message) : null
+  if (trafficProvider) {
+    if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+    const permitted = input.actorRole !== undefined &&
+      workspaceRoleHasPermission(input.actorRole, 'analytics.read') &&
+      workspaceRoleHasPermission(input.actorRole, 'integrations.read')
+    let answer: string
+    let sources: AskAeraSourceDto[] = []
+    let days: number | null = null
+    if (!permitted) {
+      answer = input.locale === 'ru'
+        ? 'Для чтения статистики подключённых источников нужны права на интеграции и аналитику.'
+        : 'Viewing connected-source traffic requires integrations and analytics read permissions.'
+    } else {
+      const workspace = await input.repo.getWorkspace()
+      const window = windowFor(input.at, OPEN_QUESTION_DAYS, workspace.entitlements.historyDays)
+      const connections = await input.repo.listConnections()
+      const records = await input.repo.listRecords()
+      const result = observedProviderTraffic({
+        workspaceId: input.repo.workspaceId, provider: trafficProvider,
+        connections, records, period: window.period,
+        days: window.days, locale: input.locale,
+      })
+      answer = result.answer
+      sources = result.source ? sourceDtos([result.source]) : []
+      days = window.days
+    }
+    if (input.actorId) {
+      await recordValueEvent(input.repo, {
+        actorId: input.actorId, kind: 'ASK_AERA',
+        targetType: 'ask_aera', targetId: input.repo.workspaceId, at: input.at,
+        details: { recognized: true, askKind: 'metric', readTool: 'metrics.snapshot' },
+      })
+    }
+    return {
+      state: 'answered', telegramHtml: answer,
+      response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'metric',
+        answer, periodDays: days, sources, aiRequests: null, context: emptyContext(),
+      },
+    }
+  }
+
   // A product ranking is not a generic deal-count/revenue question. Never route a
   // coverage gap to a model supplied only with totals and named customer records.
   if (isProductSalesRankingQuestion(input.message) && !hasStructuredBind(bind)) {
@@ -285,10 +333,61 @@ export async function answerWorkspaceQuestion(input: {
       input.actorRole !== undefined &&
       workspaceRoleHasPermission(input.actorRole, 'analytics.read') &&
       workspaceRoleHasPermission(input.actorRole, 'integrations.read')
-    // No source/provider identities are disclosed without the caller's intersection of grants.
+    // Source identities and provider metadata are both tenant- and role-scoped.
     const connections = permitted ? await input.repo.listConnections() : []
     const moysklad = connections.filter(isConnectedMoysklad)
-    const answer = unverifiedProductSalesMessage(moysklad.length > 0, input.locale)
+    let answer = unverifiedProductSalesMessage(moysklad.length > 0, input.locale)
+    if (permitted && input.actorRole &&
+        canRunAskReadTool(input.actorRole, 'products.sales_coverage')) {
+      try {
+        const coverage = await runAskReadTool({
+          repo: input.repo, role: input.actorRole,
+          tool: 'products.sales_coverage', at: input.at,
+          ...(input.scopeReader ? { scopeReader: input.scopeReader } : {}),
+        })
+        const evidence = coverage.retailImportEvidence?.[0]
+        const reason = coverage.reason
+        if (evidence) {
+          const pending = evidence.positions.reduce((sum, p) => sum + p.documentsPending, 0)
+          const processed = evidence.positions.reduce((sum, p) => sum + p.documentsReadToEnd, 0)
+          const positionRows = evidence.positions.reduce((sum, p) => sum + p.storedPositionRows, 0)
+          const missing = evidence.missingConsentCollections.length
+          answer = input.locale === 'ru'
+            ? `МойСклад подключён. По разрешённому архиву AERA реально прочитала ${processed} документов с позициями, сохранила ${positionRows} строк позиций; ещё ожидают обработки ${pending} документов. Не разрешено категорий для полной сверки: ${missing}. Рейтинг самого продаваемого товара пока нельзя называть достоверным: сохранение позиций не подтверждает независимую сверку полноты продаж, возвратов и периода. Точный статус: ${reason ?? 'PRODUCT_SALES_RECONCILIATION_NOT_VERIFIED'}. Повторно подключать МойСклад не нужно.`
+            : `MoySklad is connected. The consented archive has read ${processed} documents with line items and stored ${positionRows} position rows; ${pending} documents are still pending. Missing granted collection categories: ${missing}. A reliable best-selling item cannot be named until sales, returns and period coverage are independently reconciled. Status: ${reason ?? 'PRODUCT_SALES_RECONCILIATION_NOT_VERIFIED'}. No reconnection is needed.`
+        } else if (moysklad.length > 0) {
+          const reasons: Record<string, { ru: string; en: string }> = {
+            OWNER_ARCHIVE_CONSENT_MISSING: {
+              ru: 'Для проверки позиций продаж нет действующего согласия владельца на архивное чтение.',
+              en: 'Owner archive-read consent is missing; line-item coverage cannot be checked.',
+            },
+            ARCHIVE_POSITION_COVERAGE_READER_UNAVAILABLE: {
+              ru: 'Проверка позиций в архиве сейчас технически недоступна.',
+              en: 'Stored position coverage inspection is currently unavailable.',
+            },
+            ARCHIVE_GRANT_CHANGED_DURING_READ: {
+              ru: 'Разрешения архива изменились во время проверки. Повторите вопрос.',
+              en: 'Archive consent changed during the check. Try again.',
+            },
+            MULTIPLE_MOYSKLAD_CONNECTIONS: {
+              ru: 'Найдено несколько подключений МойСклад. Выберите нужный источник.',
+              en: 'Multiple MoySklad connections found; select the relevant source.',
+            },
+          }
+          const note = reasons[reason ?? '']
+          answer += ' ' + (note
+            ? note[input.locale] : input.locale === 'ru'
+              ? 'Проверка подтверждённого покрытия позиций сейчас не завершена.'
+              : 'Verified line-item coverage is not yet established.')
+        }
+      } catch {
+        // Never claim import progress or disclose warehouse data when scoped
+        // archive read / audit failed. ASK still gives a truthful limited answer.
+        answer += input.locale === 'ru'
+          ? ' Проверка состояния архива временно недоступна.'
+          : ' Archive status inspection is temporarily unavailable.'
+      }
+    }
     if (input.actorId) {
       await recordValueEvent(input.repo, {
         actorId: input.actorId,
