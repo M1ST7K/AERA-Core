@@ -276,10 +276,9 @@ export async function replaceAirtableGrantCredentials(
   grantedScopes?: readonly string[],
 ): Promise<ActivatedSourceDto> {
   const grantId = target.config?.['oauthGrantId']
-  const validId =
-    typeof grantId === 'string' &&
-    /^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(grantId)
-  if (!validId || target.workspaceId !== repo.workspaceId || expectedMemberIds.length < 2 ||
+  if (typeof grantId !== 'string' ||
+      !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(grantId) ||
+      target.workspaceId !== repo.workspaceId || expectedMemberIds.length < 2 ||
       expectedMemberIds.length > 20)
     throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
 

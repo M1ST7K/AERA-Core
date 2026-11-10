@@ -127,6 +127,7 @@ const OAUTH: OAuthRuntimeConfig = {
 /** Synthetic two-base, five-table Airtable consent fixture. Mirrors the observed shapes,
  * never actual customer record contents or credentials. */
 const airtableForceRead403 = { enabled: false }
+const airtableDeniedTable = { id: null as string | null }
 const AIRTABLE_FIVE_TABLES = [
   { baseId: 'app11111111111111', tableId: 'tbl11111111111111', labelFieldId: 'fld11111111111111', name: 'Личные задачи', label: 'Задача', entity: 'external_task' },
   { baseId: 'app22222222222222', tableId: 'tbl22222222222222', labelFieldId: 'fld22222222222222', name: 'Встречи', label: 'Название', entity: 'booking' },
@@ -207,12 +208,13 @@ function ads(request: SafeRequest): JsonResponse | null {
       form.has('client_id')
     )
       return reply(401, { error: 'invalid_client' })
-    if (form.get('grant_type') === 'authorization_code' && (form.get('code') === 'air-code' || form.get('code') === 'air-five-code')) {
-      const fiveTables = form.get('code') === 'air-five-code'
+    if (form.get('grant_type') === 'authorization_code' && ['air-code', 'air-five-code', 'air-five-regrant'].includes(form.get('code') ?? '')) {
+      const fiveTables = form.get('code') === 'air-five-code' || form.get('code') === 'air-five-regrant'
+      const regrant = form.get('code') === 'air-five-regrant'
       if (!form.get('code_verifier')) return reply(400, { error: 'invalid_request' })
       return reply(200, {
-        access_token: fiveTables ? 'air-five-access' : 'air-access',
-        refresh_token: 'air-refresh-1',
+        access_token: regrant ? 'air-five-access-new' : fiveTables ? 'air-five-access' : 'air-access',
+        refresh_token: regrant ? 'air-refresh-new' : 'air-refresh-1',
         token_type: 'Bearer',
         expires_in: 3600,
         scope: 'data.records:read schema.bases:read',
@@ -228,7 +230,8 @@ function ads(request: SafeRequest): JsonResponse | null {
     return reply(400, { error: 'invalid_grant' })
   }
   if (host === 'api.airtable.com') {
-    if (request.headers['authorization'] === 'Bearer air-five-access') {
+    if (request.headers['authorization'] === 'Bearer air-five-access' ||
+        request.headers['authorization'] === 'Bearer air-five-access-new') {
       if (request.url.pathname === '/v0/meta/bases')
         return reply(200, { bases: [
           { id: 'app11111111111111', name: 'Личное' },
@@ -249,7 +252,8 @@ function ads(request: SafeRequest): JsonResponse | null {
         (item) => request.url.pathname === `/v0/${item.baseId}/${item.tableId}`,
       )
       if (table) {
-        if (airtableForceRead403.enabled) return reply(403, { error: 'permission_denied' })
+        if (airtableForceRead403.enabled || airtableDeniedTable.id === table.tableId)
+          return reply(403, { error: 'permission_denied' })
         const index = AIRTABLE_FIVE_TABLES.indexOf(table)
         return reply(200, { records: [{
           id: `rec${'0'.repeat(13)}${index + 1}`,
@@ -2117,6 +2121,92 @@ describe('api: generic oauth providers (ADR-018)', () => {
       })
     } finally {
       airtableForceRead403.enabled = false
+    }
+  })
+
+  it('reauthorizes all five Airtable sources only after every old table passes new-grant read', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH, true)
+    const ws = '/workspaces/' + workspaceId
+    const start = await call<OAuthStartDto>(owner, 'POST', ws + '/sources/oauth/airtable/start')
+    const consent = await call<{ selectionId: string; bases: Array<{ id: string }> }>(
+      owner, 'POST', '/sources/oauth/airtable/complete',
+      { code: 'air-five-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(consent.status).toBe(200)
+    for (const base of consent.body.bases) {
+      expect((await call(owner, 'GET',
+        '/sources/oauth/airtable/discovery/' + consent.body.selectionId +
+        '/tables/' + base.id)).status).toBe(200)
+    }
+    const selection = AIRTABLE_FIVE_TABLES.map(({ baseId, tableId, entity }) =>
+      ({ baseId, tableId, entity }))
+    const created = await call<{ connected: number }>(owner, 'POST',
+      '/sources/oauth/airtable/select-batch', { selectionId: consent.body.selectionId, tables: selection })
+    expect(created.status).toBe(201)
+    expect(created.body.connected).toBe(5)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connections = (await repo.listConnections()).filter(
+      (source) => source.config?.['template'] === 'airtable',
+    )
+    expect(connections).toHaveLength(5)
+    expect(new Set(connections.map((source) => source.config?.['oauthGrantId'])).size).toBe(1)
+
+    const target = connections[0]!
+    const source = AIRTABLE_FIVE_TABLES.find((table) =>
+      target.config?.['resources'] &&
+      Array.isArray(target.config['resources']) &&
+      (target.config['resources'][0] as { path: string }).path ===
+        '/' + table.baseId + '/' + table.tableId,
+    )!
+    const reconnect = await call<OAuthStartDto>(owner, 'POST',
+      ws + '/sources/oauth/airtable/start', { connectionId: target.id })
+    expect(reconnect.status).toBe(200)
+    const renewed = await call<{ selectionId: string }>(
+      owner, 'POST', '/sources/oauth/airtable/complete',
+      { code: 'air-five-regrant',
+        state: stateOf(reconnect.body.authorizeUrl), nonce: reconnect.body.nonce },
+    )
+    expect(renewed.status).toBe(200)
+    expect((await call(owner, 'GET',
+      '/sources/oauth/airtable/discovery/' + renewed.body.selectionId +
+      '/tables/' + source.baseId)).status).toBe(200)
+    const payload = {
+      selectionId: renewed.body.selectionId,
+      baseId: source.baseId, tableId: source.tableId, entity: source.entity,
+    }
+    const sibling = AIRTABLE_FIVE_TABLES.find((table) => table.tableId !== source.tableId)!
+    try {
+      airtableDeniedTable.id = sibling.tableId
+      const denied = await call<ApiErrorDto>(
+        owner, 'POST', '/sources/oauth/airtable/select', payload)
+      expect(denied.status).toBe(422)
+      expect(denied.body.error.code).toBe('SOURCE_AUTH_SCOPE_MISSING')
+      for (const connection of connections) {
+        const stored = await api.runtime.vault.get(repo, {
+          workspaceId, connectionId: connection.id,
+        })
+        expect(stored['accessToken']).toBe('air-five-access')
+      }
+
+      airtableDeniedTable.id = null
+      const accepted = await call<OAuthCompletedDto>(
+        owner, 'POST', '/sources/oauth/airtable/select', payload)
+      expect(accepted.status).toBe(201)
+      expect(accepted.body.source.id).toBe(target.id)
+      expect((await repo.listConnections()).filter(
+        (entry) => entry.config?.['template'] === 'airtable',
+      )).toHaveLength(5)
+      for (const connection of connections) {
+        const stored = await api.runtime.vault.get(repo, {
+          workspaceId, connectionId: connection.id,
+        })
+        expect(stored['accessToken']).toBe('air-five-access-new')
+        expect(stored['refreshToken']).toBe('air-refresh-new')
+        expect((await repo.getConnection(connection.id))?.health.status).toBe('syncing')
+        expect((await repo.listSyncJobs(connection.id)).some((job) => job.state === 'queued')).toBe(true)
+      }
+    } finally {
+      airtableDeniedTable.id = null
     }
   })
 
