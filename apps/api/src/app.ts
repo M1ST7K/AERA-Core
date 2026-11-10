@@ -488,21 +488,24 @@ export function createApp(options: ApiOptions) {
         http.status,
       )
     }
-    // Do not log Error.message or raw stack: providers may embed tokens or PII.
-    // For TypeError incidents retain only syntactically safe compiled file/line
-    // locations so the next Airtable failure can be traced to its true root.
+    // Error messages or raw stacks may contain credentials or personal data.
+    // Keep only an allowlisted source filename, line and column for TypeError.
     const safeFrames =
       err instanceof TypeError
         ? (err.stack ?? '')
-            .split('\\n')
+            .split('\n')
             .slice(1, 6)
             .flatMap((frame) => {
-              const location = frame.match(/([A-Za-z0-9_.-]+\\.(?:[cm]?js|ts)):(\\d{1,7}):(\\d{1,7})\\)?\\s*$/)
-              return location ? [`${location[1]}:${location[2]}:${location[3]}`] : []
+              const location = frame.match(/([A-Za-z0-9_.-]+\.(?:[cm]?js|ts)):(\d{1,7}):(\d{1,7})\)?\s*$/)
+              return location ? [location.slice(1).join(':')] : []
             })
             .join(',')
         : ''
-    console.error(`[api] ${requestId} unhandled`, err instanceof Error ? err.name : 'unknown', ...(safeFrames ? [safeFrames] : []))
+    console.error(
+      `[api] ${requestId} unhandled`,
+      err instanceof Error ? err.name : 'unknown',
+      ...(safeFrames ? [safeFrames] : []),
+    )
     return c.json<ApiErrorDto>(
       { error: { code: 'INTERNAL', messageKey: 'errors.internal', requestId } },
       500,
