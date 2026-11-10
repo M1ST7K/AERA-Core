@@ -18,5 +18,6 @@ CREATE TABLE "airtable_pending_selections" (
     CHECK (("reservation_key" IS NULL AND "reserved_until" IS NULL)
       OR ("reservation_key" IS NOT NULL AND "reserved_until" IS NOT NULL))
 );
+--> statement-breakpoint
 CREATE INDEX "airtable_pending_selections_expires_idx"
   ON "airtable_pending_selections" ("expires_at");
