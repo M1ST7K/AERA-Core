@@ -1844,6 +1844,7 @@ export const reportDeliveries = pgTable(
 )
 
 export const TENANT_TABLES = [
+  airtablePendingSelections,
   reportSubscriptions,
   reportDeliveries,
   oauthStateConsumptions,
