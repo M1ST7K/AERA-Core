@@ -1866,19 +1866,10 @@ export const airtablePendingSelections = pgTable(
   },
   (t) => [
     index('airtable_pending_selections_expires_idx').on(t.expiresAt),
-    check('airtable_pending_selections_hash', sql`${t.selectionHash} ~ '^[a-f0-9]{64}
- * A short row-lock transaction reserves each 230ms slot; external HTTP and
- * provider 429 cooldown never hold a database connection or transaction.
- * No credentials, personal data, workspace IDs or provider responses are stored.
- */
-export const airtableRequestBudgets = pgTable('airtable_request_budgets', {
-  baseId: text('base_id').primaryKey(),
-  nextAt: tstz('next_at').notNull(),
-  blockedUntil: tstz('blocked_until').notNull(),
-  /** Actual last HTTP dispatch, not just an allocated future reservation. */
-  lastStartedAt: tstz('last_started_at').notNull(),
-})
-`),
+    check(
+      'airtable_pending_selections_hash',
+      sql`${t.selectionHash} ~ '^[a-f0-9]{64}$'`,
+    ),
     check(
       'airtable_pending_selections_lease_pair',
       sql`(${t.reservationKey} IS NULL AND ${t.reservedUntil} IS NULL) OR (${t.reservationKey} IS NOT NULL AND ${t.reservedUntil} IS NOT NULL)`,
