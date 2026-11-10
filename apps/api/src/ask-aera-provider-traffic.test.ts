@@ -27,6 +27,8 @@ describe('ASK Yandex Metrica stored evidence', () => {
     expect(asksForMetricaData('Сколько визитов из Яндекс Метрики?')).toBe(true)
     expect(asksForMetricaData('покажи данные metrica')).toBe(true)
     expect(asksForMetricaData('сравни Метрику и GA4')).toBe(false)
+    expect(asksForMetricaData('Сколько продаж принесла Яндекс Метрика?')).toBe(false)
+    expect(asksForMetricaData('Какой товар в Метрике купили чаще?')).toBe(false)
     expect(asksForMetricaData('сколько покупателей МойСклад')).toBe(false)
   })
   it('uses only the selected tenant and Metrica, never GA4 or another tenant', () => {
