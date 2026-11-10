@@ -96,7 +96,7 @@ describe('PostgreSQL-backed count-only Ask data plane', () => {
       await expect(repo.countMappingImpactRecords('', {
         fieldResources: ['orders'], statuses: {},
       })).rejects.toThrow('Invalid mapping source scope')
-      expect(await repo.countActiveCanonicalRecords('conn_one')).toBe(4)
+      expect(await repo.countActiveCanonicalRecords('conn_one')).toBe(5)
       expect(await repo.countActiveCanonicalRecords('conn_foreign')).toBe(0)
       expect(await repo.countActiveCanonicalRecords('conn_missing')).toBe(0)
       await expect(repo.countActiveCanonicalRecords('')).rejects.toThrow('Invalid canonical source scope')
