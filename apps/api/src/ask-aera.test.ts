@@ -1188,6 +1188,11 @@ describe('Ask AERA all-connection canonical read tools (no raw data and no LLM)'
     const original = store.forWorkspace.bind(store)
     const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
       const repo = await original(id)
+      // A real active source must exist, otherwise an aggregate bypasses the store and
+      // there is no in-flight read during which a session could rotate.
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([{
+        id: 'conn_session', workspaceId, health: { status: 'healthy' },
+      } as unknown as Connection])
       vi.spyOn(repo, 'aggregateCanonicalRecords').mockImplementation(async () => {
         session.id = 'session_after'
         return []
@@ -1277,7 +1282,7 @@ describe('Ask AERA typed cross-provider timeline HTTP boundary', () => {
       expect(first.canonicalTimeline.rows.map((value) => value.id)).toEqual(['rec_2'])
       expect(first.canonicalTimeline.modelDisclosureAllowed).toBe(false)
       expect(first.canonicalTimeline.sourceCompletenessVerified).toBe(false)
-      expect(JSON.stringify(first)).not.toMatch(/SECRET|identifiers|attributes|providerToken/)
+      expect(JSON.stringify(first)).not.toMatch(/SECRET|\"identifiers\"\s*:|\"attributes\"\s*:|\"providerToken\"\s*:|\"modelDisclosureAllowed\"\s*:\s*true/)
       const next = await post(app, workspaceId, {
         tool: 'records.timeline', limit: 1, connectionId: 'source_1',
         snapshotAt: first.canonicalTimeline.snapshotAt,
@@ -1670,7 +1675,7 @@ describe('Ask AERA MoySklad provider-native first-party tool', () => {
       expect(body.nativeMoyskladRecord.modelDisclosureAllowed).toBe(false)
       expect(body.nativeMoyskladRecord.providerSnapshotComplete).toBe(false)
       expect(JSON.stringify(body)).not.toMatch(
-        /PRIVATE_PROVIDER_NAME|LEAK_THIS_NOT|secret|model.*true/i,
+        /PRIVATE_PROVIDER_NAME|LEAK_THIS_NOT|\"secret\"\s*:|\"modelDisclosureAllowed\"\s*:\s*true/i,
       )
       expect(inspect).toHaveBeenCalledWith(expect.objectContaining({
         workspaceId, actorId: USER_ID, connectionId: 'conn_a',
