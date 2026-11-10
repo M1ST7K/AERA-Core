@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { HttpError } from './http'
 import { createAirtableBatchPacer } from './airtable-discovery'
-import { airtableBatchPublicErrorCode, airtableProbePublicErrorCode } from './oauth'
+import {
+  airtableBatchPublicErrorCode,
+  airtableBatchTypeErrorDiagnostic,
+  airtableProbePublicErrorCode,
+} from './oauth'
 
 describe('Airtable multi-table safe diagnostic projection', () => {
   it.each([
@@ -30,6 +34,40 @@ describe('Airtable multi-table safe diagnostic projection', () => {
         new HttpError(500, 'SOURCE_INTERNAL_DB_SECRET', 'errors.validation'),
       ),
     ).toBe('SOURCE_CONNECT_FAILED')
+  })
+})
+
+describe('Airtable activation TypeError server diagnostics', () => {
+  it('retains only a bounded source position and phase, not credentials or provider output', () => {
+    const failure = new TypeError('Bearer access-token-secret from private payload')
+    failure.stack = [
+      'TypeError: Bearer access-token-secret from private payload',
+      '    at activate (file:///srv/aera/apps/api/dist/oauth.js:1293:12)',
+      '    at fetch (https://provider.invalid?token=secret)',
+      '    at app (src/values.ts:42:7)',
+      '    at unsafe (oauth.js:21:3) token=secret',
+    ].join('\\n')
+    const detail = airtableBatchTypeErrorDiagnostic(failure, 'persistence')
+    expect(detail).toEqual({
+      kind: 'TypeError',
+      phase: 'persistence',
+      frames: ['oauth.js:1293:12', 'values.ts:42:7'],
+    })
+    const printed = JSON.stringify(detail)
+    expect(printed).not.toContain('access-token-secret')
+    expect(printed).not.toContain('provider.invalid')
+    expect(printed).not.toContain('token=secret')
+  })
+
+  it('does not log non-TypeErrors or arbitrary stacks as a TypeError', () => {
+    expect(airtableBatchTypeErrorDiagnostic(new Error('password'), 'probe')).toBeNull()
+    const noStack = new TypeError('secret')
+    noStack.stack = 'TypeError: secret'
+    expect(airtableBatchTypeErrorDiagnostic(noStack, 'credentials')).toEqual({
+      kind: 'TypeError',
+      phase: 'credentials',
+      frames: [],
+    })
   })
 })
 
