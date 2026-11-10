@@ -1181,13 +1181,13 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       const members = active.filter((connection) =>
         connection.config?.['oauthGrantId'] === sharedOauthGrantId,
       )
-      const newCount = entries.filter((entry) => !active.some((connection) =>
-        Array.isArray(connection.config?.['resources']) &&
-        connection.config['resources'].some((resource) =>
+      const newCount = entries.filter((entry) => !active.some((connection) => {
+        const resources = connection.config?.['resources']
+        return Array.isArray(resources) && resources.some((resource) =>
           resource !== null && typeof resource === 'object' && !Array.isArray(resource) &&
           (resource as { path?: unknown }).path === '/' + entry.baseId + '/' + entry.tableId,
-        ),
-      )).length
+        )
+      })).length
       if (!airtableGrantCanFit(members.length, newCount))
         throw new HttpError(422, 'AIRTABLE_SELECTION_LIMIT', 'errors.validation')
       for (const { baseId, tableId, entity, amountField, statusField } of entries) {
