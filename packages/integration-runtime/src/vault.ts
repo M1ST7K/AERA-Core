@@ -81,7 +81,7 @@ export class CredentialVault {
     if (item.keyVersion !== this.keyVersion)
       throw new Error('Unsupported credential key version')
     const decipher = createDecipheriv('aes-256-gcm', this.key, Buffer.from(item.iv, 'base64'))
-    decipher.setAAD(Buffer.from(`${ref.workspaceId}:${ref.connectionId}`))
+    decipher.setAAD(Buffer.from(`${item.workspaceId}:${item.connectionId}`))
     decipher.setAuthTag(Buffer.from(item.tag, 'base64'))
     const plain = Buffer.concat([
       decipher.update(Buffer.from(item.ciphertext, 'base64')),

@@ -69,6 +69,7 @@ import {
   AIRTABLE_TABLE_ID,
   AIRTABLE_FIELD_ID,
   AirtableMetadataHttpError,
+  createAirtableBatchPacer,
   airtableFieldMappingAuthorized,
   airtablePrimaryLabelField,
   listAirtableBases,
