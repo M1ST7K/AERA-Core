@@ -183,7 +183,10 @@ function supportedAuthOf(preset: Preset): AuthMethod[] {
   if (preset.method === 'integrator') methods.push('integrator')
   else if (preset.method === 'native' && !hasSecretField(preset) && !delegated)
     methods.push('webhook')
-  else if (hasSecretField(preset)) methods.push('api_key')
+  // Intercom prohibits asking third-party customers for a private developer access token.
+  // Keep the historical manual-token preset readable, but do not offer it as public fallback
+  // when this tenant's official OAuth integration is not approved yet.
+  else if (hasSecretField(preset) && preset.id !== 'intercom') methods.push('api_key')
   if (methods.length === 0) methods.push('unsupported')
   return methods
 }

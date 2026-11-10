@@ -3,6 +3,7 @@ import {
   compileOAuthPreset,
   presetById,
   providerManifest,
+  planConnection,
   type ApiPreset,
 } from './index'
 import {
@@ -54,10 +55,16 @@ describe('Intercom region-safe, access-only OAuth contract', () => {
       needsPortal: false,
     })
     expect(INTERCOM_OAUTH_APPLICATION.provider).not.toHaveProperty('scope')
-    expect(providerManifest(preset)).toMatchObject({
-      supportedAuth: ['oauth', 'api_key'],
+    const manifest = providerManifest(preset)
+    expect(manifest).toMatchObject({
+      supportedAuth: ['oauth'],
       registration: 'APP_DRAFT_CREATED',
       writeAccess: false,
+    })
+    // A public customer must never be redirected to paste a private Intercom access token.
+    expect(planConnection(manifest, { delegatedConfigured: true })).toMatchObject({
+      action: 'request',
+      delegatedUnavailable: 'APP_NOT_APPROVED',
     })
   })
 })
