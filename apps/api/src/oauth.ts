@@ -1023,14 +1023,27 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         ...(amountField ? { amountField } : {}),
         ...(statusField ? { statusField } : {}),
       }
-      const activate = async () =>
-        grant.reconnectId
+      const activate = async () => {
+        // A previous table in this consent may already have refreshed the
+        // single-use Airtable token family. Never reuse the stale initial
+        // callback credential when selecting another table individually.
+        const member = !grant.reconnectId && (await repo.listConnections()).find((connection) =>
+          connection.workspaceId === repo.workspaceId &&
+          connection.health.status !== 'disconnected' &&
+          connection.providerKey === 'rest-api' &&
+          connection.config?.['template'] === AIRTABLE_PROVIDER &&
+          connection.config?.['oauthGrantId'] === grant.sharedOauthGrantId,
+        )
+        const currentCredentials = member
+          ? await deps.runtime.credentialStore(repo, member).load()
+          : grant.credentials
+        return grant.reconnectId
           ? await reconnectGenericPreset(
               repo,
               deps,
               AIRTABLE_PROVIDER,
               grant.reconnectId,
-              grant.credentials,
+              currentCredentials,
               values,
               userId,
               {},
@@ -1040,7 +1053,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
               repo,
               deps,
               AIRTABLE_PROVIDER,
-              grant.credentials,
+              currentCredentials,
               values,
               userId,
               {},
@@ -1054,6 +1067,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
                 sharedOauthGrantId: grant.sharedOauthGrantId,
               },
             )
+
+      }
       const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate, true)
       if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
       return c.json(
