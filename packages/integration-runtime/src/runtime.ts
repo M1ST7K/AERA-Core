@@ -378,7 +378,8 @@ export class IntegrationRuntime {
       credentialStore,
       // Rates are scoped to the physical Airtable BASE across all workspaces and
       // API/worker processes, not per source or per OAuth grant.
-      providerRequestGate: (baseId, send) => repo.withAirtableRequestGate(baseId, send),
+      providerRequestGate: <T>(baseId: string, send: () => Promise<T & { status: number }>) =>
+        repo.withAirtableRequestGate(baseId, send),
       reloadCredentials: () => credentialStore.load(),
       ...(this.afterSuccessfulSync ? { afterSuccessfulSync: this.afterSuccessfulSync } : {}),
       now: this.now,
