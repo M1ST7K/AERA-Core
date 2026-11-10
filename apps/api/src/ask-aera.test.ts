@@ -2271,20 +2271,19 @@ describe('ASK MoySklad stored catalog HTTP boundary', () => {
       config: parsed.value, displayName: 'MoySklad',
       health: { status: 'healthy' },
     } as unknown as Connection
-    const row = (id: string, connectionId: string, ws = workspaceId, deleted = false) => ({
-      id, workspaceId: ws, connectionId, deleted,
-      canonicalType: 'product_or_service', attributes: {},
-    }) as unknown as CanonicalRecord
+    // The SQL-backed count is a restricted, non-PII API, not listRecords().
+    // Source/tenant/deleted isolation is separately verified with PGlite.
+    const countRead = vi.fn(async (connectionId: string) =>
+      connectionId === source.id ? 2 : 0)
+    const unboundedRead = vi.fn(async (): Promise<CanonicalRecord[]> => {
+      throw new Error('Unscoped canonical records read is forbidden for catalog count')
+    })
     const original = store.forWorkspace.bind(store)
     const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
       const repo = await original(id)
       vi.spyOn(repo, 'listConnections').mockResolvedValue([source])
-      vi.spyOn(repo, 'listRecords').mockResolvedValue([
-        row('one', source.id), row('two', source.id),
-        row('deleted', source.id, workspaceId, true),
-        row('foreign', source.id, 'ws_not_ours'),
-        row('other-source', 'conn_other'),
-      ])
+      vi.spyOn(repo, 'countStoredProductCards').mockImplementation(countRead)
+      vi.spyOn(repo, 'listRecords').mockImplementation(unboundedRead)
       return repo
     })
     try {
@@ -2305,6 +2304,8 @@ describe('ASK MoySklad stored catalog HTTP boundary', () => {
       const inventoryBody = await inventory.json() as { kind: string; answer: string }
       expect(inventoryBody.kind).toBe('open')
       expect(inventoryBody.answer).toContain('складские остатки')
+      expect(countRead).toHaveBeenCalledWith(source.id)
+      expect(unboundedRead).not.toHaveBeenCalled()
     } finally {
       spy.mockRestore()
     }
