@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   canTransitionAttempt,
+  canAnnotateRetryableAttempt,
   connectionLifecycle,
   effectiveAttemptState,
   initialAttemptState,
@@ -30,6 +31,35 @@ describe('Smart Connect attempt state machine', () => {
     expect(canTransitionAttempt('CANCELLED', 'COMPLETED_AUTHORIZED')).toBe(false)
     expect(canTransitionAttempt('BLOCKED', 'COMPLETED_AUTHORIZED')).toBe(false)
     expect(canTransitionAttempt('BLOCKED', 'CANCELLED')).toBe(true)
+  })
+
+  it('allows a bounded retryable failure annotation without reopening terminal attempts', () => {
+    expect(canTransitionAttempt('WAITING_PROVIDER_AUTH', 'WAITING_PROVIDER_AUTH')).toBe(false)
+    expect(
+      canAnnotateRetryableAttempt('WAITING_PROVIDER_AUTH', {
+        state: 'WAITING_PROVIDER_AUTH',
+        failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
+      }),
+    ).toBe(true)
+    expect(
+      canAnnotateRetryableAttempt('WAITING_PROVIDER_AUTH', {
+        state: 'WAITING_PROVIDER_AUTH',
+        failureCode: 'source_token=SECRET',
+      }),
+    ).toBe(false)
+    expect(
+      canAnnotateRetryableAttempt('WAITING_PROVIDER_AUTH', {
+        state: 'WAITING_PROVIDER_AUTH',
+        failureCode: 'SOURCE_CONNECT_FAILED',
+        connectionId: 'conn_foreign',
+      }),
+    ).toBe(false)
+    expect(
+      canAnnotateRetryableAttempt('COMPLETED_AUTHORIZED', {
+        state: 'WAITING_PROVIDER_AUTH',
+        failureCode: 'SOURCE_CONNECT_FAILED',
+      }),
+    ).toBe(false)
   })
 
   it('reports an overdue waiting attempt as expired', () => {

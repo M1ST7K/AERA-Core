@@ -105,24 +105,11 @@ describe('ASK permission-aware MoySklad grant and coverage', () => {
     const repo = {
       workspaceId: 'ws_1',
       listConnections: vi.fn(async () => [source, airtable, metrica]),
-      listRecords: vi.fn(async () => [
-        {
-          id: 'customer_1',
-          workspaceId: 'ws_1',
-          connectionId: 'conn_airtable',
-          canonicalType: 'customer',
-          deleted: false,
-          attributes: { displayLabel: 'PRIVATE CUSTOMER NAME' },
-          source: { providerEntityType: 'records', providerEntityId: 'SECRET_RAW_ID' },
-        },
-        {
-          id: 'foreign_1',
-          workspaceId: 'foreign_workspace',
-          connectionId: 'conn_airtable',
-          canonicalType: 'payment',
-          deleted: false,
-          attributes: {},
-        },
+      listRecords: vi.fn(async () => {
+        throw new Error('Source audit must not materialize raw rows')
+      }),
+      aggregateStoredCanonicalRows: vi.fn(async () => [
+        { connectionId: 'conn_airtable', canonicalType: 'customer', observedRecords: 1 },
       ]),
       appendAudit: vi.fn(async () => {}),
     } as unknown as WorkspaceRepository
@@ -141,6 +128,12 @@ describe('ASK permission-aware MoySklad grant and coverage', () => {
     })
     expect(response.state).toBe('answered')
     if (response.state !== 'answered') return
+    expect(repo.aggregateStoredCanonicalRows).toHaveBeenCalledWith([
+      'conn_1',
+      'conn_airtable',
+      'conn_metrica',
+    ])
+    expect(repo.listRecords).not.toHaveBeenCalled()
     expect(response.response.kind).toBe('sources')
     expect(response.response.answer).toContain('source_id="conn_airtable"')
     expect(response.response.answer).toContain('stored_active=1 types=[customer:1]')

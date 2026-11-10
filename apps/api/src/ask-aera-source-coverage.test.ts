@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { CanonicalRecord, Connection } from '@aera/domain'
-import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
+import {
+  canReadSourceCoverage, sourceCoverageFacts, sourceCoverageFactsFromCounts,
+} from './ask-aera-source-coverage'
 
 const connection = (id: string, overrides: Partial<Connection> = {}): Connection =>
   ({
@@ -62,6 +64,27 @@ describe('ASK source-coverage facts reflect stored rows, not assumed access', ()
     expect(lines).not.toContain('secret-reference')
     expect(lines).not.toContain('DO_NOT_SEND_CUSTOMER_PII_TO_MODEL')
     expect(lines).not.toContain('providerEntityId')
+  })
+
+  it('keeps all-time SQL count facts equivalent to record-backed facts, excluding PII', () => {
+    const sources = [
+      connection('conn_a', { config: { template: 'airtable' } }),
+      connection('conn_b'),
+    ]
+    const records = [
+      record('conn_a', 'opportunity'), record('conn_a', 'customer'),
+      record('conn_a', 'customer', true), record('conn_b', 'marketing_performance'),
+      record('foreign_source', 'order'),
+    ]
+    const fromRows = sourceCoverageFacts('ws_1', sources, records)
+    const fromGroups = sourceCoverageFactsFromCounts('ws_1', sources, [
+      { connectionId: 'conn_a', canonicalType: 'opportunity', observedRecords: 1 },
+      { connectionId: 'conn_a', canonicalType: 'customer', observedRecords: 1 },
+      { connectionId: 'conn_b', canonicalType: 'marketing_performance', observedRecords: 1 },
+      { connectionId: 'foreign_source', canonicalType: 'order', observedRecords: 100 },
+    ])
+    expect(fromGroups).toEqual(fromRows)
+    expect(JSON.stringify(fromGroups)).not.toMatch(/DO_NOT_SEND_CUSTOMER_PII|secret-reference/)
   })
 
   it('never calls a healthy legacy Airtable deal mapping verified CRM data', () => {

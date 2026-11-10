@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { safeGetJson } from '@aera/connector-rest'
 
 export type AirtableBase = { id: string; name: string }
@@ -14,9 +14,19 @@ export const AIRTABLE_SELECTION_TTL_MS = 10 * 60_000
 export const AIRTABLE_BASE_ID = /^app[A-Za-z0-9]{14}$/
 export const AIRTABLE_TABLE_ID = /^tbl[A-Za-z0-9]{14}$/
 const MAX_SELECTIONS = 128
-const MAX_BASES = 200
-const MAX_TABLES = 200
-const MAX_FIELDS_PER_TABLE = 300
+// Airtable's supported base schema can contain 1000 tables with 500 fields each.
+// Rejecting the 201st table / 301st field is an artificial importer failure.
+const MAX_BASES = 1_500
+const MAX_TABLES = 1_000
+const MAX_FIELDS_PER_TABLE = 500
+
+/** Machine-readable metadata status, without provider text, payload or token. */
+export class AirtableMetadataHttpError extends Error {
+  constructor(readonly status: number) {
+    super('AIRTABLE_METADATA_UNAVAILABLE')
+    this.name = 'AirtableMetadataHttpError'
+  }
+}
 
 type MetadataContext = {
   accessToken: string
@@ -71,7 +81,7 @@ export async function listAirtableBases(context: MetadataContext): Promise<Airta
       headers: { authorization: `Bearer ${context.accessToken}`, accept: 'application/json' },
       timeoutMs: 15_000,
     })
-    if (response.status !== 200) throw new Error('AIRTABLE_METADATA_UNAVAILABLE')
+    if (response.status !== 200) throw new AirtableMetadataHttpError(response.status)
     const payload = object(response.body)
     const page = parseItems(payload?.bases, AIRTABLE_BASE_ID, MAX_BASES)
     if (!page) throw new Error('AIRTABLE_METADATA_INVALID')
@@ -164,7 +174,7 @@ export async function listAirtableTables(
     headers: { authorization: `Bearer ${context.accessToken}`, accept: 'application/json' },
     timeoutMs: 15_000,
   })
-  if (response.status !== 200) throw new Error('AIRTABLE_METADATA_UNAVAILABLE')
+  if (response.status !== 200) throw new AirtableMetadataHttpError(response.status)
   const rawTables = object(response.body)?.tables
   const tables = parseItems(rawTables, AIRTABLE_TABLE_ID, MAX_TABLES)
   if (!tables) throw new Error('AIRTABLE_METADATA_INVALID')
@@ -187,7 +197,11 @@ export async function listAirtableTables(
   })
 }
 
-type PendingAirtableGrant = {
+export type PendingAirtableGrant = {
+  /** One token family per verified consent, including a no-success selection retry. */
+  sharedOauthGrantId: string
+  /** One per-consent per-base throttle, carried across all 20-row chunks and retries. */
+  paceProbe: (baseId: string) => Promise<void>
   workspaceId: string
   userId: string
   reconnectId?: string
@@ -198,6 +212,7 @@ type PendingAirtableGrant = {
   tables: Record<string, AirtableTable[]>
   expiresAt: number
   reservedBy?: string
+  reservationKey?: string
 }
 
 function sameUser(left: string, right: string) {
@@ -215,12 +230,24 @@ export class PendingAirtableSelections {
       if (item.expiresAt <= now.getTime()) this.items.delete(key)
   }
 
-  create(grant: Omit<PendingAirtableGrant, 'tables' | 'expiresAt' | 'reservedBy'>, now: Date) {
+  create(
+    grant: Omit<
+      PendingAirtableGrant,
+      'tables' | 'expiresAt' | 'reservedBy' | 'reservationKey' | 'sharedOauthGrantId' | 'paceProbe'
+    >,
+    now: Date,
+  ) {
     this.prune(now)
     if (this.items.size >= MAX_SELECTIONS) throw new Error('AIRTABLE_SELECTION_CAPACITY')
     const selectionId = randomBytes(24).toString('base64url')
     const expiresAt = now.getTime() + AIRTABLE_SELECTION_TTL_MS
-    this.items.set(selectionId, { ...grant, tables: {}, expiresAt })
+    this.items.set(selectionId, {
+      ...grant,
+      sharedOauthGrantId: 'ag_' + randomUUID(),
+      paceProbe: createAirtableBatchPacer(),
+      tables: {},
+      expiresAt,
+    })
     return { selectionId, expiresAt: new Date(expiresAt).toISOString() }
   }
 
@@ -247,6 +274,7 @@ export class PendingAirtableSelections {
     )
       return null
     item.reservedBy = userId
+    item.reservationKey = randomBytes(24).toString('base64url')
     return item
   }
 
@@ -274,20 +302,57 @@ export class PendingAirtableSelections {
       seen.add(key)
     }
     item.reservedBy = userId
+    item.reservationKey = randomBytes(24).toString('base64url')
     return item
   }
 
-  commit(id: string, userId: string) {
+  commit(id: string, userId: string, reservationKey?: string) {
     const item = this.items.get(id)
-    if (!item?.reservedBy || !sameUser(item.reservedBy, userId)) return false
+    if (!item?.reservedBy || !sameUser(item.reservedBy, userId) ||
+      (reservationKey !== undefined && item.reservationKey !== reservationKey)) return false
     this.items.delete(id)
     return true
   }
 
-  release(id: string, userId: string) {
+  /**
+   * One OAuth consent may activate hundreds of tables in bounded chunks. Treat
+   * ten minutes as an *inactivity* window, not a deadline from the callback:
+   * only a newly activated source may renew the owner-bound selection. Failed,
+   * duplicate, foreign or idle requests cannot prolong the credential grant.
+   */
+  release(id: string, userId: string, connectedAt?: Date, reservationKey?: string) {
     const item = this.items.get(id)
-    if (!item?.reservedBy || !sameUser(item.reservedBy, userId)) return false
+    if (!item?.reservedBy || !sameUser(item.reservedBy, userId) ||
+      (reservationKey !== undefined && item.reservationKey !== reservationKey)) return false
+    if (connectedAt && Number.isFinite(connectedAt.getTime()))
+      item.expiresAt = Math.max(item.expiresAt, connectedAt.getTime() + AIRTABLE_SELECTION_TTL_MS)
     delete item.reservedBy
+    delete item.reservationKey
     return true
+  }
+}
+
+/**
+ * Airtable limits list-record reads to 5 requests/second per base; exceeding it
+ * can deny subsequent reads for 30 seconds. One multi-table selection must not
+ * itself burst into that lockout. Keep a modest 300ms spacing between the starts
+ * of first-page probes for the same base. Distinct bases never share a clock.
+ *
+ * This is a connection-attempt-local bound, not a claim to throttle other
+ * clients/processes or to defeat a provider monthly billing cap. Provider 429s
+ * still propagate as honest SOURCE_RATE_LIMITED failures.
+ */
+export function createAirtableBatchPacer(
+  clock: () => number = Date.now,
+  sleep: (milliseconds: number) => Promise<void> = (milliseconds) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds)),
+): (baseId: string) => Promise<void> {
+  const nextByBase = new Map<string, number>()
+  const intervalMs = 300
+  return async (baseId) => {
+    const at = clock()
+    const previousNext = nextByBase.get(baseId)
+    if (previousNext !== undefined && previousNext > at) await sleep(previousNext - at)
+    nextByBase.set(baseId, clock() + intervalMs)
   }
 }

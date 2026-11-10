@@ -68,12 +68,14 @@ import {
   AIRTABLE_BASE_ID,
   AIRTABLE_TABLE_ID,
   AIRTABLE_FIELD_ID,
+  AirtableMetadataHttpError,
+  createAirtableBatchPacer,
   airtableFieldMappingAuthorized,
   airtablePrimaryLabelField,
   listAirtableBases,
   listAirtableTables,
-  PendingAirtableSelections,
 } from './airtable-discovery'
+import { DurableAirtableSelections } from './airtable-durable-selections'
 import { listGoogleAnalyticsProperties } from './google-analytics'
 import {
   listYandexMetricaCounters,
@@ -93,6 +95,7 @@ import {
   oauthPkceVerifier,
 } from './oauth-generic'
 import { RateLimiter } from './rate-limit'
+import { airtableProbeTransport } from './airtable-probe-gate'
 import { registerSmartConnectRoutes } from './smart-connect'
 import {
   activateRestSource,
@@ -101,6 +104,8 @@ import {
   isSameSource,
   reconnectTarget,
   replaceSourceCredentials,
+  replaceAirtableGrantCredentials,
+  airtableGroupRequiresBatchReconnect,
   type SourceRouteDeps,
 } from './sources'
 
@@ -355,6 +360,7 @@ export class PendingGoogleAnalyticsSelections {
 }
 
 type GoogleAnalyticsExchange = {
+  grantedScopes: string[]
   tokens: OAuthTokens
   values: Record<string, string>
   tokenUrl: string
@@ -471,6 +477,58 @@ function sourceError(error: unknown): never {
   throw error
 }
 
+/** Only published, normalized Core error IDs can leave the Airtable batch boundary.
+ * Unknown HttpError codes, exception text and all provider responses are fail-closed. */
+const AIRTABLE_PUBLIC_BATCH_ERRORS = new Set([
+  'SOURCE_ALREADY_CONNECTED',
+  'ENTITLEMENT_EXCEEDED',
+  'MAPPING_INVALID',
+  'VALIDATION_FAILED',
+  'SOURCE_IDENTITY_UNVERIFIED',
+  'RATE_LIMITED',
+  'PERMISSION_DENIED',
+  'SOURCE_AUTH_INVALID',
+  'SOURCE_AUTH_EXPIRED',
+  'SOURCE_AUTH_REVOKED',
+  'SOURCE_AUTH_FAILED',
+  'SOURCE_AUTH_SCOPE_MISSING',
+  'SOURCE_RATE_LIMITED',
+  'SOURCE_PROVIDER_UNAVAILABLE',
+  'SOURCE_PROVIDER_SCHEMA_CHANGED',
+  'SOURCE_PROVIDER_APP_APPROVAL_REQUIRED',
+  'SOURCE_TIMEOUT',
+  'SOURCE_NETWORK',
+  'SOURCE_INVALID_JSON',
+  'SOURCE_RESOURCE_ACCESS_DENIED',
+  'SOURCE_RESOURCE_UNAVAILABLE',
+])
+
+export function airtableBatchPublicErrorCode(error: unknown): string {
+  if (!(error instanceof HttpError)) return 'SOURCE_CONNECT_FAILED'
+  return AIRTABLE_PUBLIC_BATCH_ERRORS.has(error.code) ? error.code : 'SOURCE_CONNECT_FAILED'
+}
+
+/** The REST probe wraps read errors inside DraftError field codes before activation.
+ * Unwrap only known Airtable resource-read failures; never return arbitrary probe details. */
+export function airtableProbePublicErrorCode(
+  errors: Readonly<Record<string, string>>,
+): string | null {
+  const entries = Object.entries(errors)
+  const only = entries[0]
+  if (entries.length !== 1 || !only || only[0] !== 'resources.records') return null
+  const code = only[1]
+  const safe: Record<string, string> = {
+    AUTH_INVALID: 'SOURCE_AUTH_INVALID',
+    AUTH_EXPIRED: 'SOURCE_AUTH_EXPIRED',
+    AUTH_REVOKED: 'SOURCE_AUTH_REVOKED',
+    AUTH_SCOPE_MISSING: 'SOURCE_AUTH_SCOPE_MISSING',
+    RATE_LIMITED: 'SOURCE_RATE_LIMITED',
+    PROVIDER_UNAVAILABLE: 'SOURCE_PROVIDER_UNAVAILABLE',
+    PROVIDER_SCHEMA_CHANGED: 'SOURCE_PROVIDER_SCHEMA_CHANGED',
+  }
+  return Object.prototype.hasOwnProperty.call(safe, code) ? (safe[code] ?? null) : null
+}
+
 export async function authorizedWorkspace(
   deps: OAuthRouteDeps,
   userId: string,
@@ -499,7 +557,10 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
   const googleSelections = new PendingGoogleAnalyticsSelections()
   const googleDiscoveries = new PendingGoogleAnalyticsDiscoveries()
-  const airtableSelections = new PendingAirtableSelections()
+  const airtableSelections = new DurableAirtableSelections(
+    deps.runtime.store,
+    deps.runtime.vault,
+  )
   const metricaSelections = new PendingYandexMetricaSelections()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
@@ -872,7 +933,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   app.get('/sources/oauth/airtable/discovery/:selectionId', async (c) => {
     const userId = await deps.requireUser(c)
     const id = c.req.param('selectionId')
-    const pending = airtableSelections.peek(id, userId, deps.now())
+    const pending = await airtableSelections.peek(id, userId, deps.now())
     if (!pending) throw invalidSelection()
     await authorizedWorkspace(deps, userId, pending.workspaceId)
     return c.json({
@@ -888,7 +949,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (!limiter.allow(userId)) throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const id = c.req.param('selectionId')
     const baseId = c.req.param('baseId')
-    const pending = airtableSelections.peek(id, userId, deps.now())
+    const pending = await airtableSelections.peek(id, userId, deps.now())
     if (
       !pending ||
       !AIRTABLE_BASE_ID.test(baseId) ||
@@ -910,7 +971,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       ).catch(() => {
         throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
       })
-      if (!airtableSelections.rememberTables(id, userId, baseId, tables, deps.now()))
+      if (!await airtableSelections.rememberTables(id, userId, baseId, tables, deps.now()))
         throw invalidSelection()
     }
     return c.json({ selectionId: id, baseId, tables })
@@ -933,6 +994,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       !selectionId ||
       !baseId ||
       !tableId ||
+      !entity ||
       !AIRTABLE_BASE_ID.test(baseId) ||
       !AIRTABLE_TABLE_ID.test(tableId) ||
       (body['amountField'] !== undefined && !amountField) ||
@@ -948,10 +1010,10 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       ].includes(entity)
     )
       throw invalidSelection()
-    const pending = airtableSelections.peek(selectionId, userId, deps.now())
+    const pending = await airtableSelections.peek(selectionId, userId, deps.now())
     if (!pending) throw invalidSelection()
     const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
-    const grant = airtableSelections.reserve(selectionId, userId, baseId, tableId, deps.now())
+    const grant = await airtableSelections.reserve(selectionId, userId, baseId, tableId, deps.now())
     if (!grant) throw invalidSelection()
     try {
       const table = grant.tables[baseId]?.find((item) => item.id === tableId)
@@ -968,14 +1030,31 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         ...(amountField ? { amountField } : {}),
         ...(statusField ? { statusField } : {}),
       }
-      const activate = async () =>
-        grant.reconnectId
+      const activate = async () => {
+        await grant.paceProbe(baseId)
+        // A previous table in this consent may already have refreshed the
+        // single-use Airtable token family. Never reuse the stale initial
+        // callback credential when selecting another table individually.
+        const member =
+          !grant.reconnectId &&
+          (await repo.listConnections()).find(
+            (connection) =>
+              connection.workspaceId === repo.workspaceId &&
+              connection.health.status !== 'disconnected' &&
+              connection.providerKey === 'rest-api' &&
+              connection.config?.['template'] === AIRTABLE_PROVIDER &&
+              connection.config?.['oauthGrantId'] === grant.sharedOauthGrantId,
+          )
+        const currentCredentials = member
+          ? await deps.runtime.credentialStore(repo, member).load()
+          : grant.credentials
+        return grant.reconnectId
           ? await reconnectGenericPreset(
               repo,
               deps,
               AIRTABLE_PROVIDER,
               grant.reconnectId,
-              grant.credentials,
+              currentCredentials,
               values,
               userId,
               {},
@@ -985,7 +1064,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
               repo,
               deps,
               AIRTABLE_PROVIDER,
-              grant.credentials,
+              currentCredentials,
               values,
               userId,
               {},
@@ -996,10 +1075,12 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
                   ' / ' +
                   (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
                 grantedScopes: grant.grantedScopes,
+                sharedOauthGrantId: grant.sharedOauthGrantId,
               },
             )
-      const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate)
-      if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
+      }
+      const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate, true)
+      if (!await airtableSelections.commit(selectionId, userId, grant.reservationKey)) throw invalidSelection()
       return c.json(
         {
           workspaceId: grant.workspaceId,
@@ -1008,7 +1089,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         201,
       )
     } catch (error) {
-      airtableSelections.release(selectionId, userId)
+      await airtableSelections.release(selectionId, userId, undefined, grant.reservationKey)
       throw error
     }
   })
@@ -1021,6 +1102,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     const body = await jsonObject(c)
     const selectionId = bodyString(body, 'selectionId', 128)
     const raw = body['tables']
+    // Only a bounded chunk goes over the wire; additional chunks reuse this
+    // owner's same unexpired OAuth consent, token family and selected table metadata.
+    const keepSelectionOpen = body['keepOpen']
+    if (keepSelectionOpen !== undefined && typeof keepSelectionOpen !== 'boolean')
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
     if (!selectionId || !Array.isArray(raw) || raw.length < 1 || raw.length > 20)
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
 
@@ -1075,7 +1161,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     if (selected.some((item) => item === null))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
     const entries = selected.filter((item): item is NonNullable<typeof item> => item !== null)
-    const pending = airtableSelections.peek(selectionId, userId, deps.now())
+    const pending = await airtableSelections.peek(selectionId, userId, deps.now())
     if (!pending) throw invalidSelection()
     const repo = await authorizedWorkspace(deps, userId, pending.workspaceId)
     if (
@@ -1092,10 +1178,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       throw invalidSelection()
     // Renewals must target a single existing dataset. Batch activation never mutates that source.
     if (pending.reconnectId) throw invalidSelection()
-    const grant = airtableSelections.reserveBatch(selectionId, userId, entries, deps.now())
+    const grant = await airtableSelections.reserveBatch(selectionId, userId, entries, deps.now())
     if (!grant) throw invalidSelection()
 
-    const workspace = await repo.getWorkspace()
     const results: Array<{
       baseId: string
       tableId: string
@@ -1104,8 +1189,21 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       code?: string
     }> = []
     let firstSourceId: string | null = null
+    // The shared grant ID is stable across independently handled chunks and
+    // retries; actual provider reads use the PostgreSQL per-base rate gate.
+    const sharedOauthGrantId = grant.sharedOauthGrantId
     try {
+      // A failed workspace read must still release the fenced reservation.
+      const workspace = await repo.getWorkspace()
+      // The OAuth selection is user-bound and every request is limited to
+      // 20 provider-authorized tables; across requests the same grant may
+      // own more sources without multiplying refresh token writes.
       for (const { baseId, tableId, entity, amountField, statusField } of entries) {
+        // A large batch may take longer than the initial crash-recovery lease.
+        // A lost fence must STOP the old owner from creating further sources.
+        if (!await airtableSelections.renewLease(
+          selectionId, userId, grant.reservationKey, deps.now(),
+        )) throw invalidSelection()
         try {
           // The durable PostgreSQL unique index prevents races; this read also makes
           // the result truthful in memory/test stores and before probing a duplicate.
@@ -1136,11 +1234,28 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           }
           const authorizedTable = grant.tables[baseId]?.find((table) => table.id === tableId)
           const labelField = airtablePrimaryLabelField(authorizedTable)
+          // Do not trigger the provider's per-base 429 lockout during a multi-table consent.
+          // Any actual 429 still surfaces as SOURCE_RATE_LIMITED; never fake success.
+          await grant.paceProbe(baseId)
+          // This consent's token may already have rotated in an earlier source.
+          // Reuse the current encrypted grant family rather than the stale
+          // token retained in the ten-minute OAuth selection.
+          const grantMember = (await repo.listConnections()).find(
+            (connection) =>
+              connection.workspaceId === repo.workspaceId &&
+              connection.health.status !== 'disconnected' &&
+              connection.providerKey === 'rest-api' &&
+              connection.config?.['template'] === AIRTABLE_PROVIDER &&
+              connection.config?.['oauthGrantId'] === sharedOauthGrantId,
+          )
+          const currentGrantCredentials = grantMember
+            ? await deps.runtime.credentialStore(repo, grantMember).load()
+            : grant.credentials
           const activated = await activateGenericPreset(
             repo,
             deps,
             AIRTABLE_PROVIDER,
-            grant.credentials,
+            currentGrantCredentials,
             {
               baseId,
               tableId,
@@ -1159,33 +1274,75 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
                 ' / ' +
                 (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
               grantedScopes: grant.grantedScopes,
+              sharedOauthGrantId,
             },
           )
           firstSourceId ??= activated.connection.id
           results.push({ baseId, tableId, status: 'connected', sourceId: activated.connection.id })
         } catch (error) {
-          const code = error instanceof HttpError ? error.code : 'SOURCE_CONNECT_FAILED'
+          // Core's normalized HttpError codes are explicitly safe diagnostic IDs.
+          // Never expose arbitrary Error.message, token, provider response or raw fields.
+          // Hiding MAPPING_INVALID / SOURCE_* here made all Airtable failures indistinguishable.
+          const code = airtableBatchPublicErrorCode(error)
           results.push({
             baseId,
             tableId,
             status: code === 'SOURCE_ALREADY_CONNECTED' ? 'already_connected' : 'failed',
-            code: ['SOURCE_ALREADY_CONNECTED', 'ENTITLEMENT_EXCEEDED'].includes(code)
-              ? code
-              : 'SOURCE_CONNECT_FAILED',
+            code,
           })
         }
       }
-      if (firstSourceId) {
-        if (grant.attemptId)
+      const failures = results.filter((result) => result.status === 'failed')
+      if (grant.attemptId) {
+        if (failures.length > 0) {
+          const sharedCode =
+            failures[0]?.code && failures.every((result) => result.code === failures[0]?.code)
+          await repo.transitionConnectAttempt(grant.attemptId, {
+            // Authorization is valid, but at least one selected table still needs recovery.
+            state: 'WAITING_PROVIDER_AUTH',
+            at: deps.now().toISOString(),
+            failureCode: sharedCode ? failures[0]!.code! : 'SOURCE_CONNECT_FAILED',
+          })
+        } else if (keepSelectionOpen !== true) {
+          // The caller explicitly marks non-final chunks. Completing this attempt
+          // here would hide tables that are not yet sent from a larger selection.
+          const firstSelected = entries[0]
+          const existing =
+            firstSelected &&
+            (await repo.listConnections()).find(
+              (connection) =>
+                connection.health.status !== 'disconnected' &&
+                connection.config?.['template'] === AIRTABLE_PROVIDER &&
+                Array.isArray(connection.config['resources']) &&
+                connection.config['resources'].some(
+                  (resource) =>
+                    resource !== null &&
+                    typeof resource === 'object' &&
+                    !Array.isArray(resource) &&
+                    (resource as { path?: unknown }).path ===
+                      '/' + firstSelected.baseId + '/' + firstSelected.tableId,
+                ),
+            )
+          const completeSourceId = firstSourceId ?? existing?.id
+          if (!completeSourceId) throw invalidSelection()
           await repo.transitionConnectAttempt(grant.attemptId, {
             state: 'COMPLETED_AUTHORIZED',
             at: deps.now().toISOString(),
-            connectionId: firstSourceId,
+            connectionId: completeSourceId,
           })
-        if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
-      } else {
-        // No source was created: let the owner retry with the same unexpired grant.
-        airtableSelections.release(selectionId, userId)
+        }
+      }
+      // Partial success retains the same OAuth grant and original TTL. A second
+      // request sees completed datasets as already_connected, without duplicates.
+      if (failures.length > 0 || keepSelectionOpen === true) {
+        // A large selection must not expire while successive chunks are creating
+        // real sources. A wholly failed or duplicate-only chunk never renews consent.
+        const progressAt = results.some((result) => result.status === 'connected')
+          ? deps.now()
+          : undefined
+        if (!await airtableSelections.release(selectionId, userId, progressAt, grant.reservationKey)) throw invalidSelection()
+      } else if (!await airtableSelections.commit(selectionId, userId, grant.reservationKey)) {
+        throw invalidSelection()
       }
       return c.json(
         {
@@ -1196,7 +1353,14 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         results.some((r) => r.status !== 'connected') ? 207 : 201,
       )
     } catch (error) {
-      airtableSelections.release(selectionId, userId)
+      // A post-activation bookkeeping failure must not discard progress when
+      // a retry still needs the original OAuth grant and token family.
+      await airtableSelections.release(
+        selectionId,
+        userId,
+        results.some((result) => result.status === 'connected') ? deps.now() : undefined,
+        grant.reservationKey,
+      )
       throw error
     }
   })
@@ -1338,7 +1502,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
         })
         if (!bases.length) throw new HttpError(422, 'AIRTABLE_NO_BASES', 'errors.validation')
-        const selection = airtableSelections.create(
+        const selection = await airtableSelections.create(
           {
             workspaceId: state.w,
             userId,
@@ -1493,14 +1657,21 @@ async function settleConnectAttempt<T extends { connection: { id: string } }>(
   attemptId: string | undefined,
   now: () => Date,
   activate: () => Promise<T>,
+  preserveAirtableSelectionOnFailure = false,
 ): Promise<T> {
   if (!attemptId) return activate()
   let activated: T
   try {
     activated = await activate()
   } catch (error) {
+    // A rejected Airtable table read is a failure of the current selection, not
+    // an expired/consumed OAuth grant. Keep the existing bounded grant retryable.
+    const retryable =
+      preserveAirtableSelectionOnFailure &&
+      error instanceof HttpError &&
+      /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)
     await repo.transitionConnectAttempt(attemptId, {
-      state: 'FAILED',
+      state: retryable ? 'WAITING_PROVIDER_AUTH' : 'FAILED',
       at: now().toISOString(),
       failureCode: error instanceof HttpError ? error.code.slice(0, 64) : 'INTERNAL_ERROR',
     })
@@ -1644,6 +1815,8 @@ type GenericActivationOptions = {
   displayName?: string
   connectionId?: string
   grantedScopes?: readonly string[]
+  /** Internal server-generated Airtable OAuth token family, never client input. */
+  sharedOauthGrantId?: string
 }
 
 async function activateGenericPreset(
@@ -1656,7 +1829,14 @@ async function activateGenericPreset(
   context: Record<string, string> = {},
   options: GenericActivationOptions = {},
 ): Promise<ActivatedSourceDto> {
-  const { preset, draft } = await probeGenericPreset(deps, provider, credentials, values, context)
+  const { preset, draft } = await probeGenericPreset(
+    deps,
+    provider,
+    credentials,
+    values,
+    context,
+    repo,
+  )
   return activateRestSource(repo, deps, {
     draft,
     secrets: {},
@@ -1667,6 +1847,7 @@ async function activateGenericPreset(
     category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
     ...(options.grantedScopes ? { grantedScopes: options.grantedScopes } : {}),
     ...(options.connectionId ? { connectionId: options.connectionId } : {}),
+    ...(options.sharedOauthGrantId ? { sharedOauthGrantId: options.sharedOauthGrantId } : {}),
   })
 }
 
@@ -1674,6 +1855,97 @@ async function activateGenericPreset(
  * New consent for a source that already exists: the grant must reach the same account and
  * datasets, then only the stored tokens change and a verification sync is queued.
  */
+/**
+ * New OAuth consent must prove access to every member of the old Airtable
+ * rotating-token family BEFORE any existing encrypted credential is replaced.
+ * Fixed official provider origin and stored exact dataset paths only.
+ */
+async function verifyAirtableGroupConsent(
+  deps: OAuthRouteDeps,
+  credentials: Record<string, string>,
+  members: readonly { id: string; config?: Record<string, unknown> }[],
+): Promise<void> {
+  const token = credentials[OAUTH_FIELDS.accessToken]
+  if (!token) throw new HttpError(422, 'SOURCE_AUTH_INVALID', 'errors.validation')
+  const byBase = new Map<string, Set<string>>()
+  for (const member of members) {
+    const resources = member.config?.['resources']
+    const path =
+      Array.isArray(resources) &&
+      resources.length === 1 &&
+      resources[0] &&
+      typeof resources[0] === 'object'
+        ? (resources[0] as Record<string, unknown>)['path']
+        : null
+    const pair =
+      typeof path === 'string' ? path.match(/^\/(app[A-Za-z0-9]{14})\/(tbl[A-Za-z0-9]{14})$/) : null
+    if (!pair || !pair[1] || !pair[2])
+      throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
+    if (!byBase.has(pair[1])) byBase.set(pair[1], new Set())
+    byBase.get(pair[1])!.add(pair[2])
+  }
+  const pace = createAirtableBatchPacer()
+  const transport = deps.restTransport ?? safeGetJson
+  for (const [baseId, tables] of byBase) {
+    let authorized: Awaited<ReturnType<typeof listAirtableTables>>
+    try {
+      authorized = await listAirtableTables(
+        {
+          accessToken: token,
+          policy: deps.restEgress,
+          ...(deps.restTransport ? { transport: deps.restTransport } : {}),
+        },
+        baseId,
+      )
+    } catch (error) {
+      if (error instanceof AirtableMetadataHttpError) {
+        if (error.status === 401)
+          throw new HttpError(422, 'SOURCE_AUTH_INVALID', 'errors.validation')
+        if (error.status === 403)
+          throw new HttpError(422, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.validation')
+        if (error.status === 429)
+          throw new HttpError(429, 'SOURCE_RATE_LIMITED', 'errors.rateLimited')
+        throw new HttpError(502, 'SOURCE_PROVIDER_UNAVAILABLE', 'errors.validation')
+      }
+      if (error instanceof Error && error.message === 'AIRTABLE_METADATA_INVALID')
+        throw new HttpError(422, 'SOURCE_PROVIDER_SCHEMA_CHANGED', 'errors.validation')
+      throw new HttpError(502, 'SOURCE_PROVIDER_UNAVAILABLE', 'errors.validation')
+    }
+    if ([...tables].some((tableId) => !authorized.some((table) => table.id === tableId)))
+      throw new HttpError(422, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.validation')
+    for (const tableId of tables) {
+      await pace(baseId)
+      let response: Awaited<ReturnType<typeof transport>>
+      try {
+        response = await transport({
+          url: new URL('https://api.airtable.com/v0/' + baseId + '/' + tableId + '?maxRecords=1'),
+          headers: { authorization: 'Bearer ' + token, accept: 'application/json' },
+          policy: deps.restEgress,
+          timeoutMs: 15_000,
+        })
+      } catch {
+        throw new HttpError(502, 'SOURCE_PROVIDER_UNAVAILABLE', 'errors.validation')
+      }
+      if (response.status === 401)
+        throw new HttpError(422, 'SOURCE_AUTH_INVALID', 'errors.validation')
+      if (response.status === 403)
+        throw new HttpError(422, 'SOURCE_AUTH_SCOPE_MISSING', 'errors.validation')
+      if (response.status === 429)
+        throw new HttpError(429, 'SOURCE_RATE_LIMITED', 'errors.rateLimited')
+      if (response.status !== 200)
+        throw new HttpError(502, 'SOURCE_PROVIDER_UNAVAILABLE', 'errors.validation')
+      const payload = response.body
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        Array.isArray(payload) ||
+        !Array.isArray((payload as Record<string, unknown>)['records'])
+      )
+        throw new HttpError(422, 'SOURCE_PROVIDER_SCHEMA_CHANGED', 'errors.validation')
+    }
+  }
+}
+
 async function reconnectGenericPreset(
   repo: Awaited<ReturnType<OAuthRouteDeps['runtime']['store']['forWorkspace']>>,
   deps: OAuthRouteDeps,
@@ -1686,8 +1958,32 @@ async function reconnectGenericPreset(
   grantedScopes?: readonly string[],
 ): Promise<ActivatedSourceDto> {
   const { connection, config } = await reconnectTarget(repo, connectionId)
-  const { draft } = await probeGenericPreset(deps, provider, credentials, values, context)
+  const { draft } = await probeGenericPreset(deps, provider, credentials, values, context, repo)
   assertSameSource(config, draft.config)
+  if (
+    provider === AIRTABLE_PROVIDER &&
+    airtableGroupRequiresBatchReconnect(connection, await repo.listConnections())
+  ) {
+    const grantId = connection.config?.['oauthGrantId']
+    const members = (await repo.listConnections()).filter(
+      (member) =>
+        member.workspaceId === repo.workspaceId &&
+        member.health.status !== 'disconnected' &&
+        member.providerKey === connection.providerKey &&
+        member.config?.['template'] === 'airtable' &&
+        member.config?.['oauthGrantId'] === grantId,
+    )
+    await verifyAirtableGroupConsent(deps, credentials, members)
+    return replaceAirtableGrantCredentials(
+      repo,
+      deps,
+      connection,
+      members.map((member) => member.id),
+      credentials,
+      actorId,
+      grantedScopes,
+    )
+  }
   const result = await replaceSourceCredentials(
     repo,
     deps,
@@ -1707,6 +2003,7 @@ async function probeGenericPreset(
   credentials: Record<string, string>,
   values: Record<string, string>,
   context: Record<string, string>,
+  repo: WorkspaceRepository,
 ) {
   const preset = oauthPreset(provider)
   if (!preset) throw exchangeFailed()
@@ -1717,7 +2014,14 @@ async function probeGenericPreset(
       return sourceError(error)
     }
   })()
-  const transport = deps.restTransport ? { transport: deps.restTransport } : {}
+  // OAuth first-page probes must share the worker's cross-process per-base
+  // request budget; a per-consent 300ms pacer cannot protect two owners.
+  const transport =
+    provider === AIRTABLE_PROVIDER
+      ? { transport: airtableProbeTransport(repo, deps.restTransport ?? safeGetJson) }
+      : deps.restTransport
+        ? { transport: deps.restTransport }
+        : {}
   const draft = await validateRestDraft(
     {
       connection: {
@@ -1739,7 +2043,13 @@ async function probeGenericPreset(
       ...transport,
       ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
     },
-  ).catch(sourceError)
+  ).catch((error: unknown) => {
+    if (provider === AIRTABLE_PROVIDER && error instanceof DraftError) {
+      const code = airtableProbePublicErrorCode(error.errors)
+      if (code) throw new HttpError(422, code, 'errors.validation')
+    }
+    return sourceError(error)
+  })
   assertDraftValid(draft)
   return { preset, draft }
 }

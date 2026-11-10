@@ -1,8 +1,4 @@
-import {
-  ASK_CANONICAL_FIELD_TYPES,
-  type AskCanonicalField,
-  type CanonicalType,
-} from '@aera/domain'
+import { ASK_CANONICAL_FIELD_TYPES, type AskCanonicalField, type CanonicalType } from '@aera/domain'
 import type { AskFieldInspectArgs } from './ask-aera-field-read'
 
 /**
@@ -32,8 +28,10 @@ const TYPES: ReadonlyArray<{ type: CanonicalType; match: RegExp }> = [
 
 type FieldIntent = { match: RegExp; fields: readonly AskCanonicalField[] }
 const FIELD_INTENTS: readonly FieldIntent[] = [
-  { match: /сумм|amount|стоимост|value|цен[аеыу]/iu,
-    fields: ['amount', 'expectedValue', 'conversionValue'] },
+  {
+    match: /сумм|amount|стоимост|value|цен[аеыу]/iu,
+    fields: ['amount', 'expectedValue', 'conversionValue'],
+  },
   { match: /статус|состоян|native.status/iu, fields: ['nativeStatus'] },
   { match: /назван|наименован|имя|label|name/iu, fields: ['displayLabel', 'campaignName'] },
   { match: /подтвержд|confirmed/iu, fields: ['confirmed'] },
@@ -51,13 +49,16 @@ const FIELD_INTENTS: readonly FieldIntent[] = [
   { match: /входящ|исходящ|incoming|outgoing/iu, fields: ['messageDirection'] },
 ]
 
-const RECORD = /(?:запис[ьи]|record)\s+([A-Za-z0-9_-]{1,256})(?![A-Za-z0-9_-])/iu
-const CONNECTION = /(?:источник[а]?|интеграци[иия]|source)\s+([A-Za-z0-9_-]{1,128})(?![A-Za-z0-9_-])/iu
+const RECORD = /(?:запис[ьи]|record)\s+([A-Za-z0-9_-]{1,256})(?=$|[\s,;!?])/iu
+const CONNECTION = /(?:источник[а]?|интеграци[иия]|source)\s+([A-Za-z0-9_-]{1,128})(?=$|[\s,;!?])/iu
 
-export function askConsentedRecordDetailQuestion(message: string):
-  AskFieldInspectArgs | null {
-  if (message.length > 500 ||
-      !/(?:покажи|расскажи|сколько|каков|какой|что|данные|детал|сумм|статус|show|what|amount|status|details)/iu.test(message))
+export function askConsentedRecordDetailQuestion(message: string): AskFieldInspectArgs | null {
+  if (
+    message.length > 500 ||
+    !/(?:покажи|расскажи|сколько|каков|какой|что|данные|детал|сумм|статус|show|what|amount|status|details)/iu.test(
+      message,
+    )
+  )
     return null
   const recordMatch = RECORD.exec(message)
   const sourceMatch = CONNECTION.exec(message)
@@ -75,16 +76,20 @@ export function askConsentedRecordDetailQuestion(message: string):
   const type = TYPES.find((entry) => entry.match.test(words))?.type
   if (!type) return null
   const fields = new Set<AskCanonicalField>()
-  for (const intent of FIELD_INTENTS) if (intent.match.test(words))
-    for (const field of intent.fields)
-      if ((ASK_CANONICAL_FIELD_TYPES[field] as readonly string[]).includes(type))
-        fields.add(field)
+  for (const intent of FIELD_INTENTS)
+    if (intent.match.test(words))
+      for (const field of intent.fields)
+        if ((ASK_CANONICAL_FIELD_TYPES[field] as readonly string[]).includes(type))
+          fields.add(field)
   // For an order, its normalized expected value is NOT a paid amount.
   // For a payment, its normalized amount is NOT verified paid revenue.
   // Never silently infer a successful payment from the word "payment".
   if (fields.size === 0) return null
   return {
-    connectionId, canonicalType: type, recordId, fields: [...fields],
+    connectionId,
+    canonicalType: type,
+    recordId,
+    fields: [...fields],
   }
 }
 
@@ -93,20 +98,28 @@ export function renderConsentedFieldValue(
   value: unknown,
   locale: 'ru' | 'en',
 ): string {
-  if (value === null || value === undefined)
-    return locale === 'ru' ? 'нет сведений' : 'unavailable'
+  if (value === null || value === undefined) return locale === 'ru' ? 'нет сведений' : 'unavailable'
   if (typeof value === 'object' && !Array.isArray(value)) {
     const obj = value as Record<string, unknown>
-    if (typeof obj['amountMinor'] === 'number' &&
-        Number.isSafeInteger(obj['amountMinor']) &&
-        typeof obj['currency'] === 'string' &&
-        /^[A-Z]{3}$/.test(obj['currency']))
-      return obj['amountMinor'] + ' ' + obj['currency'] +
+    if (
+      typeof obj['amountMinor'] === 'number' &&
+      Number.isSafeInteger(obj['amountMinor']) &&
+      typeof obj['currency'] === 'string' &&
+      /^[A-Z]{3}$/.test(obj['currency'])
+    )
+      return (
+        obj['amountMinor'] +
+        ' ' +
+        obj['currency'] +
         (locale === 'ru' ? ' (в минимальных единицах)' : ' (minor units)')
+      )
     // Stage is strictly shaped by the server's independent output projection;
     // use only a bounded stage ID here, never stringify a nested object.
-    if (field === 'funnelStage' && typeof obj['stageId'] === 'string' &&
-        /^[A-Za-z0-9_-]{1,200}$/.test(obj['stageId']))
+    if (
+      field === 'funnelStage' &&
+      typeof obj['stageId'] === 'string' &&
+      /^[A-Za-z0-9_-]{1,200}$/.test(obj['stageId'])
+    )
       return obj['stageId']
     return locale === 'ru' ? 'нет сведений' : 'unavailable'
   }
