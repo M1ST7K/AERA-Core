@@ -54,7 +54,7 @@ function worker(id: 'a' | 'b' | 'c'): Worker {
   const child: ChildProcess = fork(
     fileURLToPath(new URL('./airtable-postgres-worker.qa.ts', import.meta.url)),
     ['ws_airtable_qa_' + id],
-    { execArgv: ['--import', 'tsx'], env: process.env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] },
+    { execArgv: ['--import', import.meta.resolve('tsx')], env: process.env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] },
   )
   let readyResolve!: () => void
   let readyReject!: (reason: Error) => void
@@ -69,10 +69,8 @@ function worker(id: 'a' | 'b' | 'c'): Worker {
     reject: (error: Error) => void
     onDispatch?: () => void
   } | null = null
-  let stderr = ''
-  child.stderr?.on('data', (chunk: Buffer) => {
-    stderr = (stderr + chunk.toString()).slice(-500)
-  })
+  // Drain worker stderr without ever displaying connection strings or tokens.
+  child.stderr?.on('data', () => {})
   child.on('message', (message: unknown) => {
     const event = message as Event
     if (event.type === 'ready') return readyResolve()
