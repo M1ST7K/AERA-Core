@@ -31,6 +31,7 @@ import {
   workspaceFrozen,
 } from './telegram-text'
 import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
+import { asksForMetricaData, metricaStoredTraffic } from './ask-aera-provider-traffic'
 import {
   asksForAskDataInventory,
   asksForAskRecordCounts,
@@ -275,6 +276,41 @@ export async function answerWorkspaceQuestion(input: {
         context: emptyContext(),
       },
     }
+  }
+
+  // Named Metrica questions must use this counter's canonical records, never GA4
+  // fallback or an LLM hallucinating provider-specific segmentation from blended totals.
+  if (asksForMetricaData(input.message) && !hasStructuredBind(bind)) {
+    if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+    if (!canReadSourceCoverage(input.actorRole)) {
+      const denied = input.locale === 'ru'
+        ? 'Нет прав читать аналитику и источники этой компании.'
+        : 'You do not have permission to read this workspace\'s analytics and sources.'
+      return { state: 'answered', telegramHtml: denied, response: {
+        workspaceId: input.repo.workspaceId, recognized: true, kind: 'open',
+        answer: denied, periodDays: null, sources: [], aiRequests: null,
+        context: emptyContext(),
+      } }
+    }
+    const workspace = await input.repo.getWorkspace()
+    const { period, days } = windowFor(input.at, OPEN_QUESTION_DAYS, workspace.entitlements.historyDays)
+    const report = metricaStoredTraffic({
+      workspaceId: input.repo.workspaceId,
+      connections: await input.repo.listConnections(),
+      records: await input.repo.listRecords(),
+      period, days, locale: input.locale,
+    })
+    if (input.actorId) await recordValueEvent(input.repo, {
+      actorId: input.actorId, kind: 'ASK_AERA', targetType: 'ask_aera',
+      targetId: input.repo.workspaceId, at: input.at,
+      details: { recognized: true, askKind: 'open', readTool: 'sources.metrica_stored_traffic' },
+    })
+    return { state: 'answered', telegramHtml: escapeHtml(report.answer), response: {
+      workspaceId: input.repo.workspaceId, recognized: true, kind: 'open',
+      answer: report.answer, periodDays: days,
+      sources: report.connection ? sourceDtos([report.connection]) : [],
+      aiRequests: null, context: emptyContext(),
+    } }
   }
 
   // A product ranking is not a generic deal-count/revenue question. Never route a
