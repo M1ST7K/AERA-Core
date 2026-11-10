@@ -6,8 +6,15 @@ export type AnalyticsProvider = 'metrica' | 'ga4'
 /** Only explicit provider traffic questions use this deterministic first-party path.
  * A connection-management or generic metrics question keeps its normal ASK router. */
 export function analyticsTrafficQuestion(message: string): AnalyticsProvider | null {
-  if (message.length > 500 ||
+  if (!message.trim() || message.length > 500 ||
       /(?:подключ|переподключ|авторизац|oauth|настрой|connect|authorize|setup)/iu.test(message))
+    return null
+  // Visits/page views are NOT sales, marketing attribution, money or orders.
+  if (/(?:продаж|выручк|доход|товар|заказ|покупк|оплат|sales|revenue|profit|purchases?|orders?)/iu.test(message))
+    return null
+  // Without a provider selector, a mixed-provider request needs the general Ask router.
+  if (/(?:яндекс\s*метрик|yandex\s*metrica|метрик[иаыуеой]?)/iu.test(message) &&
+      /(?:google\s*analytics|ga4|гугл\s*аналитик)/iu.test(message))
     return null
   const traffic = /(?:посещ|визит|просмотр|посетител|трафик|статистик|аналитик|цифр|данные|traffic|visits?|views?|users?|analytics|reports?)/iu.test(message)
   if (!traffic) return null
@@ -17,13 +24,18 @@ export function analyticsTrafficQuestion(message: string): AnalyticsProvider | n
 }
 
 function totalSafe(rows: readonly CanonicalRecord[], field: 'views'): number | null {
-  const values = rows
-    .map((row) => row.attributes[field])
-    .filter((value): value is number =>
-      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
-  if (!values.length) return null
-  const total = values.reduce((sum, value) => sum + value, 0)
-  return Number.isSafeInteger(total) ? total : null
+  if (rows.length === 0) return null
+  let total = 0
+  for (const row of rows) {
+    const value = row.attributes[field]
+    // Even one missing/invalid report makes the sum unverified; never show partial
+    // page views as if they represented the entire requested period.
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
+      return null
+    total += value
+    if (!Number.isSafeInteger(total)) return null
+  }
+  return total
 }
 
 /**
