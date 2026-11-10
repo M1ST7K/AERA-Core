@@ -457,7 +457,7 @@ export async function replaceSourceCredentials(
   return {
     connection: connectionDto(
       recovery.connection,
-      await repo.listRecords(),
+      await repo.countActiveCanonicalRecords(connection.id),
       deps.now(),
       recovery.job,
     ),
@@ -1338,7 +1338,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     })
     const recovery = await enqueueRecovery(repo, updated, deps, 'initial')
     return c.json<ConnectionMutationDto>({
-      connection: connectionDto(recovery.connection, await repo.listRecords(), now(), recovery.job),
+      connection: connectionDto(recovery.connection, await repo.countActiveCanonicalRecords(updated.id), now(), recovery.job),
       jobId: recovery.job.id,
     })
   })
@@ -1384,7 +1384,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     })
     const recovery = await enqueueRecovery(repo, connection, deps)
     return c.json<ConnectionMutationDto>({
-      connection: connectionDto(recovery.connection, await repo.listRecords(), now(), recovery.job),
+      connection: connectionDto(recovery.connection, await repo.countActiveCanonicalRecords(connection.id), now(), recovery.job),
       jobId: recovery.job.id,
     })
   })
