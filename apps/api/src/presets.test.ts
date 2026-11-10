@@ -401,6 +401,18 @@ describe('api: connector presets', () => {
     const source = await repo.getConnection(provisioned.body.connection.id)
     expect(source?.providerKey).toBe('generic-webhook')
     expect(source?.config?.['template']).toBe('tilda')
+    expect(await repo.getCredential(provisioned.body.connection.id)).toBeDefined()
+    const removed = await call('DELETE',
+      `/workspaces/${workspaceId}/connections/${provisioned.body.connection.id}`)
+    expect(removed.status).toBe(204)
+    expect((await repo.getConnection(provisioned.body.connection.id))?.health.status).toBe('disconnected')
+    expect(await repo.getCredential(provisioned.body.connection.id)).toBeUndefined()
+    // The user can safely create another Tilda endpoint after removing the first.
+    const retry = await call<ActivatedPresetSourceDto>(
+      'POST', `/workspaces/${workspaceId}/sources/presets/tilda`,
+      { displayName: 'Tilda replacement' },
+    )
+    expect(retry.status).toBe(201)
   })
 
   it('serializes simultaneous integrator preset activation to one live source', async () => {

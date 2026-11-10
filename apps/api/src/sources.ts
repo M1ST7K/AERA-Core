@@ -1435,7 +1435,13 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.delete('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.manage')
     const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
-    storedConfig(connection)
+    // Generic webhook presets, including Tilda, are ordinary removable sources.
+    // The old REST-only guard returned 400 NOT_A_REST_SOURCE before the user
+    // could revoke their webhook secret or remove the placeholder from the UI.
+    // Keep arbitrary non-REST providers out of this route.
+    if (connection.providerKey === REST_CONNECTOR_KEY) storedConfig(connection)
+    else if (connection.providerKey !== 'generic-webhook')
+      throw new HttpError(400, 'NOT_A_REST_SOURCE', 'errors.notRestSource')
     await runtime.removeConnection(repo, connection.id, c.get('userId'))
     return c.body(null, 204)
   })
