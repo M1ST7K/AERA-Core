@@ -18,5 +18,8 @@ describe('Airtable multi-table safe diagnostic projection', () => {
     expect(airtableBatchPublicErrorCode(new Error('token=secret'))).toBe('SOURCE_CONNECT_FAILED')
     expect(airtableBatchPublicErrorCode(new HttpError(500, 'BAD;token=x',
       'errors.validation'))).toBe('SOURCE_CONNECT_FAILED')
+    // Regex-shaped unknown implementation codes are not part of the public contract.
+    expect(airtableBatchPublicErrorCode(new HttpError(500, 'SOURCE_INTERNAL_DB_SECRET',
+      'errors.validation'))).toBe('SOURCE_CONNECT_FAILED')
   })
 })
