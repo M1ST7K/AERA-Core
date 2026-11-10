@@ -2168,3 +2168,15 @@ export const moyskladReadProgress = pgTable(
     ),
   ],
 )
+
+/**
+ * Airtable's request budget is global per provider base, not per workspace.
+ * A short row-lock transaction reserves each 230ms slot; external HTTP and
+ * provider 429 cooldown never hold a database connection or transaction.
+ * No credentials, personal data, workspace IDs or provider responses are stored.
+ */
+export const airtableRequestBudgets = pgTable('airtable_request_budgets', {
+  baseId: text('base_id').primaryKey(),
+  nextAt: tstz('next_at').notNull(),
+  blockedUntil: tstz('blocked_until').notNull(),
+})

@@ -873,23 +873,58 @@ export class DrizzleTenantStore implements TenantStore {
       async withAirtableRequestGate(baseId, send) {
         if (!/^app[A-Za-z0-9]{14}$/.test(baseId))
           throw new Error('Invalid Airtable base for rate gate')
-        // This key intentionally excludes workspaceId: Airtable's 5rps budget
-        // belongs to the BASE, even if more than one tenant reads that base.
-        const lockKey = 'airtable_base_request:' + baseId
-        return db.transaction(async (tx) => {
-          await tx.execute(sql`set local lock_timeout = '120s'`)
-          await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
-          try {
-            const response = await send()
-            if (response.status === 429)
-              await new Promise((resolve) => setTimeout(resolve, 30_000))
-            return response
-          } finally {
-            // Keep the lock for >=230ms after every request so multiple workers
-            // cannot burst into the same provider base, even after a fast 200.
-            await new Promise((resolve) => setTimeout(resolve, 230))
-          }
+        // Global per-provider BASE budget: no workspace ID. Reserve in a short
+        // row-locked transaction, never while sleeping or making a network call.
+        const budget = s.airtableRequestBudgets
+        const reserve = () => db.transaction(async (tx) => {
+          const now = Date.now()
+          await tx.insert(budget).values({
+            baseId,
+            nextAt: new Date(now).toISOString(),
+            blockedUntil: new Date(0).toISOString(),
+          }).onConflictDoNothing()
+          const [row] = await tx.select().from(budget)
+            .where(eq(budget.baseId, baseId)).for('update')
+          if (!row) throw new Error('Airtable request budget unavailable')
+          const at = Math.max(now, Date.parse(row.nextAt), Date.parse(row.blockedUntil))
+          await tx.update(budget)
+            .set({ nextAt: new Date(at + 230).toISOString() })
+            .where(eq(budget.baseId, baseId))
+          return at
         })
+        const sleepUntil = async (at: number) => {
+          const remaining = at - Date.now()
+          if (remaining > 0)
+            await new Promise<void>((resolve) => setTimeout(resolve, remaining))
+        }
+        for (;;) {
+          // Any number of independent workers may reserve; only the short DB
+          // transaction uses a pool connection. Network calls never hold it.
+          await sleepUntil(await reserve())
+          // A 429 might have arrived AFTER this slot was reserved. Rebook under
+          // the new cooldown instead of stampeding the provider at expiry.
+          const [latest] = await db.select({ blockedUntil: budget.blockedUntil })
+            .from(budget).where(eq(budget.baseId, baseId))
+          if (!latest) throw new Error('Airtable request budget unavailable')
+          if (Date.parse(latest.blockedUntil) > Date.now()) continue
+          const response = await send()
+          if (response.status === 429) {
+            await db.transaction(async (tx) => {
+              const [row] = await tx.select().from(budget)
+                .where(eq(budget.baseId, baseId)).for('update')
+              if (!row) throw new Error('Airtable request budget unavailable')
+              const blockedUntil = Math.max(
+                Date.parse(row.blockedUntil),
+                Date.now() + 30_000,
+              )
+              await tx.update(budget).set({
+                blockedUntil: new Date(blockedUntil).toISOString(),
+                nextAt: new Date(Math.max(blockedUntil, Date.parse(row.nextAt))).toISOString(),
+              }).where(eq(budget.baseId, baseId))
+            })
+          }
+          return response
+        }
       },
 
       async consumeOAuthState(input) {
