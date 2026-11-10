@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   oauthCredentials,
   usableOAuthTokens,
@@ -99,5 +99,89 @@ describe('Airtable OAuth grant-bound refresh across table sources', () => {
     })
     expect((await runtime.credentialStore(x, a).load())['accessToken']).toBe('old-access')
     expect((await runtime.credentialStore(y, b).load())['accessToken']).toBe('foreign-access')
+  })
+})
+
+
+describe('Airtable grant refresh crash and membership safety', () => {
+  it('prefers the rotated token when a new sibling still holds an original grant token', async () => {
+    const store = new MemoryTenantStore()
+    await store.createWorkspace(workspace('ws_air_late'))
+    const repo = await store.forWorkspace('ws_air_late')
+    const runtime = new IntegrationRuntime({ store, now: () => NOW })
+    const first = await runtime.addConnection(repo, {
+      connector, id: 'late_a', actorId: 'owner', displayName: 'A',
+      config: config(GRANT), credentials: oauthCredentials(expired),
+    })
+    const rotated = await usableOAuthTokens({
+      key: first.id, current: expired,
+      store: runtime.credentialStore(repo, first), now: () => NOW,
+      refresh: async () => ({
+        accessToken: 'rotated-access', refreshToken: 'rotated-refresh',
+        expiresAt: '2026-11-10T12:00:00.000Z',
+      }),
+    })
+    expect(rotated.refreshToken).toBe('rotated-refresh')
+    // B was provisioned from the original OAuth callback after A refreshed.
+    const second = await runtime.addConnection(repo, {
+      connector, id: 'late_b', actorId: 'owner', displayName: 'B',
+      config: config(GRANT), credentials: oauthCredentials(expired),
+    })
+    const selected = await runtime.credentialStore(repo, second).load()
+    expect(selected['accessToken']).toBe('rotated-access')
+    expect(selected['refreshToken']).toBe('rotated-refresh')
+  })
+
+  it('recovers from a partially written rotating token without replaying the spent token', async () => {
+    const store = new MemoryTenantStore()
+    await store.createWorkspace(workspace('ws_air_crash'))
+    const repo = await store.forWorkspace('ws_air_crash')
+    const runtime = new IntegrationRuntime({ store, now: () => NOW })
+    const first = await runtime.addConnection(repo, {
+      connector, id: 'crash_a', actorId: 'owner', displayName: 'A',
+      config: config(GRANT), credentials: oauthCredentials(expired),
+    })
+    const second = await runtime.addConnection(repo, {
+      connector, id: 'crash_b', actorId: 'owner', displayName: 'B',
+      config: config(GRANT), credentials: oauthCredentials(expired),
+    })
+    const originalPut = runtime.vault.put.bind(runtime.vault)
+    let failSecond = true
+    const spy = vi.spyOn(runtime.vault, 'put').mockImplementation(
+      async (targetRepo, ref, credentials, at) => {
+        if (ref.connectionId === second.id && failSecond) {
+          failSecond = false
+          throw new Error('Simulated crash after the first vault rotation')
+        }
+        return originalPut(targetRepo, ref, credentials, at)
+      },
+    )
+    let calls = 0
+    const refresh = async (): Promise<OAuthTokens> => {
+      calls += 1
+      return {
+        accessToken: 'after-crash', refreshToken: 'rotated-once',
+        expiresAt: '2026-11-10T12:00:00.000Z',
+      }
+    }
+    try {
+      await expect(usableOAuthTokens({
+        key: first.id, current: expired,
+        store: runtime.credentialStore(repo, first),
+        now: () => NOW, refresh,
+      })).rejects.toThrow('Simulated crash')
+    } finally {
+      spy.mockRestore()
+    }
+    expect(calls).toBe(1)
+    // The rotated entry was committed before the sibling fanout failed.
+    expect((await runtime.credentialStore(repo, second).load())['refreshToken']).toBe('rotated-once')
+    const recovered = await usableOAuthTokens({
+      key: second.id, current: expired,
+      store: runtime.credentialStore(repo, second),
+      now: () => NOW, refresh,
+    })
+    expect(recovered.refreshToken).toBe('rotated-once')
+    expect(calls).toBe(1)
   })
 })
