@@ -303,7 +303,7 @@ export async function answerWorkspaceQuestion(input: {
           : 'Viewing connected-source traffic requires integrations and analytics read permissions.'
     } else {
       const workspace = await input.repo.getWorkspace()
-      const window = windowFor(input.at, OPEN_QUESTION_DAYS, workspace.entitlements.historyDays)
+      const window = windowFor(input.at, askRecordCountDays(input.message), workspace.entitlements.historyDays)
       const connections = await input.repo.listConnections()
       const records = await input.repo.listRecords()
       const result = observedProviderTraffic({
