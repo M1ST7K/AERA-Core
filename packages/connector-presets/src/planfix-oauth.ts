@@ -5,8 +5,8 @@ import { PresetError } from './compile'
  * provider response, not a URL supplied by the browser. Still validate it before any REST
  * probe: the OAuth callback must never authorize a request to an arbitrary origin.
  *
- * The legacy API-key form also accepts a short account name. That is compiled against the
- * documented .planfix.com host; the OAuth exchange always supplies an explicit account_url
+ * The legacy API-key form also accepts a short account name. Preserve the former
+ * .planfix.ru default so previously saved manual-account configurations are unchanged; the OAuth exchange always supplies an explicit account_url
  * and never uses that fallback.
  */
 const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
@@ -15,7 +15,7 @@ const ACCOUNT_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.planfix\.(?:com|ru|
 export function planfixRestAccountHost(input: string | undefined): string {
   const invalid = () => new PresetError({ account: 'INVALID_PLANFIX_ACCOUNT_URL' })
   if (!input || input.length > 255 || input !== input.trim()) throw invalid()
-  const raw = LABEL.test(input) ? `https://${input}.planfix.com` :
+  const raw = LABEL.test(input) ? `https://${input}.planfix.ru` :
     input.startsWith('https://') ? input :
     `https://${input}`
   let url: URL

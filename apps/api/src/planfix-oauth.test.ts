@@ -53,6 +53,6 @@ describe('Planfix OAuth server contract (not live acceptance)', () => {
       account_url: 'https://aera.planfix.nl',
     })).toEqual({ account: 'https://aera.planfix.nl' })
     expect(compileOAuthPreset(preset, { account: '1' }).config.baseUrl)
-      .toBe('https://1.planfix.com/rest')
+      .toBe('https://1.planfix.ru/rest')
   })
 })
