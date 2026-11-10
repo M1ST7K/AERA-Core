@@ -51,6 +51,13 @@ describe('Airtable sealed OAuth selection across two API instances', () => {
       .toEqual(consent.credentials)
     expect(() => vault.unseal({ ...row!.sealed, workspaceId: 'foreign-workspace' }))
       .toThrow()
+    // A misconfigured API replica with another encryption key fails closed.
+    const wrongKey = new CredentialVault({
+      keyBase64: Buffer.alloc(32, 39).toString('base64'),
+    })
+    await expect(new DurableAirtableSelections(store, wrongKey).peek(
+      created.selectionId, 'owner', start,
+    )).rejects.toThrow()
   })
 
   it('allows two independent instances to discover different bases without losing metadata', async () => {
