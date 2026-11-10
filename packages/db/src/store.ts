@@ -43,6 +43,7 @@ import {
   ConnectionUpdateError,
   validOAuthStateConsumption,
   PENDING_SYNC_STATES,
+  MAX_CANONICAL_AGGREGATE_SOURCES,
   validateCanonicalCountQuery,
   validateCanonicalTimelineQuery,
   type CanonicalCountGroup,
