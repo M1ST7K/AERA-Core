@@ -262,6 +262,15 @@ export function registerSmartConnectRoutes(app: Hono<Env>, deps: SmartConnectDep
       effectiveAttemptState(attempt, now) === 'EXPIRED'
     )
       throw new HttpError(409, 'CONNECT_ATTEMPT_INVALID', 'errors.connectAttemptInvalid')
+    // A provisioning endpoint is not a provider-authenticated connection.
+    // Integrators (including Tilda) only provision an AERA webhook; they cannot
+    // attest that the upstream provider has actually been configured.
+    // A direct webhook attempt may complete only after a verified secret-bearing delivery.
+    if (
+      attempt.method === 'integrator' ||
+      (attempt.method === 'webhook' && !connection.health.lastWebhookAt)
+    )
+      throw new HttpError(409, 'CONNECT_ATTEMPT_UNVERIFIED', 'errors.connectAttemptInvalid')
     const linked = await repo.transitionConnectAttempt(attempt.id, {
       state: 'COMPLETED_AUTHORIZED',
       at: now.toISOString(),
