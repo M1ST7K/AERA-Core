@@ -879,6 +879,7 @@ describe('Ask AERA product coverage evidence (owner-only, no model disclosure)',
     return {
       id: 'conn_moysklad', workspaceId, providerKey: 'rest-api',
       displayName: 'MoySklad', health: { status: 'healthy' },
+      capabilities: defineCapabilities({ products: true }),
       config: config.value,
     } as unknown as Connection
   }
