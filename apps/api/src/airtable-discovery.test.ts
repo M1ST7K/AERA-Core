@@ -191,6 +191,43 @@ describe('Airtable OAuth post-consent selection', () => {
       new Date(at.getTime() + 28 * 60_000))).toBeNull()
   })
 
+  it('accepts 41 separate authorized tables across an active single OAuth grant', () => {
+    const pending = new PendingAirtableSelections()
+    const { selectionId } = pending.create(grant(), at)
+    const tables = Array.from({ length: 41 }, (_, index) => ({
+      id: 'tbl' + String(index).padStart(14, '0'),
+      name: 'Synthetic table ' + index,
+    }))
+    expect(pending.rememberTables(selectionId, 'owner', BASE, tables, at)).toBe(true)
+    const chosen = tables.map(({ id }) => ({ baseId: BASE, tableId: id }))
+    expect(pending.reserveBatch(selectionId, 'owner', chosen.slice(0, 21), at)).toBeNull()
+
+    let sharedGrant: string | undefined
+    let total = 0
+    for (let offset = 0; offset < chosen.length; offset += 5) {
+      // Each batch arrives two minutes after the previous one. The entire
+      // simulated operation takes 18 minutes: longer than the callback TTL.
+      const progressedAt = new Date(at.getTime() + (Math.floor(offset / 5) + 1) * 120_000)
+      const current = chosen.slice(offset, offset + 5)
+      const selected = pending.reserveBatch(selectionId, 'owner', current, progressedAt)
+      expect(selected).not.toBeNull()
+      sharedGrant ??= selected!.sharedOauthGrantId
+      expect(selected!.sharedOauthGrantId).toBe(sharedGrant)
+      expect(pending.reserveBatch(selectionId, 'owner', current, progressedAt)).toBeNull()
+      expect(pending.peek(selectionId, 'foreign', progressedAt)).toBeNull()
+      total += current.length
+      if (offset + current.length < chosen.length) {
+        expect(pending.release(selectionId, 'owner', progressedAt)).toBe(true)
+      } else {
+        expect(pending.commit(selectionId, 'owner')).toBe(true)
+      }
+    }
+
+    expect(total).toBe(41)
+    expect(sharedGrant).toMatch(/^ag_/)
+    expect(pending.peek(selectionId, 'owner', new Date(at.getTime() + 19 * 60_000))).toBeNull()
+  })
+
   it('expires pending grants even when a user still owns a selection id', () => {
     const pending = new PendingAirtableSelections()
     const { selectionId } = pending.create(grant(), at)
