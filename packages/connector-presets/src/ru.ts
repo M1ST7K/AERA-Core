@@ -15,6 +15,7 @@ import {
   UUID,
 } from './compile'
 import type { ApiPreset, NativePreset, Preset } from './types'
+import { planfixRestAccountHost } from './planfix-oauth'
 
 /**
  * Systems popular in Russia and the CIS. Every `api` preset follows the cited public
@@ -992,6 +993,11 @@ const planfix: ApiPreset = {
       ),
     ),
   ],
+  oauth: {
+    client: 'planfix',
+    authorize: { requireGrantedScopes: true },
+    tokenResponse: { values: { account: 'account_url' } },
+  },
   build: (v) => {
     const list = (
       key: string,
@@ -1015,7 +1021,7 @@ const planfix: ApiPreset = {
       ...(updated ? { updatedAtPath: updated } : {}),
     })
     return {
-      baseUrl: `https://${hostOf(v['account'], 'planfix.ru')}/rest`,
+      baseUrl: `https://${planfixRestAccountHost(v['account'])}/rest`,
       auth: { kind: 'bearer' },
       resources: [
         list(
