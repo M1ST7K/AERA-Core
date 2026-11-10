@@ -89,6 +89,40 @@ describe('Smart Connect store parity (migration 0074)', () => {
     }
   })
 
+  it('preserves a safe failure reason across retry, then clears it after real activation', async () => {
+    for (const [name, store] of stores) {
+      const repo = await store.forWorkspace('ws_sc_a')
+      const id = `cat_${name}_retry`
+      await repo.createConnectAttempt(attempt(id, 'ws_sc_a', 'retry-1'))
+      const observed = await repo.transitionConnectAttempt(id, {
+        state: 'WAITING_PROVIDER_AUTH',
+        at: '2026-11-06T10:02:00.000Z',
+        failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
+      })
+      expect(observed, name).toMatchObject({
+        state: 'WAITING_PROVIDER_AUTH', failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
+        connectionId: null,
+      })
+      const forbidden = await repo.transitionConnectAttempt(id, {
+        state: 'WAITING_PROVIDER_AUTH', at: '2026-11-06T10:03:00.000Z',
+        failureCode: 'LEAK_secret_token', connectionId: 'conn_other',
+      })
+      expect(forbidden, name).toBeUndefined()
+      const completed = await repo.transitionConnectAttempt(id, {
+        state: 'COMPLETED_AUTHORIZED', at: '2026-11-06T10:04:00.000Z',
+        connectionId: 'conn_recovered',
+      })
+      expect(completed, name).toMatchObject({
+        state: 'COMPLETED_AUTHORIZED', failureCode: null,
+        connectionId: 'conn_recovered',
+      })
+      expect(await repo.transitionConnectAttempt(id, {
+        state: 'WAITING_PROVIDER_AUTH', at: '2026-11-06T10:05:00.000Z',
+        failureCode: 'SOURCE_CONNECT_FAILED',
+      }), name).toBeUndefined()
+    }
+  })
+
   it('completes an attempt once and refuses later transitions', async () => {
     for (const [name, store] of stores) {
       const a = await store.forWorkspace('ws_sc_a')

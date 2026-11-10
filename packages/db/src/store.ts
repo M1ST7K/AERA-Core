@@ -31,6 +31,7 @@ import {
   parseMailSlaPolicy,
   parseStaleDealPolicy,
   canTransitionAttempt,
+  canAnnotateRetryableAttempt,
   type ConnectAttempt,
   type ConnectAttemptState,
 } from '@aera/domain'
@@ -1425,13 +1426,16 @@ export class DrizzleTenantStore implements TenantStore {
             .limit(1)
           if (!row) return undefined
           const current = connectAttemptFromRow(row)
-          if (!canTransitionAttempt(current.state, change.state)) return undefined
+          if (!canTransitionAttempt(current.state, change.state) &&
+            !canAnnotateRetryableAttempt(current.state, change)) return undefined
           const updated = await db
             .update(s.connectAttempts)
             .set({
               state: change.state,
               updatedAt: change.at,
-              ...(change.failureCode !== undefined ? { failureCode: change.failureCode } : {}),
+              ...(change.state === 'COMPLETED_AUTHORIZED'
+                ? { failureCode: null }
+                : change.failureCode !== undefined ? { failureCode: change.failureCode } : {}),
               ...(change.connectionId !== undefined ? { connectionId: change.connectionId } : {}),
             })
             .where(

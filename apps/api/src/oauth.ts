@@ -1241,7 +1241,23 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           })
         if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
       } else {
-        // No source was created: let the owner retry with the same unexpired grant.
+        // The selection remains reusable for its original TTL, but the persisted attempt
+        // must retain the actual normalized failure class instead of falsely claiming
+        // that authorization was never followed by a failed source activation.
+        const failures = results.filter((result) => result.status === 'failed')
+        const sameCode = failures[0]?.code &&
+          failures.every((result) => result.code === failures[0]?.code)
+        const code = sameCode
+          ? failures[0]!.code!
+          : failures.length === 0 && results.every((result) => result.status === 'already_connected')
+            ? 'SOURCE_ALREADY_CONNECTED'
+            : 'SOURCE_CONNECT_FAILED'
+        if (grant.attemptId)
+          await repo.transitionConnectAttempt(grant.attemptId, {
+            state: 'WAITING_PROVIDER_AUTH',
+            at: deps.now().toISOString(),
+            failureCode: code,
+          })
         airtableSelections.release(selectionId, userId)
       }
       return c.json(

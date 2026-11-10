@@ -29,6 +29,7 @@ import {
   type ConnectAttempt,
   type ConnectAttemptState,
   canTransitionAttempt,
+  canAnnotateRetryableAttempt,
   type AnalyticsView,
   type DashboardLayout,
   type DataQualityIssue,
@@ -1174,12 +1175,15 @@ export class MemoryTenantStore implements TenantStore {
           .map(clone),
       transitionConnectAttempt: async (id, change) => {
         const current = d.connectAttempts.get(id)
-        if (!current || !canTransitionAttempt(current.state, change.state)) return undefined
+        if (!current || (!canTransitionAttempt(current.state, change.state) &&
+          !canAnnotateRetryableAttempt(current.state, change))) return undefined
         const next: ConnectAttempt = {
           ...current,
           state: change.state,
           updatedAt: change.at,
-          ...(change.failureCode !== undefined ? { failureCode: change.failureCode } : {}),
+          ...(change.state === 'COMPLETED_AUTHORIZED'
+            ? { failureCode: null }
+            : change.failureCode !== undefined ? { failureCode: change.failureCode } : {}),
           ...(change.connectionId !== undefined ? { connectionId: change.connectionId } : {}),
         }
         d.connectAttempts.set(id, next)
