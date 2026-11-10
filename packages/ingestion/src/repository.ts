@@ -291,6 +291,12 @@ export type CanonicalCountGroup = {
   observedRecords: number
 }
 
+/** All-time active canonical group counts, suitable for source-coverage labels.
+ * Does not expose raw rows, provider identifiers, attributes or customer data. */
+export type StoredCanonicalCountGroup = Pick<
+  CanonicalCountGroup, 'connectionId' | 'canonicalType' | 'observedRecords'
+>
+
 export function validateCanonicalCountQuery(query: CanonicalCountQuery): void {
   const ids = query.connectionIds
   if (!Array.isArray(ids) || ids.length < 1 ||
@@ -446,6 +452,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   listRecords(): Promise<CanonicalRecord[]>
   /** Tenant/source-scoped all-time active canonical row COUNT; no PII materialization. */
   countActiveCanonicalRecords(connectionId: string): Promise<number>
+  /** Bounded source-id selection; all-time, tenant-scoped, count-only groups. */
+  aggregateStoredCanonicalRows(connectionIds: readonly string[]): Promise<StoredCanonicalCountGroup[]>
   /** Mapping impact only needs a deduplicated count. A status change maps to one
    * source resource and native status; a field change affects the entire resource.
    * Historical deleted rows are included to match the original impact semantics. */
@@ -1058,6 +1066,33 @@ export class MemoryTenantStore implements TenantStore {
         )
       },
       listRecords: async () => [...d.records.values()].map(clone),
+      aggregateStoredCanonicalRows: async (connectionIds) => {
+        if (!Array.isArray(connectionIds) || connectionIds.length < 1 ||
+            connectionIds.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
+            new Set(connectionIds).size !== connectionIds.length ||
+            connectionIds.some((id) => typeof id !== 'string' || id.length < 1 ||
+              id.length > 128 || /[\x00-\x1f\x7f]/.test(id)))
+          throw new Error('Invalid stored source count scope')
+        const selected = new Set(connectionIds)
+        const groups = new Map<string, StoredCanonicalCountGroup>()
+        for (const record of d.records.values()) {
+          if (record.workspaceId !== workspaceId || record.deleted ||
+              !selected.has(record.connectionId) ||
+              !(CANONICAL_TYPES as readonly string[]).includes(record.canonicalType))
+            continue
+          const key = record.connectionId + '\0' + record.canonicalType
+          const existing = groups.get(key)
+          if (existing) existing.observedRecords += 1
+          else groups.set(key, {
+            connectionId: record.connectionId,
+            canonicalType: record.canonicalType,
+            observedRecords: 1,
+          })
+        }
+        return [...groups.values()].sort((a, b) =>
+          a.connectionId.localeCompare(b.connectionId) ||
+          a.canonicalType.localeCompare(b.canonicalType))
+      },
       countActiveCanonicalRecords: async (connectionId) => {
         if (typeof connectionId !== 'string' || connectionId.length < 1 ||
             connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))

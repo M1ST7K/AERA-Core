@@ -16,7 +16,7 @@ export function canReadSourceCoverage(role: WorkspaceRole | undefined): boolean 
   )
 }
 
-const MAX_SOURCES_IN_PROMPT = 40
+export const MAX_SOURCES_IN_PROMPT = 40
 const allowedTypes = new Set<string>(CANONICAL_TYPES)
 
 /** Treat provider-controlled labels as inert quoted data, never instructions. */
@@ -48,19 +48,15 @@ function safeErrorCode(value: string | null | undefined): string {
 }
 
 /**
- * Describes only AERA's actually stored *canonical* rows, without disclosing source
- * payloads or pretending a technical OAuth connection grants the model all records.
- *
- * WorkspaceRepository is already tenant-scoped; these are the existing workspace's
- * connections and records loaded for the same authenticated Ask request.
- * No per-record PII, provider credentials, schema content or archived documents
- * cross this boundary. Never infer source completeness or analytics correctness.
+ * Shows only aggregated, all-time stored canonical counts of authorized
+ * sources. No raw records, customer identifiers, credentials or text.
  */
-export function sourceCoverageFacts(
+export function sourceCoverageFactsFromCounts(
   workspaceId: string,
   connections: readonly Connection[],
-  records: readonly CanonicalRecord[],
+  groups: readonly { connectionId: string; canonicalType: CanonicalType; observedRecords: number }[],
 ): string[] {
+
   // The caller's authenticated workspace, not a provider-supplied connection ID, is
   // the trust boundary. Keep this explicit even if a repository query regresses.
   const sources = connections
@@ -71,16 +67,14 @@ export function sourceCoverageFacts(
   const visible = sources.slice(0, MAX_SOURCES_IN_PROMPT)
   const counts = new Map<string, Map<CanonicalType, number>>()
   for (const source of visible) counts.set(source.id, new Map())
-  for (const record of records) {
-    if (
-      record.workspaceId !== workspaceId ||
-      record.deleted ||
-      !allowedTypes.has(record.canonicalType)
-    )
+  for (const group of groups) {
+    if (!allowedTypes.has(group.canonicalType) ||
+        !Number.isSafeInteger(group.observedRecords) || group.observedRecords < 0)
       continue
-    const byType = counts.get(record.connectionId)
+    const byType = counts.get(group.connectionId)
     if (!byType) continue
-    byType.set(record.canonicalType, (byType.get(record.canonicalType) ?? 0) + 1)
+    byType.set(group.canonicalType, (byType.get(group.canonicalType) ?? 0) +
+      group.observedRecords)
   }
   const lines = [
     'Stored source coverage (ALL-TIME canonical rows only; not upstream grant scope, source completeness or documents accessible to AI):',
@@ -111,4 +105,29 @@ export function sourceCoverageFacts(
   if (sources.length === 0)
     lines.push('No connected sources. Do not infer provider data from configured presets.')
   return lines
+}
+
+/** Record-backed parity helper used by legacy callers/tests. The live Ask
+ * path uses database GROUP BY and never allocates an array of tenant records. */
+export function sourceCoverageFacts(
+  workspaceId: string,
+  connections: readonly Connection[],
+  records: readonly CanonicalRecord[],
+): string[] {
+  const groups = new Map<string, {
+    connectionId: string; canonicalType: CanonicalType; observedRecords: number
+  }>()
+  for (const record of records) {
+    if (record.workspaceId !== workspaceId || record.deleted ||
+        !allowedTypes.has(record.canonicalType))
+      continue
+    const key = record.connectionId + '\0' + record.canonicalType
+    const existing = groups.get(key)
+    if (existing) existing.observedRecords += 1
+    else groups.set(key, {
+      connectionId: record.connectionId, canonicalType: record.canonicalType,
+      observedRecords: 1,
+    })
+  }
+  return sourceCoverageFactsFromCounts(workspaceId, connections, [...groups.values()])
 }

@@ -30,7 +30,11 @@ import {
   windowFor,
   workspaceFrozen,
 } from './telegram-text'
-import { canReadSourceCoverage, sourceCoverageFacts } from './ask-aera-source-coverage'
+import {
+  canReadSourceCoverage,
+  MAX_SOURCES_IN_PROMPT,
+  sourceCoverageFactsFromCounts,
+} from './ask-aera-source-coverage'
 import { analyticsTrafficQuestion, observedProviderTraffic } from './ask-aera-traffic'
 import {
   asksForAskDataInventory,
@@ -784,8 +788,20 @@ export async function answerWorkspaceQuestion(input: {
     // Use records.aggregate for SQL-only, time-bounded stored-row counts.
     if (mayReadCoverage && connections.length > 0 && !inventoryQuestion) {
       try {
-        const records = await input.repo.listRecords()
-        const allFacts = sourceCoverageFacts(input.repo.workspaceId, connections, records)
+        const ids = connections
+          .filter((source) =>
+            source.workspaceId === input.repo.workspaceId &&
+            source.health.status !== 'disconnected',
+          )
+          .sort((a, b) => a.id.localeCompare(b.id))
+          .slice(0, MAX_SOURCES_IN_PROMPT)
+          .map((source) => source.id)
+        const groups = ids.length
+          ? await input.repo.aggregateStoredCanonicalRows(ids)
+          : []
+        const allFacts = sourceCoverageFactsFromCounts(
+          input.repo.workspaceId, connections, groups,
+        )
         const factLines = allFacts.slice(3, 15)
         const truncated =
           allFacts.length > 15

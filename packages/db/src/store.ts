@@ -1218,6 +1218,39 @@ export class DrizzleTenantStore implements TenantStore {
         ])
         return rows.map((row) => toRecord(row, identifiers.get(row.id) ?? []))
       },
+      async aggregateStoredCanonicalRows(connectionIds) {
+        if (!Array.isArray(connectionIds) || connectionIds.length < 1 ||
+            connectionIds.length > MAX_CANONICAL_AGGREGATE_SOURCES ||
+            new Set(connectionIds).size !== connectionIds.length ||
+            connectionIds.some((id) => typeof id !== 'string' || id.length < 1 ||
+              id.length > 128 || /[\x00-\x1f\x7f]/.test(id)))
+          throw new Error('Invalid stored source count scope')
+        // Exactly the source-id/type/count triplets; no record attributes or
+        // personally identifying fields leave PostgreSQL for source coverage.
+        const groups = await db.select({
+          connectionId: s.canonicalRecords.connectionId,
+          canonicalType: s.canonicalRecords.canonicalType,
+          observedRecords: count(),
+        }).from(s.canonicalRecords).where(and(
+          W(s.canonicalRecords),
+          eq(s.canonicalRecords.deleted, false),
+          inArray(s.canonicalRecords.connectionId, [...connectionIds]),
+          inArray(s.canonicalRecords.canonicalType, [...CANONICAL_TYPES]),
+        )).groupBy(
+          s.canonicalRecords.connectionId, s.canonicalRecords.canonicalType,
+        )
+        return groups.map((group) => {
+          const observedRecords = Number(group.observedRecords)
+          if (!Number.isSafeInteger(observedRecords) || observedRecords < 0)
+            throw new Error('Invalid stored canonical source count')
+          return {
+            connectionId: group.connectionId,
+            canonicalType: group.canonicalType as CanonicalType,
+            observedRecords,
+          }
+        }).sort((a, b) => a.connectionId.localeCompare(b.connectionId) ||
+          a.canonicalType.localeCompare(b.canonicalType))
+      },
       async countActiveCanonicalRecords(connectionId) {
         if (typeof connectionId !== 'string' || connectionId.length < 1 ||
             connectionId.length > 128 || /[\x00-\x1f\x7f]/.test(connectionId))
