@@ -1238,6 +1238,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           })
         }
       }
+      const hasFailures = results.some((result) => result.status === 'failed')
       if (firstSourceId) {
         if (grant.attemptId)
           await repo.transitionConnectAttempt(grant.attemptId, {
@@ -1245,7 +1246,13 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             at: deps.now().toISOString(),
             connectionId: firstSourceId,
           })
-        if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
+        // Do not consume an owner-authorized selection on partial success:
+        // any failed tables can be retried under the SAME token family before TTL.
+        if (hasFailures) {
+          if (!airtableSelections.release(selectionId, userId)) throw invalidSelection()
+        } else if (!airtableSelections.commit(selectionId, userId)) {
+          throw invalidSelection()
+        }
       } else {
         // The selection remains reusable for its original TTL, but the persisted attempt
         // must retain the actual normalized failure class instead of falsely claiming
@@ -1264,7 +1271,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             at: deps.now().toISOString(),
             failureCode: code,
           })
-        airtableSelections.release(selectionId, userId)
+        if (hasFailures) {
+          if (!airtableSelections.release(selectionId, userId)) throw invalidSelection()
+        } else if (!airtableSelections.commit(selectionId, userId)) {
+          throw invalidSelection()
+        }
       }
       return c.json(
         {
