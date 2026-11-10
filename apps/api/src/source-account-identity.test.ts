@@ -235,17 +235,17 @@ describe('authenticated account verification', () => {
     expect(catalogDatasetIdentity(oauth)).toBeUndefined()
     const trusted = response('EU', 'workspace_Alpha')
     expect(await verifiedRemoteAccountIdentity(oauth, { accessToken: 'token-one' }, policy, trusted))
-      .toBe('account:intercom:workspace_Alpha')
+      .toBe('account:intercom:eu:workspace_Alpha')
     expect(await verifiedRemoteAccountIdentity(oauth, { accessToken: 'token-two' }, policy, trusted))
-      .toBe('account:intercom:workspace_Alpha')
+      .toBe('account:intercom:eu:workspace_Alpha')
     expect(calls[0]?.url.href).toBe('https://api.eu.intercom.io/me')
     expect(calls[0]?.headers['authorization']).toBe('Bearer token-one')
     expect(await reconnectMatchesAccount(
-      oauth, 'rest-api:account:intercom:workspace_Alpha', undefined,
+      oauth, 'rest-api:account:intercom:eu:workspace_Alpha', undefined,
       { accessToken: 'new-token' }, policy, trusted,
     )).toBe(true)
     expect(await reconnectMatchesAccount(
-      oauth, 'rest-api:account:intercom:workspace_Alpha', undefined,
+      oauth, 'rest-api:account:intercom:eu:workspace_Alpha', undefined,
       { accessToken: 'other-token' }, policy, response('EU', 'workspace_Foreign'),
     )).toBe(false)
     for (const [region, id, status] of [

@@ -1646,7 +1646,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
 
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     const connected = await repo.getConnection(done.body.source.id)
-    expect(connected?.sourceIdentity).toContain('account:intercom:workspace_primary')
+    expect(connected?.sourceIdentity).toContain('account:intercom:eu:workspace_primary')
     expect(connected?.config?.['baseUrl']).toBe('https://api.eu.intercom.io')
     expect(connected?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'intercom' })
     const stored = await api.runtime.vault.get(repo, { workspaceId, connectionId: done.body.source.id })

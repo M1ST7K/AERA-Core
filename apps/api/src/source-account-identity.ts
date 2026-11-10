@@ -372,7 +372,7 @@ export async function verifiedRemoteAccountIdentity(
       !/^[A-Za-z0-9_-]{4,128}$/.test(id)
     )
       throw new AccountIdentityVerificationError()
-    return `account:intercom:${id}`
+    return `account:intercom:${expected.toLowerCase()}:${id}`
   }
 
   if (provider === 'pipedrive') {
