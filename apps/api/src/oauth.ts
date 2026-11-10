@@ -1053,7 +1053,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
                 sharedOauthGrantId: grant.sharedOauthGrantId,
               },
             )
-      const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate)
+      const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate, true)
       if (!airtableSelections.commit(selectionId, userId)) throw invalidSelection()
       return c.json(
         {
@@ -1572,14 +1572,20 @@ async function settleConnectAttempt<T extends { connection: { id: string } }>(
   attemptId: string | undefined,
   now: () => Date,
   activate: () => Promise<T>,
+  preserveAirtableSelectionOnFailure = false,
 ): Promise<T> {
   if (!attemptId) return activate()
   let activated: T
   try {
     activated = await activate()
   } catch (error) {
+    // A rejected Airtable table read is a failure of the current selection, not
+    // an expired/consumed OAuth grant. Keep the existing bounded grant retryable.
+    const retryable = preserveAirtableSelectionOnFailure &&
+      error instanceof HttpError &&
+      /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)
     await repo.transitionConnectAttempt(attemptId, {
-      state: 'FAILED',
+      state: retryable ? 'WAITING_PROVIDER_AUTH' : 'FAILED',
       at: now().toISOString(),
       failureCode: error instanceof HttpError ? error.code.slice(0, 64) : 'INTERNAL_ERROR',
     })
@@ -1762,7 +1768,6 @@ async function activateGenericPreset(
  * Fixed official provider origin and stored exact dataset paths only.
  */
 async function verifyAirtableGroupConsent(
-  repo: WorkspaceRepository,
   deps: OAuthRouteDeps,
   credentials: Record<string, string>,
   members: readonly { id: string; config?: Record<string, unknown> }[],
@@ -1852,7 +1857,7 @@ async function reconnectGenericPreset(
       member.config?.['template'] === 'airtable' &&
       member.config?.['oauthGrantId'] === grantId,
     )
-    await verifyAirtableGroupConsent(repo, deps, credentials, members)
+    await verifyAirtableGroupConsent(deps, credentials, members)
     return replaceAirtableGrantCredentials(
       repo, deps, connection, members.map((member) => member.id),
       credentials, actorId, grantedScopes,

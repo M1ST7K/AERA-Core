@@ -2158,8 +2158,17 @@ describe('api: generic oauth providers (ADR-018)', () => {
       (target.config['resources'][0] as { path: string }).path ===
         '/' + table.baseId + '/' + table.tableId,
     )!
+    const attempt = await call<SmartConnectAttemptCreatedDto>(owner, 'POST',
+      ws + '/smart-connect/attempts', {
+        providerId: 'airtable',
+        targetConnectionId: target.id,
+        idempotencyKey: 'airtable-group-reauthorization',
+      })
+    expect(attempt.status).toBe(201)
     const reconnect = await call<OAuthStartDto>(owner, 'POST',
-      ws + '/sources/oauth/airtable/start', { connectionId: target.id })
+      ws + '/sources/oauth/airtable/start', {
+        connectionId: target.id, attemptId: attempt.body.attempt.id,
+      })
     expect(reconnect.status).toBe(200)
     const renewed = await call<{ selectionId: string }>(
       owner, 'POST', '/sources/oauth/airtable/complete',
@@ -2181,6 +2190,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
         owner, 'POST', '/sources/oauth/airtable/select', payload)
       expect(denied.status).toBe(422)
       expect(denied.body.error.code).toBe('SOURCE_AUTH_SCOPE_MISSING')
+      expect(await repo.getConnectAttempt(attempt.body.attempt.id)).toMatchObject({
+        state: 'WAITING_PROVIDER_AUTH', failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
+      })
       for (const connection of connections) {
         const stored = await api.runtime.vault.get(repo, {
           workspaceId, connectionId: connection.id,
@@ -2193,6 +2205,10 @@ describe('api: generic oauth providers (ADR-018)', () => {
         owner, 'POST', '/sources/oauth/airtable/select', payload)
       expect(accepted.status).toBe(201)
       expect(accepted.body.source.id).toBe(target.id)
+      expect(await repo.getConnectAttempt(attempt.body.attempt.id)).toMatchObject({
+        state: 'COMPLETED_AUTHORIZED', failureCode: null,
+        connectionId: target.id,
+      })
       expect((await repo.listConnections()).filter(
         (entry) => entry.config?.['template'] === 'airtable',
       )).toHaveLength(5)
