@@ -1855,6 +1855,92 @@ describe('api: generic oauth providers (ADR-018)', () => {
     ).toBeGreaterThanOrEqual(400)
   })
 
+  it('continues an Airtable consent after API router replacement without OAuth reauthorization', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const started = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      '/workspaces/' + workspaceId + '/sources/oauth/airtable/start',
+      {},
+    )
+    const consent = await call<{ selectionId: string }>(
+      owner, 'POST', '/sources/oauth/airtable/complete',
+      {
+        code: 'air-code',
+        state: stateOf(started.body.authorizeUrl),
+        nonce: started.body.nonce,
+      },
+    )
+    expect(consent.status).toBe(200)
+    const oauthExchanges = () => adsRequests.filter((request) =>
+      request.url.host === 'airtable.com' &&
+      request.url.pathname === '/oauth2/v1/token').length
+    const exchangeCount = oauthExchanges()
+    const freshRouter = () => createApp({
+      runtime: api.runtime,
+      auth: api.auth,
+      trackingSites: new Map(),
+      corsOrigins: [],
+      now,
+      oauth: OAUTH,
+      amoTransport: amo.transport,
+      restTransport: bitrix,
+    })
+    const through = async (
+      router: ReturnType<typeof createApp>, method: string, path: string, body?: unknown,
+    ) => {
+      const response = await router.request('/v1' + path, {
+        method,
+        headers: {
+          authorization: 'Bearer ' + owner,
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      })
+      return {
+        status: response.status,
+        body: await response.text(),
+      }
+    }
+    const id = consent.body.selectionId
+    const next = freshRouter()
+    const discovery = await through(next, 'GET', '/sources/oauth/airtable/discovery/' + id)
+    expect(discovery.status).toBe(200)
+    const metadata = await through(next, 'GET',
+      '/sources/oauth/airtable/discovery/' + id + '/tables/app12345678901234')
+    expect(metadata.status).toBe(200)
+    const first = await through(next, 'POST', '/sources/oauth/airtable/select-batch', {
+      selectionId: id,
+      tables: [{
+        baseId: 'app12345678901234',
+        tableId: 'tbl12345678901234',
+        entity: 'booking',
+      }],
+      keepOpen: true,
+    })
+    expect(first.status).toBe(201)
+    const finalRouter = freshRouter()
+    expect((await through(finalRouter, 'GET',
+      '/sources/oauth/airtable/discovery/' + id)).status).toBe(200)
+    const second = await through(finalRouter, 'POST', '/sources/oauth/airtable/select-batch', {
+      selectionId: id,
+      tables: [{
+        baseId: 'app12345678901234',
+        tableId: 'tbl98765432109876',
+        entity: 'product_or_service',
+      }],
+    })
+    expect(second.status).toBe(201)
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const sources = await repo.listConnections()
+    expect(sources).toHaveLength(2)
+    expect(new Set(sources.map((source) => source.config?.['oauthGrantId'])).size).toBe(1)
+    expect(oauthExchanges()).toBe(exchangeCount)
+    expect(first.body + second.body + metadata.body).not.toMatch(/air-refresh|air-access/)
+    expect((await through(next, 'GET',
+      '/sources/oauth/airtable/discovery/' + id)).status).toBeGreaterThanOrEqual(400)
+  })
+
   it('connects Airtable via PKCE and only activates a user-selected authorized table', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH)
     const invalid = await call<ApiErrorDto>(
