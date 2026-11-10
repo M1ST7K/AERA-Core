@@ -226,6 +226,23 @@ export class IntegrationRuntime {
         .catch(() => undefined)
     }
     const disconnect = async () => {
+      const group = this.airtableGrantId(connection)
+      if (group) {
+        const members = await this.airtableGrantMembers(repo, connection, group)
+        // Transfer the ONE current token row to a successor before deleting
+        // its custodian, under the same grant-wide advisory lock.
+        if (members[0]?.id === connectionId && members[1]) {
+          const next = members[1]
+          const tokens = await this.vault.get(repo, {
+            workspaceId: repo.workspaceId, connectionId,
+          })
+          await this.vault.put(repo, {
+            workspaceId: repo.workspaceId,
+            connectionId: next.id,
+            providerKey: next.providerKey,
+          }, tokens, this.now().toISOString())
+        }
+      }
       await this.vault.delete(repo, { workspaceId: repo.workspaceId, connectionId })
       this.connectors.delete(connectionId)
       await repo.saveConnection({
@@ -299,7 +316,9 @@ export class IntegrationRuntime {
         member.health.status !== 'disconnected' &&
         this.airtableGrantId(member) === grantId,
       )
-      .sort((left, right) => left.id.localeCompare(right.id))
+      // Keep the earliest active source as the grant token custodian.
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) ||
+        left.position - right.position || left.id.localeCompare(right.id))
     if (!members.some((member) => member.id === connection.id))
       throw new Error('Active Airtable OAuth grant membership is unavailable')
     return members
@@ -322,40 +341,27 @@ export class IntegrationRuntime {
       exclusive: (fn) => repo.withCredentialLock(connection.id, fn),
     }
 
-    const latest = async () => {
+    // One authoritative encrypted token row per consented OAuth grant.
+    // Rotation is a single durable write, not a fanout proportional to table count.
+    const custodian = async () => {
       const members = await this.airtableGrantMembers(repo, connection, grantId)
-      const rows = await Promise.all(members.map(async (member) => ({
-        member,
-        stored: await repo.getCredential(member.id),
-      })))
-      // A crash during fanout can leave older encrypted siblings. Never reuse
-      // the spent refresh token if a more recently rotated vault entry exists.
-      const ordered = rows.filter((row) => row.stored).sort((left, right) => {
-        const a = left.stored!
-        const b = right.stored!
-        // New sources can join a grant after a first refresh. A never-rotated
-        // initial token must not outrank an already-rotated token on createdAt.
-        return Number(b.rotatedAt !== null) - Number(a.rotatedAt !== null) ||
-          (b.rotatedAt ?? b.createdAt).localeCompare(a.rotatedAt ?? a.createdAt) ||
-          left.member.id.localeCompare(right.member.id)
-      })
-      if (!ordered[0]) throw new Error('Airtable grant credentials unavailable')
-      return ordered[0].member
+      const first = members[0]
+      if (!first) throw new Error('Active Airtable token custodian unavailable')
+      return first
     }
     return {
       load: async () => this.vault.get(repo, {
         workspaceId: repo.workspaceId,
-        connectionId: (await latest()).id,
+        connectionId: (await custodian()).id,
       }),
       save: async (credentials) => {
-        // Shared lock is held by usableOAuthTokens for the entire fanout.
-        const members = await this.airtableGrantMembers(repo, connection, grantId)
-        for (const member of members)
-          await this.vault.put(repo, {
-            workspaceId: repo.workspaceId,
-            connectionId: member.id,
-            providerKey: member.providerKey,
-          }, credentials, this.now().toISOString())
+        // OAuth refresh calls this under the shared exclusive grant lock.
+        const keeper = await custodian()
+        await this.vault.put(repo, {
+          workspaceId: repo.workspaceId,
+          connectionId: keeper.id,
+          providerKey: keeper.providerKey,
+        }, credentials, this.now().toISOString())
       },
       exclusive: (fn) => repo.withCredentialLock('airtable-grant:' + grantId, fn),
     }

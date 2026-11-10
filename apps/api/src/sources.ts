@@ -58,7 +58,6 @@ import { enqueueSyncJob, type WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { STALE_AFTER_SECONDS } from '@aera/metrics'
 import type { Context, Hono } from 'hono'
-import { MAX_AIRTABLE_GRANT_SOURCES } from './airtable-discovery'
 import { HttpError, jsonObject, type Env } from './http'
 import { connectionDto, issueDto, latestJobs, sourceDescription, syncJobDto } from './present'
 import { RateLimiter } from './rate-limit'
@@ -279,8 +278,7 @@ export async function replaceAirtableGrantCredentials(
   const grantId = target.config?.['oauthGrantId']
   if (typeof grantId !== 'string' ||
       !/^ag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(grantId) ||
-      target.workspaceId !== repo.workspaceId || expectedMemberIds.length < 2 ||
-      expectedMemberIds.length > MAX_AIRTABLE_GRANT_SOURCES)
+      target.workspaceId !== repo.workspaceId || expectedMemberIds.length < 2)
     throw new HttpError(409, 'SOURCE_GROUP_RECONNECT_REQUIRED', 'errors.conflict')
 
   const required = [...expectedMemberIds].sort()
@@ -306,19 +304,10 @@ export async function replaceAirtableGrantCredentials(
         throw new HttpError(409, 'SYNC_IN_PROGRESS', 'errors.syncInProgress')
     }
     const at = deps.now().toISOString()
-    // New token is persisted in the first encrypted vault entry before siblings;
-    // on partial failure the grant reader selects the newest rotated entry.
-    for (const connection of members)
-      await deps.runtime.vault.put(
-        repo,
-        {
-          workspaceId: repo.workspaceId,
-          connectionId: connection.id,
-          providerKey: connection.providerKey,
-        },
-        credentials,
-        at,
-      )
+    // One grant-wide encrypted token row is written atomically. All member
+    // connections resolve the same custodian through IntegrationRuntime.
+    // The grant advisory lock is already held by this callback.
+    await deps.runtime.credentialStore(repo, target).save(credentials)
 
     const outcomes = new Map<string, ActivatedSourceDto>()
     for (const connection of members) {
