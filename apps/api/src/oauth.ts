@@ -1198,11 +1198,24 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           // Do not trigger the provider's per-base 429 lockout during a multi-table consent.
           // Any actual 429 still surfaces as SOURCE_RATE_LIMITED; never fake success.
           await paceAirtableProbe(baseId)
+          // This consent's token may already have rotated in an earlier source.
+          // Reuse the current encrypted grant family rather than the stale
+          // token retained in the ten-minute OAuth selection.
+          const grantMember = (await repo.listConnections()).find((connection) =>
+            connection.workspaceId === repo.workspaceId &&
+            connection.health.status !== 'disconnected' &&
+            connection.providerKey === 'rest-api' &&
+            connection.config?.['template'] === AIRTABLE_PROVIDER &&
+            connection.config?.['oauthGrantId'] === sharedOauthGrantId,
+          )
+          const currentGrantCredentials = grantMember
+            ? await deps.runtime.credentialStore(repo, grantMember).load()
+            : grant.credentials
           const activated = await activateGenericPreset(
             repo,
             deps,
             AIRTABLE_PROVIDER,
-            grant.credentials,
+            currentGrantCredentials,
             {
               baseId,
               tableId,

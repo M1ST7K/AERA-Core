@@ -128,6 +128,7 @@ const OAUTH: OAuthRuntimeConfig = {
  * never actual customer record contents or credentials. */
 const airtableForceRead403 = { enabled: false }
 const airtableDeniedTable = { id: null as string | null }
+const airtableTokenRotated = { enabled: false }
 const AIRTABLE_FIVE_TABLES = [
   { baseId: 'app11111111111111', tableId: 'tbl11111111111111', labelFieldId: 'fld11111111111111', name: 'Личные задачи', label: 'Задача', entity: 'external_task' },
   { baseId: 'app22222222222222', tableId: 'tbl22222222222222', labelFieldId: 'fld22222222222222', name: 'Встречи', label: 'Название', entity: 'booking' },
@@ -230,6 +231,9 @@ function ads(request: SafeRequest): JsonResponse | null {
     return reply(400, { error: 'invalid_grant' })
   }
   if (host === 'api.airtable.com') {
+    if (airtableTokenRotated.enabled &&
+        request.headers['authorization'] === 'Bearer air-five-access')
+      return reply(401, { error: 'old_token_revoked' })
     if (request.headers['authorization'] === 'Bearer air-five-access' ||
         request.headers['authorization'] === 'Bearer air-five-access-new') {
       if (request.url.pathname === '/v0/meta/bases')
@@ -2107,7 +2111,19 @@ describe('api: generic oauth providers (ADR-018)', () => {
       })
       const family = firstFour[0]?.config?.['oauthGrantId']
       expect(family).toMatch(/^ag_[0-9a-f-]{36}$/i)
-
+      // The first four tables refreshed the single-use token family between
+      // attempts. Airtable now rejects the original consent access token.
+      const sharedStore = api.runtime.credentialStore(repo, firstFour[0]!)
+      await repo.withCredentialLock('airtable-grant:' + family, async () => {
+        const previous = await sharedStore.load()
+        await sharedStore.save({
+          ...previous,
+          accessToken: 'air-five-access-new',
+          refreshToken: 'air-five-refresh-new',
+          expiresAt: new Date(clock + 3_600_000).toISOString(),
+        })
+      })
+      airtableTokenRotated.enabled = true
       airtableDeniedTable.id = null
       const recovered = await call<{
         connected: number
@@ -2136,6 +2152,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
       })).status).toBeGreaterThanOrEqual(400)
     } finally {
       airtableDeniedTable.id = null
+      airtableTokenRotated.enabled = false
     }
   })
 
