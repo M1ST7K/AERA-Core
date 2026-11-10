@@ -175,6 +175,11 @@ export type ApiPreset = PresetBase & {
    * template already uses the `oauth2` auth kind and it cannot be connected with a key.
    */
   oauth?: OAuthPresetConfig
+  /** For providers that forbid collecting customer-owned private API tokens.
+   * Existing encrypted legacy connections keep working, but new manual preset
+   * setup and public secret fields are disabled. OAuth consent is mandatory.
+   */
+  manualTokenAllowed?: false
   /**
    * Required values that name the provider account (portal, shop, property). They must reach the
    * compiled request, so a reconnect that keeps the source's identity provably keeps its account.

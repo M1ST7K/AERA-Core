@@ -1451,6 +1451,7 @@ const intercom: ApiPreset = {
     ),
   ],
   account: ['region'],
+  manualTokenAllowed: false,
   oauth: {
     client: 'intercom',
     tokenRequest: { grantTypeParam: false, redirectUriParam: false },

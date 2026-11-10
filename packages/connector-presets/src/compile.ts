@@ -130,7 +130,8 @@ export function accountLoginPreset(preset: Preset): ApiPreset {
 
 /** An `api` preset that can be connected only through OAuth consent (no key to paste). */
 export function isOAuthOnly(preset: Preset): boolean {
-  return preset.method === 'api' && !!preset.oauth && !preset.fields.some((f) => f.secret)
+  return preset.method === 'api' && !!preset.oauth &&
+    (preset.manualTokenAllowed === false || !preset.fields.some((f) => f.secret))
 }
 
 /**
@@ -416,7 +417,9 @@ export function publicPreset(preset: Preset, locale: 'ru' | 'en') {
           },
         }
       : {}),
-    fields: preset.fields.map(field),
+    // Intercom and similarly restricted providers must never solicit private tokens
+    // from someone else's workspace, even via the ordinary catalog form.
+    fields: preset.fields.filter((f) => !(isOAuthOnly(preset) && f.secret)).map(field),
     integrators:
       preset.method === 'integrator'
         ? preset.integrators.map((i) => ({ id: i.id, name: INTEGRATOR_NAMES[i.id], url: i.url }))

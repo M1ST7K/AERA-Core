@@ -1613,6 +1613,24 @@ describe('api: generic oauth providers (ADR-018)', () => {
   })
 
 
+  it('does not expose or accept customer private Intercom Access Tokens', async () => {
+    const { call, owner, workspaceId } = await setup(OAUTH)
+    const catalog = await call<{ presets: Array<{ id: string; oauthOnly?: boolean; fields: Array<{ key: string }> }> }>(
+      owner, 'GET', '/connector-presets',
+    )
+    expect(catalog.status).toBe(200)
+    const intercom = catalog.body.presets.find((p) => p.id === 'intercom')
+    expect(intercom?.oauthOnly).toBe(true)
+    expect(intercom?.fields.map((f) => f.key)).toEqual(['region'])
+    const attempt = await call<ApiErrorDto>(
+      owner, 'POST', `/workspaces/${workspaceId}/sources/presets/intercom`,
+      { values: { region: 'eu', token: 'forbidden-user-private-token' } },
+    )
+    expect(attempt.status).toBe(409)
+    expect(attempt.body.error.code).toBe('OAUTH_REQUIRED')
+    expect(attempt.text).not.toContain('forbidden-user-private-token')
+  })
+
   it('connects regional Intercom with access-only OAuth and refuses duplicate or foreign reconnect', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH)
     const startPath = `/workspaces/${workspaceId}/sources/oauth/intercom/start`

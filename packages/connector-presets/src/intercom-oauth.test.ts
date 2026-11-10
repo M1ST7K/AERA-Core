@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   compileOAuthPreset,
+  publicPreset,
+  isOAuthOnly,
   presetById,
   providerManifest,
   planConnection,
@@ -43,6 +45,11 @@ describe('Intercom region-safe, access-only OAuth contract', () => {
   it('preserves legacy manual token while requiring tenant-aware OAuth', () => {
     expect(compileOAuthPreset(preset, {}).config.baseUrl).toBe('https://api.intercom.io')
     expect(preset.account).toEqual(['region'])
+    expect(isOAuthOnly(preset)).toBe(true)
+    const published = publicPreset(preset, 'en')
+    expect(published.oauthOnly).toBe(true)
+    expect(published.fields.map((f) => f.key)).toEqual(['region'])
+    expect(JSON.stringify(published)).not.toContain('Access token')
     expect(preset.fields.find((field) => field.key === 'token')?.secret).toBe('token')
     expect(preset.oauth).toEqual({
       client: 'intercom',
