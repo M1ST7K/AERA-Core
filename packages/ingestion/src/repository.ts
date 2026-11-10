@@ -767,8 +767,12 @@ export class MemoryTenantStore implements TenantStore {
     sealed: StoredConnectorCredential,
     now: Date,
   ) {
-    const row = await this.getAirtableSelection(selectionHash, userId, now)
-    if (!row || row.version !== expectedVersion ||
+    // No await between the current version read and mutation. Otherwise two
+    // concurrent Memory callers could both pass CAS and lose metadata.
+    const row = this.airtableSelections.get(selectionHash)
+    if (!row || row.userId !== userId ||
+        Date.parse(row.expiresAt) <= now.getTime() ||
+        row.version !== expectedVersion ||
         (row.reservationKey && Date.parse(row.reservedUntil!) > now.getTime())) return false
     row.sealed = clone(sealed)
     row.version += 1
@@ -783,8 +787,12 @@ export class MemoryTenantStore implements TenantStore {
     reservedUntil: Date,
     now: Date,
   ) {
-    const row = await this.getAirtableSelection(selectionHash, userId, now)
-    if (!row || (row.reservationKey && Date.parse(row.reservedUntil!) > now.getTime()))
+    // Claim and assignment are one synchronous critical section, matching a
+    // PostgreSQL compare-and-set UPDATE; never await between checking and owning.
+    const row = this.airtableSelections.get(selectionHash)
+    if (!row || row.userId !== userId ||
+        Date.parse(row.expiresAt) <= now.getTime() ||
+        (row.reservationKey && Date.parse(row.reservedUntil!) > now.getTime()))
       return null
     row.reservationKey = reservationKey
     row.reservedUntil = reservedUntil.toISOString()
