@@ -326,7 +326,10 @@ export class IntegrationRuntime {
       const ordered = rows.filter((row) => row.stored).sort((left, right) => {
         const a = left.stored!
         const b = right.stored!
-        return (b.rotatedAt ?? b.createdAt).localeCompare(a.rotatedAt ?? a.createdAt) ||
+        // New sources can join a grant after a first refresh. A never-rotated
+        // initial token must not outrank an already-rotated token on createdAt.
+        return Number(b.rotatedAt !== null) - Number(a.rotatedAt !== null) ||
+          (b.rotatedAt ?? b.createdAt).localeCompare(a.rotatedAt ?? a.createdAt) ||
           left.member.id.localeCompare(right.member.id)
       })
       if (!ordered[0]) throw new Error('Airtable grant credentials unavailable')
