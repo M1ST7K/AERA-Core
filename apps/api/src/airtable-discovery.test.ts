@@ -162,6 +162,35 @@ describe('Airtable OAuth post-consent selection', () => {
     }
   })
 
+
+  it('keeps long multi-chunk OAuth selections alive only when fresh tables are connected', () => {
+    const pending = new PendingAirtableSelections()
+    const { selectionId } = pending.create(grant(), at)
+    expect(pending.rememberTables(
+      selectionId, 'owner', BASE, [{ id: TABLE, name: 'Orders' }], at,
+    )).toBe(true)
+    const selected = [{ baseId: BASE, tableId: TABLE }]
+    const nineMinutes = new Date(at.getTime() + 9 * 60_000)
+    expect(pending.reserveBatch(selectionId, 'owner', selected, nineMinutes)).not.toBeNull()
+    expect(pending.release(selectionId, 'other', nineMinutes)).toBe(false)
+    expect(pending.release(selectionId, 'owner', nineMinutes)).toBe(true)
+
+    // The original callback's 10-minute deadline has elapsed, but a connected
+    // table renewed the idle window for later chunks under this same grant.
+    const eighteenMinutes = new Date(at.getTime() + 18 * 60_000)
+    expect(pending.reserveBatch(selectionId, 'owner', selected, eighteenMinutes)).not.toBeNull()
+    expect(pending.release(selectionId, 'owner', eighteenMinutes)).toBe(true)
+    expect(pending.peek(selectionId, 'owner',
+      new Date(at.getTime() + 19 * 60_000))).not.toBeNull()
+
+    // An all-duplicate/failed chunk must not extend an otherwise expired grant.
+    expect(pending.reserveBatch(selectionId, 'owner', selected,
+      new Date(at.getTime() + 27 * 60_000))).not.toBeNull()
+    expect(pending.release(selectionId, 'owner')).toBe(true)
+    expect(pending.peek(selectionId, 'owner',
+      new Date(at.getTime() + 28 * 60_000))).toBeNull()
+  })
+
   it('expires pending grants even when a user still owns a selection id', () => {
     const pending = new PendingAirtableSelections()
     const { selectionId } = pending.create(grant(), at)

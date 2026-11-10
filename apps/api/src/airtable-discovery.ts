@@ -304,9 +304,20 @@ export class PendingAirtableSelections {
     return true
   }
 
-  release(id: string, userId: string) {
+  /**
+   * One OAuth consent may activate hundreds of tables in bounded chunks. Treat
+   * ten minutes as an *inactivity* window, not a deadline from the callback:
+   * only a newly activated source may renew the owner-bound selection. Failed,
+   * duplicate, foreign or idle requests cannot prolong the credential grant.
+   */
+  release(id: string, userId: string, connectedAt?: Date) {
     const item = this.items.get(id)
     if (!item?.reservedBy || !sameUser(item.reservedBy, userId)) return false
+    if (connectedAt && Number.isFinite(connectedAt.getTime()))
+      item.expiresAt = Math.max(
+        item.expiresAt,
+        connectedAt.getTime() + AIRTABLE_SELECTION_TTL_MS,
+      )
     delete item.reservedBy
     return true
   }

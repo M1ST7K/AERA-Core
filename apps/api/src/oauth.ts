@@ -1316,7 +1316,12 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       // Partial success retains the same OAuth grant and original TTL. A second
       // request sees completed datasets as already_connected, without duplicates.
       if (failures.length > 0 || keepSelectionOpen === true) {
-        if (!airtableSelections.release(selectionId, userId)) throw invalidSelection()
+        // A large selection must not expire while successive chunks are creating
+        // real sources. A wholly failed or duplicate-only chunk never renews consent.
+        const progressAt = results.some((result) => result.status === 'connected')
+          ? deps.now() : undefined
+        if (!airtableSelections.release(selectionId, userId, progressAt))
+          throw invalidSelection()
       } else if (!airtableSelections.commit(selectionId, userId)) {
         throw invalidSelection()
       }
@@ -1329,7 +1334,13 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         results.some((r) => r.status !== 'connected') ? 207 : 201,
       )
     } catch (error) {
-      airtableSelections.release(selectionId, userId)
+      // A post-activation bookkeeping failure must not discard progress when
+      // a retry still needs the original OAuth grant and token family.
+      airtableSelections.release(
+        selectionId,
+        userId,
+        results.some((result) => result.status === 'connected') ? deps.now() : undefined,
+      )
       throw error
     }
   })
