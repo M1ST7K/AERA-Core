@@ -121,6 +121,16 @@ const OAUTH: OAuthRuntimeConfig = {
 }
 
 /** Yandex ID / Google token servers and report APIs (docs shapes); no network. */
+/** Synthetic two-base, five-table Airtable consent fixture. Mirrors the observed shapes,
+ * never actual customer record contents or credentials. */
+const AIRTABLE_FIVE_TABLES = [
+  { baseId: 'app11111111111111', tableId: 'tbl11111111111111', labelFieldId: 'fld11111111111111', name: 'Личные задачи', label: 'Задача', entity: 'external_task' },
+  { baseId: 'app22222222222222', tableId: 'tbl22222222222222', labelFieldId: 'fld22222222222222', name: 'Встречи', label: 'Название', entity: 'booking' },
+  { baseId: 'app22222222222222', tableId: 'tbl33333333333333', labelFieldId: 'fld33333333333333', name: 'Клиенты', label: 'Клиент', entity: 'customer' },
+  { baseId: 'app22222222222222', tableId: 'tbl44444444444444', labelFieldId: 'fld44444444444444', name: 'Задачи', label: 'Задача', entity: 'external_task' },
+  { baseId: 'app22222222222222', tableId: 'tbl55555555555555', labelFieldId: 'fld55555555555555', name: 'Продукты', label: 'Продукт', entity: 'product_or_service' },
+] as const
+
 const adsRequests: SafeRequest[] = []
 function ads(request: SafeRequest): JsonResponse | null {
   const reply = (status: number, body: unknown): JsonResponse => ({
@@ -193,10 +203,11 @@ function ads(request: SafeRequest): JsonResponse | null {
       form.has('client_id')
     )
       return reply(401, { error: 'invalid_client' })
-    if (form.get('grant_type') === 'authorization_code' && form.get('code') === 'air-code') {
+    if (form.get('grant_type') === 'authorization_code' && (form.get('code') === 'air-code' || form.get('code') === 'air-five-code')) {
+      const fiveTables = form.get('code') === 'air-five-code'
       if (!form.get('code_verifier')) return reply(400, { error: 'invalid_request' })
       return reply(200, {
-        access_token: 'air-access',
+        access_token: fiveTables ? 'air-five-access' : 'air-access',
         refresh_token: 'air-refresh-1',
         token_type: 'Bearer',
         expires_in: 3600,
@@ -213,6 +224,36 @@ function ads(request: SafeRequest): JsonResponse | null {
     return reply(400, { error: 'invalid_grant' })
   }
   if (host === 'api.airtable.com') {
+    if (request.headers['authorization'] === 'Bearer air-five-access') {
+      if (request.url.pathname === '/v0/meta/bases')
+        return reply(200, { bases: [
+          { id: 'app11111111111111', name: 'Личное' },
+          { id: 'app22222222222222', name: 'Рабочие встречи' },
+        ] })
+      for (const [baseId] of new Map(AIRTABLE_FIVE_TABLES.map((table) => [table.baseId, true]))) {
+        if (request.url.pathname === `/v0/meta/bases/${baseId}/tables`)
+          return reply(200, { tables: AIRTABLE_FIVE_TABLES.filter((table) => table.baseId === baseId).map((table) => ({
+            id: table.tableId,
+            name: table.name,
+            primaryFieldId: table.labelFieldId,
+            fields: [
+              { id: table.labelFieldId, name: table.label, type: 'singleLineText' },
+            ],
+          })) })
+      }
+      const table = AIRTABLE_FIVE_TABLES.find(
+        (item) => request.url.pathname === `/v0/${item.baseId}/${item.tableId}`,
+      )
+      if (table) {
+        const index = AIRTABLE_FIVE_TABLES.indexOf(table)
+        return reply(200, { records: [{
+          id: `rec${'0'.repeat(13)}${index + 1}`,
+          createdTime: now().toISOString(),
+          fields: { [table.labelFieldId]: `Synthetic row ${index + 1}` },
+        }] })
+      }
+      return reply(404, { error: 'not_found' })
+    }
     if (
       request.headers['authorization'] !== 'Bearer air-access' &&
       request.headers['authorization'] !== 'Bearer air-access-2'
@@ -1929,6 +1970,62 @@ describe('api: generic oauth providers (ADR-018)', () => {
     )
     expect(duplicate.body.results[0]?.status).toBe('already_connected')
     expect(await repo.listConnections()).toHaveLength(2)
+  })
+
+  it('creates five real-shaped populated Airtable sources and imports their rows after OAuth consent', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const begin = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/airtable/start`,
+      {},
+    )
+    expect(begin.status).toBe(200)
+    const authorized = await call<{ selectionId: string; bases: Array<{ id: string }> }>(
+      owner,
+      'POST',
+      '/sources/oauth/airtable/complete',
+      { code: 'air-five-code', state: stateOf(begin.body.authorizeUrl), nonce: begin.body.nonce },
+    )
+    expect(authorized.status).toBe(200)
+    expect(authorized.body.bases.map((base) => base.id)).toEqual([
+      'app11111111111111',
+      'app22222222222222',
+    ])
+    for (const baseId of authorized.body.bases.map((base) => base.id)) {
+      const discovery = await call<{ tables: Array<{ id: string }> }>(
+        owner,
+        'GET',
+        `/sources/oauth/airtable/discovery/${authorized.body.selectionId}/tables/${baseId}`,
+      )
+      expect(discovery.status).toBe(200)
+      expect(discovery.body.tables.map((table) => table.id)).toEqual(
+        AIRTABLE_FIVE_TABLES.filter((table) => table.baseId === baseId).map((table) => table.tableId),
+      )
+    }
+    const selection = AIRTABLE_FIVE_TABLES.map((table) => ({
+      baseId: table.baseId,
+      tableId: table.tableId,
+      entity: table.entity,
+    }))
+    const connected = await call<{ results: Array<{ status: string; sourceId?: string }> }>(
+      owner,
+      'POST',
+      '/sources/oauth/airtable/select-batch',
+      { selectionId: authorized.body.selectionId, tables: selection },
+    )
+    expect(connected.status).toBe(201)
+    expect(connected.body.results.map((item) => item.status)).toEqual(
+      Array.from({ length: AIRTABLE_FIVE_TABLES.length }, () => 'connected'),
+    )
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const connections = await repo.listConnections()
+    expect(connections).toHaveLength(5)
+    expect(new Set(connections.map((connection) => connection.sourceIdentity)).size).toBe(5)
+    await api.syncIdle()
+    const imported = await repo.listRecords()
+    for (const connection of connections)
+      expect(imported.some((record) => record.connectionId === connection.id && !record.deleted)).toBe(true)
   })
 
   it('marks the owned Airtable attempt FAILED when a consumed callback cannot exchange tokens', async () => {
