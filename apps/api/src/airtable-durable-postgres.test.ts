@@ -90,4 +90,39 @@ describe('Airtable encrypted selection migration 0087 (PGlite Drizzle parity)', 
     expect(await first.peek(created.selectionId, 'owner_qa_0087', now)).toBeNull()
     expect(await pg.db.select().from(airtablePendingSelections)).toHaveLength(0)
   }, 60_000)
+
+  it('does not prune an expired consent while a live fenced operation is finishing', async () => {
+    const baseGrant = {
+      workspaceId: 'ws_qa_0087',
+      userId: 'owner_qa_0087',
+      credentials: { accessToken: 'unpublished-test-token' },
+      grantedScopes: ['data.records:read'],
+      bases: [{ id: base, name: 'Test base' }],
+    }
+    const after = (minutes: number) => new Date(now.getTime() + minutes * 60_000)
+    const started = await first.create(baseGrant, now)
+    expect(await first.rememberTables(
+      started.selectionId, 'owner_qa_0087', base, [table], after(8),
+    )).toBe(true)
+    const selection = [{ baseId: base, tableId: table.id }]
+    const active = await first.reserveBatch(
+      started.selectionId, 'owner_qa_0087', selection, after(9),
+    )
+    expect(active?.reservationKey).toBeDefined()
+    // Expired at minute 10, but active until minute 14: a second callback
+    // at minute 11 must preserve the in-flight encrypted selection.
+    await second.create(baseGrant, after(11))
+    expect(await first.release(
+      started.selectionId, 'owner_qa_0087', after(11), active?.reservationKey,
+    )).toBe(true)
+    const recovered = await second.peek(started.selectionId, 'owner_qa_0087', after(11))
+    expect(recovered?.sharedOauthGrantId).toBe(active?.sharedOauthGrantId)
+    expect(recovered?.expiresAt).toBe(after(21).getTime())
+    const final = await second.reserveBatch(
+      started.selectionId, 'owner_qa_0087', selection, after(11),
+    )
+    expect(await second.commit(
+      started.selectionId, 'owner_qa_0087', final?.reservationKey,
+    )).toBe(true)
+  }, 60_000)
 })
