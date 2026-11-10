@@ -73,6 +73,7 @@ import {
   listAirtableBases,
   listAirtableTables,
   PendingAirtableSelections,
+  createAirtableBatchPacer,
 } from './airtable-discovery'
 import { listGoogleAnalyticsProperties } from './google-analytics'
 import {
@@ -1155,6 +1156,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       code?: string
     }> = []
     let firstSourceId: string | null = null
+    const paceAirtableProbe = createAirtableBatchPacer()
     try {
       for (const { baseId, tableId, entity, amountField, statusField } of entries) {
         try {
@@ -1187,6 +1189,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           }
           const authorizedTable = grant.tables[baseId]?.find((table) => table.id === tableId)
           const labelField = airtablePrimaryLabelField(authorizedTable)
+          // Do not trigger the provider's per-base 429 lockout during a multi-table consent.
+          // Any actual 429 still surfaces as SOURCE_RATE_LIMITED; never fake success.
+          await paceAirtableProbe(baseId)
           const activated = await activateGenericPreset(
             repo,
             deps,

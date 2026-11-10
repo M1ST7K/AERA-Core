@@ -291,3 +291,30 @@ export class PendingAirtableSelections {
     return true
   }
 }
+
+
+/**
+ * Airtable limits list-record reads to 5 requests/second per base; exceeding it
+ * can deny subsequent reads for 30 seconds. One multi-table selection must not
+ * itself burst into that lockout. Keep a modest 300ms spacing between the starts
+ * of first-page probes for the same base. Distinct bases never share a clock.
+ *
+ * This is a connection-attempt-local bound, not a claim to throttle other
+ * clients/processes or to defeat a provider monthly billing cap. Provider 429s
+ * still propagate as honest SOURCE_RATE_LIMITED failures.
+ */
+export function createAirtableBatchPacer(
+  clock: () => number = Date.now,
+  sleep: (milliseconds: number) => Promise<void> =
+    (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+): (baseId: string) => Promise<void> {
+  const nextByBase = new Map<string, number>()
+  const intervalMs = 300
+  return async (baseId) => {
+    const at = clock()
+    const previousNext = nextByBase.get(baseId)
+    if (previousNext !== undefined && previousNext > at)
+      await sleep(previousNext - at)
+    nextByBase.set(baseId, clock() + intervalMs)
+  }
+}
