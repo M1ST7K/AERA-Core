@@ -2043,6 +2043,10 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     const connections = await repo.listConnections()
     expect(connections).toHaveLength(5)
+    // Five datasets share one refresh-token family; unrelated grants do not.
+    const grantIds = new Set(connections.map((source) => source.config?.['oauthGrantId']))
+    expect(grantIds.size).toBe(1)
+    expect([...grantIds][0]).toMatch(/^ag_[0-9a-f-]{36}$/i)
     expect(new Set(connections.map((connection) => connection.sourceIdentity)).size).toBe(5)
     await api.syncIdle()
     const imported = await repo.listRecords()

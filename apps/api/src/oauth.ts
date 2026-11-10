@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   amoAuthorizeUrl,
   amoClientFor,
@@ -1048,6 +1048,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
                   ' / ' +
                   (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
                 grantedScopes: grant.grantedScopes,
+                sharedOauthGrantId: grant.sharedOauthGrantId,
               },
             )
       const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate)
@@ -1157,7 +1158,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     }> = []
     let firstSourceId: string | null = null
     const paceAirtableProbe = createAirtableBatchPacer()
-    const sharedOauthGrantId = 'ag_' + randomUUID()
+    // Stable across retries of the same consented selection, never per HTTP request.
+    const sharedOauthGrantId = grant.sharedOauthGrantId
     try {
       for (const { baseId, tableId, entity, amountField, statusField } of entries) {
         try {
