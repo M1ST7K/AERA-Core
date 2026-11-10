@@ -2288,7 +2288,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
   it('reauthorizes all five Airtable sources only after every old table passes new-grant read', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH, true)
     const ws = '/workspaces/' + workspaceId
-    const start = await call<OAuthStartDto>(owner, 'POST', ws + '/sources/oauth/airtable/start')
+    const start = await call<OAuthStartDto>(owner, 'POST', ws + '/sources/oauth/airtable/start', {})
+    expect(start.status).toBe(200)
     const consent = await call<{ selectionId: string; bases: Array<{ id: string }> }>(
       owner, 'POST', '/sources/oauth/airtable/complete',
       { code: 'air-five-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
