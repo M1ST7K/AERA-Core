@@ -1239,43 +1239,45 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         }
       }
       const hasFailures = results.some((result) => result.status === 'failed')
-      if (firstSourceId) {
-        if (grant.attemptId)
+      const failures = results.filter((result) => result.status === 'failed')
+      if (grant.attemptId) {
+        if (failures.length > 0) {
+          const sharedCode = failures[0]?.code &&
+            failures.every((result) => result.code === failures[0]?.code)
+          await repo.transitionConnectAttempt(grant.attemptId, {
+            // Authorization is valid, but at least one selected table still needs recovery.
+            state: 'WAITING_PROVIDER_AUTH',
+            at: deps.now().toISOString(),
+            failureCode: sharedCode ? failures[0]!.code! : 'SOURCE_CONNECT_FAILED',
+          })
+        } else {
+          const firstSelected = entries[0]
+          const existing = firstSelected && (await repo.listConnections()).find((connection) =>
+            connection.health.status !== 'disconnected' &&
+            connection.config?.['template'] === AIRTABLE_PROVIDER &&
+            Array.isArray(connection.config['resources']) &&
+            connection.config['resources'].some((resource) =>
+              resource !== null && typeof resource === 'object' &&
+              !Array.isArray(resource) &&
+              (resource as { path?: unknown }).path ===
+                '/' + firstSelected.baseId + '/' + firstSelected.tableId,
+            ),
+          )
+          const completeSourceId = firstSourceId ?? existing?.id
+          if (!completeSourceId) throw invalidSelection()
           await repo.transitionConnectAttempt(grant.attemptId, {
             state: 'COMPLETED_AUTHORIZED',
             at: deps.now().toISOString(),
-            connectionId: firstSourceId,
+            connectionId: completeSourceId,
           })
-        // Do not consume an owner-authorized selection on partial success:
-        // any failed tables can be retried under the SAME token family before TTL.
-        if (hasFailures) {
-          if (!airtableSelections.release(selectionId, userId)) throw invalidSelection()
-        } else if (!airtableSelections.commit(selectionId, userId)) {
-          throw invalidSelection()
         }
-      } else {
-        // The selection remains reusable for its original TTL, but the persisted attempt
-        // must retain the actual normalized failure class instead of falsely claiming
-        // that authorization was never followed by a failed source activation.
-        const failures = results.filter((result) => result.status === 'failed')
-        const sameCode = failures[0]?.code &&
-          failures.every((result) => result.code === failures[0]?.code)
-        const code = sameCode
-          ? failures[0]!.code!
-          : failures.length === 0 && results.every((result) => result.status === 'already_connected')
-            ? 'SOURCE_ALREADY_CONNECTED'
-            : 'SOURCE_CONNECT_FAILED'
-        if (grant.attemptId)
-          await repo.transitionConnectAttempt(grant.attemptId, {
-            state: 'WAITING_PROVIDER_AUTH',
-            at: deps.now().toISOString(),
-            failureCode: code,
-          })
-        if (hasFailures) {
-          if (!airtableSelections.release(selectionId, userId)) throw invalidSelection()
-        } else if (!airtableSelections.commit(selectionId, userId)) {
-          throw invalidSelection()
-        }
+      }
+      // Partial success retains the same OAuth grant and original TTL. A second
+      // request sees completed datasets as already_connected, without duplicates.
+      if (failures.length > 0) {
+        if (!airtableSelections.release(selectionId, userId)) throw invalidSelection()
+      } else if (!airtableSelections.commit(selectionId, userId)) {
+        throw invalidSelection()
       }
       return c.json(
         {

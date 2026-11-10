@@ -2060,8 +2060,14 @@ describe('api: generic oauth providers (ADR-018)', () => {
 
   it('recovers partial 4/5 Airtable batch under the same OAuth grant without duplicates', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH, true)
+    const pending = await call<SmartConnectAttemptCreatedDto>(
+      owner, 'POST', '/workspaces/' + workspaceId + '/smart-connect/attempts',
+      { providerId: 'airtable', idempotencyKey: 'airtable-partial-five-retry' },
+    )
+    expect(pending.status).toBe(201)
     const start = await call<OAuthStartDto>(
       owner, 'POST', '/workspaces/' + workspaceId + '/sources/oauth/airtable/start',
+      { attemptId: pending.body.attempt.id },
     )
     expect(start.status).toBe(200)
     const consent = await call<{ selectionId: string; bases: Array<{ id: string }> }>(
@@ -2096,6 +2102,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
       expect(partial.body.results[0]?.code).toBe('SOURCE_AUTH_SCOPE_MISSING')
       const firstFour = await repo.listConnections()
       expect(firstFour).toHaveLength(4)
+      expect(await repo.getConnectAttempt(pending.body.attempt.id)).toMatchObject({
+        state: 'WAITING_PROVIDER_AUTH', failureCode: 'SOURCE_AUTH_SCOPE_MISSING',
+      })
       const family = firstFour[0]?.config?.['oauthGrantId']
       expect(family).toMatch(/^ag_[0-9a-f-]{36}$/i)
 
@@ -2115,6 +2124,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
       ])
       const allFive = await repo.listConnections()
       expect(allFive).toHaveLength(5)
+      expect(await repo.getConnectAttempt(pending.body.attempt.id)).toMatchObject({
+        state: 'COMPLETED_AUTHORIZED', failureCode: null,
+      })
       expect(new Set(allFive.map((entry) => entry.id)).size).toBe(5)
       expect(new Set(allFive.map((entry) => entry.config?.['oauthGrantId']))).toEqual(
         new Set([family]),
