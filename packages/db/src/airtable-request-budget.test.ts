@@ -82,6 +82,28 @@ describe('Airtable distributed request reservations (migration 0086)', () => {
     expect(Date.parse(row!.nextAt)).toBeGreaterThanOrEqual(Date.parse(row!.blockedUntil))
   })
 
+  it('schedules forty-five same-base readers across two workspaces without a burst', async () => {
+    const a = await store.forWorkspace('ws_budget_a')
+    const b = await store.forWorkspace('ws_budget_b')
+    const base = 'app33333333333333'
+    const starts: number[] = []
+    const replies = await Promise.all(
+      Array.from({ length: 45 }, (_, index) =>
+        (index % 2 === 0 ? a : b).withAirtableRequestGate(base, async () => {
+          starts.push(Date.now())
+          return { status: 200 }
+        }),
+      ),
+    )
+    expect(replies).toHaveLength(45)
+    expect(replies.every((reply) => reply.status === 200)).toBe(true)
+    expect(starts).toHaveLength(45)
+    const ordered = starts.slice().sort((left, right) => left - right)
+    for (let index = 1; index < ordered.length; index += 1)
+      expect(ordered[index]! - ordered[index - 1]!).toBeGreaterThanOrEqual(160)
+    expect(ordered[ordered.length - 1]! - ordered[0]!).toBeGreaterThanOrEqual(9_000)
+  }, 60_000)
+
   it('rejects malformed base IDs before a reservation is written', async () => {
     const repo = await store.forWorkspace('ws_budget_a')
     await expect(repo.withAirtableRequestGate(
