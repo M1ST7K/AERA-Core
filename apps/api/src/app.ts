@@ -488,7 +488,32 @@ export function createApp(options: ApiOptions) {
         http.status,
       )
     }
-    console.error(`[api] ${requestId} unhandled`, err instanceof Error ? err.name : 'unknown')
+    // Error messages or raw stacks may contain credentials or personal data.
+    // Keep only an allowlisted source filename, line and column for TypeError.
+    const safeFrames =
+      err instanceof TypeError
+        ? (err.stack ?? '')
+            .split('\n')
+            .slice(1, 6)
+            .flatMap((frame) => {
+              const location = frame.match(/([A-Za-z0-9_.-]+\.(?:[cm]?js|ts)):(\d{1,7}):(\d{1,7})\)?\s*$/)
+              return location ? [location.slice(1).join(':')] : []
+            })
+            .join(',')
+        : ''
+    const path = c.req.path
+    const knownRoute =
+      path === '/v1/sources/oauth/airtable/select-batch' ? 'airtable.batch' :
+      path === '/v1/sources/oauth/airtable/select' ? 'airtable.select' :
+      path === '/v1/sources/oauth/airtable/complete' ? 'airtable.complete' :
+      path.startsWith('/v1/sources/oauth/airtable/discovery/') ? 'airtable.discovery' :
+      path === '/v1/sources/oauth/yandex-direct/complete' ? 'direct.complete' : ''
+    console.error(
+      `[api] ${requestId} unhandled`,
+      err instanceof Error ? err.name : 'unknown',
+      ...(knownRoute ? [knownRoute] : []),
+      ...(safeFrames ? [safeFrames] : []),
+    )
     return c.json<ApiErrorDto>(
       { error: { code: 'INTERNAL', messageKey: 'errors.internal', requestId } },
       500,

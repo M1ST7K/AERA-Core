@@ -25,6 +25,7 @@ import {
 import type { WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
+import { verifiedConnectLink } from './connect-verification'
 import type { SourceRouteDeps } from './sources'
 
 /**
@@ -262,6 +263,18 @@ export function registerSmartConnectRoutes(app: Hono<Env>, deps: SmartConnectDep
       effectiveAttemptState(attempt, now) === 'EXPIRED'
     )
       throw new HttpError(409, 'CONNECT_ATTEMPT_INVALID', 'errors.connectAttemptInvalid')
+    // A provisioning endpoint is not a provider-authenticated connection.
+    // Integrators (including Tilda) only provision an AERA webhook; they cannot
+    // attest that the upstream provider has actually been configured.
+    // A direct webhook attempt may complete only after a verified secret-bearing delivery.
+    if (!verifiedConnectLink({
+      method: attempt.method,
+      attemptCreatedAt: attempt.createdAt,
+      ...(connection.health.lastWebhookAt
+        ? { lastWebhookAt: connection.health.lastWebhookAt }
+        : {}),
+    }))
+      throw new HttpError(409, 'CONNECT_ATTEMPT_UNVERIFIED', 'errors.connectAttemptInvalid')
     const linked = await repo.transitionConnectAttempt(attempt.id, {
       state: 'COMPLETED_AUTHORIZED',
       at: now.toISOString(),

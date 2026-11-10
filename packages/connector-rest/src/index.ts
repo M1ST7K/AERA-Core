@@ -34,6 +34,7 @@ export {
   MAX_TSV_ROWS,
   restCapabilities,
   httpStatusError,
+  yandexDirectHttpError,
   connectorErrorFromHttp,
   oauthContextOf,
   dailyBounds,

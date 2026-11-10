@@ -125,12 +125,22 @@ beforeAll(async () => {
       displayName: 'Owner',
     }),
   })
-  token = ((await reg.json()) as AuthSessionDto).accessToken
-  await api.app.request('/v1/auth/email-verification/verify', {
+  expect(reg.status).toBe(201)
+  const verified = await api.app.request('/v1/auth/email-verification/verify', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ token: verification.get('owner@presets.example') }),
   })
+  expect(verified.status).toBe(200)
+  // Registration tokens are intentionally revoked on email verification.
+  // Sign in again; never weaken session revocation to make this fixture pass.
+  const login = await api.app.request('/v1/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'owner@presets.example', password: 'long enough password' }),
+  })
+  expect(login.status).toBe(200)
+  token = ((await login.json()) as AuthSessionDto).accessToken
   const ws = await call<WorkspaceSummaryDto>('POST', '/workspaces', {
     name: 'Preset Co',
     baseCurrency: 'USD',
@@ -359,6 +369,38 @@ describe('api: connector presets', () => {
       { displayName: 'Zoho' },
     )
     expect(another.status).toBe(201)
+  })
+
+  it('does not treat provisioning a Tilda webhook as a verified website connection', async () => {
+    const attempt = await call<{
+      attempt: { id: string; method: string; state: string }
+    }>('POST', `/workspaces/${workspaceId}/smart-connect/attempts`, {
+      providerId: 'tilda',
+      idempotencyKey: 'tilda-unverified-setup-regression',
+    })
+    expect(attempt.status).toBe(201)
+    expect(attempt.body.attempt.method).toBe('integrator')
+    expect(attempt.body.attempt.state).toBe('WAITING_INTEGRATOR')
+
+    const provisioned = await call<ActivatedPresetSourceDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/tilda`,
+      { displayName: 'Tilda' },
+    )
+    expect(provisioned.status).toBe(201)
+    expect(provisioned.body.webhook?.path).toContain('/v1/webhooks/')
+    const linked = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/smart-connect/attempts/${attempt.body.attempt.id}/link`,
+      { connectionId: provisioned.body.connection.id },
+    )
+    expect(linked.status).toBe(409)
+    expect(linked.body.error.code).toBe('CONNECT_ATTEMPT_UNVERIFIED')
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    expect((await repo.getConnectAttempt(attempt.body.attempt.id))?.state).toBe('WAITING_INTEGRATOR')
+    const source = await repo.getConnection(provisioned.body.connection.id)
+    expect(source?.providerKey).toBe('generic-webhook')
+    expect(source?.config?.['template']).toBe('tilda')
   })
 
   it('serializes simultaneous integrator preset activation to one live source', async () => {
