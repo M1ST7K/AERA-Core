@@ -2375,9 +2375,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
         (entry) => entry.config?.['template'] === 'airtable',
       )).toHaveLength(5)
       for (const connection of connections) {
-        const stored = await api.runtime.vault.get(repo, {
-          workspaceId, connectionId: connection.id,
-        })
+        const stored = await api.runtime.credentialStore(repo, connection).load()
         expect(stored['accessToken']).toBe('air-five-access-new')
         expect(stored['refreshToken']).toBe('air-refresh-new')
         expect((await repo.getConnection(connection.id))?.health.status).toBe('syncing')
