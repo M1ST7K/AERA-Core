@@ -515,6 +515,39 @@ describe('wizard probes and sync against a real HTTP API', () => {
     )
   })
 
+  it('reports the real first-page error internally before DraftError hides its TypeError', async () => {
+    const original = new TypeError('provider raw value and bearer token are not public')
+    const observed: Array<{ error: unknown; resource: string }> = []
+    const input = {
+      connection: { baseUrl: 'https://erp.example.com/api', auth: { kind: 'bearer' } },
+      resources: [resource()],
+      secrets: { token: 'never-expose-test-only' },
+      fieldMaps: {},
+      statusMaps: {},
+    }
+    const options = {
+      policy: { allowlist: [] },
+      transport: async () => { throw original },
+      onValidationProbeError: (error: unknown, resourceKey: string) => {
+        observed.push({ error, resource: resourceKey })
+      },
+    }
+    await expect(validateRestDraft(input, options)).rejects.toMatchObject({
+      name: 'DraftError',
+      errors: { 'resources.orders': 'SYNC_FAILED' },
+    })
+    expect(observed).toEqual([{ error: original, resource: 'orders' }])
+
+    // Monitoring must not introduce new failure modes into otherwise identical activation.
+    await expect(validateRestDraft(input, {
+      ...options,
+      onValidationProbeError: () => { throw new Error('observer is unavailable') },
+    })).rejects.toMatchObject({
+      name: 'DraftError',
+      errors: { 'resources.orders': 'SYNC_FAILED' },
+    })
+  })
+
   it('validates a draft against a fresh server-side sample', async () => {
     const result = await validateRestDraft(
       {
