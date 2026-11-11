@@ -522,7 +522,7 @@ describe('wizard probes and sync against a real HTTP API', () => {
     )
   })
 
-  it('reports the real first-page error internally before DraftError hides its TypeError', async () => {
+  it('reports the normalized ConnectorError before the REST DraftError', async () => {
     const original = new TypeError('provider raw value and bearer token are not public')
     const observed: Array<{ error: unknown; resource: string }> = []
     const input = {
@@ -545,7 +545,12 @@ describe('wizard probes and sync against a real HTTP API', () => {
       name: 'DraftError',
       errors: { 'resources.orders': 'PROVIDER_UNAVAILABLE' },
     })
-    expect(observed).toEqual([{ error: original, resource: 'orders' }])
+    expect(observed).toHaveLength(1)
+    expect(observed[0]?.resource).toBe('orders')
+    expect(observed[0]?.error).toMatchObject({
+      name: 'ConnectorError',
+      code: 'PROVIDER_UNAVAILABLE',
+    })
 
     // Monitoring must not introduce new failure modes into otherwise identical activation.
     await expect(
