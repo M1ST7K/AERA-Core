@@ -254,6 +254,7 @@ if (config.mode === 'production') {
     db: machineDb.db,
     callAnalysis: callStore,
     live: ctx.liveCalls,
+    ...(inboxPublicBaseUrl ? { publicBaseUrl: inboxPublicBaseUrl } : {}),
   })
   const callScheduler = startCallAnalysisScheduler({
     store: callStore,

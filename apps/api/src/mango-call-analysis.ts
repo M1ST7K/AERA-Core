@@ -265,6 +265,8 @@ export function registerMangoCallAnalysisRoutes(
     callAnalysis: CallAnalysisStore
     now?: () => Date
     fetcher?: typeof fetch
+    /** Public API origin (no path), so the cabinet can show the full webhook address. */
+    publicBaseUrl?: string
     /** Receives live call states for the incoming-call pop-up. */
     live?: { record(workspaceId: string, event: MangoCallState): void }
   },
@@ -297,12 +299,16 @@ export function registerMangoCallAnalysisRoutes(
       apiSalt,
       now: now(),
     })
+    const webhookPath = `/v1/webhooks/mango/${encodeURIComponent(access.workspaceId)}/${encodeURIComponent(connection.id)}`
     return c.json({
       provider: MANGO_OFFICE_PROVIDER_KEY,
       connectionId: connection.id,
       displayName: connection.displayName,
       status: connection.health.status,
-      webhookPath: `/v1/webhooks/mango/${encodeURIComponent(access.workspaceId)}/${encodeURIComponent(connection.id)}`,
+      webhookPath,
+      webhookUrl: deps.publicBaseUrl
+        ? `${deps.publicBaseUrl.replace(/\/+$/, '')}${webhookPath}`
+        : null,
     })
   })
 
