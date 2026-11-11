@@ -703,7 +703,9 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
         body: request!.body.replace('NEW', 'DONE'),
       }),
     ).rejects.toMatchObject({ code: 'WEBHOOK_SIGNATURE_INVALID' })
-    expect((await s.repo.getConnection('unverified_webhook'))?.health.status).toBe('action_required')
+    expect((await s.repo.getConnection('unverified_webhook'))?.health.status).toBe(
+      'action_required',
+    )
 
     const stats = await s.runtime.webhook(s.repo, 'unverified_webhook', request!)
     expect(stats.normalized).toBeGreaterThan(0)
