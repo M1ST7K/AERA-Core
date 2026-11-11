@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { HttpError } from './http'
+import { DraftError } from '@aera/connector-rest'
 import { createAirtableBatchPacer } from './airtable-discovery'
 import {
   airtableBatchPublicErrorCode,
   airtableBatchTypeErrorDiagnostic,
+  airtableBatchFailureClass,
   airtableProbePublicErrorCode,
 } from './oauth'
 
@@ -34,6 +36,25 @@ describe('Airtable multi-table safe diagnostic projection', () => {
         new HttpError(500, 'SOURCE_INTERNAL_DB_SECRET', 'errors.validation'),
       ),
     ).toBe('SOURCE_CONNECT_FAILED')
+  })
+})
+
+describe('Opaque Airtable diagnostic privacy', () => {
+  it('retains only a fixed error class and recognized field-code from the REST probe', () => {
+    expect(airtableBatchFailureClass(new DraftError({
+      'resources.records': 'SYNC_FAILED',
+      'secrets.credentials': 'Bearer token-secret',
+    }))).toEqual({ kind: 'draft_error', probeCode: 'SYNC_FAILED' })
+    expect(airtableBatchFailureClass(new DraftError({
+      'resources.records': 'Bearer token-secret',
+    }))).toEqual({ kind: 'draft_error', probeCode: null })
+    expect(airtableBatchFailureClass(new HttpError(
+      502, 'SOURCE_SECRET_PROVIDER_MESSAGE', 'errors.validation',
+    ))).toEqual({ kind: 'http_error', probeCode: null })
+    expect(airtableBatchFailureClass(new TypeError('token-secret')))
+      .toEqual({ kind: 'type_error', probeCode: null })
+    expect(airtableBatchFailureClass({ name: 'TypeError', message: 'Bearer token-secret' }))
+      .toEqual({ kind: 'other', probeCode: null })
   })
 })
 
