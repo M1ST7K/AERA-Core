@@ -1323,6 +1323,15 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
               grantedScopes: grant.grantedScopes,
               sharedOauthGrantId,
               onPhase: (phase) => { activationPhase = phase },
+              // validateRestDraft normally normalizes read errors into DraftError.
+              // Observe the original cause here before that loss of information.
+              onProbeFailure: (failure) => {
+                const inner = airtableBatchTypeErrorDiagnostic(failure, 'probe')
+                if (inner && !reportedTypeError) {
+                  reportedTypeError = true
+                  console.error('[api] airtable.batch probe TypeError', inner)
+                }
+              },
             },
           )
           firstSourceId ??= activated.connection.id
@@ -1873,6 +1882,7 @@ type GenericActivationOptions = {
   /** Internal server-generated Airtable OAuth token family, never client input. */
   sharedOauthGrantId?: string
   onPhase?: (phase: 'probe' | 'persistence') => void
+  onProbeFailure?: (error: unknown) => void
 }
 
 async function activateGenericPreset(
@@ -1893,6 +1903,7 @@ async function activateGenericPreset(
     values,
     context,
     repo,
+    options.onProbeFailure,
   )
   options.onPhase?.('persistence')
   return activateRestSource(repo, deps, {
@@ -2062,6 +2073,7 @@ async function probeGenericPreset(
   values: Record<string, string>,
   context: Record<string, string>,
   repo: WorkspaceRepository,
+  onProbeFailure?: (error: unknown) => void,
 ) {
   const preset = oauthPreset(provider)
   if (!preset) throw exchangeFailed()
@@ -2100,6 +2112,7 @@ async function probeGenericPreset(
       now: deps.now,
       ...transport,
       ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
+      ...(onProbeFailure ? { onValidationProbeError: onProbeFailure } : {}),
     },
   ).catch((error: unknown) => {
     if (error instanceof DraftError) {
