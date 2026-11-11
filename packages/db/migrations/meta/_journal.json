@@ -631,6 +631,13 @@
       "when": 1794312003000,
       "tag": "0089_inbox",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1794312004000,
+      "tag": "0090_mail",
+      "breakpoints": true
     }
   ]
 }

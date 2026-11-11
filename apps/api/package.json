@@ -26,11 +26,14 @@
     "@hono/node-server": "^2.1.1",
     "drizzle-orm": "^0.45.3",
     "hono": "^4.13.9",
+    "imapflow": "2.11.0",
+    "mailparser": "3.14.3",
     "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@aera/connector-testkit": "workspace:*",
     "@aera/ui": "workspace:*",
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^26.6.2"
   }
 }

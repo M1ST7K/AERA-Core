@@ -35,6 +35,8 @@ import {
   DrizzleMaxStore,
   DrizzleInboxStore,
   MemoryInboxStore,
+  DrizzleMailStore,
+  MemoryMailStore,
   MemoryCommerceBookStore,
   type CommerceBookStore,
   MemoryForecastSnapshotStore,
@@ -110,6 +112,8 @@ import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
+import { registerMailRoutes, startMailSyncScheduler } from './mail'
+import type { MailTransport } from './mail-transport'
 import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
 import { registerServiceDeskRoutes, type ServiceDeskRouteDeps } from './service-desk'
@@ -183,6 +187,8 @@ export type BootstrapOptions = {
     publicBaseUrl?: string
     adapters?: Partial<Record<InboxProviderKey, InboxAdapter>>
   }
+  /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
+  mailTransport?: MailTransport
   /** Replaces the Bot API call for report deliveries (tests). */
   reportSender?: TelegramReportSender
   buildSha?: string
@@ -350,6 +356,15 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.inbox?.publicBaseUrl ? { publicBaseUrl: options.inbox.publicBaseUrl } : {}),
     ...(options.inbox?.adapters ? { adapters: options.inbox.adapters } : {}),
+  })
+  registerMailRoutes(app, {
+    auth,
+    store,
+    mail: new MemoryMailStore(),
+    vault,
+    crm: crmService,
+    now,
+    ...(options.mailTransport ? { transport: options.mailTransport } : {}),
   })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
@@ -734,6 +749,15 @@ export async function bootstrapProductionApi(
     now,
     ...(options.inboxPublicBaseUrl ? { publicBaseUrl: options.inboxPublicBaseUrl } : {}),
   })
+  const prodMail = registerMailRoutes(app, {
+    auth,
+    store,
+    mail: new DrizzleMailStore(pg.db),
+    vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
+    crm: crmService,
+    now,
+  })
+  const stopMailSync = startMailSyncScheduler(prodMail.syncAll)
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
@@ -1042,6 +1066,7 @@ export async function bootstrapProductionApi(
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()
       stopClientRisk()
+      stopMailSync()
       stopAutomationEmail?.()
       stopAppNotifications()
       await reportScheduler.stop()

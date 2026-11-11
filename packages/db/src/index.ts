@@ -20,6 +20,7 @@ import * as telegramSchema from './telegram-schema'
 import * as maxSchema from './max-schema'
 import * as clientRiskSchema from './client-risk-schema'
 import * as inboxSchema from './inbox-schema'
+import * as mailSchema from './mail-schema'
 
 export * from './schema'
 export * from './sales-schema'
@@ -79,6 +80,8 @@ export * from './client-risk-settings-store'
 export * from './client-risk-episode-store'
 export * from './inbox-schema'
 export * from './inbox-store'
+export * from './mail-schema'
+export * from './mail-store'
 export const schema = {
   ...coreSchema,
   ...salesSchema,
@@ -95,6 +98,7 @@ export const schema = {
   ...serviceSchema,
   ...clientRiskSchema,
   ...inboxSchema,
+  ...mailSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))
