@@ -24,6 +24,7 @@ import * as mailSchema from './mail-schema'
 import * as telephonySchema from './telephony-schema'
 import * as sellerSchema from './seller-schema'
 import * as planSchema from './plan-schema'
+import * as calendarSchema from './calendar-schema'
 
 export * from './schema'
 export * from './sales-schema'
@@ -91,6 +92,8 @@ export * from './seller-schema'
 export * from './seller-store'
 export * from './plan-schema'
 export * from './plan-store'
+export * from './calendar-schema'
+export * from './calendar-store'
 export const schema = {
   ...coreSchema,
   ...salesSchema,
@@ -111,6 +114,7 @@ export const schema = {
   ...telephonySchema,
   ...sellerSchema,
   ...planSchema,
+  ...calendarSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))

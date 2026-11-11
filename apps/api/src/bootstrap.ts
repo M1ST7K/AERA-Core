@@ -41,6 +41,8 @@ import {
   MemoryMailStore,
   DrizzleSalesPlanStore,
   MemorySalesPlanStore,
+  DrizzleCalendarStore,
+  MemoryCalendarStore,
   MemoryTelephonyExtensionStore,
   MemorySellerProfileStore,
   MemoryCommerceBookStore,
@@ -120,6 +122,7 @@ import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
 import { registerSalesPlanRoutes } from './sales-plans'
+import { registerCalendarRoutes } from './calendar'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import { registerSellerProfileRoutes } from './commerce-seller'
 import type { MailTransport } from './mail-transport'
@@ -372,6 +375,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     auth,
     store,
     plans: new MemorySalesPlanStore(),
+    crm: crmService,
+    now,
+  })
+  registerCalendarRoutes(app, {
+    auth,
+    store,
+    calendar: new MemoryCalendarStore(),
+    profiles,
     crm: crmService,
     now,
   })
@@ -794,6 +805,14 @@ export async function bootstrapProductionApi(
     auth,
     store,
     plans: new DrizzleSalesPlanStore(pg.db),
+    crm: crmService,
+    now,
+  })
+  registerCalendarRoutes(app, {
+    auth,
+    store,
+    calendar: new DrizzleCalendarStore(pg.db),
+    profiles,
     crm: crmService,
     now,
   })
