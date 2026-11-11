@@ -1,4 +1,5 @@
 import {
+  lastDataAt,
   isConnectionDegrading,
   isInPeriod,
   zonedLocalParts,
@@ -200,7 +201,7 @@ export function reconcileSources(input: {
     counted.add(r.connectionId)
   }
 
-  const lastSync = (c: Connection) => c.health.lastIncrementalSyncAt ?? c.health.lastWebhookAt
+  const lastSync = (c: Connection) => lastDataAt(c.health)
   const matureAt = (group: SourceGroup) =>
     new Date(end + RECONCILIATION_GRACE_DAYS[group] * DAY_MS).toISOString()
 

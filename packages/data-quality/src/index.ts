@@ -2,6 +2,8 @@ import {
   DATA_QUALITY_SEVERITIES,
   coverageLevel,
   isConnectionDegrading,
+  isEventOnlyConnection,
+  lastDataAt,
   type Connection,
   type DataQualityIssue,
   type DataQualitySection,
@@ -80,7 +82,9 @@ export function buildDataQualityReport(
     })
 
   for (const c of input.connections) {
-    const last = c.health.lastIncrementalSyncAt ?? c.health.lastWebhookAt
+    // A form or call webhook that has been quiet is not stale data: nothing to sync, no issue.
+    if (isEventOnlyConnection(c)) continue
+    const last = lastDataAt(c.health)
     const lagSeconds = last ? Math.round((input.now.getTime() - Date.parse(last)) / 1000) : null
     if (c.health.status === 'disconnected' || isConnectionDegrading(c.health.status)) continue
     if (lagSeconds !== null && lagSeconds > STALE_AFTER_SECONDS) {
