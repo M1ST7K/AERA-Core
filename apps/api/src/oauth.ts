@@ -2137,7 +2137,13 @@ async function probeGenericPreset(
   // request budget; a per-consent 300ms pacer cannot protect two owners.
   const transport =
     provider === AIRTABLE_PROVIDER
-      ? { transport: airtableProbeTransport(repo, deps.restTransport ?? safeGetJson, onProbeFailure) }
+      ? {
+          transport: airtableProbeTransport(
+            repo,
+            deps.restTransport ?? safeGetJson,
+            onProbeFailure,
+          ),
+        }
       : deps.restTransport
         ? { transport: deps.restTransport }
         : {}
