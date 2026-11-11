@@ -814,8 +814,7 @@ function evidenceBasedSourceStatus(connection: Connection, lang: Lang): string {
 export function composeSources(connections: readonly Connection[], lang: Lang = 'ru'): string {
   const active = connections.filter((c) => c.health.status !== 'disconnected')
   const lines = active.map(
-    (c) =>
-      `${escapeHtml(c.displayName)} — ${escapeHtml(evidenceBasedSourceStatus(c, lang))}`,
+    (c) => `${escapeHtml(c.displayName)} — ${escapeHtml(evidenceBasedSourceStatus(c, lang))}`,
   )
   return [
     pick(lang, '<b>Подключённые системы</b>', '<b>Connected systems</b>'),
