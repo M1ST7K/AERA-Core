@@ -166,6 +166,7 @@ async function createWebhookSource(
       connector: createGenericWebhookConnector({
         entityTypes: input.entityTypes,
         verification: 'token',
+        payloadFormat: input.preset.id === 'tilda' ? 'tilda' : undefined,
         adSpend: input.adSpend === true,
       }),
       kind: 'auxiliary',

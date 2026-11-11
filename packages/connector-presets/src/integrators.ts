@@ -59,10 +59,12 @@ const tilda: IntegratorPreset = {
   region: 'ru',
   method: 'integrator',
   docsUrl: 'https://help-ru.tilda.cc/forms/webhook',
-  integrators: [app('albato', 'tilda'), app('zapier', 'tilda-publishing')],
+  // Native Tilda Forms → Webhook can send a configured API key in an HTTP header.
+  // No paid intermediary or developer marketplace app is required.
+  integrators: [],
   reason: L(
-    'Тильда отправляет заявки только вебхуком в своём формате, без подписи, и не даёт API для чтения заявок.',
-    'Tilda only pushes form submissions as unsigned webhooks in its own format and has no API to read them.',
+    'Прямой защищённый Webhook Tilda: заявки поступают в AERA без платных посредников.',
+    'Direct authenticated Tilda webhook: form submissions reach AERA without an intermediary.',
   ),
   reads: L(
     'Заявки с форм как обращения и заказы из корзины (сумма заказа).',
