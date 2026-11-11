@@ -108,7 +108,7 @@ export async function verifyMoyskladVendorJwt(
   const jti = payload['jti']
   if (typeof iat !== 'number' || !Number.isSafeInteger(iat) ||
       (exp !== undefined && (typeof exp !== 'number' || !Number.isSafeInteger(exp))) ||
-      typeof jti !== 'string' || !/^[A-Za-z0-9_\-]{1,128}$/.test(jti))
+      typeof jti !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(jti))
     return invalid()
 
   const issuedAt = iat as number
