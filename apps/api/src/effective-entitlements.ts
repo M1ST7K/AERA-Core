@@ -36,6 +36,7 @@ import {
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
+import type { AskProductFactsReader } from './ask-aera-product-facts'
 import { canRunAskReadTool, isAskReadTool, permittedAskReadTools, runAskReadTool } from './ask-aera-tools'
 import { validAskRecordAggregateArgs, type AskRecordAggregateArgs } from './ask-aera-data-tools'
 import { validAskTimelineArgs, type AskTimelineArgs } from './ask-aera-timeline'
@@ -90,6 +91,8 @@ export type EffectiveEntitlementRouteDeps = {
   askHistory?: AskAeraHistoryStore
   /** Owner-only, grant-bound metadata; absent when archive is disabled. */
   moyskladScopeReader?: AskMoyskladScopeReader
+  /** Owner-granted MoySklad archive: catalog, stock and per-item sales facts for the model. */
+  askProductFacts?: AskProductFactsReader
   /** First-party per-record field read with separate owner grant and audit. */
   askFieldReader?: AskFieldReadReader
   /** OFF unless owner-consented encrypted MoySklad archive is enabled. */
@@ -750,8 +753,12 @@ export function registerEffectiveEntitlementRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { locale: 'INVALID' })
     const locale: AskAeraLocale = requestedLocale
     const askContext = parseAskAeraContext(body)
+    // Product questions go to the model with real catalog/stock/sales facts when both the
+    // model and the archive reader are available (user decision 11.11.2026).
+    const modelAnswersProducts = Boolean(cloudRu && deps.askProductFacts)
 
     const result = await answerWorkspaceQuestion({
+      modelAnswersProducts,
       repo,
       message,
       locale,
@@ -820,7 +827,7 @@ export function registerEffectiveEntitlementRoutes(
         }
         if (question && turn.kind === 'open' &&
             moyskladScopeQuestion(question.text) === null &&
-            !isProductSalesRankingQuestion(question.text) &&
+            (modelAnswersProducts || !isProductSalesRankingQuestion(question.text)) &&
             !archiveAnswerFromHistory.test(turn.text)) {
           safe.push(question, turn)
         }
@@ -914,7 +921,10 @@ export function registerEffectiveEntitlementRoutes(
           periodEnd: usage.periodEnd,
         })
       try {
-        const open = await openQuestionFacts({ repo, at, locale, actorRole })
+        const open = await openQuestionFacts({
+          repo, at, locale, actorRole, question: message,
+          ...(deps.askProductFacts ? { productReader: deps.askProductFacts } : {}),
+        })
         const history = deps.askHistory
           ? await deps.askHistory.listSession(workspace.id, userId, sessionId, ASK_CONTEXT_TURNS)
           : []

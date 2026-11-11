@@ -126,6 +126,7 @@ async function setup(
     sourceNativeGrants?: DrizzleAskSourceNativeStore
     sourceNativeRead?: EffectiveEntitlementRouteDeps['sourceNativeRead']
     role?: WorkspaceRole
+    askProductFacts?: EffectiveEntitlementRouteDeps['askProductFacts']
   } = {},
 ) {
   const store = new MemoryTenantStore()
@@ -163,6 +164,7 @@ async function setup(
     ...(input.askMoyskladNative ? { askMoyskladNative: input.askMoyskladNative } : {}),
     ...(input.sourceNativeGrants ? { sourceNativeGrants: input.sourceNativeGrants } : {}),
     ...(input.sourceNativeRead ? { sourceNativeRead: input.sourceNativeRead } : {}),
+    ...(input.askProductFacts ? { askProductFacts: input.askProductFacts } : {}),
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
@@ -785,6 +787,120 @@ describe('Ask Aera open questions and history', () => {
     expect(meter.consumeCalls).toBe(0)
   })
 
+  it('answers product questions with real MoySklad catalog, stock and per-item sales facts', async () => {
+    const calls = stubModel('Лучше всего продаётся Кофе зерновой 1 кг.')
+    const P1 = '11111111-1111-4111-8111-111111111111'
+    const P2 = '22222222-2222-4222-8222-222222222222'
+    const D1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const href = (id: string) => ({
+      meta: { href: `https://api.moysklad.ru/api/remap/1.2/entity/product/${id}` },
+    })
+    const collections: Record<string, Array<{ id: string; value: Record<string, unknown> }>> = {
+      product: [
+        {
+          id: P1,
+          value: {
+            id: P1,
+            name: 'Кофе зерновой 1 кг',
+            article: 'CF-1',
+            salePrices: [{ value: 150000 }],
+            buyPrice: { value: 90000 },
+          },
+        },
+        { id: P2, value: { id: P2, name: 'Чай зелёный', salePrices: [{ value: 50000 }] } },
+      ],
+      stock: [
+        { id: P1, value: { ...href(P1), stock: 3, price: 90000 } },
+        { id: P2, value: { ...href(P2), stock: 40, price: 20000 } },
+      ],
+      retaildemand: [
+        { id: D1, value: { id: D1, applicable: true, moment: '2026-10-15 12:00:00.000' } },
+      ],
+    }
+    const reader = {
+      openCollectionForAsk: vi.fn(async (q: { collection: string }) =>
+        collections[q.collection] ? { rows: collections[q.collection]!, more: false } : null,
+      ),
+      openPositionsForAsk: vi.fn(async (q: { collection: string }) =>
+        q.collection === 'retaildemand'
+          ? [
+              {
+                documentId: D1,
+                value: { id: 'p1', quantity: 10, price: 150000, discount: 0, assortment: href(P1) },
+              },
+            ]
+          : [],
+      ),
+    }
+    const { app, workspaceId, store, meter } = await setup({
+      role: 'owner',
+      cloudRu: true,
+      askProductFacts: reader as never,
+    })
+    const config = parseRestConfig({
+      baseUrl: 'https://api.moysklad.ru/api/remap/1.2',
+      template: 'moysklad',
+      auth: { kind: 'bearer' },
+      resources: [
+        { key: 'orders', entityType: 'order', path: '/entity/customerorder', idPath: 'id' },
+      ],
+    })
+    if (!config.ok) throw new Error('fixture invalid')
+    const connection = {
+      id: 'conn_ms_facts',
+      workspaceId,
+      providerKey: 'rest-api',
+      displayName: 'МойСклад',
+      health: { status: 'healthy' },
+      config: config.value,
+      capabilities: defineCapabilities({ products: true, orders: true }),
+    } as unknown as Connection
+    const original = store.forWorkspace.bind(store)
+    const spy = vi.spyOn(store, 'forWorkspace').mockImplementation(async (id) => {
+      const repo = await original(id)
+      vi.spyOn(repo, 'listConnections').mockResolvedValue([connection])
+      return repo
+    })
+    try {
+      const body = (await (
+        await ask(app, workspaceId, {
+          message: 'Какие товары продаются лучше всего?',
+          locale: 'ru',
+        })
+      ).json()) as { kind: string; answer: string }
+      expect(body).toMatchObject({
+        kind: 'open',
+        answer: 'Лучше всего продаётся Кофе зерновой 1 кг.',
+      })
+      const prompt = calls[0]!.messages[0]!.content
+      expect(prompt).toContain(
+        'Кофе зерновой 1 кг (арт. CF-1): продано 10 шт. на 15 000 ₽; остаток сейчас: 3',
+      )
+      expect(prompt).toContain('Running out')
+      expect(prompt).toContain('Чай зелёный')
+      expect(meter.consumeCalls).toBe(1)
+
+      // A stock question is not intercepted as a revenue metric.
+      await ask(app, workspaceId, { message: 'Что заканчивается на складе?', locale: 'ru' })
+      expect(calls).toHaveLength(2)
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('keeps product facts away from a member without record access', async () => {
+    const calls = stubModel('ответ')
+    const reader = { openCollectionForAsk: vi.fn(), openPositionsForAsk: vi.fn() }
+    const { app, workspaceId } = await setup({
+      role: 'member',
+      cloudRu: true,
+      askProductFacts: reader as never,
+    })
+    await ask(app, workspaceId, { message: 'как дела со складом?', locale: 'ru' })
+    expect(reader.openCollectionForAsk).not.toHaveBeenCalled()
+    expect(calls[0]?.messages[0]?.content ?? '').not.toContain('Products and stock')
+  })
+
   it('gives the model the AERA rules that keep its origin confidential', async () => {
     const calls = stubModel('ответ')
     const { app, workspaceId } = await setup({ cloudRu: true })
@@ -938,7 +1054,7 @@ describe('ADR-024 permissioned ASK read tools (current-main HTTP boundary)', () 
 describe('ADR-024 model input minimization', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it('does not enrich model facts with connection labels or source IDs', async () => {
+  it('names connected sources for the model (owner decision 11.11) but never their IDs', async () => {
     const modelCalls: string[] = []
     vi.stubGlobal(
       'fetch',
@@ -977,7 +1093,7 @@ describe('ADR-024 model input minimization', () => {
       })
       expect(response.status).toBe(200)
       expect(modelCalls).toHaveLength(1)
-      expect(modelCalls[0]).not.toContain('PRIVATE_SOURCE_NAME_TOKEN')
+      expect(modelCalls[0]).toContain('PRIVATE_SOURCE_NAME_TOKEN (healthy)')
       expect(modelCalls[0]).not.toContain('PRIVATE_CONN_ID_TOKEN')
       expect(modelCalls[0]).toContain('Verified company facts')
     } finally {
