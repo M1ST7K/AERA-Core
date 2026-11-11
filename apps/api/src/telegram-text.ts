@@ -796,7 +796,10 @@ export function composeInsightList(analysis: WorkspaceAnalysis, lang: Lang = 'ru
 function evidenceBasedSourceStatus(connection: Connection, lang: Lang): string {
   if (connection.providerKey !== 'generic-webhook')
     return connectionStatusLabel(connection.health.status, lang)
-  if (['degraded', 'action_required', 'rate_limited'].includes(connection.health.status))
+  if (
+    ['degraded', 'rate_limited'].includes(connection.health.status) ||
+    (connection.health.status === 'action_required' && connection.health.lastWebhookAt)
+  )
     return connectionStatusLabel(connection.health.status, lang)
   return connection.health.lastWebhookAt
     ? pick(
