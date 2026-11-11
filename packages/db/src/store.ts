@@ -2189,7 +2189,11 @@ function mappingRow(
     version: profile.version,
     statusMaps: profile.statusMaps,
     requiredFields: profile.requiredFields,
-    fieldMaps: profile.fieldMaps ?? {},
+    // REST field map validation intentionally uses a null-prototype object to reject
+    // prototype setters. Drizzle's insert builder probes each JSONB value as an entity
+    // and cannot inspect a null-prototype root; copy own keys to a regular data record.
+    // The validated nested mappings remain unchanged.
+    fieldMaps: { ...(profile.fieldMaps ?? {}) },
     createdBy: profile.createdBy,
     createdAt: profile.createdAt,
   }
