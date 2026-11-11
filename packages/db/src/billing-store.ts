@@ -35,7 +35,12 @@ import {
 import { workspaces } from './schema'
 import type { AeraDatabase } from './store'
 
-export const PERSISTED_PAYMENT_PROVIDERS = ['YOOKASSA', 'TBANK', 'CLOUDPAYMENTS'] as const
+export const PERSISTED_PAYMENT_PROVIDERS = [
+  'YOOKASSA',
+  'TBANK',
+  'CLOUDPAYMENTS',
+  'PRODAMUS',
+] as const
 export type PersistedPaymentProvider = (typeof PERSISTED_PAYMENT_PROVIDERS)[number]
 
 export function isPersistedPaymentProvider(value: unknown): value is PersistedPaymentProvider {

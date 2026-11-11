@@ -33,6 +33,7 @@ import {
   type CloudPaymentsNotification,
 } from './cloudpayments'
 import { bearer, HttpError, jsonObject, type Env } from './http'
+import { ProdamusApiError, type ProdamusClient, type ProdamusNotification } from './prodamus'
 import { TBankApiError, type TBankClient, type TBankNotification } from './tbank'
 
 export type RevenueControlPaymentStore = Pick<
@@ -54,6 +55,8 @@ export type RevenueControlPaymentLifecycle = Pick<
   DrizzleBillingLifecycleStore,
   'reconcilePeriodEnd'
 >
+
+type CheckoutProvider = 'TBANK' | 'CLOUDPAYMENTS' | 'PRODAMUS'
 
 /** T-Bank statuses of a payment the customer has not paid yet; Cancel on them charges nothing. */
 const UNPAID_TBANK_STATUSES = new Set(['NEW', 'FORM_SHOWED'])
@@ -93,6 +96,7 @@ export type RevenueControlPaymentServiceOptions = {
   db: AeraDatabase
   tbank?: TBankClient
   cloudPayments?: CloudPaymentsClient
+  prodamus?: ProdamusClient
   lifecycle?: RevenueControlPaymentLifecycle
   now?: () => Date
   onValueEvent?: (event: RevenueControlValueEvent) => Promise<void>
@@ -126,12 +130,15 @@ export class RevenueControlPaymentService {
             ...(this.options.tbank.testMode ? { testMode: true } : {}),
           }
         : { provider: 'NONE', ready: false, currency: 'RUB' }
-    if (baseCurrency === 'USD')
+    if (baseCurrency === 'USD') {
+      // Cards issued outside Russia go through Prodamus; CloudPayments stays only as a fallback.
+      if (this.options.prodamus) return { provider: 'PRODAMUS', ready: true, currency: 'USD' }
       return {
         provider: this.options.cloudPayments ? 'CLOUDPAYMENTS' : 'NONE',
         ready: !!this.options.cloudPayments,
         currency: 'USD',
       }
+    }
     return { provider: 'NONE', ready: false }
   }
 
@@ -150,7 +157,11 @@ export class RevenueControlPaymentService {
     const authority = this.checkoutAuthority(input.baseCurrency)
     if (!authority.ready || authority.provider === 'NONE' || authority.provider === 'YOOKASSA')
       throw new RevenueControlCheckoutUnavailableError(input.baseCurrency)
-    if (authority.provider === 'TBANK' || authority.provider === 'CLOUDPAYMENTS') {
+    if (
+      authority.provider === 'TBANK' ||
+      authority.provider === 'CLOUDPAYMENTS' ||
+      authority.provider === 'PRODAMUS'
+    ) {
       const trialEndsAt = await this.registrationTrialEndsAt(input.workspaceId)
       if (trialEndsAt && Date.parse(trialEndsAt) > this.now().getTime())
         throw new TrialChargeForbiddenError()
@@ -315,7 +326,7 @@ export class RevenueControlPaymentService {
 
   private async startProviderPayment(
     input: { workspaceId: string; baseCurrency: string; customerEmail?: string | undefined },
-    authority: RevenueControlCheckoutDto & { provider: 'TBANK' | 'CLOUDPAYMENTS' },
+    authority: RevenueControlCheckoutDto & { provider: CheckoutProvider },
     checkout: Awaited<ReturnType<RevenueControlPaymentStore['createOrReuseCheckout']>>['checkout'],
     description: string,
   ): Promise<RevenueControlCheckoutSessionDto> {
@@ -357,7 +368,7 @@ export class RevenueControlPaymentService {
 
   private async initProviderPayment(
     input: { workspaceId: string; baseCurrency: string; customerEmail?: string | undefined },
-    authority: RevenueControlCheckoutDto & { provider: 'TBANK' | 'CLOUDPAYMENTS' },
+    authority: RevenueControlCheckoutDto & { provider: CheckoutProvider },
     checkout: Awaited<ReturnType<RevenueControlPaymentStore['createOrReuseCheckout']>>['checkout'],
     description: string,
   ): Promise<RevenueControlCheckoutSessionDto> {
@@ -399,6 +410,48 @@ export class RevenueControlPaymentService {
         amountMinor: checkout.amountMinor,
         currency: 'RUB',
         confirmationUrl: payment.confirmationUrl,
+      }
+    }
+
+    if (authority.provider === 'PRODAMUS') {
+      const prodamus = this.options.prodamus
+      if (!prodamus) throw new RevenueControlCheckoutUnavailableError('USD')
+      const currency = input.baseCurrency === 'RUB' ? 'RUB' : 'USD'
+      const link = await prodamus.createPaymentLink({
+        checkoutId: checkout.id,
+        amountMinor: checkout.amountMinor,
+        currency,
+        description,
+        customerEmail: input.customerEmail,
+      })
+      if (
+        link.checkoutId !== checkout.id ||
+        link.amountMinor !== checkout.amountMinor ||
+        link.currency !== currency
+      )
+        throw new Error('Prodamus link does not match canonical server checkout')
+      // Prodamus assigns its order id only when the customer pays; until then the local payment is
+      // keyed by our checkout id, which Prodamus echoes back as `order_num`.
+      await this.options.store.attachProviderPayment({
+        checkoutId: checkout.id,
+        providerPaymentId: checkout.id,
+        confirmationUrl: link.confirmationUrl,
+        at: this.now(),
+      })
+      await this.emitValueEvent({
+        workspaceId: input.workspaceId,
+        kind: 'CHECKOUT_STARTED',
+        targetType: 'checkout',
+        targetId: checkout.id,
+        at: this.now(),
+        details: { currency, amountMinor: checkout.amountMinor },
+      })
+      return {
+        checkoutId: checkout.id,
+        provider: 'PRODAMUS',
+        amountMinor: checkout.amountMinor,
+        currency,
+        confirmationUrl: link.confirmationUrl,
       }
     }
 
@@ -581,8 +634,73 @@ export class RevenueControlPaymentService {
     }
   }
 
+  /**
+   * Prodamus has no API to re-read an order, so the HMAC-signed notification is the authority. It
+   * must name our checkout, our exact amount and currency, and arrive once per order status.
+   */
+  async handleProdamusWebhook(
+    rawBody: string,
+    signature: string | null | undefined,
+  ): Promise<{ duplicate: boolean }> {
+    const provider = this.options.prodamus
+    if (!provider) throw new RevenueControlCheckoutUnavailableError('USD')
+    let notification: ProdamusNotification
+    try {
+      notification = provider.verifyNotification(rawBody, signature)
+    } catch {
+      throw new RevenueControlWebhookError('Invalid Prodamus webhook signature or payload')
+    }
+    const local = await this.findPaymentByCheckout('PRODAMUS', notification.checkoutId)
+    this.assertProdamusNotification(local, notification)
+
+    const at = this.now()
+    const journal = await this.options.store.journalWebhook({
+      provider: 'PRODAMUS',
+      providerEventId: notification.providerEventId,
+      payloadHash: `sha256:${createHash('sha256').update(rawBody).digest('hex')}`,
+      payload: Object.fromEntries(new URLSearchParams(rawBody)),
+      eventType: notification.providerStatus,
+      occurredAt: at,
+    })
+    if (!journal.created && journal.event.status === 'PROCESSED') return { duplicate: true }
+
+    try {
+      const verifiedAt = this.now()
+      await this.options.store.applyVerifiedProviderPayment(
+        {
+          provider: 'PRODAMUS',
+          providerPaymentId: local!.providerPaymentId,
+          providerState: notification.state,
+          amountMinor: notification.amountMinor,
+          currency: local!.currency as 'RUB' | 'USD',
+          paid: notification.paid,
+          paidAt:
+            notification.state === 'succeeded'
+              ? (notification.paidAt ?? verifiedAt.toISOString())
+              : null,
+          metadata: {
+            checkout_attempt_id: local!.checkoutAttemptId,
+            workspace_id: local!.workspaceId,
+            provider_order_id: notification.prodamusOrderId,
+          },
+        },
+        verifiedAt,
+      )
+      await this.emitPaymentValueEvent(local!, notification.state, notification.paid, verifiedAt)
+      await this.options.store.markWebhookProcessed(journal.event.id, this.now())
+      return { duplicate: !journal.created }
+    } catch (error) {
+      await this.options.store.markWebhookFailed(
+        journal.event.id,
+        error instanceof Error ? error.name : 'UNKNOWN',
+        this.now(),
+      )
+      throw error
+    }
+  }
+
   private async findPaymentByCheckout(
-    provider: 'CLOUDPAYMENTS',
+    provider: 'CLOUDPAYMENTS' | 'PRODAMUS',
     checkoutAttemptId: string,
   ): Promise<Payment | undefined> {
     const [row] = await this.options.db
@@ -639,6 +757,21 @@ export class RevenueControlPaymentService {
       local.currency !== 'USD'
     )
       throw new RevenueControlWebhookError('Unknown or mismatched CloudPayments payment')
+  }
+
+  private assertProdamusNotification(
+    local: Payment | undefined,
+    notification: ProdamusNotification,
+  ): void {
+    if (
+      !local ||
+      local.provider !== 'PRODAMUS' ||
+      !local.checkoutAttemptId ||
+      local.checkoutAttemptId !== notification.checkoutId ||
+      local.amountMinor !== notification.amountMinor ||
+      (notification.currency !== null && notification.currency !== local.currency)
+    )
+      throw new RevenueControlWebhookError('Unknown or mismatched Prodamus payment')
   }
 
   private async emitPaymentValueEvent(
@@ -714,7 +847,11 @@ function paymentError(error: unknown): never {
     )
       throw new HttpError(409, error.code, `errors.billing.${error.code}`)
   }
-  if (error instanceof TBankApiError || error instanceof CloudPaymentsApiError)
+  if (
+    error instanceof TBankApiError ||
+    error instanceof CloudPaymentsApiError ||
+    error instanceof ProdamusApiError
+  )
     throw new HttpError(502, 'PAYMENT_PROVIDER_ERROR', 'errors.billing.provider')
   throw error
 }
@@ -862,6 +999,20 @@ export function registerRevenueControlPaymentRoutes(
     try {
       await deps.payments.handleCloudPaymentsWebhook(rawBody, c.req.header('content-hmac'))
       return c.json({ code: 0 }, 200)
+    } catch (error) {
+      paymentError(error)
+    }
+  })
+
+  app.post('/billing/prodamus/webhook', async (c) => {
+    if (!deps.payments)
+      throw new HttpError(503, 'BILLING_PROVIDER_UNAVAILABLE', 'errors.billing.unavailable')
+    const rawBody = await c.req.text()
+    if (!rawBody || rawBody.length > 256 * 1024)
+      throw new HttpError(400, 'INVALID_PAYMENT_WEBHOOK', 'errors.billing.webhook')
+    try {
+      await deps.payments.handleProdamusWebhook(rawBody, c.req.header('sign'))
+      return c.text('success', 200)
     } catch (error) {
       paymentError(error)
     }

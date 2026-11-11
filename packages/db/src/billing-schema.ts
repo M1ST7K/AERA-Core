@@ -56,7 +56,12 @@ export const paymentWebhookEventStatus = pgEnum('payment_webhook_event_status', 
   'FAILED',
 ])
 /** Concrete provider identity is persisted at the billing boundary, never in generic domain. */
-export const paymentProvider = pgEnum('payment_provider', ['YOOKASSA', 'TBANK', 'CLOUDPAYMENTS'])
+export const paymentProvider = pgEnum('payment_provider', [
+  'YOOKASSA',
+  'TBANK',
+  'CLOUDPAYMENTS',
+  'PRODAMUS',
+])
 
 export const plans = pgTable(
   'plans',

@@ -125,6 +125,7 @@ if (config.mode === 'production') {
     ...(yookassa ? { yookassa } : {}),
     ...(revenuePayments.tbank ? { tbank: revenuePayments.tbank } : {}),
     ...(revenuePayments.cloudPayments ? { cloudPayments: revenuePayments.cloudPayments } : {}),
+    ...(revenuePayments.prodamus ? { prodamus: revenuePayments.prodamus } : {}),
   })
   app = ctx.app
   auth = ctx.auth
@@ -137,7 +138,8 @@ if (config.mode === 'production') {
   mcpOAuthStore = new DrizzleMcpOAuthStore(machineDb.db)
   if (process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true')
     machineMoyskladScopeReader = new DrizzleMoyskladReadStore(
-      machineDb.db, new MoyskladReadCipher(config.production.credentialsKeyBase64),
+      machineDb.db,
+      new MoyskladReadCipher(config.production.credentialsKeyBase64),
     )
   maxStore = new DrizzleMaxStore(machineDb.db)
   const machineNotifications = new DrizzleNotificationStore(machineDb.db)
@@ -324,10 +326,13 @@ registerAskAeraVoiceRoutes(app, {
   enabled: config.mode === 'production' && process.env['AERA_ASK_VOICE_STT_ENABLED'] === 'true',
   allowedWorkspaceIds: new Set(
     (process.env['AERA_ASK_VOICE_STT_WORKSPACE_IDS'] ?? '')
-      .split(',').map((value) => value.trim()).filter(Boolean),
+      .split(',')
+      .map((value) => value.trim())
+      .filter(Boolean),
   ),
   ...(process.env['CLOUDRU_API_KEY']?.trim()
-    ? { apiKey: process.env['CLOUDRU_API_KEY']!.trim() } : {}),
+    ? { apiKey: process.env['CLOUDRU_API_KEY']!.trim() }
+    : {}),
 })
 // The Amma agent needs the public MCP address, which only the OAuth issuer config provides.
 if (mcpOAuthConfig)
