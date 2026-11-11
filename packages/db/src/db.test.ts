@@ -108,6 +108,27 @@ describe('@aera/db migrations', () => {
     await db.insert(canonicalRecords).values(record('rec_3', 'ws_b', 'conn_b', 'd1'))
   })
 
+  it('persists Airtable mappings parsed as null-prototype dictionaries', async () => {
+    const repo = await new DrizzleTenantStore(db).forWorkspace('ws_a')
+    const fieldMaps = Object.create(null) as NonNullable<
+      Parameters<typeof repo.saveMapping>[0]['fieldMaps']
+    >
+    fieldMaps['airtable-records'] = {}
+    await repo.saveMapping({
+      id: 'map_airtable_null_proto',
+      workspaceId: 'ws_a',
+      connectionId: 'conn_a',
+      version: 10,
+      statusMaps: {},
+      fieldMaps,
+      requiredFields: [],
+      createdBy: 'u',
+      createdAt: now,
+    })
+    const stored = await repo.getMapping('conn_a')
+    expect(stored?.fieldMaps).toEqual({ 'airtable-records': {} })
+  })
+
   it('mapping versions are unique per connection', async () => {
     const base = {
       workspaceId: 'ws_a',
