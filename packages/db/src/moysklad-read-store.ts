@@ -710,6 +710,71 @@ export class DrizzleMoyskladReadStore {
     }
   }
 
+  /**
+   * Decrypt current archive rows for Ask AERA fact building (user decision 11.11.2026:
+   * the owner's own cabinet data may be used to answer). Only collections the owner
+   * granted to the archive are opened; the grant is rechecked after the read so a
+   * revocation during a slow read returns nothing. Keyset paging by provider id.
+   */
+  async openCollectionForAsk(input: MoyskladReadIdentity & {
+    collection: string
+    at: string
+    limit: number
+    afterId?: string
+  }): Promise<{ rows: Array<{ id: string; value: Record<string, unknown> }>; more: boolean } | null> {
+    if (!SIMPLE_ARCHIVE_COLLECTION.test(input.collection) ||
+        !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 5000) return null
+    if (!(await this.isAuthorized(input))) return null
+    const found = await this.db.select().from(moyskladReadObjects).where(and(
+      eq(moyskladReadObjects.workspaceId, input.workspaceId),
+      eq(moyskladReadObjects.connectionId, input.connectionId),
+      eq(moyskladReadObjects.collection, input.collection),
+      isNull(moyskladReadObjects.deletedAt),
+      ...(input.afterId ? [gt(moyskladReadObjects.providerId, input.afterId)] : []),
+    )).orderBy(asc(moyskladReadObjects.providerId)).limit(input.limit + 1)
+    const page = found.slice(0, input.limit)
+    const rows = page.map((row) => ({
+      id: row.providerId,
+      value: this.cipher.open({
+        workspaceId: input.workspaceId, connectionId: input.connectionId,
+        collection: input.collection, providerId: row.providerId,
+      }, row),
+    }))
+    if (!(await this.isAuthorized(input))) return null
+    return { rows, more: found.length > input.limit }
+  }
+
+  /** Decrypt the stored line items of the given documents (same grant rules as above). */
+  async openPositionsForAsk(input: MoyskladReadIdentity & {
+    collection: string
+    documentIds: string[]
+    at: string
+  }): Promise<Array<{ documentId: string; value: Record<string, unknown> }> | null> {
+    if (!POSITION_DOCUMENT_COLLECTIONS.has(input.collection) || input.documentIds.length > 1000)
+      return null
+    if (!(await this.isAuthorized(input))) return null
+    const keys = input.documentIds.flatMap((id) => {
+      const key = moyskladArchivePositionsKey(input.collection, id)
+      return key ? [key] : []
+    })
+    if (!keys.length) return []
+    const found = await this.db.select().from(moyskladReadObjects).where(and(
+      eq(moyskladReadObjects.workspaceId, input.workspaceId),
+      eq(moyskladReadObjects.connectionId, input.connectionId),
+      inArray(moyskladReadObjects.collection, keys),
+      isNull(moyskladReadObjects.deletedAt),
+    ))
+    const out = found.map((row) => ({
+      documentId: row.collection.slice(row.collection.lastIndexOf(':') + 1),
+      value: this.cipher.open({
+        workspaceId: input.workspaceId, connectionId: input.connectionId,
+        collection: row.collection, providerId: row.providerId,
+      }, row),
+    }))
+    if (!(await this.isAuthorized(input))) return null
+    return out
+  }
+
   /** Revocation purges raw PII immediately; expiry also requires scheduled cleanup. */
   async revoke(identity: MoyskladReadIdentity & { at: string }): Promise<void> {
     await this.db.transaction(async (tx) => {

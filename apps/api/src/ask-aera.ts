@@ -63,6 +63,13 @@ import {
   type AskMoyskladScopeReader,
 } from './ask-aera-moysklad-scope'
 import { investigateRevenue, investigationText } from './revenue-investigation'
+import {
+  loadProductFacts,
+  productFactsText,
+  productQuestion,
+  type AskProductFactsReader,
+} from './ask-aera-product-facts'
+import { recordFactsText } from './ask-aera-record-facts'
 import { recordValueEvent } from './value-events'
 import {
   externalWriteConfirmationMessage,
@@ -206,8 +213,41 @@ export async function answerWorkspaceQuestion(input: {
     args: AskRestResourceArgs
   }) => Promise<AskRestResourceResult>
   context?: AskAeraQuestionContext
+  /**
+   * The caller will answer free-form questions with the model and product facts
+   * (catalog, stock, per-item sales). Product catalog/ranking questions are then
+   * handed to it instead of the fixed coverage replies.
+   */
+  modelAnswersProducts?: boolean
 }): Promise<WorkspaceQuestionResult> {
   const bind = input.context ?? {}
+  if (
+    input.modelAnswersProducts &&
+    !hasStructuredBind(bind) &&
+    !isExternalWriteRequest(input.message) &&
+    !isUnboundConfirmation(input.message) &&
+    moyskladScopeQuestion(input.message) === null &&
+    (moyskladCatalogQuestion(input.message) !== null ||
+      isProductSalesRankingQuestion(input.message) ||
+      stockQuestion(input.message))
+  ) {
+    if (input.frozen) return { state: 'frozen', telegramHtml: workspaceFrozen(input.locale) }
+    const help = questionHelp(input.locale)
+    return {
+      state: 'answered',
+      telegramHtml: help,
+      response: {
+        workspaceId: input.repo.workspaceId,
+        recognized: false,
+        kind: 'help',
+        answer: telegramHtmlToPlainText(help),
+        periodDays: null,
+        sources: [],
+        aiRequests: null,
+        context: emptyContext(),
+      },
+    }
+  }
   // The same fail-closed answer is used by Website/Telegram/MAX/MCP through this service.
   // A natural-language instruction (or a later unbound "yes") can never authorize a write.
   const isChange = isExternalWriteRequest(input.message)
@@ -1148,6 +1188,13 @@ export async function answerWorkspaceQuestion(input: {
 
 export const OPEN_QUESTION_DAYS = 30
 
+/** Stock / reorder questions: answered from the product facts, not a revenue metric. */
+export function stockQuestion(message: string): boolean {
+  return /(?:остат|на\s+склад|заканчива|закончит|законч|запас|дозаказ|закуп|дефицит|залежал|неликвид|in\s+stock|out\s+of\s+stock|inventory|reorder)/iu.test(
+    message,
+  )
+}
+
 /**
  * Verified Core facts for a free-form question: labelled metrics for the last 30 days against the
  * previous 30, top signals and connected sources. The model may only quote these.
@@ -1158,6 +1205,10 @@ export async function openQuestionFacts(input: {
   locale: AskAeraLocale
   /** The caller's authenticated workspace role; no source row inventory without both grants. */
   actorRole?: WorkspaceRole
+  /** The question itself: selects record/product facts it names. */
+  question?: string
+  /** Owner-granted MoySklad archive reader for catalog, stock and per-item sales. */
+  productReader?: AskProductFactsReader
 }): Promise<{ facts: string; periodDays: number; sources: AskAeraSourceDto[] }> {
   const { analysis, days } = await windowAnalysis(input.repo, input.at, OPEN_QUESTION_DAYS)
   const lines = [`Period: last ${days} days compared with the previous ${days} days.`]
@@ -1170,9 +1221,8 @@ export async function openQuestionFacts(input: {
       `${metricLabel(key, input.locale)}: ${formatValue(current, input.locale)} (previous period: ${previous ? formatValue(previous, input.locale) : '—'})`,
     )
   }
-  // Privacy boundary for external AI reasoning: only bounded, server-calculated
-  // numeric metrics. No customer/deal labels, provider names/IDs, UTM free text,
-  // stored raw rows or archived documents enter a Cloud.ru prompt.
+  // Server-calculated metrics first. Record-level facts follow below, only for members
+  // whose role can already read those records (user decision 11.11.2026).
   const mayInspectSources =
     input.actorRole !== undefined &&
     workspaceRoleHasPermission(input.actorRole, 'integrations.read')
@@ -1197,10 +1247,59 @@ export async function openQuestionFacts(input: {
       lines.push('Reported website traffic: unavailable.')
     }
   }
-  lines.push(
-    mayInspectSources
-      ? `Connected sources count: ${sources.length}; source identities are withheld from model context.`
-      : 'Connected source identities: restricted by workspace permissions.',
-  )
+  // User decision 11.11.2026: the cabinet's own records (deals, clients, orders,
+  // payments, products, stock, per-item sales) may be sent to the model, but only to a
+  // member whose role already lets them see these records in the cabinet.
+  const mayReadRecords =
+    canReadSourceCoverage(input.actorRole) &&
+    input.actorRole !== undefined &&
+    workspaceRoleHasPermission(input.actorRole, 'records.read')
+  if (mayReadRecords) {
+    const question = input.question ?? ''
+    try {
+      const connections = (await input.repo.listConnections()).filter(
+        (connection) => connection.workspaceId === input.repo.workspaceId,
+      )
+      lines.push(
+        'Connected sources: ' +
+          (connections
+            .map((connection) => `${connection.displayName} (${connection.health.status})`)
+            .join(', ') || 'none') +
+          '.',
+      )
+      const records = await input.repo.listRecords()
+      lines.push(recordFactsText({ records, connections, question, at: input.at }))
+      const moysklad = connections.filter(isConnectedMoysklad)
+      if (input.productReader && moysklad.length > 0 && (productQuestion(question) || !question)) {
+        for (const source of moysklad.slice(0, 2)) {
+          try {
+            const facts = await loadProductFacts({
+              reader: input.productReader,
+              workspaceId: input.repo.workspaceId,
+              connectionId: source.id,
+              at: input.at,
+            })
+            lines.push(productFactsText(facts, question, input.at))
+          } catch (error) {
+            console.error(
+              '[ask-aera] product facts failed:',
+              error instanceof Error ? error.message : error,
+            )
+            lines.push('MoySklad product facts: temporarily unavailable.')
+          }
+        }
+      } else if (moysklad.length > 0 && !input.productReader && productQuestion(question)) {
+        lines.push('MoySklad products, stock and per-item sales: the archive reader is off on this server.')
+      }
+    } catch (error) {
+      console.error('[ask-aera] record facts failed:', error instanceof Error ? error.message : error)
+      lines.push('Record-level facts: temporarily unavailable.')
+    }
+  } else
+    lines.push(
+      mayInspectSources
+        ? `Connected sources count: ${sources.length}.`
+        : 'Connected source identities: restricted by workspace permissions.',
+    )
   return { facts: lines.join('\n'), periodDays: days, sources }
 }

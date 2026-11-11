@@ -530,3 +530,50 @@ describe('MoySklad stable parent rescan purges orphaned nested documents', () =>
     } finally { await pg.close() }
   })
 })
+
+describe('MoySklad archive reads for Ask facts (11.11)', () => {
+  it('decrypts only granted collections and their document lines, and nothing after revoke', async () => {
+    const { pg, store } = await initialized()
+    const doc = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    try {
+      await store.grant({ ...identity, approvedBy: 'owner_1', approvedAt: at,
+        expiresAt: '2026-12-01T10:00:00.000Z', collections: ['product', 'retaildemand'] })
+      expect(await store.commitPage({
+        ...identity, collection: 'product', expectedOffset: 0, nextOffset: null,
+        reportedTotal: 3, checkedAt: at,
+        rows: ['p-1', 'p-2', 'p-3'].map((id) => ({ id, value: { id, name: 'Item ' + id } })),
+      })).toBe(true)
+      expect(await store.commitPage({
+        ...identity, collection: 'retaildemand', expectedOffset: 0, nextOffset: null,
+        reportedTotal: 1, checkedAt: at, rows: [{ id: doc, value: { id: doc, applicable: true } }],
+      })).toBe(true)
+      expect(await store.commitPage({
+        ...identity, collection: `positions:retaildemand:${doc}`, expectedOffset: 0,
+        nextOffset: null, reportedTotal: 1, checkedAt: at,
+        rows: [{ id: 'line-1', value: { id: 'line-1', quantity: 2 } }],
+      })).toBe(true)
+      const later = '2026-11-07T10:00:00.000Z'
+      const first = await store.openCollectionForAsk({ ...identity, collection: 'product', at: later, limit: 2 })
+      expect(first?.rows.map((row) => row.value['name'])).toEqual(['Item p-1', 'Item p-2'])
+      expect(first?.more).toBe(true)
+      const second = await store.openCollectionForAsk({
+        ...identity, collection: 'product', at: later, limit: 2, afterId: 'p-2',
+      })
+      expect(second).toMatchObject({ rows: [{ id: 'p-3' }], more: false })
+      expect(await store.openCollectionForAsk({ ...identity, collection: 'customerorder', at: later, limit: 10 }))
+        .toBeNull()
+      expect(await store.openPositionsForAsk({
+        ...identity, collection: 'retaildemand', documentIds: [doc], at: later,
+      })).toEqual([{ documentId: doc, value: { id: 'line-1', quantity: 2 } }])
+      expect(await store.openCollectionForAsk({
+        ...identity, workspaceId: 'ws_other', collection: 'product', at: later, limit: 10,
+      })).toBeNull()
+      await store.revoke({ ...identity, at: later })
+      expect(await store.openCollectionForAsk({ ...identity, collection: 'product', at: later, limit: 10 }))
+        .toBeNull()
+      expect(await store.openPositionsForAsk({
+        ...identity, collection: 'retaildemand', documentIds: [doc], at: later,
+      })).toBeNull()
+    } finally { await pg.close() }
+  })
+})

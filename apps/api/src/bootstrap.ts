@@ -821,7 +821,9 @@ export async function bootstrapProductionApi(
       }),
     } : {}),
     ...(askMoyskladNative ? { askMoyskladNative } : {}),
-    ...(moyskladArchive ? { moyskladScopeReader: moyskladArchive } : {}),
+    ...(moyskladArchive
+      ? { moyskladScopeReader: moyskladArchive, askProductFacts: moyskladArchive }
+      : {}),
     checkout,
     paymentsEnabled: options.yookassa !== undefined,
     now,

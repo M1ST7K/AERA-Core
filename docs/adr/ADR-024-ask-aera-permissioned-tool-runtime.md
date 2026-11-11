@@ -1,6 +1,6 @@
 # ADR-024 — ASK AERA server-owned, permissioned read tools
 
-Status: **Phase 0 scoped for code merge; expanded archive / LLM use NOT ACCEPTED**
+Status: **Phase 0 scoped for code merge; model use of cabinet data ACCEPTED by the owner on 2026-11-11 (see last section)**
 Date: 2026-11-09
 Owner: AERA-Core only. Related: #402, #401, #368, original #403.
 
@@ -327,3 +327,29 @@ mandatory. Unverified results must never become asserted sales rankings.
 
 Website, Desktop and Mobile require their own PRs and UX contracts. Deployment
 is separate and requires owner authorization. GitHub CI is not a gate.
+
+## Decision: cabinet data in model answers (2026-11-11)
+
+The product owner decided (project thread «Дать Ask AERA доступ ко всем данным», 2026-11-11)
+that Ask AERA may send the workspace's own data to the AI model to answer free-form
+questions: MoySklad catalog, prices, stock, per-item sales and returns, and deals, clients,
+orders and payments from every connected integration, with names and amounts. This extends
+the 2026-11-05 decision on counterparty names (ADR-022). The model provider stays the Russian
+processor already named in the privacy policy.
+
+What stays enforced:
+
+- Record-level facts are built only for a member whose role has `records.read`,
+  `analytics.read` and `integrations.read`, i.e. who can already see these records in the
+  cabinet. Other members get the aggregate metrics only.
+- Facts are computed by Core from stored data and bounded (top lists, matches for the words of
+  the question); the model only quotes them. Expected, unconfirmed and paid money stay separate.
+- MoySklad facts are read through `DrizzleMoyskladReadStore.openCollectionForAsk` /
+  `openPositionsForAsk`, which open only collections in the owner's current archive grant and
+  recheck the grant after the read. A collection that is not granted is named as unavailable,
+  never shown as zero. Sales are shipments (`demand`) plus retail receipts (`retaildemand`);
+  customer orders are not counted as sales.
+- Grant/coverage questions, external write requests, identity questions and bound
+  insight/metric answers keep their deterministic, model-free paths.
+- The per-collection native field grants (`moysklad.native_inspect`, `records.inspect`) are
+  no longer needed for ordinary chat answers; they remain for the explicit tool API.
