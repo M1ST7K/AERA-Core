@@ -197,8 +197,11 @@ describe('telegram: digest and alerts', () => {
     }
     expect(composeSources([delivered])).toContain('система-отправитель не подтверждена')
     expect(composeSources([delivered])).not.toContain('в порядке')
-    expect(composeSources([{ ...source, health: { ...source.health, status: 'disconnected' as const } }]))
-      .not.toContain('Tilda')
+    expect(
+      composeSources([
+        { ...source, health: { ...source.health, status: 'disconnected' as const } },
+      ]),
+    ).not.toContain('Tilda')
   })
 
   it('escapes provider-controlled text', () => {
