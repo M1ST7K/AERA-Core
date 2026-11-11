@@ -1,6 +1,7 @@
 export const REVENUE_CONTROL_CHECKOUT_PROVIDERS = [
   'TBANK',
   'CLOUDPAYMENTS',
+  'PRODAMUS',
   'YOOKASSA',
   'NONE',
 ] as const
@@ -18,7 +19,7 @@ export type RevenueControlCheckoutDto = {
 
 export type RevenueControlCheckoutSessionDto = {
   checkoutId: string
-  provider: 'TBANK' | 'CLOUDPAYMENTS'
+  provider: 'TBANK' | 'CLOUDPAYMENTS' | 'PRODAMUS'
   amountMinor: number
   currency: 'RUB' | 'USD'
   confirmationUrl: string
@@ -238,7 +239,10 @@ export function revenueControlCheckoutDto(input: {
   provider: RevenueControlCheckoutProvider
   providerReady: boolean
 }): RevenueControlCheckoutDto {
-  const supported = input.provider === 'TBANK' || input.provider === 'CLOUDPAYMENTS'
+  const supported =
+    input.provider === 'TBANK' ||
+    input.provider === 'CLOUDPAYMENTS' ||
+    input.provider === 'PRODAMUS'
   return {
     provider: input.provider,
     ready: supported && input.providerReady,

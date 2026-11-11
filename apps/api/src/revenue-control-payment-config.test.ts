@@ -118,4 +118,27 @@ describe('Revenue Control payment provider config', () => {
       }).tbank?.receipt,
     ).toEqual({ taxation: 'usn_income', vat: 'none' })
   })
+
+  it('requires complete Prodamus config when explicitly enabled', () => {
+    expect(() =>
+      loadRevenueControlPaymentProviderConfig({ AERA_PRODAMUS_CHECKOUT_ENABLED: 'true' }),
+    ).toThrow(/AERA_PRODAMUS_FORM_URL/)
+    expect(loadRevenueControlPaymentProviderConfig({ AERA_PRODAMUS_FORM_URL: 'x' })).toEqual({})
+    expect(
+      loadRevenueControlPaymentProviderConfig({
+        AERA_PRODAMUS_CHECKOUT_ENABLED: 'true',
+        AERA_PRODAMUS_FORM_URL: 'https://aera.payform.ru/',
+        AERA_PRODAMUS_SECRET_KEY: 'secret',
+        AERA_PRODAMUS_NOTIFICATION_URL: 'https://api.aera.test/v1/billing/prodamus/webhook',
+        AERA_PRODAMUS_SUCCESS_URL: 'https://aera.test/account/billing?paid=1',
+      }),
+    ).toEqual({
+      prodamus: {
+        formUrl: 'https://aera.payform.ru/',
+        secretKey: 'secret',
+        notificationUrl: 'https://api.aera.test/v1/billing/prodamus/webhook',
+        successUrl: 'https://aera.test/account/billing?paid=1',
+      },
+    })
+  })
 })

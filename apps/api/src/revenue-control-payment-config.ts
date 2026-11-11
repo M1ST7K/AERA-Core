@@ -1,4 +1,5 @@
 import type { CloudPaymentsConfig } from './cloudpayments'
+import type { ProdamusConfig } from './prodamus'
 import { TBANK_TAXATIONS, TBANK_VATS, type TBankConfig } from './tbank'
 
 export type PaymentProviderEnv = Readonly<Record<string, string | undefined>>
@@ -6,6 +7,7 @@ export type PaymentProviderEnv = Readonly<Record<string, string | undefined>>
 export type RevenueControlPaymentProviderConfig = {
   tbank?: TBankConfig
   cloudPayments?: CloudPaymentsConfig
+  prodamus?: ProdamusConfig
 }
 
 function enabled(env: PaymentProviderEnv, key: string): boolean {
@@ -77,6 +79,21 @@ export function loadRevenueControlPaymentProviderConfig(
         : {}),
       ...(optional(env, 'AERA_CLOUDPAYMENTS_FAIL_URL')
         ? { failUrl: optional(env, 'AERA_CLOUDPAYMENTS_FAIL_URL')! }
+        : {}),
+    }
+  }
+
+  // Cards issued outside Russia (USD workspaces). Prodamus wins over CloudPayments when both are on.
+  if (enabled(env, 'AERA_PRODAMUS_CHECKOUT_ENABLED')) {
+    result.prodamus = {
+      formUrl: required(env, 'AERA_PRODAMUS_FORM_URL'),
+      secretKey: required(env, 'AERA_PRODAMUS_SECRET_KEY'),
+      notificationUrl: required(env, 'AERA_PRODAMUS_NOTIFICATION_URL'),
+      ...(optional(env, 'AERA_PRODAMUS_SUCCESS_URL')
+        ? { successUrl: optional(env, 'AERA_PRODAMUS_SUCCESS_URL')! }
+        : {}),
+      ...(optional(env, 'AERA_PRODAMUS_RETURN_URL')
+        ? { returnUrl: optional(env, 'AERA_PRODAMUS_RETURN_URL')! }
         : {}),
     }
   }

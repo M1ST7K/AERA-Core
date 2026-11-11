@@ -113,6 +113,7 @@ import { cloudRuFoundationModelsConfigFromEnv } from './gigachat'
 import { cloudRuTicketClassifier } from './service-desk-classify'
 import { applyAcceptedQuoteToDeal } from './quote-deal'
 import { CloudPaymentsClient, type CloudPaymentsConfig } from './cloudpayments'
+import { ProdamusClient, type ProdamusConfig } from './prodamus'
 import {
   ConsoleVerificationMailer,
   ResendVerificationMailer,
@@ -520,6 +521,7 @@ export async function bootstrapProductionApi(
     yookassa?: YooKassaConfig
     tbank?: TBankConfig
     cloudPayments?: CloudPaymentsConfig
+    prodamus?: ProdamusConfig
     checkout?: RevenueControlCheckoutSource
     verificationMailer?: VerificationMailer
     loginAlertTransport?: LoginAlertTransport
@@ -629,8 +631,10 @@ export async function bootstrapProductionApi(
   const serviceDesk = new DrizzleServiceDeskStore(pg.db)
   const callAnalysis = new CallAnalysisStore(pg.db)
   // The existing encrypted, owner-consented archive supplies metadata only to Ask.
-  const moyskladArchiveCipher = process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true'
-    ? new MoyskladReadCipher(config.credentialsKeyBase64) : undefined
+  const moyskladArchiveCipher =
+    process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true'
+      ? new MoyskladReadCipher(config.credentialsKeyBase64)
+      : undefined
   const moyskladArchive = moyskladArchiveCipher
     ? new DrizzleMoyskladReadStore(pg.db, moyskladArchiveCipher)
     : undefined
@@ -639,9 +643,10 @@ export async function bootstrapProductionApi(
     : undefined
   // Safe REST GET resources share one consent authority; disabled until
   // provider-specific security acceptance and separately authorized deployment.
-  const askSourceNative = process.env['AERA_ASK_REST_NATIVE_ENABLED'] === 'true'
-    ? new DrizzleAskSourceNativeStore(pg.db)
-    : undefined
+  const askSourceNative =
+    process.env['AERA_ASK_REST_NATIVE_ENABLED'] === 'true'
+      ? new DrizzleAskSourceNativeStore(pg.db)
+      : undefined
   const app = createApp({
     runtime,
     auth,
@@ -776,7 +781,7 @@ export async function bootstrapProductionApi(
     ? new BillingPaymentService(billingStore, new YooKassaClient(options.yookassa), now, lifecycle)
     : undefined
   const revenuePayments =
-    options.tbank || options.cloudPayments
+    options.tbank || options.cloudPayments || options.prodamus
       ? new RevenueControlPaymentService({
           store: billingStore,
           db: pg.db,
@@ -790,6 +795,7 @@ export async function bootstrapProductionApi(
           ...(options.cloudPayments
             ? { cloudPayments: new CloudPaymentsClient(options.cloudPayments) }
             : {}),
+          ...(options.prodamus ? { prodamus: new ProdamusClient(options.prodamus) } : {}),
         })
       : undefined
   const checkout =
@@ -809,17 +815,24 @@ export async function bootstrapProductionApi(
     forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db),
     askHistory: new DrizzleAskAeraHistoryStore(pg.db),
     askFieldReader: new DrizzleAskFieldReadStore(pg.db),
-    ...(askSourceNative ? {
-      sourceNativeGrants: askSourceNative,
-      sourceNativeRead: ({ repo, actorId, args }) => readAskRestResource({
-        repo, actorId, args,
-        deps: {
-          runtime, grantStore: askSourceNative,
-          policy: config.restEgress, now,
-          ...(options.oauth?.clients ? { oauthClients: options.oauth.clients } : {}),
-        },
-      }),
-    } : {}),
+    ...(askSourceNative
+      ? {
+          sourceNativeGrants: askSourceNative,
+          sourceNativeRead: ({ repo, actorId, args }) =>
+            readAskRestResource({
+              repo,
+              actorId,
+              args,
+              deps: {
+                runtime,
+                grantStore: askSourceNative,
+                policy: config.restEgress,
+                now,
+                ...(options.oauth?.clients ? { oauthClients: options.oauth.clients } : {}),
+              },
+            }),
+        }
+      : {}),
     ...(askMoyskladNative ? { askMoyskladNative } : {}),
     ...(moyskladArchive
       ? { moyskladScopeReader: moyskladArchive, askProductFacts: moyskladArchive }

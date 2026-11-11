@@ -2,6 +2,7 @@ import type { AeraDatabase } from '@aera/db'
 import { describe, expect, it, vi } from 'vitest'
 import { BillingStoreError } from '@aera/db'
 import { TBankApiError } from './tbank'
+import { prodamusSignature, parsePhpFormBody, ProdamusClient } from './prodamus'
 import {
   RevenueControlCheckoutUnavailableError,
   RevenueControlPaymentService,
@@ -12,7 +13,10 @@ import {
 
 const NOW = new Date('2026-10-20T12:00:00.000Z')
 
-function checkoutContext(input: { provider: 'TBANK' | 'CLOUDPAYMENTS'; currency: 'RUB' | 'USD' }) {
+function checkoutContext(input: {
+  provider: 'TBANK' | 'CLOUDPAYMENTS' | 'PRODAMUS'
+  currency: 'RUB' | 'USD'
+}) {
   return {
     checkout: {
       id: 'chk_123',
@@ -140,42 +144,45 @@ describe('RevenueControlPaymentService', () => {
   it.each([
     { provider: 'TBANK' as const, currency: 'RUB' as const },
     { provider: 'CLOUDPAYMENTS' as const, currency: 'USD' as const },
-  ])('forbids a premature $provider capture without initiating either gateway or a checkout record', async ({ provider, currency }) => {
-    const context = checkoutContext({ provider, currency })
-    const initPayment = vi.fn()
-    const createOrder = vi.fn()
-    const store = paymentStore(context)
-    const service = new RevenueControlPaymentService({
-      store,
-      db: {
-        select: () => ({
-          from: () => ({
-            innerJoin: () => ({
-              where: () => ({
-                limit: async () => [{ trialEndsAt: '2026-11-10T12:00:00.000Z' }],
+  ])(
+    'forbids a premature $provider capture without initiating either gateway or a checkout record',
+    async ({ provider, currency }) => {
+      const context = checkoutContext({ provider, currency })
+      const initPayment = vi.fn()
+      const createOrder = vi.fn()
+      const store = paymentStore(context)
+      const service = new RevenueControlPaymentService({
+        store,
+        db: {
+          select: () => ({
+            from: () => ({
+              innerJoin: () => ({
+                where: () => ({
+                  limit: async () => [{ trialEndsAt: '2026-11-10T12:00:00.000Z' }],
+                }),
               }),
             }),
           }),
+        } as never,
+        tbank: { initPayment, getPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+        cloudPayments: { createOrder, findPayment: vi.fn(), verifyNotification: vi.fn() } as never,
+        now: () => new Date('2026-11-03T12:00:00.000Z'),
+      })
+      await expect(
+        service.createCheckout({
+          workspaceId: 'ws_1',
+          baseCurrency: currency,
+          planCode: 'START',
+          integrationSlotQuantity: 0,
+          billingPeriod: 'MONTH',
+          idempotencyKey: `idem-trial-${provider}`,
         }),
-      } as never,
-      tbank: { initPayment, getPayment: vi.fn(), verifyNotification: vi.fn() } as never,
-      cloudPayments: { createOrder, findPayment: vi.fn(), verifyNotification: vi.fn() } as never,
-      now: () => new Date('2026-11-03T12:00:00.000Z'),
-    })
-    await expect(
-      service.createCheckout({
-        workspaceId: 'ws_1',
-        baseCurrency: currency,
-        planCode: 'START',
-        integrationSlotQuantity: 0,
-        billingPeriod: 'MONTH',
-        idempotencyKey: `idem-trial-${provider}`,
-      }),
-    ).rejects.toBeInstanceOf(TrialChargeForbiddenError)
-    expect(initPayment).not.toHaveBeenCalled()
-    expect(createOrder).not.toHaveBeenCalled()
-    expect(store.createOrReuseCheckout).not.toHaveBeenCalled()
-  })
+      ).rejects.toBeInstanceOf(TrialChargeForbiddenError)
+      expect(initPayment).not.toHaveBeenCalled()
+      expect(createOrder).not.toHaveBeenCalled()
+      expect(store.createOrReuseCheckout).not.toHaveBeenCalled()
+    },
+  )
 
   it('projects provider readiness from workspace market and configured providers only', () => {
     const context = checkoutContext({ provider: 'TBANK', currency: 'RUB' })
@@ -719,6 +726,162 @@ describe('RevenueControlPaymentService', () => {
     })
 
     await expect(service.handleCloudPaymentsWebhook('x=1', 'bad')).rejects.toThrow(/signature/)
+    expect(store.journalWebhook).not.toHaveBeenCalled()
+    expect(store.applyVerifiedProviderPayment).not.toHaveBeenCalled()
+  })
+})
+
+describe('RevenueControlPaymentService with Prodamus', () => {
+  const SECRET = 'prodamus-secret'
+  const prodamusConfig = {
+    formUrl: 'https://aera.payform.ru/',
+    secretKey: SECRET,
+    notificationUrl: 'https://api.aera.test/v1/billing/prodamus/webhook',
+  }
+  const localPaymentRow = {
+    id: 'pay_1',
+    workspaceId: 'ws_1',
+    subscriptionId: 'sub_1',
+    checkoutAttemptId: 'chk_123',
+    provider: 'PRODAMUS' as const,
+    providerPaymentId: 'chk_123',
+    status: 'PENDING' as const,
+    amountMinor: 4_900,
+    currency: 'USD',
+    refundedAmountMinor: 0,
+    paidAt: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+  }
+  const dbWith = (rows: unknown[]) =>
+    ({
+      select: () => ({ from: () => ({ where: () => ({ limit: async () => rows }) }) }),
+    }) as unknown as AeraDatabase
+  const signed = (overrides: Record<string, string> = {}) => {
+    const rawBody = new URLSearchParams({
+      date: '2026-11-11 15:04:05+03:00',
+      order_id: '7654321',
+      order_num: 'chk_123',
+      sum: '49.00',
+      currency: 'usd',
+      payment_status: 'success',
+      ...overrides,
+    }).toString()
+    return { rawBody, sign: prodamusSignature(parsePhpFormBody(rawBody), SECRET) }
+  }
+
+  it('routes USD checkout to Prodamus ahead of CloudPayments', () => {
+    const service = new RevenueControlPaymentService({
+      store: paymentStore(checkoutContext({ provider: 'PRODAMUS', currency: 'USD' })),
+      db: noDb,
+      cloudPayments: { createOrder: vi.fn() } as never,
+      prodamus: new ProdamusClient(prodamusConfig, vi.fn()),
+      now: () => NOW,
+    })
+    expect(service.checkoutAuthority('USD')).toEqual({
+      provider: 'PRODAMUS',
+      ready: true,
+      currency: 'USD',
+    })
+    expect(service.checkoutAuthority('RUB').provider).toBe('NONE')
+  })
+
+  it('creates a Prodamus link keyed by our checkout id', async () => {
+    const context = checkoutContext({ provider: 'PRODAMUS', currency: 'USD' })
+    const store = paymentStore(context)
+    const createPaymentLink = vi.fn(async () => ({
+      checkoutId: 'chk_123',
+      amountMinor: 4_900,
+      currency: 'USD' as const,
+      confirmationUrl: 'https://aera.payform.ru/p/abc/',
+    }))
+    const service = new RevenueControlPaymentService({
+      store,
+      db: noDb,
+      prodamus: { createPaymentLink, verifyNotification: vi.fn() } as never,
+      now: () => NOW,
+    })
+    const result = await service.createCheckout({
+      workspaceId: 'ws_1',
+      baseCurrency: 'USD',
+      planCode: 'START',
+      integrationSlotQuantity: 0,
+      billingPeriod: 'MONTH',
+      idempotencyKey: 'idem-1',
+      customerEmail: 'owner@aera.test',
+    })
+    expect(store.createOrReuseCheckout).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'PRODAMUS', currency: 'USD' }),
+    )
+    expect(createPaymentLink).toHaveBeenCalledWith({
+      checkoutId: 'chk_123',
+      amountMinor: 4_900,
+      currency: 'USD',
+      description: 'AERA START',
+      customerEmail: 'owner@aera.test',
+    })
+    expect(store.attachProviderPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ checkoutId: 'chk_123', providerPaymentId: 'chk_123' }),
+    )
+    expect(result).toEqual({
+      checkoutId: 'chk_123',
+      provider: 'PRODAMUS',
+      amountMinor: 4_900,
+      currency: 'USD',
+      confirmationUrl: 'https://aera.payform.ru/p/abc/',
+    })
+  })
+
+  it('applies a signed successful notification once', async () => {
+    const store = paymentStore(checkoutContext({ provider: 'PRODAMUS', currency: 'USD' }))
+    const service = new RevenueControlPaymentService({
+      store,
+      db: dbWith([localPaymentRow]),
+      prodamus: new ProdamusClient(prodamusConfig, vi.fn()),
+      now: () => NOW,
+    })
+    const { rawBody, sign } = signed()
+    await expect(service.handleProdamusWebhook(rawBody, sign)).resolves.toEqual({
+      duplicate: false,
+    })
+    expect(store.journalWebhook).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'PRODAMUS', providerEventId: '7654321:success' }),
+    )
+    expect(store.applyVerifiedProviderPayment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'PRODAMUS',
+        providerPaymentId: 'chk_123',
+        providerState: 'succeeded',
+        amountMinor: 4_900,
+        currency: 'USD',
+        paid: true,
+        paidAt: '2026-11-11T12:04:05.000Z',
+      }),
+      NOW,
+    )
+    expect(store.markWebhookProcessed).toHaveBeenCalled()
+  })
+
+  it('rejects a bad signature before journaling and a wrong amount before applying', async () => {
+    const store = paymentStore(checkoutContext({ provider: 'PRODAMUS', currency: 'USD' }))
+    const service = new RevenueControlPaymentService({
+      store,
+      db: dbWith([localPaymentRow]),
+      prodamus: new ProdamusClient(prodamusConfig, vi.fn()),
+      now: () => NOW,
+    })
+    const { rawBody } = signed()
+    await expect(service.handleProdamusWebhook(rawBody, 'f'.repeat(64))).rejects.toBeInstanceOf(
+      RevenueControlWebhookError,
+    )
+    const cheaper = signed({ sum: '1.00' })
+    await expect(
+      service.handleProdamusWebhook(cheaper.rawBody, cheaper.sign),
+    ).rejects.toBeInstanceOf(RevenueControlWebhookError)
+    const rubles = signed({ currency: 'rub' })
+    await expect(service.handleProdamusWebhook(rubles.rawBody, rubles.sign)).rejects.toBeInstanceOf(
+      RevenueControlWebhookError,
+    )
     expect(store.journalWebhook).not.toHaveBeenCalled()
     expect(store.applyVerifiedProviderPayment).not.toHaveBeenCalled()
   })
