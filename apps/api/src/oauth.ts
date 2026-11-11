@@ -508,6 +508,56 @@ export function airtableBatchPublicErrorCode(error: unknown): string {
   return AIRTABLE_PUBLIC_BATCH_ERRORS.has(error.code) ? error.code : 'SOURCE_CONNECT_FAILED'
 }
 
+/** Per-row batch failures bypass the API onError handler.
+ * Retain a bounded, secret-free TypeError phase and source location, never its message or stack. */
+export type AirtableBatchActivationPhase = 'duplicate' | 'credentials' | 'probe' | 'persistence'
+
+/** No untrusted Error.name/message or provider response is included in logs. */
+export function airtableBatchFailureClass(error: unknown): {
+  kind: 'type_error' | 'draft_error' | 'http_error' | 'connector_error' | 'other'
+  probeCode: string | null
+} {
+  const kind =
+    error instanceof TypeError
+      ? 'type_error'
+      : error instanceof DraftError
+        ? 'draft_error'
+        : error instanceof HttpError
+          ? 'http_error'
+          : isConnectorError(error)
+            ? 'connector_error'
+            : 'other'
+  const code = error instanceof DraftError ? error.errors['resources.records'] : undefined
+  const allowed = new Set([
+    'SYNC_FAILED',
+    'AUTH_INVALID',
+    'AUTH_EXPIRED',
+    'AUTH_REVOKED',
+    'AUTH_SCOPE_MISSING',
+    'PROVIDER_UNAVAILABLE',
+    'PROVIDER_SCHEMA_CHANGED',
+    'RATE_LIMITED',
+    'NETWORK',
+    'TIMEOUT',
+    'INVALID_JSON',
+  ])
+  return { kind, probeCode: typeof code === 'string' && allowed.has(code) ? code : null }
+}
+export function airtableBatchTypeErrorDiagnostic(
+  error: unknown,
+  phase: AirtableBatchActivationPhase,
+): { kind: 'TypeError'; phase: AirtableBatchActivationPhase; frames: string[] } | null {
+  if (!(error instanceof TypeError)) return null
+  const frames = (error.stack ?? '')
+    .split('\n')
+    .slice(1, 6)
+    .flatMap((line) => {
+      const location = line.match(/([A-Za-z0-9_.-]+\.(?:[cm]?js|ts)):(\d{1,7}):(\d{1,7})\)?\s*$/)
+      return location ? [location.slice(1).join(':')] : []
+    })
+  return { kind: 'TypeError', phase, frames }
+}
+
 /** The REST probe wraps read errors inside DraftError field codes before activation.
  * Unwrap only known Airtable resource-read failures; never return arbitrary probe details. */
 export function airtableProbePublicErrorCode(
@@ -582,10 +632,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
   const googleSelections = new PendingGoogleAnalyticsSelections()
   const googleDiscoveries = new PendingGoogleAnalyticsDiscoveries()
-  const airtableSelections = new DurableAirtableSelections(
-    deps.runtime.store,
-    deps.runtime.vault,
-  )
+  const airtableSelections = new DurableAirtableSelections(deps.runtime.store, deps.runtime.vault)
   const metricaSelections = new PendingYandexMetricaSelections()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
@@ -996,7 +1043,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       ).catch(() => {
         throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
       })
-      if (!await airtableSelections.rememberTables(id, userId, baseId, tables, deps.now()))
+      if (!(await airtableSelections.rememberTables(id, userId, baseId, tables, deps.now())))
         throw invalidSelection()
     }
     return c.json({ selectionId: id, baseId, tables })
@@ -1105,7 +1152,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             )
       }
       const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate, true)
-      if (!await airtableSelections.commit(selectionId, userId, grant.reservationKey)) throw invalidSelection()
+      if (!(await airtableSelections.commit(selectionId, userId, grant.reservationKey)))
+        throw invalidSelection()
       return c.json(
         {
           workspaceId: grant.workspaceId,
@@ -1214,6 +1262,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       code?: string
     }> = []
     let firstSourceId: string | null = null
+    let reportedTypeError = false
+    let reportedOpaqueFailure = false
     // The shared grant ID is stable across independently handled chunks and
     // retries; actual provider reads use the PostgreSQL per-base rate gate.
     const sharedOauthGrantId = grant.sharedOauthGrantId
@@ -1224,11 +1274,18 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       // 20 provider-authorized tables; across requests the same grant may
       // own more sources without multiplying refresh token writes.
       for (const { baseId, tableId, entity, amountField, statusField } of entries) {
+        let activationPhase: AirtableBatchActivationPhase = 'duplicate'
         // A large batch may take longer than the initial crash-recovery lease.
         // A lost fence must STOP the old owner from creating further sources.
-        if (!await airtableSelections.renewLease(
-          selectionId, userId, grant.reservationKey, deps.now(),
-        )) throw invalidSelection()
+        if (
+          !(await airtableSelections.renewLease(
+            selectionId,
+            userId,
+            grant.reservationKey,
+            deps.now(),
+          ))
+        )
+          throw invalidSelection()
         try {
           // The durable PostgreSQL unique index prevents races; this read also makes
           // the result truthful in memory/test stores and before probing a duplicate.
@@ -1273,9 +1330,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
               connection.config?.['template'] === AIRTABLE_PROVIDER &&
               connection.config?.['oauthGrantId'] === sharedOauthGrantId,
           )
+          activationPhase = 'credentials'
           const currentGrantCredentials = grantMember
             ? await deps.runtime.credentialStore(repo, grantMember).load()
             : grant.credentials
+          activationPhase = 'probe'
           const activated = await activateGenericPreset(
             repo,
             deps,
@@ -1300,15 +1359,41 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
                 (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
               grantedScopes: grant.grantedScopes,
               sharedOauthGrantId,
+              onPhase: (phase) => {
+                activationPhase = phase
+              },
+              // validateRestDraft normally normalizes read errors into DraftError.
+              // Observe the original cause here before that loss of information.
+              onProbeFailure: (failure) => {
+                const inner = airtableBatchTypeErrorDiagnostic(failure, 'probe')
+                if (inner && !reportedTypeError) {
+                  reportedTypeError = true
+                  console.error('[api] airtable.batch probe TypeError', inner)
+                }
+              },
             },
           )
           firstSourceId ??= activated.connection.id
           results.push({ baseId, tableId, status: 'connected', sourceId: activated.connection.id })
         } catch (error) {
+          // The per-row catch suppresses the global error logger. Capture the first
+          // unexpected TypeError's source location, never token/provider payload data.
+          const diagnostic = airtableBatchTypeErrorDiagnostic(error, activationPhase)
+          if (diagnostic && !reportedTypeError) {
+            reportedTypeError = true
+            console.error('[api] airtable.batch activation TypeError', diagnostic)
+          }
           // Core's normalized HttpError codes are explicitly safe diagnostic IDs.
           // Never expose arbitrary Error.message, token, provider response or raw fields.
           // Hiding MAPPING_INVALID / SOURCE_* here made all Airtable failures indistinguishable.
           const code = airtableBatchPublicErrorCode(error)
+          if (code === 'SOURCE_CONNECT_FAILED' && !reportedOpaqueFailure) {
+            reportedOpaqueFailure = true
+            console.error('[api] airtable.batch opaque failure', {
+              phase: activationPhase,
+              ...airtableBatchFailureClass(error),
+            })
+          }
           results.push({
             baseId,
             tableId,
@@ -1365,8 +1450,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         const progressAt = results.some((result) => result.status === 'connected')
           ? deps.now()
           : undefined
-        if (!await airtableSelections.release(selectionId, userId, progressAt, grant.reservationKey)) throw invalidSelection()
-      } else if (!await airtableSelections.commit(selectionId, userId, grant.reservationKey)) {
+        if (
+          !(await airtableSelections.release(selectionId, userId, progressAt, grant.reservationKey))
+        )
+          throw invalidSelection()
+      } else if (!(await airtableSelections.commit(selectionId, userId, grant.reservationKey))) {
         throw invalidSelection()
       }
       return c.json(
@@ -1842,6 +1930,8 @@ type GenericActivationOptions = {
   grantedScopes?: readonly string[]
   /** Internal server-generated Airtable OAuth token family, never client input. */
   sharedOauthGrantId?: string
+  onPhase?: (phase: 'probe' | 'persistence') => void
+  onProbeFailure?: (error: unknown) => void
 }
 
 async function activateGenericPreset(
@@ -1854,6 +1944,7 @@ async function activateGenericPreset(
   context: Record<string, string> = {},
   options: GenericActivationOptions = {},
 ): Promise<ActivatedSourceDto> {
+  options.onPhase?.('probe')
   const { preset, draft } = await probeGenericPreset(
     deps,
     provider,
@@ -1861,7 +1952,9 @@ async function activateGenericPreset(
     values,
     context,
     repo,
+    options.onProbeFailure,
   )
+  options.onPhase?.('persistence')
   return activateRestSource(repo, deps, {
     draft,
     secrets: {},
@@ -2029,6 +2122,7 @@ async function probeGenericPreset(
   values: Record<string, string>,
   context: Record<string, string>,
   repo: WorkspaceRepository,
+  onProbeFailure?: (error: unknown) => void,
 ) {
   const preset = oauthPreset(provider)
   if (!preset) throw exchangeFailed()
@@ -2043,7 +2137,13 @@ async function probeGenericPreset(
   // request budget; a per-consent 300ms pacer cannot protect two owners.
   const transport =
     provider === AIRTABLE_PROVIDER
-      ? { transport: airtableProbeTransport(repo, deps.restTransport ?? safeGetJson) }
+      ? {
+          transport: airtableProbeTransport(
+            repo,
+            deps.restTransport ?? safeGetJson,
+            onProbeFailure,
+          ),
+        }
       : deps.restTransport
         ? { transport: deps.restTransport }
         : {}
@@ -2067,6 +2167,7 @@ async function probeGenericPreset(
       now: deps.now,
       ...transport,
       ...(deps.oauthClients ? { oauthClients: deps.oauthClients } : {}),
+      ...(onProbeFailure ? { onValidationProbeError: onProbeFailure } : {}),
     },
   ).catch((error: unknown) => {
     if (error instanceof DraftError) {

@@ -49,6 +49,8 @@ export type ProbeOptions = {
   now?: () => Date
   /** Server-configured OAuth clients (their per-client headers apply to probe requests). */
   oauthClients?: OAuthClients
+  /** Server-side observability hook. The caller must sanitize any captured exception. */
+  onValidationProbeError?: (error: unknown, resourceKey: string) => void
 }
 
 const clientOptions = (config: RestConfig, options: ProbeOptions) => ({
@@ -263,6 +265,13 @@ export async function validateRestDraft(
         ? (await client.fetchPage(resource, credentials, null)).records
         : []
     } catch (error) {
+      // Keep evidence of the original failure before mapping it to a generic DraftError.
+      // This is internal-only; the callback must never expose raw errors to the client.
+      try {
+        options.onValidationProbeError?.(error, resource.key)
+      } catch {
+        /* diagnostic is best effort */
+      }
       const e = connectorErrorFromHttp(error)
       // Same rule as the sync: a skippable resource refused for missing read rights is sampled
       // as empty, so the source still connects and its other resources sync.

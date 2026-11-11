@@ -247,7 +247,12 @@ describe('paths and money', () => {
 describe('mapping prototype safety', () => {
   it('rejects dangerous REST resource keys before constructing mapping objects', () => {
     for (const key of ['__proto__', 'constructor', 'prototype']) {
-      const raw = JSON.parse(JSON.stringify({ __key: { label: { path: 'title' } } }).replace('"__key"', JSON.stringify(key)))
+      const raw = JSON.parse(
+        JSON.stringify({ __key: { label: { path: 'title' } } }).replace(
+          '"__key"',
+          JSON.stringify(key),
+        ),
+      )
       const mapped = parseFieldMaps(raw)
       expect(mapped.ok).toBe(false)
       if (!mapped.ok) expect(mapped.errors[`fieldMaps.${key}`]).toBe('INVALID_KEY')
@@ -262,7 +267,9 @@ describe('mapping prototype safety', () => {
   })
 
   it('preserves provider native status keys without altering object prototypes', () => {
-    const parsed = parseStatusMaps(JSON.parse('{"order":{"__proto__":"committed","constructor":"completed"}}'))
+    const parsed = parseStatusMaps(
+      JSON.parse('{"order":{"__proto__":"committed","constructor":"completed"}}'),
+    )
     expect(parsed.ok).toBe(true)
     if (!parsed.ok) return
     expect(Object.getPrototypeOf(parsed.value.order)).toBeNull()
@@ -513,6 +520,50 @@ describe('wizard probes and sync against a real HTTP API', () => {
     expect(sample.fields.map((f) => f.path)).toEqual(
       expect.arrayContaining(['id', 'money.value', 'money.code', 'state']),
     )
+  })
+
+  it('reports the normalized ConnectorError before the REST DraftError', async () => {
+    const original = new TypeError('provider raw value and bearer token are not public')
+    const observed: Array<{ error: unknown; resource: string }> = []
+    const input = {
+      connection: { baseUrl: 'https://erp.example.com/api', auth: { kind: 'bearer' } },
+      resources: [resource()],
+      secrets: { token: 'never-expose-test-only' },
+      fieldMaps: {},
+      statusMaps: {},
+    }
+    const options = {
+      policy: { allowlist: [] },
+      transport: async () => {
+        throw original
+      },
+      onValidationProbeError: (error: unknown, resourceKey: string) => {
+        observed.push({ error, resource: resourceKey })
+      },
+    }
+    await expect(validateRestDraft(input, options)).rejects.toMatchObject({
+      name: 'DraftError',
+      errors: { 'resources.orders': 'PROVIDER_UNAVAILABLE' },
+    })
+    expect(observed).toHaveLength(1)
+    expect(observed[0]?.resource).toBe('orders')
+    expect(observed[0]?.error).toMatchObject({
+      name: 'ConnectorError',
+      code: 'PROVIDER_UNAVAILABLE',
+    })
+
+    // Monitoring must not introduce new failure modes into otherwise identical activation.
+    await expect(
+      validateRestDraft(input, {
+        ...options,
+        onValidationProbeError: () => {
+          throw new Error('observer is unavailable')
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: 'DraftError',
+      errors: { 'resources.orders': 'PROVIDER_UNAVAILABLE' },
+    })
   })
 
   it('validates a draft against a fresh server-side sample', async () => {
