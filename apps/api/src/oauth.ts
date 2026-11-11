@@ -517,15 +517,29 @@ export function airtableBatchFailureClass(error: unknown): {
   kind: 'type_error' | 'draft_error' | 'http_error' | 'connector_error' | 'other'
   probeCode: string | null
 } {
-  const kind = error instanceof TypeError ? 'type_error' :
-    error instanceof DraftError ? 'draft_error' :
-    error instanceof HttpError ? 'http_error' :
-    isConnectorError(error) ? 'connector_error' : 'other'
+  const kind =
+    error instanceof TypeError
+      ? 'type_error'
+      : error instanceof DraftError
+        ? 'draft_error'
+        : error instanceof HttpError
+          ? 'http_error'
+          : isConnectorError(error)
+            ? 'connector_error'
+            : 'other'
   const code = error instanceof DraftError ? error.errors['resources.records'] : undefined
   const allowed = new Set([
-    'SYNC_FAILED', 'AUTH_INVALID', 'AUTH_EXPIRED', 'AUTH_REVOKED',
-    'AUTH_SCOPE_MISSING', 'PROVIDER_UNAVAILABLE', 'PROVIDER_SCHEMA_CHANGED',
-    'RATE_LIMITED', 'NETWORK', 'TIMEOUT', 'INVALID_JSON',
+    'SYNC_FAILED',
+    'AUTH_INVALID',
+    'AUTH_EXPIRED',
+    'AUTH_REVOKED',
+    'AUTH_SCOPE_MISSING',
+    'PROVIDER_UNAVAILABLE',
+    'PROVIDER_SCHEMA_CHANGED',
+    'RATE_LIMITED',
+    'NETWORK',
+    'TIMEOUT',
+    'INVALID_JSON',
   ])
   return { kind, probeCode: typeof code === 'string' && allowed.has(code) ? code : null }
 }
@@ -618,10 +632,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const limiter = new RateLimiter(deps.now, 30, 60_000)
   const googleSelections = new PendingGoogleAnalyticsSelections()
   const googleDiscoveries = new PendingGoogleAnalyticsDiscoveries()
-  const airtableSelections = new DurableAirtableSelections(
-    deps.runtime.store,
-    deps.runtime.vault,
-  )
+  const airtableSelections = new DurableAirtableSelections(deps.runtime.store, deps.runtime.vault)
   const metricaSelections = new PendingYandexMetricaSelections()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
@@ -1032,7 +1043,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       ).catch(() => {
         throw new HttpError(502, 'AIRTABLE_DISCOVERY_FAILED', 'errors.oauthExchangeFailed')
       })
-      if (!await airtableSelections.rememberTables(id, userId, baseId, tables, deps.now()))
+      if (!(await airtableSelections.rememberTables(id, userId, baseId, tables, deps.now())))
         throw invalidSelection()
     }
     return c.json({ selectionId: id, baseId, tables })
@@ -1141,7 +1152,8 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
             )
       }
       const activated = await settleConnectAttempt(repo, grant.attemptId, deps.now, activate, true)
-      if (!await airtableSelections.commit(selectionId, userId, grant.reservationKey)) throw invalidSelection()
+      if (!(await airtableSelections.commit(selectionId, userId, grant.reservationKey)))
+        throw invalidSelection()
       return c.json(
         {
           workspaceId: grant.workspaceId,
@@ -1265,9 +1277,15 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         let activationPhase: AirtableBatchActivationPhase = 'duplicate'
         // A large batch may take longer than the initial crash-recovery lease.
         // A lost fence must STOP the old owner from creating further sources.
-        if (!await airtableSelections.renewLease(
-          selectionId, userId, grant.reservationKey, deps.now(),
-        )) throw invalidSelection()
+        if (
+          !(await airtableSelections.renewLease(
+            selectionId,
+            userId,
+            grant.reservationKey,
+            deps.now(),
+          ))
+        )
+          throw invalidSelection()
         try {
           // The durable PostgreSQL unique index prevents races; this read also makes
           // the result truthful in memory/test stores and before probing a duplicate.
@@ -1341,7 +1359,9 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
                 (grant.tables[baseId]?.find((table) => table.id === tableId)?.name ?? 'Table'),
               grantedScopes: grant.grantedScopes,
               sharedOauthGrantId,
-              onPhase: (phase) => { activationPhase = phase },
+              onPhase: (phase) => {
+                activationPhase = phase
+              },
               // validateRestDraft normally normalizes read errors into DraftError.
               // Observe the original cause here before that loss of information.
               onProbeFailure: (failure) => {
@@ -1430,8 +1450,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
         const progressAt = results.some((result) => result.status === 'connected')
           ? deps.now()
           : undefined
-        if (!await airtableSelections.release(selectionId, userId, progressAt, grant.reservationKey)) throw invalidSelection()
-      } else if (!await airtableSelections.commit(selectionId, userId, grant.reservationKey)) {
+        if (
+          !(await airtableSelections.release(selectionId, userId, progressAt, grant.reservationKey))
+        )
+          throw invalidSelection()
+      } else if (!(await airtableSelections.commit(selectionId, userId, grant.reservationKey))) {
         throw invalidSelection()
       }
       return c.json(
