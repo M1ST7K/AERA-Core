@@ -2178,7 +2178,7 @@ function toMapping(row: typeof s.mappingProfiles.$inferSelect): MappingProfile {
   }
 }
 
-function mappingRow(
+export function mappingRow(
   workspaceId: string,
   profile: MappingProfile,
 ): typeof s.mappingProfiles.$inferInsert {
