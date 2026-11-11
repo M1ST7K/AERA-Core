@@ -37,8 +37,10 @@ import {
   MemoryInboxStore,
   DrizzleMailStore,
   DrizzleTelephonyExtensionStore,
+  DrizzleSellerProfileStore,
   MemoryMailStore,
   MemoryTelephonyExtensionStore,
+  MemorySellerProfileStore,
   MemoryCommerceBookStore,
   type CommerceBookStore,
   MemoryForecastSnapshotStore,
@@ -116,6 +118,7 @@ import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
+import { registerSellerProfileRoutes } from './commerce-seller'
 import type { MailTransport } from './mail-transport'
 import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
@@ -383,6 +386,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.telephonyFetch ? { fetcher: options.telephonyFetch } : {}),
   })
+  registerSellerProfileRoutes(app, { auth, store, sellers: new MemorySellerProfileStore(), now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
@@ -794,6 +798,12 @@ export async function bootstrapProductionApi(
     extensions: new DrizzleTelephonyExtensionStore(pg.db),
     live: liveCalls,
     crm: crmService,
+    now,
+  })
+  registerSellerProfileRoutes(app, {
+    auth,
+    store,
+    sellers: new DrizzleSellerProfileStore(pg.db),
     now,
   })
   registerCallFollowupRoutes(app, { auth, store, crm, now })

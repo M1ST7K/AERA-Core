@@ -22,6 +22,7 @@ import * as clientRiskSchema from './client-risk-schema'
 import * as inboxSchema from './inbox-schema'
 import * as mailSchema from './mail-schema'
 import * as telephonySchema from './telephony-schema'
+import * as sellerSchema from './seller-schema'
 
 export * from './schema'
 export * from './sales-schema'
@@ -85,6 +86,8 @@ export * from './mail-schema'
 export * from './mail-store'
 export * from './telephony-schema'
 export * from './telephony-store'
+export * from './seller-schema'
+export * from './seller-store'
 export const schema = {
   ...coreSchema,
   ...salesSchema,
@@ -103,6 +106,7 @@ export const schema = {
   ...inboxSchema,
   ...mailSchema,
   ...telephonySchema,
+  ...sellerSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))
