@@ -147,7 +147,10 @@ export class IntegrationRuntime {
       category: input.category ?? input.connector.categories[0] ?? 'other',
       capabilities: input.connector.capabilities,
       // A webhook endpoint is only provisioned, not ingesting data, until a verified delivery.
-      health: { status: input.connector.key === 'generic-webhook' ? 'pending' : 'syncing', errorCount: 0 },
+      health: {
+        status: input.connector.key === 'generic-webhook' ? 'pending' : 'syncing',
+        errorCount: 0,
+      },
       createdAt: at,
       ...(input.config ? { config: input.config } : {}),
     }
