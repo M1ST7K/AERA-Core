@@ -511,6 +511,24 @@ export function airtableBatchPublicErrorCode(error: unknown): string {
 /** Per-row batch failures bypass the API onError handler.
  * Retain a bounded, secret-free TypeError phase and source location, never its message or stack. */
 export type AirtableBatchActivationPhase = 'duplicate' | 'credentials' | 'probe' | 'persistence'
+
+/** No untrusted Error.name/message or provider response is included in logs. */
+export function airtableBatchFailureClass(error: unknown): {
+  kind: 'type_error' | 'draft_error' | 'http_error' | 'connector_error' | 'other'
+  probeCode: string | null
+} {
+  const kind = error instanceof TypeError ? 'type_error' :
+    error instanceof DraftError ? 'draft_error' :
+    error instanceof HttpError ? 'http_error' :
+    isConnectorError(error) ? 'connector_error' : 'other'
+  const code = error instanceof DraftError ? error.errors['resources.records'] : undefined
+  const allowed = new Set([
+    'SYNC_FAILED', 'AUTH_INVALID', 'AUTH_EXPIRED', 'AUTH_REVOKED',
+    'AUTH_SCOPE_MISSING', 'PROVIDER_UNAVAILABLE', 'PROVIDER_SCHEMA_CHANGED',
+    'RATE_LIMITED', 'NETWORK', 'TIMEOUT', 'INVALID_JSON',
+  ])
+  return { kind, probeCode: typeof code === 'string' && allowed.has(code) ? code : null }
+}
 export function airtableBatchTypeErrorDiagnostic(
   error: unknown,
   phase: AirtableBatchActivationPhase,
@@ -1233,6 +1251,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
     }> = []
     let firstSourceId: string | null = null
     let reportedTypeError = false
+    let reportedOpaqueFailure = false
     // The shared grant ID is stable across independently handled chunks and
     // retries; actual provider reads use the PostgreSQL per-base rate gate.
     const sharedOauthGrantId = grant.sharedOauthGrantId
@@ -1348,6 +1367,13 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           // Never expose arbitrary Error.message, token, provider response or raw fields.
           // Hiding MAPPING_INVALID / SOURCE_* here made all Airtable failures indistinguishable.
           const code = airtableBatchPublicErrorCode(error)
+          if (code === 'SOURCE_CONNECT_FAILED' && !reportedOpaqueFailure) {
+            reportedOpaqueFailure = true
+            console.error('[api] airtable.batch opaque failure', {
+              phase: activationPhase,
+              ...airtableBatchFailureClass(error),
+            })
+          }
           results.push({
             baseId,
             tableId,
