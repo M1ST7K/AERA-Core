@@ -14,6 +14,7 @@ import {
   type NormalizedEnvelopeOf,
   type RawConnectorEvent,
 } from '@aera/connector-sdk'
+import { parseTildaEvents } from './tilda'
 import {
   CAPABILITY_FOR_TYPE,
   defineCapabilities,
@@ -82,6 +83,8 @@ export function createGenericWebhookConnector(options: {
   entityTypes: GenericEntityType[]
   /** `hmac` (default) for senders that sign; `token` for no-code platforms (see the ADR). */
   verification?: WebhookVerification
+  /** Direct Tilda form webhook: authenticated raw provider payload, never an AERA event. */
+  payloadFormat?: 'tilda'
   /** The configured marketing events carry advertising spend (ADR-018). */
   adSpend?: boolean
 }): ConnectorDefinition {
@@ -132,7 +135,9 @@ export function createGenericWebhookConnector(options: {
         throw new ConnectorError('WEBHOOK_SIGNATURE_INVALID', 'No signing secret configured')
       if (options.verification === 'token') verifyWebhookToken(secret, request)
       else verifyWebhookSignature(secret, request)
-      return parseEvents(request.body)
+      return (options.payloadFormat === 'tilda'
+        ? parseTildaEvents(request.body, request.headers['content-type'], request.receivedAt)
+        : parseEvents(request.body))
         .filter((e) => options.entityTypes.includes(e.entity_type))
         .map((e) => ({
           providerEventId: e.event_id,

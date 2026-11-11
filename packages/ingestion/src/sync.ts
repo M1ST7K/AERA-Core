@@ -689,7 +689,13 @@ export async function processWebhook(
               (health.status === 'action_required' && connection.providerKey === 'generic-webhook'))
           ? 'healthy'
           : health.status
-    return { ...health, status, lastWebhookAt: now().toISOString() }
+    // An authenticated handshake, heartbeat, unsupported event or failed ingest
+    // is not evidence of provider data. Preserve the last proven accepted delivery.
+    return {
+      ...health,
+      status,
+      ...(stats.normalized > 0 ? { lastWebhookAt: now().toISOString() } : {}),
+    }
   })
   return stats
 }

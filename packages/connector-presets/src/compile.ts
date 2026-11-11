@@ -329,6 +329,20 @@ const HTTP_ACTION: Record<Integrator, Localized> = {
 
 /** Step-by-step instructions; the URL and token are shown separately, once, after creation. */
 export function integratorSteps(preset: IntegratorPreset, locale: 'ru' | 'en'): string[] {
+  if (preset.id === 'tilda')
+    return locale === 'ru'
+      ? [
+          'Создайте источник Tilda в AERA и сохраните выданные HTTPS-адрес и секрет: секрет отображается только один раз.',
+          'Tilda → Настройки сайта → Формы → Webhook: вставьте адрес AERA. В настройках API-ключа выберите способ HEADER, имя X-AERA-Token и значение — секрет AERA. Не включайте передачу cookies.',
+          'Подключите Webhook к формам, сохраните настройки и опубликуйте страницы. Не нужен Albato, Zapier или маркетплейс интеграций.',
+          'Отправьте настоящую тестовую заявку: ответ test=test проверяет адрес, но не означает, что AERA приняла реальные данные.',
+        ]
+      : [
+          'Create the Tilda source in AERA and save its HTTPS URL and one-time secret.',
+          'In Tilda Site Settings → Forms → Webhook, paste the AERA URL. Configure API key method HEADER, name X-AERA-Token and the AERA secret as its value. Do not enable cookies.',
+          'Attach the Webhook receiver to forms and publish the pages. No paid intermediary or marketplace registration is required.',
+          'Submit a real test form: the test=test handshake checks the endpoint only, not real data delivery.',
+        ]
   const names = preset.integrators.map((i) => INTEGRATOR_NAMES[i.id]).join(' / ')
   const triggers = preset.events
     .filter((event) => (event.sourceKind ?? 'trigger') === 'trigger')

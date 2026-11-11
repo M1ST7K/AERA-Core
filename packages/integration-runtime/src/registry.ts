@@ -394,6 +394,7 @@ export function createBuiltinConnectorRegistry(
         (type) => connection.capabilities[CAPABILITY_FOR_TYPE[type]],
       ),
       verification: connection.config?.['verification'] === 'token' ? 'token' : 'hmac',
+      ...(connection.config?.['template'] === 'tilda' ? { payloadFormat: 'tilda' as const } : {}),
       adSpend: connection.capabilities.adSpend === true,
     }),
   )
