@@ -529,6 +529,67 @@ describe('Ask Aera open questions and history', () => {
     })
   }
 
+  it('answers a question with an attached file through the model, once, and keeps only the file name', async () => {
+    const calls = stubModel('В файле 3 строки продаж.')
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const { app, meter, workspaceId } = await setup({ cloudRu: true, askHistory, role: 'owner' })
+    const response = await ask(app, workspaceId, {
+      // A recognized KPI question still goes to the model when a file is attached.
+      message: 'выручка за неделю',
+      locale: 'ru',
+      attachments: [{ name: 'продажи.csv', text: 'товар;сумма\nЧай;100\nКофе;200\nСахар;50' }],
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ kind: 'open', answer: 'В файле 3 строки продаж.' })
+    expect(calls).toHaveLength(1)
+    const user = calls[0]!.messages.at(-1)!
+    expect(user.role).toBe('user')
+    expect(user.content).toContain('<attached-file name="продажи.csv">')
+    expect(user.content).toContain('Кофе;200')
+    expect(meter.consumeCalls).toBe(1)
+    const saved = await askHistory.listSession(workspaceId, USER_ID, 'session_ask_aera', 10)
+    expect(saved[0]?.text).toBe('выручка за неделю\n\n📎 продажи.csv')
+    expect(JSON.stringify(saved)).not.toContain('Кофе;200')
+  })
+
+  it('rejects malformed or oversized attachments before spending quota', async () => {
+    stubModel('never')
+    const { app, meter, workspaceId } = await setup({ cloudRu: true, role: 'owner' })
+    for (const attachments of [
+      'file',
+      [{ name: '', text: 'x' }],
+      [{ name: 'a.txt', text: 'x'.repeat(30_001) }],
+      Array.from({ length: 4 }, (_, i) => ({ name: `${i}.txt`, text: 'x' })),
+    ]) {
+      const response = await ask(app, workspaceId, { message: 'что в файле?', locale: 'ru', attachments })
+      expect(response.status).toBe(400)
+    }
+    expect(meter.consumeCalls).toBe(0)
+  })
+
+  it('refuses a file question when the model is not configured instead of answering without the file', async () => {
+    const { app, meter, workspaceId } = await setup({ role: 'owner' })
+    const response = await ask(app, workspaceId, {
+      message: 'что в файле?',
+      locale: 'ru',
+      attachments: [{ name: 'a.txt', text: 'данные' }],
+    })
+    expect(response.status).toBe(503)
+    expect(meter.consumeCalls).toBe(0)
+  })
+
+  it('does not charge a file question when the model fails', async () => {
+    stubModel(null)
+    const { app, meter, workspaceId } = await setup({ cloudRu: true, role: 'owner' })
+    const response = await ask(app, workspaceId, {
+      message: 'что в файле?',
+      locale: 'ru',
+      attachments: [{ name: 'a.txt', text: 'данные' }],
+    })
+    expect(response.status).toBe(503)
+    expect(meter.consumeCalls).toBe(0)
+  })
+
   it('returns a recognized financial answer directly without exposing it to Cloud.ru', async () => {
     const calls = stubModel('Should never see a recognized KPI answer')
     const { app, workspaceId } = await setup({ cloudRu: true, role: 'owner' })

@@ -36,6 +36,8 @@ import {
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
+import { historyTextWithAttachments, parseAskAttachments } from './ask-aera-attachments'
+import { isExternalWriteRequest } from './external-write-policy'
 import type { AskProductFactsReader } from './ask-aera-product-facts'
 import { canRunAskReadTool, isAskReadTool, permittedAskReadTools, runAskReadTool } from './ask-aera-tools'
 import { validAskRecordAggregateArgs, type AskRecordAggregateArgs } from './ask-aera-data-tools'
@@ -753,11 +755,19 @@ export function registerEffectiveEntitlementRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { locale: 'INVALID' })
     const locale: AskAeraLocale = requestedLocale
     const askContext = parseAskAeraContext(body)
+    const attachments = parseAskAttachments(body)
+    // A question with files is always answered by the model from the files plus Core facts.
+    // Write requests and questions about the assistant itself keep their fixed Core answers.
+    const fileQuestion =
+      attachments.length > 0 && !isExternalWriteRequest(message) && !asksAboutAssistantOrigin(message)
+    if (fileQuestion && !cloudRu)
+      throw new HttpError(503, 'ASK_ATTACHMENTS_UNAVAILABLE', 'errors.aiRequestsUnavailable')
     // Product questions go to the model with real catalog/stock/sales facts when both the
     // model and the archive reader are available (user decision 11.11.2026).
     const modelAnswersProducts = Boolean(cloudRu && deps.askProductFacts)
 
-    const result = await answerWorkspaceQuestion({
+    // Deterministic answers spend a request themselves; a file question must not pay twice.
+    const result = fileQuestion ? null : await answerWorkspaceQuestion({
       modelAnswersProducts,
       repo,
       message,
@@ -784,28 +794,41 @@ export function registerEffectiveEntitlementRoutes(
     }
     await assertCurrentAskAccess()
 
-    if (result.state === 'meter-unavailable')
+    if (result?.state === 'meter-unavailable')
       throw new HttpError(503, 'AI_REQUEST_METER_UNAVAILABLE', 'errors.aiRequestsUnavailable')
-    if (result.state === 'limit')
+    if (result?.state === 'limit')
       throw new HttpError(429, 'AI_REQUEST_LIMIT_REACHED', 'errors.aiRequestLimitReached', {
         used: String(result.usage.used),
         limit: String(result.usage.limit),
         remaining: String(result.usage.remaining),
         periodEnd: result.usage.periodEnd,
       })
-    if (result.state === 'frozen')
+    if (result?.state === 'frozen')
       throw new HttpError(403, 'PRODUCT_ACCESS_BLOCKED', 'errors.productAccessBlocked')
-    if (result.state === 'not-found')
+    if (result?.state === 'not-found')
       throw new HttpError(
         404,
         result.code,
         result.code === 'BRIEF_NOT_FOUND' ? 'errors.briefNotFound' : 'errors.insightNotFound',
       )
+    // A file question has no deterministic Core answer; the model fills this in below.
+    const coreResponse: AskAeraResponseDto = result
+      ? result.response
+      : {
+          workspaceId: workspace.id,
+          recognized: true,
+          kind: 'open',
+          answer: '',
+          periodDays: null,
+          sources: [],
+          aiRequests: null,
+          context: { briefId: null, insightId: null, metricKeys: [], evidence: [] },
+        }
 
     // The owner can inspect an archive grant in AERA without consenting to
     // disclose that inventory to a third-party language model.
     const isArchiveScopeAnswer =
-      moyskladScopeQuestion(message) !== null && result.response.kind === 'open'
+      moyskladScopeQuestion(message) !== null && coreResponse.kind === 'open'
     const archiveAnswerFromHistory =
       /Владелец AERA разрешил архивное чтение|Сохранённые строки \/ число, сообщённое API|Страницы прочитаны до конца для \d+ из \d+|Owner approved archive reads|Stored rows \/ API-reported totals/iu
     // Only prior free-form Q/A pairs may be reused by the model. The old
@@ -855,7 +878,8 @@ export function registerEffectiveEntitlementRoutes(
             userId,
             sessionId,
             role: 'user',
-            text: message,
+            // History keeps the file names, never the file content.
+            text: historyTextWithAttachments(message, attachments),
             kind: null,
             createdAt: at.toISOString(),
           },
@@ -883,23 +907,23 @@ export function registerEffectiveEntitlementRoutes(
 
     // Security response is server-authoritative. No LLM is allowed to rewrite,
     // weaken or imply execution of an unconfirmed external CRM operation.
-    if (result.response.kind === 'confirmation_required')
-      return c.json<AskAeraResponseDto>(await remember(result.response))
+    if (coreResponse.kind === 'confirmation_required')
+      return c.json<AskAeraResponseDto>(await remember(coreResponse))
 
     // Scope/grant answers remain first-party only; never rewrite them with a model.
-    if (moyskladScopeQuestion(message) && result.response.kind === 'open')
-      return c.json<AskAeraResponseDto>(await remember(result.response))
+    if (!fileQuestion && moyskladScopeQuestion(message) && coreResponse.kind === 'open')
+      return c.json<AskAeraResponseDto>(await remember(coreResponse))
 
     // The coverage verdict must remain deterministic: asking a model to improvise
     // a ranking from generic revenue/deal counts would reintroduce the iPhone bug.
-    if (isProductSalesRankingQuestion(message) && result.response.kind === 'open')
-      return c.json<AskAeraResponseDto>(await remember(result.response))
+    if (!fileQuestion && isProductSalesRankingQuestion(message) && coreResponse.kind === 'open')
+      return c.json<AskAeraResponseDto>(await remember(coreResponse))
 
     if (asksAboutAssistantOrigin(message))
       // The provider and model behind AERA are confidential; this answer never reaches a model.
       return c.json<AskAeraResponseDto>(
         await remember({
-          ...result.response,
+          ...coreResponse,
           recognized: true,
           kind: 'help',
           answer: assistantIdentityAnswer(locale),
@@ -908,7 +932,7 @@ export function registerEffectiveEntitlementRoutes(
         }),
       )
 
-    if (cloudRu && result.response.kind === 'help' && !result.response.recognized) {
+    if (cloudRu && (fileQuestion || (coreResponse.kind === 'help' && !coreResponse.recognized))) {
       // Free-form question: answered by the model from verified Core facts. The quota is spent
       // only after the model has answered, so a provider failure never costs the customer.
       const at = now()
@@ -940,12 +964,13 @@ export function registerEffectiveEntitlementRoutes(
           locale,
           config: cloudRu,
           onUsage: recordAskSpend(workspace.id, at),
+          ...(fileQuestion ? { attachments } : {}),
         })
         await assertCurrentAskAccess()
         const quota = await deps.aiRequests.consume(workspace.id, at)
         return c.json<AskAeraResponseDto>(
           await remember({
-            ...result.response,
+            ...coreResponse,
             recognized: true,
             kind: 'open',
             answer,
@@ -962,7 +987,10 @@ export function registerEffectiveEntitlementRoutes(
           '[ask-aera] Cloud.ru open answer failed; using semantic help:',
           error instanceof Error ? error.message : error,
         )
-        return c.json<AskAeraResponseDto>(await remember(result.response))
+        // There is no Core answer to fall back to for a question about attached files.
+        if (fileQuestion)
+          throw new HttpError(503, 'ASK_ATTACHMENTS_UNAVAILABLE', 'errors.aiRequestsUnavailable')
+        return c.json<AskAeraResponseDto>(await remember(coreResponse))
       }
     }
 
@@ -970,6 +998,6 @@ export function registerEffectiveEntitlementRoutes(
     // Core outputs. Their free-text labels may contain personal data. Never
     // transmit these answers as "factualAnswer" in a second Cloud.ru call
     // without an independently approved AI-use purpose and field-level gate.
-    return c.json<AskAeraResponseDto>(await remember(result.response))
+    return c.json<AskAeraResponseDto>(await remember(coreResponse))
   })
 }
