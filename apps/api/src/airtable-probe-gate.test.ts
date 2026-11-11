@@ -20,15 +20,19 @@ describe('Airtable OAuth probes use the same distributed base budget as the work
       },
     }
     const upstream: RestTransport = vi.fn(async () => ({
-      status: 200, headers: {}, body: { records: [] }, durationMs: 1, bytes: 14,
+      status: 200,
+      headers: {},
+      body: { records: [] },
+      durationMs: 1,
+      bytes: 14,
     }))
     const transport = airtableProbeTransport(repo, upstream)
     await transport(request('https://api.airtable.com/v0/app11111111111111/tbl11111111111111'))
-    await transport(request('https://api.airtable.com/v0/app11111111111111/tbl22222222222222?limit=1'))
+    await transport(
+      request('https://api.airtable.com/v0/app11111111111111/tbl22222222222222?limit=1'),
+    )
     await transport(request('https://api.airtable.com/v0/app22222222222222/tbl22222222222222'))
-    expect(bases).toEqual([
-      'app11111111111111', 'app11111111111111', 'app22222222222222',
-    ])
+    expect(bases).toEqual(['app11111111111111', 'app11111111111111', 'app22222222222222'])
     expect(upstream).toHaveBeenCalledTimes(3)
   })
 
@@ -42,7 +46,9 @@ describe('Airtable OAuth probes use the same distributed base budget as the work
       throw original
     }
     const url = request('https://api.airtable.com/v0/app11111111111111/tbl11111111111111')
-    const observed = airtableProbeTransport(repo, upstream, (error) => { seen.push(error) })
+    const observed = airtableProbeTransport(repo, upstream, (error) => {
+      seen.push(error)
+    })
     await expect(observed(url)).rejects.toBe(original)
     expect(seen).toEqual([original])
     // A diagnostics outage cannot swallow, replace, or retry the provider error.
@@ -61,7 +67,11 @@ describe('Airtable OAuth probes use the same distributed base budget as the work
       },
     }
     const upstream: RestTransport = vi.fn(async () => ({
-      status: 429, headers: {}, body: null, durationMs: 1, bytes: 0,
+      status: 429,
+      headers: {},
+      body: null,
+      durationMs: 1,
+      bytes: 0,
     }))
     const transport = airtableProbeTransport(repo, upstream)
     for (const url of [
