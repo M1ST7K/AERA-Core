@@ -13,7 +13,7 @@ const object = (value: unknown): Record<string, unknown> | null =>
     : null
 
 const id = (value: unknown): string | null =>
-  typeof value === 'string' && value.length > 0 && value.length <= 180 && value.trim() === value
+  typeof value === 'string' && /^[A-Za-z0-9:._-]{1,180}$/.test(value)
     ? value
     : null
 
@@ -77,21 +77,25 @@ export function parseTildaEvents(
       fields['amount'] = amount
       fields['currency'] = currency
     }
-    return [{
-      event_id: 'tilda:order:' + orderId,
-      occurred_at: receivedAt,
-      entity_type: 'order',
-      operation: 'created',
-      external_id: orderId,
-      fields,
-    }]
+    return [
+      {
+        event_id: 'tilda:order:' + orderId,
+        occurred_at: receivedAt,
+        entity_type: 'order',
+        operation: 'created',
+        external_id: orderId,
+        fields,
+      },
+    ]
   }
-  return [{
-    event_id: 'tilda:lead:' + transactionId,
-    occurred_at: receivedAt,
-    entity_type: 'lead',
-    operation: 'created',
-    external_id: transactionId!,
-    fields,
-  }]
+  return [
+    {
+      event_id: 'tilda:lead:' + transactionId,
+      occurred_at: receivedAt,
+      entity_type: 'lead',
+      operation: 'created',
+      external_id: transactionId!,
+      fields,
+    },
+  ]
 }
