@@ -684,7 +684,8 @@ export async function processWebhook(
     const status =
       stats.failed > 0
         ? 'degraded'
-        : stats.normalized > 0 && (health.status === 'syncing' ||
+        : stats.normalized > 0 &&
+            (health.status === 'syncing' ||
               (health.status === 'action_required' && connection.providerKey === 'generic-webhook'))
           ? 'healthy'
           : health.status
