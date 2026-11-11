@@ -675,7 +675,7 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
     })
   })
 
-  it('keeps a provisioned generic webhook pending until an authenticated event is normalized', async () => {
+  it('keeps a generic webhook unverified until an authenticated event is normalized', async () => {
     const s = await setup([])
     const provider = new FakeProvider({ accountName: 'tilda-standin', clock: () => NOW })
     provider.issueToken('t')
@@ -692,7 +692,7 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
       actorId: 'u',
     })
     expect((await s.repo.getConnection('unverified_webhook'))?.health).toMatchObject({
-      status: 'pending',
+      status: 'action_required',
       errorCount: 0,
     })
     provider.upsert('order', 'O1', { state: 'NEW', sum: 10, currency: 'RUB' })
@@ -703,7 +703,7 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
         body: request!.body.replace('NEW', 'DONE'),
       }),
     ).rejects.toMatchObject({ code: 'WEBHOOK_SIGNATURE_INVALID' })
-    expect((await s.repo.getConnection('unverified_webhook'))?.health.status).toBe('pending')
+    expect((await s.repo.getConnection('unverified_webhook'))?.health.status).toBe('action_required')
 
     const stats = await s.runtime.webhook(s.repo, 'unverified_webhook', request!)
     expect(stats.normalized).toBeGreaterThan(0)
