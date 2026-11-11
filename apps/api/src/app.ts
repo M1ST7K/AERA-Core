@@ -358,6 +358,7 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['PATCH', /^\/inbox(\/|$)/],
   ['DELETE', /^\/inbox(\/|$)/],
   ['POST', /^\/mail(\/|$)/],
+  ['PUT', /^\/sales-plans$/],
   ['DELETE', /^\/mail(\/|$)/],
   ['POST', /^\/telephony\/call$/],
   ['PUT', /^\/telephony\/extensions(\/|$)/],

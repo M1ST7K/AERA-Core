@@ -39,6 +39,8 @@ import {
   DrizzleTelephonyExtensionStore,
   DrizzleSellerProfileStore,
   MemoryMailStore,
+  DrizzleSalesPlanStore,
+  MemorySalesPlanStore,
   MemoryTelephonyExtensionStore,
   MemorySellerProfileStore,
   MemoryCommerceBookStore,
@@ -117,6 +119,7 @@ import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-bo
 import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
+import { registerSalesPlanRoutes } from './sales-plans'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import { registerSellerProfileRoutes } from './commerce-seller'
 import type { MailTransport } from './mail-transport'
@@ -364,6 +367,13 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.inbox?.publicBaseUrl ? { publicBaseUrl: options.inbox.publicBaseUrl } : {}),
     ...(options.inbox?.adapters ? { adapters: options.inbox.adapters } : {}),
+  })
+  registerSalesPlanRoutes(app, {
+    auth,
+    store,
+    plans: new MemorySalesPlanStore(),
+    crm: crmService,
+    now,
   })
   registerMailRoutes(app, {
     auth,
@@ -779,6 +789,13 @@ export async function bootstrapProductionApi(
     crm: crmService,
     now,
     ...(options.inboxPublicBaseUrl ? { publicBaseUrl: options.inboxPublicBaseUrl } : {}),
+  })
+  registerSalesPlanRoutes(app, {
+    auth,
+    store,
+    plans: new DrizzleSalesPlanStore(pg.db),
+    crm: crmService,
+    now,
   })
   const prodMail = registerMailRoutes(app, {
     auth,

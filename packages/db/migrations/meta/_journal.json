@@ -652,6 +652,13 @@
       "when": 1794312006000,
       "tag": "0092_seller_profiles",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1794312007000,
+      "tag": "0093_sales_plans",
+      "breakpoints": true
     }
   ]
 }
