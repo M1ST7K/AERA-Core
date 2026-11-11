@@ -543,7 +543,7 @@ describe('wizard probes and sync against a real HTTP API', () => {
     }
     await expect(validateRestDraft(input, options)).rejects.toMatchObject({
       name: 'DraftError',
-      errors: { 'resources.orders': 'SYNC_FAILED' },
+      errors: { 'resources.orders': 'PROVIDER_UNAVAILABLE' },
     })
     expect(observed).toEqual([{ error: original, resource: 'orders' }])
 
@@ -557,7 +557,7 @@ describe('wizard probes and sync against a real HTTP API', () => {
       }),
     ).rejects.toMatchObject({
       name: 'DraftError',
-      errors: { 'resources.orders': 'SYNC_FAILED' },
+      errors: { 'resources.orders': 'PROVIDER_UNAVAILABLE' },
     })
   })
 
