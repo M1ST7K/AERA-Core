@@ -124,7 +124,7 @@ describe('shared inbox', () => {
     const list = await call('GET', '/inbox/conversations')
     expect(list.status).toBe(200)
     expect(list.body.unread).toBe(2)
-    const [conversation] = list.body.conversations as Json[]
+    const conversation = (list.body.conversations as Json[])[0]!
     expect(conversation.title).toBe('Анна Петрова')
     expect(conversation.lastMessagePreview).toBe('Есть доставка?')
     expect(conversation.provider).toBe('telegram_bot')
@@ -169,7 +169,9 @@ describe('shared inbox', () => {
   it('keeps a failed send visible and does not mark it as delivered', async () => {
     const channel = await connect()
     await deliver(channel.id, telegramUpdate(1, 'Привет'))
-    const [conversation] = (await call('GET', '/inbox/conversations')).body.conversations as Json[]
+    const conversation = (
+      (await call('GET', '/inbox/conversations')).body.conversations as Json[]
+    )[0]!
     fake.nextSend = { state: 'failed', error: 'BLOCKED_BY_USER' }
     const reply = await call('POST', `/inbox/conversations/${conversation.id}/messages`, {
       text: 'Ответ',
@@ -184,7 +186,9 @@ describe('shared inbox', () => {
   it('validates assignment, closing and removal; removed channels stop receiving', async () => {
     const channel = await connect()
     await deliver(channel.id, telegramUpdate(1, 'Привет'))
-    const [conversation] = (await call('GET', '/inbox/conversations')).body.conversations as Json[]
+    const conversation = (
+      (await call('GET', '/inbox/conversations')).body.conversations as Json[]
+    )[0]!
     expect(
       (await call('PATCH', `/inbox/conversations/${conversation.id}`, { assigneeUserId: 'nobody' }))
         .status,

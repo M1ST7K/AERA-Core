@@ -36,7 +36,9 @@ import {
   DrizzleInboxStore,
   MemoryInboxStore,
   DrizzleMailStore,
+  DrizzleTelephonyExtensionStore,
   MemoryMailStore,
+  MemoryTelephonyExtensionStore,
   MemoryCommerceBookStore,
   type CommerceBookStore,
   MemoryForecastSnapshotStore,
@@ -113,6 +115,7 @@ import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-bo
 import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
+import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import type { MailTransport } from './mail-transport'
 import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
@@ -189,6 +192,8 @@ export type BootstrapOptions = {
   }
   /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
   mailTransport?: MailTransport
+  /** Telephony: test fetch for MANGO OFFICE call control. */
+  telephonyFetch?: typeof fetch
   /** Replaces the Bot API call for report deliveries (tests). */
   reportSender?: TelegramReportSender
   buildSha?: string
@@ -366,6 +371,18 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.mailTransport ? { transport: options.mailTransport } : {}),
   })
+  const liveCalls = new LiveCallRegistry()
+  registerTelephonyRoutes(app, {
+    auth,
+    store,
+    profiles,
+    runtime,
+    extensions: new MemoryTelephonyExtensionStore(),
+    live: liveCalls,
+    crm: crmService,
+    now,
+    ...(options.telephonyFetch ? { fetcher: options.telephonyFetch } : {}),
+  })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
@@ -528,7 +545,17 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
         : {}),
     })
   }
-  return { app, runtime, auth, registry, dataset, reports, telegramStore, syncIdle: () => drain }
+  return {
+    app,
+    runtime,
+    auth,
+    registry,
+    dataset,
+    reports,
+    telegramStore,
+    liveCalls,
+    syncIdle: () => drain,
+  }
 }
 
 export type ProductionApiConfig = {
@@ -758,6 +785,17 @@ export async function bootstrapProductionApi(
     now,
   })
   const stopMailSync = startMailSyncScheduler(prodMail.syncAll)
+  const liveCalls = new LiveCallRegistry()
+  registerTelephonyRoutes(app, {
+    auth,
+    store,
+    profiles,
+    runtime,
+    extensions: new DrizzleTelephonyExtensionStore(pg.db),
+    live: liveCalls,
+    crm: crmService,
+    now,
+  })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
@@ -1062,6 +1100,7 @@ export async function bootstrapProductionApi(
     runtime,
     auth,
     registry,
+    liveCalls,
     close: async () => {
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()

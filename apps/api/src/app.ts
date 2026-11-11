@@ -359,6 +359,8 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['DELETE', /^\/inbox(\/|$)/],
   ['POST', /^\/mail(\/|$)/],
   ['DELETE', /^\/mail(\/|$)/],
+  ['POST', /^\/telephony\/call$/],
+  ['PUT', /^\/telephony\/extensions(\/|$)/],
   ['PATCH', /^\/crm(\/|$)/],
   ['DELETE', /^\/crm(\/|$)/],
   ['POST', /^\/service(\/|$)/],
@@ -438,8 +440,10 @@ export function createApp(options: ApiOptions) {
   app.use('*', async (c, next) => {
     if (c.req.method === 'POST' && /\/(imports|attachments)$/.test(c.req.path)) return next()
     return bodyLimit({
-      maxSize: c.req.method === 'POST' && /\/ask-aera\/voice\/transcribe$/.test(c.req.path)
-        ? ASK_VOICE_MAX_BYTES : 256 * 1024,
+      maxSize:
+        c.req.method === 'POST' && /\/ask-aera\/voice\/transcribe$/.test(c.req.path)
+          ? ASK_VOICE_MAX_BYTES
+          : 256 * 1024,
       onError: () => {
         throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge')
       },
@@ -501,18 +505,26 @@ export function createApp(options: ApiOptions) {
             .split('\n')
             .slice(1, 6)
             .flatMap((frame) => {
-              const location = frame.match(/([A-Za-z0-9_.-]+\.(?:[cm]?js|ts)):(\d{1,7}):(\d{1,7})\)?\s*$/)
+              const location = frame.match(
+                /([A-Za-z0-9_.-]+\.(?:[cm]?js|ts)):(\d{1,7}):(\d{1,7})\)?\s*$/,
+              )
               return location ? [location.slice(1).join(':')] : []
             })
             .join(',')
         : ''
     const path = c.req.path
     const knownRoute =
-      path === '/v1/sources/oauth/airtable/select-batch' ? 'airtable.batch' :
-      path === '/v1/sources/oauth/airtable/select' ? 'airtable.select' :
-      path === '/v1/sources/oauth/airtable/complete' ? 'airtable.complete' :
-      path.startsWith('/v1/sources/oauth/airtable/discovery/') ? 'airtable.discovery' :
-      path === '/v1/sources/oauth/yandex-direct/complete' ? 'direct.complete' : ''
+      path === '/v1/sources/oauth/airtable/select-batch'
+        ? 'airtable.batch'
+        : path === '/v1/sources/oauth/airtable/select'
+          ? 'airtable.select'
+          : path === '/v1/sources/oauth/airtable/complete'
+            ? 'airtable.complete'
+            : path.startsWith('/v1/sources/oauth/airtable/discovery/')
+              ? 'airtable.discovery'
+              : path === '/v1/sources/oauth/yandex-direct/complete'
+                ? 'direct.complete'
+                : ''
     console.error(
       `[api] ${requestId} unhandled`,
       err instanceof Error ? err.name : 'unknown',
@@ -1247,7 +1259,8 @@ export function createApp(options: ApiOptions) {
       ...(options.askMoyskladNative ? { askNativeStore: options.askMoyskladNative } : {}),
       runtime: options.runtime,
       restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
-      now, access,
+      now,
+      access,
       ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     })
   }

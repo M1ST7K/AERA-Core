@@ -23,6 +23,7 @@ import {
   mangoRecordingRef,
   parseMangoNotification,
   probeMangoCredentials,
+  type MangoCallState,
   type MangoCallSummary,
   type MangoNotification,
 } from './mango-office'
@@ -103,7 +104,7 @@ async function manageAccess(c: Context<Env>, auth: AuthService, runtime: Integra
   return { userId, workspaceId, repo: await runtime.store.forWorkspace(workspaceId) }
 }
 
-async function upsertMangoConnection(input: {
+export async function upsertMangoConnection(input: {
   runtime: IntegrationRuntime
   workspaceId: string
   actorId: string
@@ -264,6 +265,8 @@ export function registerMangoCallAnalysisRoutes(
     callAnalysis: CallAnalysisStore
     now?: () => Date
     fetcher?: typeof fetch
+    /** Receives live call states for the incoming-call pop-up. */
+    live?: { record(workspaceId: string, event: MangoCallState): void }
   },
 ) {
   const now = deps.now ?? (() => new Date())
@@ -342,6 +345,10 @@ export function registerMangoCallAnalysisRoutes(
 
     if (notification.kind === 'ignored') {
       return c.json({ accepted: true, logged: false, reason: notification.reason }, 202)
+    }
+    if (notification.kind === 'call') {
+      deps.live?.record(workspaceId, notification.event)
+      return c.json({ accepted: true, live: Boolean(deps.live) }, 202)
     }
     if (notification.kind === 'summary') {
       const result = await logMangoCall(repo, connectionId, notification.event, now())

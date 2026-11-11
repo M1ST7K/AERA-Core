@@ -253,6 +253,7 @@ if (config.mode === 'production') {
     runtime,
     db: machineDb.db,
     callAnalysis: callStore,
+    live: ctx.liveCalls,
   })
   const callScheduler = startCallAnalysisScheduler({
     store: callStore,
