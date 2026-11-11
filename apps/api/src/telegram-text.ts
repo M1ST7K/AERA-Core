@@ -791,11 +791,33 @@ export function composeInsightList(analysis: WorkspaceAnalysis, lang: Lang = 'ru
   ].join('\n')
 }
 
+/** A generated generic webhook is not proof that a named external system is connected.
+ * Only an authenticated, accepted delivery proves activity on the endpoint. */
+function evidenceBasedSourceStatus(connection: Connection, lang: Lang): string {
+  if (connection.providerKey !== 'generic-webhook')
+    return connectionStatusLabel(connection.health.status, lang)
+  if (
+    ['degraded', 'rate_limited'].includes(connection.health.status) ||
+    (connection.health.status === 'action_required' && connection.health.lastWebhookAt)
+  )
+    return connectionStatusLabel(connection.health.status, lang)
+  return connection.health.lastWebhookAt
+    ? pick(
+        lang,
+        'вебхук получает события; система-отправитель не подтверждена',
+        'webhook receives events; sending system not verified',
+      )
+    : pick(
+        lang,
+        'вебхук создан; поступление событий не подтверждено',
+        'webhook created; no verified event delivery',
+      )
+}
+
 export function composeSources(connections: readonly Connection[], lang: Lang = 'ru'): string {
   const active = connections.filter((c) => c.health.status !== 'disconnected')
   const lines = active.map(
-    (c) =>
-      `${escapeHtml(c.displayName)} — ${escapeHtml(connectionStatusLabel(c.health.status, lang))}`,
+    (c) => `${escapeHtml(c.displayName)} — ${escapeHtml(evidenceBasedSourceStatus(c, lang))}`,
   )
   return [
     pick(lang, '<b>Подключённые системы</b>', '<b>Connected systems</b>'),

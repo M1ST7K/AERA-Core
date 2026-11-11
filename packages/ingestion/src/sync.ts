@@ -676,7 +676,21 @@ export async function processWebhook(
   const ctx = await contextFor(deps, connection)
   const events = await connector.handleWebhook(ctx, request)
   const stats = await ingestEvents({ repo, connection, connector, now, newId: deps.newId }, events)
-  await updateHealth(repo, connection, now, (h) => ({ ...h, lastWebhookAt: now().toISOString() }))
+  // Authenticating a webhook is not the same as accepting data. A heartbeat,
+  // unsupported entity or failed normalization must never become a healthy source.
+  // Preserve disconnects even when an in-flight delivery finishes after removal.
+  await updateHealth(repo, connection, now, (health) => {
+    if (health.status === 'disconnected') return health
+    const status =
+      stats.failed > 0
+        ? 'degraded'
+        : stats.normalized > 0 &&
+            (health.status === 'syncing' ||
+              (health.status === 'action_required' && connection.providerKey === 'generic-webhook'))
+          ? 'healthy'
+          : health.status
+    return { ...health, status, lastWebhookAt: now().toISOString() }
+  })
   return stats
 }
 

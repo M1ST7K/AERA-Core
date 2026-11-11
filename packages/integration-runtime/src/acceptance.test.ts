@@ -675,6 +675,46 @@ describe('MVP acceptance — security (blueprint §57, §58, §128)', () => {
     })
   })
 
+  it('keeps a generic webhook unverified until an authenticated event is normalized', async () => {
+    const s = await setup([])
+    const provider = new FakeProvider({ accountName: 'tilda-standin', clock: () => NOW })
+    provider.issueToken('t')
+    const connector = {
+      ...createMockCommerceConnector(provider),
+      key: 'generic-webhook',
+    }
+    await s.runtime.addConnection(s.repo, {
+      id: 'unverified_webhook',
+      connector,
+      kind: 'auxiliary',
+      displayName: 'Tilda',
+      credentials: { accessToken: 't', webhookSecret: provider.webhookSecret },
+      actorId: 'u',
+    })
+    expect((await s.repo.getConnection('unverified_webhook'))?.health).toMatchObject({
+      status: 'action_required',
+      errorCount: 0,
+    })
+    provider.upsert('order', 'O1', { state: 'NEW', sum: 10, currency: 'RUB' })
+    const [request] = provider.drainWebhooks()
+    await expect(
+      s.runtime.webhook(s.repo, 'unverified_webhook', {
+        ...request!,
+        body: request!.body.replace('NEW', 'DONE'),
+      }),
+    ).rejects.toMatchObject({ code: 'WEBHOOK_SIGNATURE_INVALID' })
+    expect((await s.repo.getConnection('unverified_webhook'))?.health.status).toBe(
+      'action_required',
+    )
+
+    const stats = await s.runtime.webhook(s.repo, 'unverified_webhook', request!)
+    expect(stats.normalized).toBeGreaterThan(0)
+    expect((await s.repo.getConnection('unverified_webhook'))?.health).toMatchObject({
+      status: 'healthy',
+      lastWebhookAt: NOW.toISOString(),
+    })
+  })
+
   it('enforces the 3 business-source limit server-side while auxiliary sources stay free', async () => {
     const s = await setup(['crm', 'commerce', 'booking', 'tracking'])
     const provider = new FakeProvider({ accountName: 'fourth' })

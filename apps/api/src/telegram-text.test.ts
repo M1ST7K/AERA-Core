@@ -175,6 +175,35 @@ describe('telegram: digest and alerts', () => {
     expect(composeSources(analysis.connections)).not.toMatch(/\b(healthy|degraded|syncing)\b/)
   })
 
+  it('does not present a generated Tilda/generic webhook endpoint as a working integration', () => {
+    const source = {
+      ...analysis.connections[0]!,
+      providerKey: 'generic-webhook',
+      displayName: 'Tilda',
+      health: { status: 'syncing' as const, errorCount: 0 },
+    }
+    const pending = composeSources([source])
+    expect(pending).toContain('вебхук создан; поступление событий не подтверждено')
+    expect(pending).not.toContain('загружает данные')
+    expect(composeSources([source], 'en')).toContain('no verified event delivery')
+
+    const delivered = {
+      ...source,
+      health: {
+        ...source.health,
+        status: 'healthy' as const,
+        lastWebhookAt: '2026-11-11T06:50:00.000Z',
+      },
+    }
+    expect(composeSources([delivered])).toContain('система-отправитель не подтверждена')
+    expect(composeSources([delivered])).not.toContain('в порядке')
+    expect(
+      composeSources([
+        { ...source, health: { ...source.health, status: 'disconnected' as const } },
+      ]),
+    ).not.toContain('Tilda')
+  })
+
   it('escapes provider-controlled text', () => {
     const insight = {
       ...analysis.insights[0]!,
