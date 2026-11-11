@@ -247,7 +247,12 @@ describe('paths and money', () => {
 describe('mapping prototype safety', () => {
   it('rejects dangerous REST resource keys before constructing mapping objects', () => {
     for (const key of ['__proto__', 'constructor', 'prototype']) {
-      const raw = JSON.parse(JSON.stringify({ __key: { label: { path: 'title' } } }).replace('"__key"', JSON.stringify(key)))
+      const raw = JSON.parse(
+        JSON.stringify({ __key: { label: { path: 'title' } } }).replace(
+          '"__key"',
+          JSON.stringify(key),
+        ),
+      )
       const mapped = parseFieldMaps(raw)
       expect(mapped.ok).toBe(false)
       if (!mapped.ok) expect(mapped.errors[`fieldMaps.${key}`]).toBe('INVALID_KEY')
@@ -262,7 +267,9 @@ describe('mapping prototype safety', () => {
   })
 
   it('preserves provider native status keys without altering object prototypes', () => {
-    const parsed = parseStatusMaps(JSON.parse('{"order":{"__proto__":"committed","constructor":"completed"}}'))
+    const parsed = parseStatusMaps(
+      JSON.parse('{"order":{"__proto__":"committed","constructor":"completed"}}'),
+    )
     expect(parsed.ok).toBe(true)
     if (!parsed.ok) return
     expect(Object.getPrototypeOf(parsed.value.order)).toBeNull()
@@ -527,7 +534,9 @@ describe('wizard probes and sync against a real HTTP API', () => {
     }
     const options = {
       policy: { allowlist: [] },
-      transport: async () => { throw original },
+      transport: async () => {
+        throw original
+      },
       onValidationProbeError: (error: unknown, resourceKey: string) => {
         observed.push({ error, resource: resourceKey })
       },
@@ -539,10 +548,14 @@ describe('wizard probes and sync against a real HTTP API', () => {
     expect(observed).toEqual([{ error: original, resource: 'orders' }])
 
     // Monitoring must not introduce new failure modes into otherwise identical activation.
-    await expect(validateRestDraft(input, {
-      ...options,
-      onValidationProbeError: () => { throw new Error('observer is unavailable') },
-    })).rejects.toMatchObject({
+    await expect(
+      validateRestDraft(input, {
+        ...options,
+        onValidationProbeError: () => {
+          throw new Error('observer is unavailable')
+        },
+      }),
+    ).rejects.toMatchObject({
       name: 'DraftError',
       errors: { 'resources.orders': 'SYNC_FAILED' },
     })
