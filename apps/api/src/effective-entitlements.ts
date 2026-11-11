@@ -50,7 +50,7 @@ import {
 } from './ask-aera-source-native'
 import { parseRestConfig, REST_CONNECTOR_KEY } from '@aera/connector-rest'
 import { ASK_SOURCE_NATIVE_MAX_DAYS, ASK_SOURCE_NATIVE_PURPOSE } from '@aera/domain'
-import type { DrizzleAskSourceNativeStore } from '@aera/db'
+import type { DrizzleAskMoyskladNativeStore, DrizzleAskSourceNativeStore } from '@aera/db'
 import {
   validAskFieldConsentBody,
   validAskFieldInspectArgs,
@@ -96,7 +96,7 @@ export type EffectiveEntitlementRouteDeps = {
   /** First-party per-record field read with separate owner grant and audit. */
   askFieldReader?: AskFieldReadReader
   /** OFF unless owner-consented encrypted MoySklad archive is enabled. */
-  askMoyskladNative?: Pick<import('@aera/db').DrizzleAskMoyskladNativeStore, 'inspect'>
+  askMoyskladNative?: Pick<DrizzleAskMoyskladNativeStore, 'inspect'>
   sourceNativeGrants?: DrizzleAskSourceNativeStore
   sourceNativeRead?: (input: {
     repo: Awaited<ReturnType<TenantStore['forWorkspace']>>
