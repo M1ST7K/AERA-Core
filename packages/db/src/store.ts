@@ -2189,7 +2189,10 @@ function mappingRow(
     version: profile.version,
     statusMaps: profile.statusMaps,
     requiredFields: profile.requiredFields,
-    fieldMaps: profile.fieldMaps ?? {},
+    // parseFieldMaps deliberately returns a null-prototype dictionary to reject prototype
+    // pollution. Drizzle's entity inspection requires a normal object for JSONB values.
+    // Copy only at the persistence boundary; keep the untrusted parser's safeguards intact.
+    fieldMaps: { ...(profile.fieldMaps ?? {}) },
     createdBy: profile.createdBy,
     createdAt: profile.createdAt,
   }
