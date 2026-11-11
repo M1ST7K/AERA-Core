@@ -32,6 +32,26 @@ describe('Airtable OAuth probes use the same distributed base budget as the work
     expect(upstream).toHaveBeenCalledTimes(3)
   })
 
+  it('preserves raw transport TypeError before REST classification without exposing it', async () => {
+    const original = new TypeError('sensitive upstream transport material')
+    const seen: unknown[] = []
+    const repo: Pick<WorkspaceRepository, 'withAirtableRequestGate'> = {
+      withAirtableRequestGate: async (_baseId, send) => send(),
+    }
+    const upstream: RestTransport = async () => {
+      throw original
+    }
+    const url = request('https://api.airtable.com/v0/app11111111111111/tbl11111111111111')
+    const observed = airtableProbeTransport(repo, upstream, (error) => { seen.push(error) })
+    await expect(observed(url)).rejects.toBe(original)
+    expect(seen).toEqual([original])
+    // A diagnostics outage cannot swallow, replace, or retry the provider error.
+    const brokenObserver = airtableProbeTransport(repo, upstream, () => {
+      throw new Error('diagnostic unavailable')
+    })
+    await expect(brokenObserver(url)).rejects.toBe(original)
+  })
+
   it('never gates metadata, foreign origins, invalid paths, or insecure requests', async () => {
     const bases: string[] = []
     const repo: Pick<WorkspaceRepository, 'withAirtableRequestGate'> = {
