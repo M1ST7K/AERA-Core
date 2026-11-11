@@ -676,7 +676,20 @@ export async function processWebhook(
   const ctx = await contextFor(deps, connection)
   const events = await connector.handleWebhook(ctx, request)
   const stats = await ingestEvents({ repo, connection, connector, now, newId: deps.newId }, events)
-  await updateHealth(repo, connection, now, (h) => ({ ...h, lastWebhookAt: now().toISOString() }))
+  // The endpoint becomes healthy only after authentication and ingestion succeed.
+  // A late delivery must never re-enable a disconnected source or conceal existing errors.
+  await updateHealth(repo, connection, now, (health) =>
+    health.status === 'disconnected'
+      ? health
+      : {
+          ...health,
+          status:
+            health.status === 'pending' || health.status === 'syncing'
+              ? 'healthy'
+              : health.status,
+          lastWebhookAt: now().toISOString(),
+        },
+  )
   return stats
 }
 
