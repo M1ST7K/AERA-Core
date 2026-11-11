@@ -1,0 +1,469 @@
+import type { StoredConnectorCredential } from '@aera/ingestion'
+import { and, desc, eq, lt, sql } from 'drizzle-orm'
+import type { SQL } from 'drizzle-orm'
+import { inboxChannels, inboxConversations, inboxMessages } from './inbox-schema'
+import type { AeraDatabase } from './store'
+
+/** Opaque transport key; the API layer owns the provider adapters. */
+export type InboxProvider = string
+export type InboxChannelStatus = 'active' | 'error'
+export type InboxDirection = 'in' | 'out'
+export type InboxMessageStatus = 'received' | 'sent' | 'failed' | 'unknown'
+export type InboxAttachment = { kind: string; name: string | null; url: string | null }
+
+export type InboxChannel = {
+  id: string
+  workspaceId: string
+  provider: InboxProvider
+  name: string
+  status: InboxChannelStatus
+  externalId: string | null
+  credential: StoredConnectorCredential
+  webhookSecretDigest: string
+  autoCreateDeal: boolean
+  lastError: string | null
+  lastInboundAt: string | null
+  createdBy: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export type InboxConversation = {
+  id: string
+  workspaceId: string
+  channelId: string
+  transport: string
+  externalChannelId: string
+  externalChatId: string
+  title: string
+  phone: string | null
+  username: string | null
+  contactId: string | null
+  dealId: string | null
+  assigneeUserId: string | null
+  status: 'open' | 'closed'
+  unreadCount: number
+  lastMessageAt: string
+  lastMessagePreview: string
+  lastDirection: InboxDirection
+  createdAt: string
+  updatedAt: string
+}
+
+export type InboxMessage = {
+  id: string
+  workspaceId: string
+  conversationId: string
+  direction: InboxDirection
+  externalMessageId: string | null
+  body: string
+  attachments: InboxAttachment[]
+  authorUserId: string | null
+  authorName: string | null
+  status: InboxMessageStatus
+  error: string | null
+  sentAt: string
+  createdAt: string
+}
+
+export type InboxConversationQuery = {
+  status?: 'open' | 'closed'
+  contactId?: string
+  dealId?: string
+  channelId?: string
+  assigneeUserId?: string | null
+  limit: number
+}
+
+export type InboxChannelPatch = Partial<
+  Pick<
+    InboxChannel,
+    | 'name'
+    | 'status'
+    | 'externalId'
+    | 'credential'
+    | 'webhookSecretDigest'
+    | 'autoCreateDeal'
+    | 'lastError'
+    | 'lastInboundAt'
+    | 'updatedAt'
+  >
+>
+
+export type InboxConversationPatch = Partial<
+  Pick<
+    InboxConversation,
+    | 'title'
+    | 'phone'
+    | 'username'
+    | 'contactId'
+    | 'dealId'
+    | 'assigneeUserId'
+    | 'status'
+    | 'unreadCount'
+    | 'lastMessageAt'
+    | 'lastMessagePreview'
+    | 'lastDirection'
+    | 'updatedAt'
+  >
+>
+
+export interface InboxStore {
+  insertChannel(channel: InboxChannel): Promise<void>
+  listChannels(workspaceId: string): Promise<InboxChannel[]>
+  /** Webhooks know only the channel id; the caller must verify the secret before trusting it. */
+  getChannel(channelId: string): Promise<InboxChannel | null>
+  updateChannel(channelId: string, patch: InboxChannelPatch): Promise<void>
+  deleteChannel(workspaceId: string, channelId: string): Promise<boolean>
+  /** Finds the chat by (channel, external channel, external chat) or inserts `candidate`. */
+  upsertConversation(candidate: InboxConversation): Promise<InboxConversation>
+  getConversation(workspaceId: string, id: string): Promise<InboxConversation | null>
+  listConversations(
+    workspaceId: string,
+    query: InboxConversationQuery,
+  ): Promise<InboxConversation[]>
+  updateConversation(workspaceId: string, id: string, patch: InboxConversationPatch): Promise<void>
+  /** Adds one inbound/outbound unread to the counter atomically. */
+  bumpUnread(workspaceId: string, id: string): Promise<void>
+  /** False when the provider message id was already stored for this chat (webhook retry/echo). */
+  insertMessage(message: InboxMessage): Promise<boolean>
+  updateMessage(
+    workspaceId: string,
+    id: string,
+    patch: Partial<Pick<InboxMessage, 'status' | 'error' | 'externalMessageId'>>,
+  ): Promise<void>
+  listMessages(
+    workspaceId: string,
+    conversationId: string,
+    query: { limit: number; before?: string },
+  ): Promise<InboxMessage[]>
+  countUnread(workspaceId: string): Promise<number>
+}
+
+const clone = <T>(value: T): T => structuredClone(value)
+
+export class MemoryInboxStore implements InboxStore {
+  private readonly channels = new Map<string, InboxChannel>()
+  private readonly conversations = new Map<string, InboxConversation>()
+  private readonly messages = new Map<string, InboxMessage>()
+
+  async insertChannel(channel: InboxChannel): Promise<void> {
+    this.channels.set(channel.id, clone(channel))
+  }
+
+  async listChannels(workspaceId: string): Promise<InboxChannel[]> {
+    return [...this.channels.values()]
+      .filter((item) => item.workspaceId === workspaceId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map(clone)
+  }
+
+  async getChannel(channelId: string): Promise<InboxChannel | null> {
+    const value = this.channels.get(channelId)
+    return value ? clone(value) : null
+  }
+
+  async updateChannel(channelId: string, patch: InboxChannelPatch): Promise<void> {
+    const value = this.channels.get(channelId)
+    if (value) this.channels.set(channelId, { ...value, ...clone(patch) })
+  }
+
+  async deleteChannel(workspaceId: string, channelId: string): Promise<boolean> {
+    const value = this.channels.get(channelId)
+    if (!value || value.workspaceId !== workspaceId) return false
+    this.channels.delete(channelId)
+    for (const conversation of [...this.conversations.values()]) {
+      if (conversation.channelId !== channelId) continue
+      this.conversations.delete(conversation.id)
+      for (const message of [...this.messages.values()])
+        if (message.conversationId === conversation.id) this.messages.delete(message.id)
+    }
+    return true
+  }
+
+  async upsertConversation(candidate: InboxConversation): Promise<InboxConversation> {
+    const existing = [...this.conversations.values()].find(
+      (item) =>
+        item.channelId === candidate.channelId &&
+        item.externalChannelId === candidate.externalChannelId &&
+        item.externalChatId === candidate.externalChatId,
+    )
+    if (existing) return clone(existing)
+    this.conversations.set(candidate.id, clone(candidate))
+    return clone(candidate)
+  }
+
+  async getConversation(workspaceId: string, id: string): Promise<InboxConversation | null> {
+    const value = this.conversations.get(id)
+    return value && value.workspaceId === workspaceId ? clone(value) : null
+  }
+
+  async listConversations(
+    workspaceId: string,
+    query: InboxConversationQuery,
+  ): Promise<InboxConversation[]> {
+    return [...this.conversations.values()]
+      .filter((item) => item.workspaceId === workspaceId)
+      .filter((item) => !query.status || item.status === query.status)
+      .filter((item) => !query.contactId || item.contactId === query.contactId)
+      .filter((item) => !query.dealId || item.dealId === query.dealId)
+      .filter((item) => !query.channelId || item.channelId === query.channelId)
+      .filter(
+        (item) =>
+          query.assigneeUserId === undefined || item.assigneeUserId === query.assigneeUserId,
+      )
+      .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
+      .slice(0, query.limit)
+      .map(clone)
+  }
+
+  async updateConversation(
+    workspaceId: string,
+    id: string,
+    patch: InboxConversationPatch,
+  ): Promise<void> {
+    const value = this.conversations.get(id)
+    if (value && value.workspaceId === workspaceId)
+      this.conversations.set(id, { ...value, ...clone(patch) })
+  }
+
+  async bumpUnread(workspaceId: string, id: string): Promise<void> {
+    const value = this.conversations.get(id)
+    if (value && value.workspaceId === workspaceId)
+      this.conversations.set(id, { ...value, unreadCount: value.unreadCount + 1 })
+  }
+
+  async insertMessage(message: InboxMessage): Promise<boolean> {
+    if (
+      message.externalMessageId !== null &&
+      [...this.messages.values()].some(
+        (item) =>
+          item.conversationId === message.conversationId &&
+          item.externalMessageId === message.externalMessageId,
+      )
+    )
+      return false
+    this.messages.set(message.id, clone(message))
+    return true
+  }
+
+  async updateMessage(
+    workspaceId: string,
+    id: string,
+    patch: Partial<Pick<InboxMessage, 'status' | 'error' | 'externalMessageId'>>,
+  ): Promise<void> {
+    const value = this.messages.get(id)
+    if (value && value.workspaceId === workspaceId) this.messages.set(id, { ...value, ...patch })
+  }
+
+  async listMessages(
+    workspaceId: string,
+    conversationId: string,
+    query: { limit: number; before?: string },
+  ): Promise<InboxMessage[]> {
+    return [...this.messages.values()]
+      .filter((item) => item.workspaceId === workspaceId && item.conversationId === conversationId)
+      .filter((item) => !query.before || item.sentAt < query.before)
+      .sort((a, b) => b.sentAt.localeCompare(a.sentAt) || b.createdAt.localeCompare(a.createdAt))
+      .slice(0, query.limit)
+      .reverse()
+      .map(clone)
+  }
+
+  async countUnread(workspaceId: string): Promise<number> {
+    return [...this.conversations.values()]
+      .filter((item) => item.workspaceId === workspaceId && item.status === 'open')
+      .reduce((sum, item) => sum + item.unreadCount, 0)
+  }
+}
+
+type ChannelRow = typeof inboxChannels.$inferSelect
+type ConversationRow = typeof inboxConversations.$inferSelect
+type MessageRow = typeof inboxMessages.$inferSelect
+
+const channelFromRow = (row: ChannelRow): InboxChannel => ({
+  ...row,
+  provider: row.provider as InboxProvider,
+  status: row.status as InboxChannelStatus,
+})
+
+const conversationFromRow = (row: ConversationRow): InboxConversation => ({
+  ...row,
+  status: row.status as InboxConversation['status'],
+  lastDirection: row.lastDirection as InboxDirection,
+})
+
+const messageFromRow = (row: MessageRow): InboxMessage => ({
+  ...row,
+  direction: row.direction as InboxDirection,
+  status: row.status as InboxMessageStatus,
+})
+
+export class DrizzleInboxStore implements InboxStore {
+  constructor(private readonly db: AeraDatabase) {}
+
+  async insertChannel(channel: InboxChannel): Promise<void> {
+    await this.db.insert(inboxChannels).values(channel)
+  }
+
+  async listChannels(workspaceId: string): Promise<InboxChannel[]> {
+    const rows = await this.db
+      .select()
+      .from(inboxChannels)
+      .where(eq(inboxChannels.workspaceId, workspaceId))
+      .orderBy(inboxChannels.createdAt)
+    return rows.map(channelFromRow)
+  }
+
+  async getChannel(channelId: string): Promise<InboxChannel | null> {
+    const [row] = await this.db
+      .select()
+      .from(inboxChannels)
+      .where(eq(inboxChannels.id, channelId))
+      .limit(1)
+    return row ? channelFromRow(row) : null
+  }
+
+  async updateChannel(channelId: string, patch: InboxChannelPatch): Promise<void> {
+    if (Object.keys(patch).length === 0) return
+    await this.db.update(inboxChannels).set(patch).where(eq(inboxChannels.id, channelId))
+  }
+
+  async deleteChannel(workspaceId: string, channelId: string): Promise<boolean> {
+    const rows = await this.db
+      .delete(inboxChannels)
+      .where(and(eq(inboxChannels.id, channelId), eq(inboxChannels.workspaceId, workspaceId)))
+      .returning({ id: inboxChannels.id })
+    return rows.length === 1
+  }
+
+  async upsertConversation(candidate: InboxConversation): Promise<InboxConversation> {
+    await this.db
+      .insert(inboxConversations)
+      .values(candidate)
+      .onConflictDoNothing({
+        target: [
+          inboxConversations.channelId,
+          inboxConversations.externalChannelId,
+          inboxConversations.externalChatId,
+        ],
+      })
+    const [row] = await this.db
+      .select()
+      .from(inboxConversations)
+      .where(
+        and(
+          eq(inboxConversations.channelId, candidate.channelId),
+          eq(inboxConversations.externalChannelId, candidate.externalChannelId),
+          eq(inboxConversations.externalChatId, candidate.externalChatId),
+        ),
+      )
+      .limit(1)
+    if (!row) throw new Error('INBOX_CONVERSATION_UPSERT_FAILED')
+    return conversationFromRow(row)
+  }
+
+  async getConversation(workspaceId: string, id: string): Promise<InboxConversation | null> {
+    const [row] = await this.db
+      .select()
+      .from(inboxConversations)
+      .where(and(eq(inboxConversations.id, id), eq(inboxConversations.workspaceId, workspaceId)))
+      .limit(1)
+    return row ? conversationFromRow(row) : null
+  }
+
+  async listConversations(
+    workspaceId: string,
+    query: InboxConversationQuery,
+  ): Promise<InboxConversation[]> {
+    const filters: SQL[] = [eq(inboxConversations.workspaceId, workspaceId)]
+    if (query.status) filters.push(eq(inboxConversations.status, query.status))
+    if (query.contactId) filters.push(eq(inboxConversations.contactId, query.contactId))
+    if (query.dealId) filters.push(eq(inboxConversations.dealId, query.dealId))
+    if (query.channelId) filters.push(eq(inboxConversations.channelId, query.channelId))
+    if (query.assigneeUserId === null)
+      filters.push(sql`${inboxConversations.assigneeUserId} is null`)
+    else if (query.assigneeUserId !== undefined)
+      filters.push(eq(inboxConversations.assigneeUserId, query.assigneeUserId))
+    const rows = await this.db
+      .select()
+      .from(inboxConversations)
+      .where(and(...filters))
+      .orderBy(desc(inboxConversations.lastMessageAt))
+      .limit(query.limit)
+    return rows.map(conversationFromRow)
+  }
+
+  async updateConversation(
+    workspaceId: string,
+    id: string,
+    patch: InboxConversationPatch,
+  ): Promise<void> {
+    if (Object.keys(patch).length === 0) return
+    await this.db
+      .update(inboxConversations)
+      .set(patch)
+      .where(and(eq(inboxConversations.id, id), eq(inboxConversations.workspaceId, workspaceId)))
+  }
+
+  async bumpUnread(workspaceId: string, id: string): Promise<void> {
+    await this.db
+      .update(inboxConversations)
+      .set({ unreadCount: sql`${inboxConversations.unreadCount} + 1` })
+      .where(and(eq(inboxConversations.id, id), eq(inboxConversations.workspaceId, workspaceId)))
+  }
+
+  async insertMessage(message: InboxMessage): Promise<boolean> {
+    const rows = await this.db
+      .insert(inboxMessages)
+      .values(message)
+      .onConflictDoNothing({
+        target: [inboxMessages.conversationId, inboxMessages.externalMessageId],
+      })
+      .returning({ id: inboxMessages.id })
+    return rows.length === 1
+  }
+
+  async updateMessage(
+    workspaceId: string,
+    id: string,
+    patch: Partial<Pick<InboxMessage, 'status' | 'error' | 'externalMessageId'>>,
+  ): Promise<void> {
+    if (Object.keys(patch).length === 0) return
+    await this.db
+      .update(inboxMessages)
+      .set(patch)
+      .where(and(eq(inboxMessages.id, id), eq(inboxMessages.workspaceId, workspaceId)))
+  }
+
+  async listMessages(
+    workspaceId: string,
+    conversationId: string,
+    query: { limit: number; before?: string },
+  ): Promise<InboxMessage[]> {
+    const filters: SQL[] = [
+      eq(inboxMessages.workspaceId, workspaceId),
+      eq(inboxMessages.conversationId, conversationId),
+    ]
+    if (query.before) filters.push(lt(inboxMessages.sentAt, query.before))
+    const rows = await this.db
+      .select()
+      .from(inboxMessages)
+      .where(and(...filters))
+      .orderBy(desc(inboxMessages.sentAt), desc(inboxMessages.createdAt))
+      .limit(query.limit)
+    return rows.map(messageFromRow).reverse()
+  }
+
+  async countUnread(workspaceId: string): Promise<number> {
+    const [row] = await this.db
+      .select({
+        total: sql<string | number | null>`coalesce(sum(${inboxConversations.unreadCount}), 0)`,
+      })
+      .from(inboxConversations)
+      .where(
+        and(eq(inboxConversations.workspaceId, workspaceId), eq(inboxConversations.status, 'open')),
+      )
+    return Number(row?.total ?? 0)
+  }
+}

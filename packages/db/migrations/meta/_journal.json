@@ -624,6 +624,13 @@
       "when": 1794312002000,
       "tag": "0088_prodamus_payment_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1794312003000,
+      "tag": "0089_inbox",
+      "breakpoints": true
     }
   ]
 }

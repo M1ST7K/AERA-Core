@@ -39,6 +39,7 @@ import { registerApiKeyRoutes } from './api-key-routes'
 import { registerAskAeraVoiceRoutes } from './ask-aera-voice'
 import { WorkspaceApiKeyService } from './api-keys'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
+import { inboxWebhookOrigin } from './inbox-config'
 import {
   CallAnalysisStore,
   CloudRuCallAi,
@@ -94,6 +95,12 @@ import { loadYooKassaConfig } from './yookassa-config'
 const config = loadApiConfig(process.env)
 const maxConfig = loadMaxRuntimeConfig(process.env, config.mode === 'production')
 const mcpOAuthConfig = loadMcpOAuthConfig(process.env, config.mode === 'production')
+const inboxPublicBaseUrl = inboxWebhookOrigin([
+  process.env['AERA_INBOX_PUBLIC_BASE_URL'],
+  mcpOAuthConfig?.issuer,
+  process.env['TELEGRAM_PUBLIC_BASE_URL'],
+  maxConfig?.publicBaseUrl,
+])
 let close: (() => Promise<void>) | undefined
 let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
@@ -121,6 +128,7 @@ if (config.mode === 'production') {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
     ...(maxConfig ? { max: maxConfig } : {}),
+    ...(inboxPublicBaseUrl ? { inboxPublicBaseUrl } : {}),
     ...(config.oauth ? { oauth: config.oauth } : {}),
     ...(yookassa ? { yookassa } : {}),
     ...(revenuePayments.tbank ? { tbank: revenuePayments.tbank } : {}),

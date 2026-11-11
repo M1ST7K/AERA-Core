@@ -33,6 +33,8 @@ import {
   MoyskladReadCipher,
   DrizzleCommerceBookStore,
   DrizzleMaxStore,
+  DrizzleInboxStore,
+  MemoryInboxStore,
   MemoryCommerceBookStore,
   type CommerceBookStore,
   MemoryForecastSnapshotStore,
@@ -107,6 +109,8 @@ import { startClientRiskScheduler } from './client-risk-scheduler'
 import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
+import { registerInboxRoutes } from './inbox'
+import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
 import { registerServiceDeskRoutes, type ServiceDeskRouteDeps } from './service-desk'
 import { cloudRuFoundationModelsConfigFromEnv } from './gigachat'
@@ -174,6 +178,11 @@ import { YooKassaClient, type YooKassaConfig } from './yookassa'
 
 export type BootstrapOptions = {
   now?: () => Date
+  /** Shared inbox: public API origin for messenger webhooks and test adapters. */
+  inbox?: {
+    publicBaseUrl?: string
+    adapters?: Partial<Record<InboxProviderKey, InboxAdapter>>
+  }
   /** Replaces the Bot API call for report deliveries (tests). */
   reportSender?: TelegramReportSender
   buildSha?: string
@@ -324,7 +333,24 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   registerSyncedRecordRoutes(app, { auth, store })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
-  registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  const crmService = registerCrmRoutes(app, {
+    auth,
+    store,
+    profiles,
+    crm,
+    policies: recordAccess,
+    now,
+  })
+  registerInboxRoutes(app, {
+    auth,
+    store,
+    inbox: new MemoryInboxStore(),
+    vault,
+    crm: crmService,
+    now,
+    ...(options.inbox?.publicBaseUrl ? { publicBaseUrl: options.inbox.publicBaseUrl } : {}),
+    ...(options.inbox?.adapters ? { adapters: options.inbox.adapters } : {}),
+  })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
@@ -517,6 +543,8 @@ export async function bootstrapProductionApi(
     scrypt?: ScryptParams
     telegram?: TelegramRuntimeConfig
     max?: MaxRuntimeConfig
+    /** Public API origin for shared-inbox messenger webhooks. */
+    inboxPublicBaseUrl?: string
     oauth?: OAuthRuntimeConfig
     yookassa?: YooKassaConfig
     tbank?: TBankConfig
@@ -689,7 +717,23 @@ export async function bootstrapProductionApi(
       : {}),
   })
   registerPlatformRoutes(app, { auth, store, profiles, now })
-  registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  const crmService = registerCrmRoutes(app, {
+    auth,
+    store,
+    profiles,
+    crm,
+    policies: recordAccess,
+    now,
+  })
+  registerInboxRoutes(app, {
+    auth,
+    store,
+    inbox: new DrizzleInboxStore(pg.db),
+    vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
+    crm: crmService,
+    now,
+    ...(options.inboxPublicBaseUrl ? { publicBaseUrl: options.inboxPublicBaseUrl } : {}),
+  })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })

@@ -1,0 +1,323 @@
+import type { AuthSessionDto } from '@aera/contracts'
+import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { bootstrapDemoApi } from './bootstrap'
+import {
+  MaxInboxAdapter,
+  TelegramInboxAdapter,
+  WazzupInboxAdapter,
+  type InboxAdapter,
+  type InboxSendResult,
+  type InboxWebhookTarget,
+} from './inbox-providers'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = Record<string, any>
+
+const W = `/v1/workspaces/${DEMO_WORKSPACE_ID}`
+const TOKEN = '123456789:AAEexampleexampleexampleexample1234'
+
+class FakeAdapter implements InboxAdapter {
+  webhook: InboxWebhookTarget | null = null
+  sent: Array<{ chat: string; text: string }> = []
+  nextSend: InboxSendResult = { state: 'sent', externalMessageId: 'out-1' }
+  private readonly real = new TelegramInboxAdapter(async () => new Response('{}'))
+  async verify(token: string) {
+    if (token !== TOKEN) throw new Error('rejected')
+    return { externalId: '42', name: '@shop_bot' }
+  }
+  async connectWebhook(_token: string, target: InboxWebhookTarget) {
+    this.webhook = target
+  }
+  async disconnectWebhook() {
+    this.webhook = null
+  }
+  parse(body: unknown, now: string) {
+    return this.real.parse(body, now)
+  }
+  async send(_token: string, to: { externalChatId: string }, text: string) {
+    this.sent.push({ chat: to.externalChatId, text })
+    return this.nextSend
+  }
+}
+
+let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
+let owner: string
+let fake: FakeAdapter
+
+async function call(method: string, path: string, body?: unknown, token = owner) {
+  const response = await ctx.app.request(`${W}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  const text = await response.text()
+  return { status: response.status, body: (text ? JSON.parse(text) : null) as Json }
+}
+
+const telegramUpdate = (id: number, text: string, extra: Json = {}) => ({
+  update_id: id,
+  message: {
+    message_id: id,
+    date: 1_794_300_000 + id,
+    chat: { id: 5551, type: 'private' },
+    from: { id: 5551, is_bot: false, first_name: 'Анна', last_name: 'Петрова', username: 'anna' },
+    text,
+    ...extra,
+  },
+})
+
+async function connect() {
+  const created = await call('POST', '/inbox/channels', { provider: 'telegram_bot', token: TOKEN })
+  expect(created.status).toBe(201)
+  return created.body.channel as Json
+}
+
+async function deliver(channelId: string, update: unknown, secret = fake.webhook?.secret ?? '') {
+  return ctx.app.request(`/v1/inbox/hooks/telegram_bot/${channelId}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
+    body: JSON.stringify(update),
+  })
+}
+
+beforeEach(async () => {
+  fake = new FakeAdapter()
+  ctx = await bootstrapDemoApi({
+    now: () => new Date('2026-11-11T12:00:00.000Z'),
+    inbox: { publicBaseUrl: 'https://api.example.test', adapters: { telegram_bot: fake } },
+  })
+  const session = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
+  owner = ((await session.json()) as AuthSessionDto).accessToken
+})
+
+describe('shared inbox', () => {
+  it('connects a bot with a sealed token and a secret-protected webhook', async () => {
+    const rejected = await call('POST', '/inbox/channels', {
+      provider: 'telegram_bot',
+      token: 'bad',
+    })
+    expect(rejected.status).toBe(400)
+    const channel = await connect()
+    expect(channel.name).toBe('@shop_bot')
+    expect(JSON.stringify(channel)).not.toContain(TOKEN)
+    expect(fake.webhook?.url).toBe(
+      `https://api.example.test/v1/inbox/hooks/telegram_bot/${channel.id}`,
+    )
+    expect(fake.webhook?.secret.length).toBeGreaterThan(30)
+    const again = await call('POST', '/inbox/channels', { provider: 'telegram_bot', token: TOKEN })
+    expect(again.status).toBe(409)
+    const list = await call('GET', '/inbox/channels')
+    expect(list.body.channels).toHaveLength(1)
+    expect(JSON.stringify(list.body)).not.toContain(TOKEN)
+  })
+
+  it('stores an inbound chat once, creates a CRM contact and deal, and answers from the cabinet', async () => {
+    const channel = await connect()
+    expect((await deliver(channel.id, telegramUpdate(1, 'Сколько стоит?'), 'wrong')).status).toBe(
+      404,
+    )
+    expect((await deliver(channel.id, telegramUpdate(1, 'Сколько стоит?'))).status).toBe(200)
+    expect((await deliver(channel.id, telegramUpdate(1, 'Сколько стоит?'))).status).toBe(200)
+    expect((await deliver(channel.id, telegramUpdate(2, 'Есть доставка?'))).status).toBe(200)
+
+    const list = await call('GET', '/inbox/conversations')
+    expect(list.status).toBe(200)
+    expect(list.body.unread).toBe(2)
+    const [conversation] = list.body.conversations as Json[]
+    expect(conversation.title).toBe('Анна Петрова')
+    expect(conversation.lastMessagePreview).toBe('Есть доставка?')
+    expect(conversation.provider).toBe('telegram_bot')
+    expect(conversation.contactId).toMatch(/\S/)
+    expect(conversation.dealId).toMatch(/\S/)
+
+    const contact = await call('GET', `/crm/contacts/${conversation.contactId}`)
+    expect(contact.body.record.firstName).toBe('Анна')
+    const deal = await call('GET', `/crm/deals/${conversation.dealId}`)
+    expect(deal.body.record.name).toContain('Анна')
+    expect((deal.body.associations as Json[]).map((a) => a.objectId)).toContain(
+      conversation.contactId,
+    )
+
+    const byDeal = await call('GET', `/inbox/conversations?dealId=${conversation.dealId}`)
+    expect(byDeal.body.conversations).toHaveLength(1)
+
+    const reply = await call('POST', `/inbox/conversations/${conversation.id}/messages`, {
+      text: 'Добрый день! 2 500 ₽',
+    })
+    expect(reply.status).toBe(201)
+    expect(reply.body.message.status).toBe('sent')
+    expect(fake.sent).toEqual([{ chat: '5551', text: 'Добрый день! 2 500 ₽' }])
+
+    const thread = await call('GET', `/inbox/conversations/${conversation.id}`)
+    expect((thread.body.messages as Json[]).map((m) => [m.direction, m.body])).toEqual([
+      ['in', 'Сколько стоит?'],
+      ['in', 'Есть доставка?'],
+      ['out', 'Добрый день! 2 500 ₽'],
+    ])
+    expect(thread.body.conversation.unreadCount).toBe(0)
+    expect(thread.body.conversation.assigneeUserId).toMatch(/\S/)
+
+    // A second chat from the same person later reuses the open deal instead of opening another.
+    await deliver(channel.id, telegramUpdate(3, 'Ещё вопрос'))
+    const deals = await call('GET', '/crm/deals')
+    expect(
+      (deals.body.items as Json[]).filter((d) => String(d.name).startsWith('Обращение')),
+    ).toHaveLength(1)
+  })
+
+  it('keeps a failed send visible and does not mark it as delivered', async () => {
+    const channel = await connect()
+    await deliver(channel.id, telegramUpdate(1, 'Привет'))
+    const [conversation] = (await call('GET', '/inbox/conversations')).body.conversations as Json[]
+    fake.nextSend = { state: 'failed', error: 'BLOCKED_BY_USER' }
+    const reply = await call('POST', `/inbox/conversations/${conversation.id}/messages`, {
+      text: 'Ответ',
+    })
+    expect(reply.status).toBe(201)
+    expect(reply.body.message.status).toBe('failed')
+    expect(reply.body.message.error).toBe('BLOCKED_BY_USER')
+    const after = await call('GET', `/inbox/conversations/${conversation.id}`)
+    expect(after.body.conversation.lastDirection).toBe('in')
+  })
+
+  it('validates assignment, closing and removal; removed channels stop receiving', async () => {
+    const channel = await connect()
+    await deliver(channel.id, telegramUpdate(1, 'Привет'))
+    const [conversation] = (await call('GET', '/inbox/conversations')).body.conversations as Json[]
+    expect(
+      (await call('PATCH', `/inbox/conversations/${conversation.id}`, { assigneeUserId: 'nobody' }))
+        .status,
+    ).toBe(400)
+    const closed = await call('PATCH', `/inbox/conversations/${conversation.id}`, {
+      status: 'closed',
+    })
+    expect(closed.body.conversation.status).toBe('closed')
+    expect((await call('GET', '/inbox/conversations?status=open')).body.conversations).toHaveLength(
+      0,
+    )
+    await deliver(channel.id, telegramUpdate(2, 'Ещё'))
+    expect((await call('GET', '/inbox/conversations?status=open')).body.conversations).toHaveLength(
+      1,
+    )
+
+    const secret = fake.webhook!.secret
+    expect((await call('DELETE', `/inbox/channels/${channel.id}`)).status).toBe(200)
+    expect((await deliver(channel.id, telegramUpdate(3, 'После удаления'), secret)).status).toBe(
+      404,
+    )
+    expect((await call('GET', '/inbox/conversations')).body.conversations).toHaveLength(0)
+  })
+
+  it('needs a public address to connect', async () => {
+    ctx = await bootstrapDemoApi({ inbox: { adapters: { telegram_bot: fake } } })
+    const session = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
+    owner = ((await session.json()) as AuthSessionDto).accessToken
+    expect((await call('GET', '/inbox/channels')).body.connectable).toBe(false)
+    const created = await call('POST', '/inbox/channels', {
+      provider: 'telegram_bot',
+      token: TOKEN,
+    })
+    expect(created.status).toBe(503)
+  })
+})
+
+describe('inbox provider payloads', () => {
+  const now = '2026-11-11T12:00:00.000Z'
+
+  it('telegram: private text and captions only, never bots or groups', () => {
+    const tg = new TelegramInboxAdapter(async () => new Response('{}'))
+    expect(tg.parse(telegramUpdate(7, 'Привет'), now)[0]).toMatchObject({
+      externalChatId: '5551',
+      externalMessageId: '7',
+      text: 'Привет',
+      fromName: 'Анна Петрова',
+      username: 'anna',
+    })
+    const group = telegramUpdate(8, 'x')
+    group.message.chat.type = 'group'
+    expect(tg.parse(group, now)).toEqual([])
+    const photo = telegramUpdate(9, '')
+    delete (photo.message as Json).text
+    Object.assign(photo.message, { photo: [{}], caption: 'Вот фото' })
+    expect(tg.parse(photo, now)[0]).toMatchObject({
+      text: 'Вот фото',
+      attachments: [{ kind: 'image' }],
+    })
+  })
+
+  it('max: dialog messages with mid', () => {
+    const max = new MaxInboxAdapter(async () => new Response('{}'))
+    const items = max.parse(
+      {
+        update_type: 'message_created',
+        timestamp: 1_794_300_000_000,
+        message: {
+          sender: { user_id: 77, name: 'Иван', is_bot: false },
+          recipient: { chat_id: 900, chat_type: 'dialog' },
+          body: { mid: 'mid.abc', text: 'Здравствуйте' },
+        },
+      },
+      now,
+    )
+    expect(items[0]).toMatchObject({
+      externalChatId: '900',
+      externalMessageId: 'mid.abc',
+      fromName: 'Иван',
+    })
+  })
+
+  it('wazzup: whatsapp messages carry the phone, echoes are outgoing', () => {
+    const wz = new WazzupInboxAdapter(async () => new Response('{}'))
+    const items = wz.parse(
+      {
+        messages: [
+          {
+            messageId: 'm-1',
+            channelId: 'ch-1',
+            chatType: 'whatsapp',
+            chatId: '79990001122',
+            dateTime: '2026-11-11T09:00:00.000Z',
+            type: 'text',
+            text: 'Добрый день',
+            isEcho: false,
+            contact: { name: 'Ольга' },
+          },
+          {
+            messageId: 'm-2',
+            channelId: 'ch-1',
+            chatType: 'whatsapp',
+            chatId: '79990001122',
+            dateTime: '2026-11-11T09:01:00.000Z',
+            type: 'text',
+            text: 'Ответ с телефона',
+            isEcho: true,
+          },
+          { messageId: 'm-3', chatType: 'fax', chatId: '1', channelId: 'x', text: 'no' },
+        ],
+      },
+      now,
+    )
+    expect(items).toHaveLength(2)
+    expect(items[0]).toMatchObject({
+      phone: '+79990001122',
+      fromName: 'Ольга',
+      echo: false,
+      transport: 'whatsapp',
+    })
+    expect(items[1]?.echo).toBe(true)
+  })
+
+  it('reports an unknown outcome instead of failure when the network drops', async () => {
+    const wz = new WazzupInboxAdapter(async () => {
+      throw new Error('reset')
+    })
+    expect(
+      await wz.send(
+        'abcdefabcdefabcdef12',
+        { externalChannelId: 'c', externalChatId: '1', transport: 'whatsapp' },
+        'hi',
+      ),
+    ).toEqual({ state: 'unknown', error: 'NETWORK_OUTCOME_UNKNOWN' })
+  })
+})
