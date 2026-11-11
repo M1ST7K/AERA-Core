@@ -240,6 +240,37 @@ export type Connection = {
   config?: Readonly<Record<string, unknown>>
 }
 
+/**
+ * When the connection last brought data: the later of the last incremental sync and the last
+ * webhook. Taking the sync time first would call a source stale while its webhooks are fresh.
+ */
+export function lastDataAt(health: ConnectionHealth): string | null {
+  const times = [health.lastIncrementalSyncAt, health.lastWebhookAt].filter(
+    (t): t is string => typeof t === 'string' && Number.isFinite(Date.parse(t)),
+  )
+  if (times.length === 0) return null
+  return times.reduce((latest, t) => (Date.parse(t) > Date.parse(latest) ? t : latest))
+}
+
+/**
+ * A source AERA cannot pull from (forms, call webhooks): it only pushes events. Silence there
+ * means no new leads or calls, not stale data, and «sync now» is impossible for it.
+ */
+export function isEventOnlyConnection(connection: Pick<Connection, 'capabilities'>): boolean {
+  return !connection.capabilities.polling && !connection.capabilities.incrementalSync
+}
+
+/** Data older than `maxAgeSeconds` on a source AERA pulls from. Event-only sources are never stale. */
+export function isConnectionDataStale(
+  connection: Pick<Connection, 'capabilities' | 'health'>,
+  now: Date,
+  maxAgeSeconds: number,
+): boolean {
+  if (isEventOnlyConnection(connection)) return false
+  const last = lastDataAt(connection.health)
+  return !last || now.getTime() - Date.parse(last) > maxAgeSeconds * 1000
+}
+
 /** Statuses that make metrics fed by this connection untrustworthy. */
 export function isConnectionDegrading(status: ConnectionStatus): boolean {
   return status !== 'healthy' && status !== 'syncing'

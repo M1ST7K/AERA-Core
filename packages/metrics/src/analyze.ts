@@ -6,6 +6,9 @@ import {
   type AttributionIndex,
 } from '@aera/attribution'
 import {
+  isConnectionDataStale,
+  isEventOnlyConnection,
+  lastDataAt,
   isConnectionDegrading,
   isInPeriod,
   type CanonicalRecord,
@@ -182,17 +185,15 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
 
   const freshnessOf = (list: Connection[]) => {
     const times = list
-      .map((c) => c.health.lastIncrementalSyncAt ?? c.health.lastWebhookAt)
+      .filter((c) => !isEventOnlyConnection(c))
+      .map((c) => lastDataAt(c.health))
       .filter((t): t is string => !!t)
     if (times.length === 0) return null
     const oldest = times.reduce((min, t) => (t < min ? t : min))
     return Math.max(0, Math.round((now.getTime() - Date.parse(oldest)) / 1000))
   }
 
-  const isStale = (c: Connection) => {
-    const last = c.health.lastIncrementalSyncAt ?? c.health.lastWebhookAt
-    return !last || now.getTime() - Date.parse(last) > STALE_AFTER_SECONDS * 1000
-  }
+  const isStale = (c: Connection) => isConnectionDataStale(c, now, STALE_AFTER_SECONDS)
 
   const metric = (
     key: MetricKey,
@@ -447,7 +448,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [paidSources],
       'DERIVED',
-      () => verifiedPaid === null || refunded === null ? null : verifiedPaid - refunded,
+      () => (verifiedPaid === null || refunded === null ? null : verifiedPaid - refunded),
       {
         revenueType: 'NET_VERIFIED_REVENUE',
       },
@@ -513,7 +514,10 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [paidSources, outcomeSources],
       'DERIVED',
-      () => (completed.length && verifiedPaid !== null ? Math.round(verifiedPaid / completed.length) : null),
+      () =>
+        completed.length && verifiedPaid !== null
+          ? Math.round(verifiedPaid / completed.length)
+          : null,
       { outcomeBased: true },
     ),
     lead_to_committed_rate: metric(
@@ -593,7 +597,10 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'ratio',
       [spendSources, paidSources],
       'DERIVED',
-      () => (spend.total > 0 && verifiedPaid !== null ? (verifiedPaid - spend.total) / spend.total : null),
+      () =>
+        spend.total > 0 && verifiedPaid !== null
+          ? (verifiedPaid - spend.total) / spend.total
+          : null,
       { spendBased: true },
     ),
     weighted_pipeline_revenue: metric(
@@ -677,7 +684,12 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
 
 /** A missing monetary input invalidates its bucket rather than silently becoming 0. */
 function addKnownAmounts(left: number | null, right: number | null): number | null {
-  if (left === null || right === null || !Number.isSafeInteger(left) || !Number.isSafeInteger(right))
+  if (
+    left === null ||
+    right === null ||
+    !Number.isSafeInteger(left) ||
+    !Number.isSafeInteger(right)
+  )
     return null
   const result = left + right
   return Number.isSafeInteger(result) ? result : null
@@ -823,7 +835,10 @@ function buildRevenue(
   const byConnection = new Map<string, number | null>()
   for (const p of payments) {
     const previous = byConnection.get(p.record.connectionId)
-    byConnection.set(p.record.connectionId, addKnownAmounts(previous === undefined ? 0 : previous, p.amountBase))
+    byConnection.set(
+      p.record.connectionId,
+      addKnownAmounts(previous === undefined ? 0 : previous, p.amountBase),
+    )
   }
 
   const clusterById = new Map(resolution.outcomes.map((o) => [o.cluster.id, o]))
@@ -859,8 +874,12 @@ function buildRevenue(
       .map(([label, verifiedPaid]) => ({ label, verifiedPaid }))
       .sort((a, b) =>
         a.verifiedPaid === null
-          ? b.verifiedPaid === null ? a.label.localeCompare(b.label) : 1
-          : b.verifiedPaid === null ? -1 : b.verifiedPaid - a.verifiedPaid || a.label.localeCompare(b.label),
+          ? b.verifiedPaid === null
+            ? a.label.localeCompare(b.label)
+            : 1
+          : b.verifiedPaid === null
+            ? -1
+            : b.verifiedPaid - a.verifiedPaid || a.label.localeCompare(b.label),
       ),
   }
 }

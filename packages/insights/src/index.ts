@@ -2,6 +2,7 @@ import { UNATTRIBUTED_CHANNEL } from '@aera/attribution'
 import {
   ATTRIBUTION_COVERAGE_THRESHOLDS,
   isConnectionDegrading,
+  isConnectionDataStale,
   type Connection,
   type DataQualityIssue,
   type MetricResult,
@@ -423,14 +424,11 @@ export const INSIGHT_RULES: InsightRule[] = [
     key: 'CONNECTION_STALE',
     requiredMetrics: [],
     evaluate({ connections, now, current, comparison }) {
-      const stale = connections.filter((c) => {
-        const last = c.health.lastIncrementalSyncAt ?? c.health.lastWebhookAt
-        return (
+      const stale = connections.filter(
+        (c) =>
           isConnectionDegrading(c.health.status) ||
-          !last ||
-          now.getTime() - Date.parse(last) > STALE_AFTER_SECONDS * 1000
-        )
-      })
+          isConnectionDataStale(c, now, STALE_AFTER_SECONDS),
+      )
       if (stale.length === 0) return null
       return {
         id: `CONNECTION_STALE:${stale.map((c) => c.id).join(',')}`,
