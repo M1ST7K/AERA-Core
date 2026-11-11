@@ -391,7 +391,9 @@ describe('catalog', () => {
       if (p.method === 'api')
         expect(p.fields.some((f) => f.secret) || isOAuthOnly(p), p.id).toBe(true)
       if (p.method === 'integrator') {
-        expect(p.integrators.length, p.id).toBeGreaterThan(0)
+        // Tilda's native Forms Webhook supports HEADER API keys; no paid intermediary.
+        if (p.id === 'tilda') expect(p.integrators).toEqual([])
+        else expect(p.integrators.length, p.id).toBeGreaterThan(0)
         for (const i of p.integrators) expect(i.url).toMatch(/^https:\/\//)
       }
     }

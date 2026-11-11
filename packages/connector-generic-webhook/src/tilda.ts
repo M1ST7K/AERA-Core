@@ -13,9 +13,7 @@ const object = (value: unknown): Record<string, unknown> | null =>
     : null
 
 const id = (value: unknown): string | null =>
-  typeof value === 'string' && /^[A-Za-z0-9:._-]{1,180}$/.test(value)
-    ? value
-    : null
+  typeof value === 'string' && /^[A-Za-z0-9:._-]{1,180}$/.test(value) ? value : null
 
 function decode(body: string, contentType: string | undefined): Record<string, unknown> {
   if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) return reject()

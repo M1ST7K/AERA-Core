@@ -180,7 +180,8 @@ describe('api: connector presets', () => {
     )
     expect(ru.text).not.toMatch(/"(resources|fieldMaps|statusMaps|baseUrl)":/)
     const en = await call<ConnectorPresetsDto>('GET', '/connector-presets?locale=en')
-    expect(en.body.presets.find((p) => p.id === 'tilda')!.instructions!.steps[0]).toMatch(/^Open/)
+    expect(en.body.presets.find((p) => p.id === 'tilda')!.instructions!.steps[0]).toMatch(/^Create/)
+    expect(en.body.presets.find((p) => p.id === 'tilda')!.instructions!.steps[1]).toContain('X-AERA-Token')
   })
 
   it('validates required values and never echoes secrets', async () => {
@@ -413,6 +414,27 @@ describe('api: connector presets', () => {
       { displayName: 'Tilda replacement' },
     )
     expect(retry.status).toBe(201)
+    const url = retry.body.webhook!.path
+    const key = retry.body.webhook!.secret
+    const post = async (payload: string, suppliedKey = key) =>
+      api.app.request(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          'x-aera-token': suppliedKey,
+        },
+        body: payload,
+      })
+    expect((await post('test=test')).status).toBe(200)
+    expect((await repo.getConnection(retry.body.connection.id))?.health.status).toBe('action_required')
+    expect((await post('tranid=1111%3A2222', 'invalid-secret')).status).toBe(401)
+    const accepted = await post('tranid=1111%3A2222&Email=private%40mail.com&Name=Private')
+    expect(accepted.status).toBe(200)
+    expect(await accepted.json()).toMatchObject({ accepted: 1, duplicates: 0 })
+    expect((await repo.getConnection(retry.body.connection.id))?.health.status).toBe('healthy')
+    const repeated = await post('tranid=1111%3A2222&Email=private%40mail.com')
+    expect(repeated.status).toBe(200)
+    expect(await repeated.json()).toMatchObject({ duplicates: 1 })
   })
 
   it('serializes simultaneous integrator preset activation to one live source', async () => {
