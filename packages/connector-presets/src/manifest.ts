@@ -87,9 +87,9 @@ export const PROVIDER_REGISTRATION: Readonly<
     blocker: 'Owner-reported read-only DEV app; public review, credentials, first consent and read not yet accepted',
   },
   bitrix24: {
-    phase: 'APP_REGISTRATION_REQUIRED',
-    checkedAt: '2026-11-06',
-    blocker: 'Bitrix24 Market (multi-portal) app not registered',
+    phase: 'APP_DRAFT_CREATED',
+    checkedAt: '2026-11-12',
+    blocker: 'Vendor test credentials staged; install callback, tenant binding and first read not accepted',
   },
   // Owner-created Yandex OAuth clients were provisioned through protected SSH on 07.11,
   // and all six config values are present in live Core API + worker. Offering consent
