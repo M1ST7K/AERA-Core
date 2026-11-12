@@ -218,12 +218,22 @@ describe('api: connector presets', () => {
     const before = (await repo.listConnections()).length
     const requestCount = requests.length
     const fixtures = [
-      { id: 'bitrix24', code: 'OAUTH_REQUIRED', values: {
-        portal: 'owner.bitrix24.ru', webhook: '1/example-secret-not-real',
-      } },
-      { id: 'moysklad', code: 'ACCOUNT_LOGIN_REQUIRED', values: {
-        token: 'example-customer-token-not-real', currency: 'RUB',
-      } },
+      {
+        id: 'bitrix24',
+        code: 'OAUTH_REQUIRED',
+        values: {
+          portal: 'owner.bitrix24.ru',
+          webhook: '1/example-secret-not-real',
+        },
+      },
+      {
+        id: 'moysklad',
+        code: 'ACCOUNT_LOGIN_REQUIRED',
+        values: {
+          token: 'example-customer-token-not-real',
+          currency: 'RUB',
+        },
+      },
     ]
     for (const { id, code, values } of fixtures) {
       const res = await call<ApiErrorDto>(
