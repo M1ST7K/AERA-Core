@@ -69,6 +69,7 @@ import {
   productQuestion,
   type AskProductFactsReader,
 } from './ask-aera-product-facts'
+import { crmFactsText, type AskCrmReader } from './ask-aera-crm-facts'
 import { recordFactsText } from './ask-aera-record-facts'
 import { recordValueEvent } from './value-events'
 import {
@@ -343,7 +344,11 @@ export async function answerWorkspaceQuestion(input: {
           : 'Viewing connected-source traffic requires integrations and analytics read permissions.'
     } else {
       const workspace = await input.repo.getWorkspace()
-      const window = windowFor(input.at, askRecordCountDays(input.message), workspace.entitlements.historyDays)
+      const window = windowFor(
+        input.at,
+        askRecordCountDays(input.message),
+        workspace.entitlements.historyDays,
+      )
       const connections = await input.repo.listConnections()
       const records = await input.repo.listRecords()
       const result = observedProviderTraffic({
@@ -1209,6 +1214,9 @@ export async function openQuestionFacts(input: {
   question?: string
   /** Owner-granted MoySklad archive reader for catalog, stock and per-item sales. */
   productReader?: AskProductFactsReader
+  /** Aera's own CRM: deals and clients kept in the cabinet. */
+  crmReader?: AskCrmReader
+  ownerName?: (userId: string) => Promise<string | null>
 }): Promise<{ facts: string; periodDays: number; sources: AskAeraSourceDto[] }> {
   const { analysis, days } = await windowAnalysis(input.repo, input.at, OPEN_QUESTION_DAYS)
   const lines = [`Period: last ${days} days compared with the previous ${days} days.`]
@@ -1269,6 +1277,27 @@ export async function openQuestionFacts(input: {
       )
       const records = await input.repo.listRecords()
       lines.push(recordFactsText({ records, connections, question, at: input.at }))
+      if (input.crmReader) {
+        try {
+          const workspace = await input.repo.getWorkspace()
+          lines.push(
+            await crmFactsText({
+              reader: input.crmReader,
+              workspaceId: input.repo.workspaceId,
+              currency: workspace.baseCurrency,
+              question,
+              at: input.at,
+              ...(input.ownerName ? { ownerName: input.ownerName } : {}),
+            }),
+          )
+        } catch (error) {
+          console.error(
+            '[ask-aera] crm facts failed:',
+            error instanceof Error ? error.message : error,
+          )
+          lines.push('Aera CRM facts: temporarily unavailable.')
+        }
+      }
       const moysklad = connections.filter(isConnectedMoysklad)
       if (input.productReader && moysklad.length > 0 && (productQuestion(question) || !question)) {
         for (const source of moysklad.slice(0, 2)) {
@@ -1289,10 +1318,15 @@ export async function openQuestionFacts(input: {
           }
         }
       } else if (moysklad.length > 0 && !input.productReader && productQuestion(question)) {
-        lines.push('MoySklad products, stock and per-item sales: the archive reader is off on this server.')
+        lines.push(
+          'MoySklad products, stock and per-item sales: the archive reader is off on this server.',
+        )
       }
     } catch (error) {
-      console.error('[ask-aera] record facts failed:', error instanceof Error ? error.message : error)
+      console.error(
+        '[ask-aera] record facts failed:',
+        error instanceof Error ? error.message : error,
+      )
       lines.push('Record-level facts: temporarily unavailable.')
     }
   } else

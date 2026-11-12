@@ -498,6 +498,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     freeAccess: new MemoryFreeAccessStore(),
     insightStates: new MemoryInsightStateStore(),
     forecastSnapshots: new MemoryForecastSnapshotStore(),
+    askCrm: crm,
+    askOwnerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
     askHistory: new MemoryAskAeraHistoryStore(),
     checkout,
     paymentsEnabled: options.billing !== undefined,
@@ -1043,6 +1045,8 @@ export async function bootstrapProductionApi(
     ...(moyskladArchive
       ? { moyskladScopeReader: moyskladArchive, askProductFacts: moyskladArchive }
       : {}),
+    askCrm: crm,
+    askOwnerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
     checkout,
     paymentsEnabled: options.yookassa !== undefined,
     now,
