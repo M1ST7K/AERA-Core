@@ -119,6 +119,8 @@ export type OAuthRuntimeConfig = {
   /** HMAC key of `state`; at least 32 characters. */
   stateSecret: string
   clients: Partial<Record<OAuthProviderId, OAuthClientConfig>>
+  /** An unpublished Bitrix24 app may only be tested by the owner of one explicit workspace. */
+  bitrix24Sandbox?: { portal: string; workspaceId: string }
   /**
    * WooCommerce one-click key: the store posts a read-only key to `callbackUrl` (this API), then
    * sends the browser to `returnUrl` (the website's connect callback). No application to register.
@@ -636,6 +638,13 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   const metricaSelections = new PendingYandexMetricaSelections()
   const clientFor = (provider: OAuthProviderId) =>
     deps.oauth?.stateSecret ? deps.oauth.clients[provider] : undefined
+  const isBitrixSandboxOwner = async (userId: string, workspaceId: string) => {
+    const sandbox = deps.oauth?.bitrix24Sandbox
+    if (!sandbox || !clientFor('bitrix24') || sandbox.workspaceId !== workspaceId) return false
+    const memberships = await deps.runtime.store.listMemberships(userId)
+    return memberships.some((m) =>
+      m.workspaceId === workspaceId && m.status === 'active' && m.role === 'owner')
+  }
 
   app.get('/oauth/providers', async (c) => {
     await deps.requireUser(c)
@@ -669,11 +678,23 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
   // Smart Connect catalog: every system with the simplest official way to connect it today.
   // Readiness comes from the reviewed manifest; a configured client alone is not enough.
   app.get('/integration-providers', async (c) => {
-    await deps.requireUser(c)
+    const userId = await deps.requireUser(c)
+    // Query is untrusted: only exact equality against the protected workspace enables testing.
+    const testWorkspaceId = c.req.query('workspaceId') ?? ''
+    const sandboxAllowed = await isBitrixSandboxOwner(userId, testWorkspaceId)
     return c.json<IntegrationProvidersDto>({
       providers: PRESETS.map((preset) => {
         const manifest = providerManifest(preset)
         const plan = planConnection(manifest, { delegatedConfigured: delegatedConfigured(preset) })
+        // Do not mark an unpublished app as LIVE. This is a scoped test-only CTA.
+        const testOnly = preset.id === 'bitrix24' && sandboxAllowed
+        const selected = testOnly ? {
+          ...plan,
+          action: 'connect' as const,
+          method: 'oauth' as const,
+          alternatives: [{ action: plan.action, method: plan.method }, ...plan.alternatives],
+          delegatedUnavailable: undefined,
+        } : plan
         return {
           id: manifest.providerId,
           name: manifest.displayName,
@@ -682,11 +703,12 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           manifestVersion: manifest.manifestVersion,
           supportedAuth: [...manifest.supportedAuth],
           registration: manifest.registration,
-          action: plan.action,
-          method: plan.method,
-          alternatives: plan.alternatives,
-          ...(plan.delegatedUnavailable ? { delegatedUnavailable: plan.delegatedUnavailable } : {}),
-          writeAccess: plan.writeAccess,
+          action: selected.action,
+          method: selected.method,
+          alternatives: selected.alternatives,
+          ...(selected.delegatedUnavailable ? { delegatedUnavailable: selected.delegatedUnavailable } : {}),
+          ...(testOnly ? { testOnly: true, testPortal: deps.oauth!.bitrix24Sandbox!.portal } : {}),
+          writeAccess: selected.writeAccess,
           dataClass: manifest.dataClass,
           docsUrl: manifest.docsUrl,
           // Templated key pages need the customer's own account address; the site renders those.
@@ -741,6 +763,11 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       if (!portal)
         throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { portal: 'INVALID' })
     }
+    if (provider === 'bitrix24' && (
+      !deps.oauth.bitrix24Sandbox || portal !== deps.oauth.bitrix24Sandbox.portal ||
+      !await isBitrixSandboxOwner(c.get('userId'), repo.workspaceId)
+    ))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
     let vals: Record<string, string> | undefined
     let authorizeScope: string | undefined
     let business = true
