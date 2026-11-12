@@ -91,6 +91,59 @@ describe('native records', () => {
     expect(JSON.stringify(afterRevenue)).not.toContain('150000')
   })
 
+  it('returns board totals over every matching deal and the linked names', async () => {
+    const pipeline = await call('POST', '/records/pipelines', {
+      name: 'Board',
+      stages: [
+        { name: 'New', position: 0 },
+        { name: 'Offer', position: 1 },
+      ],
+    })
+    const created = (await pipeline.json()) as { id: string; stages: Array<{ id: string }> }
+    const [first, second] = created.stages
+    const company = (await (
+      await call('POST', '/records/companies', { name: 'Romashka' })
+    ).json()) as { id: string }
+    const contact = (await (
+      await call('POST', '/records/contacts', { displayName: 'Ivan Petrov' })
+    ).json()) as { id: string }
+    const deals: Array<[number | null, string | null, string | undefined]> = [
+      [100000, 'RUB', first?.id],
+      [50000, 'RUB', first?.id],
+      [null, null, first?.id],
+      [2000, 'USD', second?.id],
+    ]
+    for (const [amountMinor, currency, stageId] of deals)
+      expect(
+        (
+          await call('POST', '/records/deals', {
+            name: `Deal ${amountMinor ?? 'none'}`,
+            pipelineId: created.id,
+            stageId,
+            companyId: company.id,
+            contactId: contact.id,
+            ...(amountMinor === null ? {} : { amountMinor, currency }),
+          })
+        ).status,
+      ).toBe(201)
+    const listed = await call('GET', `/records/deals?pipelineId=${created.id}&limit=1`, undefined, {
+      authorization: auth().authorization,
+    })
+    const body = (await listed.json()) as {
+      items: Array<{ companyName: string | null; contactName: string | null }>
+      totals: { count: number; stages: unknown[] }
+    }
+    expect(body.items).toHaveLength(1)
+    expect(body.items[0]).toMatchObject({ companyName: 'Romashka', contactName: 'Ivan Petrov' })
+    expect(body.totals.count).toBe(4)
+    expect(body.totals.stages).toEqual(
+      expect.arrayContaining([
+        { stageId: first?.id, count: 3, amounts: [{ currency: 'RUB', amountMinor: 150000 }] },
+        { stageId: second?.id, count: 1, amounts: [{ currency: 'USD', amountMinor: 2000 }] },
+      ]),
+    )
+  })
+
   it('rejects a member write, an unconfirmed AI change, a bad owner and another workspace', async () => {
     const at = new Date().toISOString()
     await ctx.auth.store.ensureUser({

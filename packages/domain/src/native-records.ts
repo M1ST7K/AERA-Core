@@ -264,11 +264,26 @@ export type NativeRecordsResult =
   | {
       kind: 'list'
       status: number
-      body: { object: string; items: unknown[]; page: { limit: number; nextCursor: string | null } }
+      body: {
+        object: string
+        items: unknown[]
+        page: { limit: number; nextCursor: string | null }
+        /** Deals only: every matching deal, not just this page, so board columns show true totals. */
+        totals?: NativeDealTotals
+      }
     }
   | { kind: 'entity'; status: number; body: unknown }
   | { kind: 'none'; status: 204; body: null }
   | { kind: 'replay'; status: number; body: unknown }
+
+export type NativeStageTotal = {
+  stageId: string
+  count: number
+  /** Sum per currency; deals without an amount count but add nothing. */
+  amounts: Array<{ currency: string; amountMinor: number }>
+}
+
+export type NativeDealTotals = { count: number; stages: NativeStageTotal[] }
 
 export function emptyNativeRecordsState(): NativeRecordsState {
   return {
@@ -607,7 +622,29 @@ function listObjects(
       object,
       items: paged.items.map((row) => summary(state, object, row)),
       page: { limit: effective.limit, nextCursor: paged.nextCursor },
+      ...(object === 'deal' ? { totals: dealTotals(rows as NativeDeal[]) } : {}),
     },
+  }
+}
+
+function dealTotals(rows: readonly NativeDeal[]): NativeDealTotals {
+  const byStage = new Map<string, { count: number; amounts: Map<string, number> }>()
+  for (const row of rows) {
+    const entry = byStage.get(row.stageId) ?? { count: 0, amounts: new Map<string, number>() }
+    entry.count += 1
+    if (row.amountMinor !== null && row.currency)
+      entry.amounts.set(row.currency, (entry.amounts.get(row.currency) ?? 0) + row.amountMinor)
+    byStage.set(row.stageId, entry)
+  }
+  return {
+    count: rows.length,
+    stages: [...byStage].map(([stageId, entry]) => ({
+      stageId,
+      count: entry.count,
+      amounts: [...entry.amounts]
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+        .map(([currency, amountMinor]) => ({ currency, amountMinor })),
+    })),
   }
 }
 
@@ -727,7 +764,7 @@ function decodeCursor(cursor: string): { sort: string; id: string } | null {
 function summary(state: NativeRecordsState, object: NativeObject, row: { id: string }) {
   if (object === 'contact') return contactSummary(requireRow(state.contacts, row.id))
   if (object === 'company') return companySummary(requireRow(state.companies, row.id))
-  if (object === 'deal') return dealSummary(requireRow(state.deals, row.id))
+  if (object === 'deal') return dealListItem(state, requireRow(state.deals, row.id))
   if (object === 'pipeline') return pipelineSummary(state, requireRow(state.pipelines, row.id))
   return propertySummary(requireRow(state.properties, row.id))
 }
@@ -763,6 +800,21 @@ function companySummary(row: NativeCompany) {
     deletedAt: row.deletedAt,
     mergedIntoId: row.mergedIntoId,
     updatedAt: row.updatedAt,
+  }
+}
+
+/** A list row: the summary plus linked names, so a board card needs no extra lookups. */
+function dealListItem(state: NativeRecordsState, row: NativeDeal) {
+  const company = row.companyId
+    ? state.companies.find((item) => item.id === row.companyId && !item.deletedAt)
+    : undefined
+  const contact = row.contactId
+    ? state.contacts.find((item) => item.id === row.contactId && !item.deletedAt)
+    : undefined
+  return {
+    ...dealSummary(row),
+    companyName: company?.name ?? null,
+    contactName: contact?.displayName ?? null,
   }
 }
 
