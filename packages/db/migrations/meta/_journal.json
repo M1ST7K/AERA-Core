@@ -673,6 +673,13 @@
       "when": 1794312009000,
       "tag": "0095_outreach_sequences",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1794312010000,
+      "tag": "0096_calendar_sync",
+      "breakpoints": true
     }
   ]
 }
