@@ -64,7 +64,12 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
   const source = event === 'ONAPPUSERREADY' ? data : auth
   const accessToken = source?.['access_token']
   const refreshToken = source?.['refresh_token']
-  const expiresIn = source?.['expires_in']
+  const expiresRaw = source?.['expires_in']
+  // Real Bitrix events come as application/x-www-form-urlencoded; expires_in is a
+  // decimal string even though the REST documentation labels it an integer.
+  const expiresIn = typeof expiresRaw === 'string' && /^[1-9]\\d{1,5}$/.test(expiresRaw)
+    ? Number(expiresRaw)
+    : expiresRaw
   const scopes = source?.['scope']
   if (
     typeof accessToken !== 'string' || !TOKEN.test(accessToken) ||
@@ -72,6 +77,12 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
     !Number.isSafeInteger(expiresIn) || (expiresIn as number) < 60 || (expiresIn as number) > 172800 ||
     typeof scopes !== 'string' || scopes.length > 1024
   ) return invalid()
+  // ONAPPUSERREADY names the actual system-user tenant separately. The app may
+  // not claim a different customer when auth.member_id and data.member_id differ.
+  if (event === 'ONAPPUSERREADY') {
+    if (data?.['member_id'] !== memberId ||
+        data?.['client_endpoint'] !== `https://${portal}/rest/`) return invalid()
+  }
   const scope = scopes.split(',').map((x) => x.trim()).filter(Boolean)
   if (!scope.length || !scope.every((s) => /^[a-z0-9_.-]{1,64}$/.test(s))) return invalid()
   return {
