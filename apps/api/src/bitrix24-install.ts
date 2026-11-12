@@ -200,6 +200,7 @@ export async function attestBitrixInstall(
       const install = object(result?.['install'])
       verified =
         result?.['client_id'] === expectedClientId &&
+        install?.['installed'] === true &&
         install?.['member_id'] === input.memberId
     }
   } catch {
