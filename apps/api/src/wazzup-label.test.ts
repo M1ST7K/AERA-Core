@@ -130,7 +130,7 @@ describe('Wazzup Label partner Authorization Code + S256 contract', () => {
       expect(req.url).toBe(WAZZUP_LABEL_CHANNELS_URL)
       expect(req.method).toBe('GET')
       expect(req.headers.get('authorization')).toBe('Bearer ' + accessToken)
-      return Response.json({ data: [{ id: 'db72fd40-bc63-4d4b-9e14-a9a345712f00',
+      return Response.json({ data: [{ channel_id: 'db72fd40-bc63-4d4b-9e14-a9a345712f00',
         transport: 'tgapi', status: 'active', name: 'private-phone-excluded' }] })
     })
     expect(called).toBe(1)
