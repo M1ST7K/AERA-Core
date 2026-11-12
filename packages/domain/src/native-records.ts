@@ -94,6 +94,8 @@ export type NativeDeal = {
   companyId: string | null
   contactId: string | null
   closeDate: string | null
+  /** Why the deal was lost; kept only while it sits on a lost stage. */
+  lostReason?: string | null
   tags: string[]
   archived: boolean
   deletedAt: string | null
@@ -118,8 +120,21 @@ export type NativeStage = {
   version: number
   name: string
   position: number
+  /** Where a deal lands: still in work, won or lost. Absent on older rows means open. */
+  kind?: NativeStageKind
   createdAt: string
   updatedAt: string
+}
+
+export const NATIVE_STAGE_KINDS = ['open', 'won', 'lost'] as const
+export type NativeStageKind = (typeof NATIVE_STAGE_KINDS)[number]
+
+function stageKindOf(value: unknown, fields: Record<string, string>): NativeStageKind | undefined {
+  if (value === undefined || value === null) return undefined
+  if ((NATIVE_STAGE_KINDS as readonly string[]).includes(String(value)))
+    return value as NativeStageKind
+  fields.kind = 'INVALID'
+  return undefined
 }
 
 export type NativePropertyDefinition = {
@@ -832,6 +847,7 @@ function dealSummary(row: NativeDeal) {
     companyId: row.companyId,
     contactId: row.contactId,
     closeDate: row.closeDate,
+    lostReason: row.lostReason ?? null,
     tags: row.tags,
     archived: row.archived,
     deletedAt: row.deletedAt,
@@ -878,6 +894,7 @@ function stagesOf(state: NativeRecordsState, pipelineId: string) {
       name: stage.name,
       position: stage.position,
       version: stage.version,
+      kind: stage.kind ?? 'open',
     }))
 }
 
@@ -1107,14 +1124,16 @@ function createPipeline(
   }
   state.pipelines.push(row)
   stageNames.forEach((stage, index) => {
-    const item = stage as { name: string; position?: unknown }
+    const item = stage as { name: string; position?: unknown; kind?: unknown }
     const position = Number.isInteger(item.position) ? Number(item.position) : index
+    const kind = stageKindOf(item.kind, {})
     state.stages.push({
       id: allocate(ctx, 'stg'),
       pipelineId: row.id,
       version: 1,
       name: item.name.trim(),
       position,
+      ...(kind ? { kind } : {}),
       createdAt: now,
       updatedAt: now,
     })
@@ -1452,6 +1471,16 @@ function updateDeal(
   if (body.closeDate !== undefined) row.closeDate = dateOf(body.closeDate, fields, 'closeDate')
   if (body.tags !== undefined) row.tags = tagsOf(body, fields)
   if (body.archived !== undefined) row.archived = body.archived === true
+  const lost = state.stages.find((stage) => stage.id === row.stageId)?.kind === 'lost'
+  if (body.lostReason !== undefined) {
+    const reason = typeof body.lostReason === 'string' ? body.lostReason.trim() : ''
+    if (body.lostReason !== null && typeof body.lostReason !== 'string')
+      fields.lostReason = 'INVALID'
+    else if (reason.length > 300) fields.lostReason = 'TOO_LONG'
+    else row.lostReason = lost && reason ? reason : null
+  }
+  // A reason only describes a lost deal; reopening or winning clears it.
+  if (!lost && row.lostReason) row.lostReason = null
   const existing = state.values.filter(
     (value) => value.recordObject === 'deal' && value.recordId === id,
   )
@@ -1594,6 +1623,7 @@ function stageCommand(
       Number.isInteger(body.position) && Number(body.position) >= 0
         ? Number(body.position)
         : state.stages.filter((stage) => stage.pipelineId === pipeline.id).length
+    const kind = stageKindOf(body.kind, fields)
     throwFields(fields)
     const row: NativeStage = {
       id: allocate(ctx, 'stg'),
@@ -1601,6 +1631,7 @@ function stageCommand(
       version: 1,
       name,
       position,
+      ...(kind ? { kind } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -1619,6 +1650,7 @@ function stageCommand(
         name: row.name,
         position: row.position,
         version: row.version,
+        kind: row.kind ?? 'open',
         pipelineId: pipeline.id,
       },
     }
@@ -1645,13 +1677,25 @@ function stageCommand(
     if (!Number.isInteger(body.position) || Number(body.position) < 0) fields.position = 'INVALID'
     else row.position = Number(body.position)
   }
+  const kind = stageKindOf(body.kind, fields)
   throwFields(fields)
+  if (kind && kind !== (row.kind ?? 'open')) {
+    row.kind = kind
+    // Deals already on the stage become closed or reopened with it, so they are saved again.
+    for (const deal of state.deals) {
+      if (deal.stageId !== row.id || deal.deletedAt) continue
+      if (kind !== 'lost') deal.lostReason = null
+      deal.version += 1
+      deal.updatedAt = now
+    }
+  }
   row.version += 1
   row.updatedAt = now
   audit(state, ctx, 'update', 'stage', row.id, before, {
     id: row.id,
     name: row.name,
     position: row.position,
+    kind: row.kind ?? 'open',
   })
   return {
     kind: 'entity',
@@ -1661,6 +1705,7 @@ function stageCommand(
       name: row.name,
       position: row.position,
       version: row.version,
+      kind: row.kind ?? 'open',
       pipelineId: pipeline.id,
     },
   }

@@ -151,6 +151,7 @@ export const crmDeals = pgTable(
     expectedCloseDate: text('expected_close_date'),
     stageChangedAt: tstz('stage_changed_at').notNull(),
     closedAt: tstz('closed_at'),
+    lostReason: text('lost_reason'),
   },
   (t) => [
     index('crm_deals_ws_updated_idx').on(t.workspaceId, t.updatedAt, t.id),

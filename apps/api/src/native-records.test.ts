@@ -144,6 +144,55 @@ describe('native records', () => {
     )
   })
 
+  it('keeps a stage kind and a lost reason only while the deal is lost', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Outcome',
+        stages: [
+          { name: 'New', position: 0 },
+          { name: 'Won', position: 1, kind: 'won' },
+          { name: 'Lost', position: 2, kind: 'lost' },
+        ],
+      })
+    ).json()) as { id: string; stages: Array<{ id: string; kind: string; version: number }> }
+    expect(pipeline.stages.map((stage) => stage.kind)).toEqual(['open', 'won', 'lost'])
+    const [open, , lost] = pipeline.stages
+    const deal = (await (
+      await call('POST', '/records/deals', {
+        name: 'Maybe',
+        pipelineId: pipeline.id,
+        stageId: open?.id,
+      })
+    ).json()) as { id: string; version: number }
+    const ignored = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, {
+        version: deal.version,
+        lostReason: 'Price',
+      })
+    ).json()) as { version: number; lostReason: string | null }
+    expect(ignored.lostReason).toBeNull()
+    const moved = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, {
+        version: ignored.version,
+        stageId: lost?.id,
+        lostReason: ' Price ',
+      })
+    ).json()) as { version: number; lostReason: string | null }
+    expect(moved.lostReason).toBe('Price')
+    const reopened = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, {
+        version: moved.version,
+        stageId: open?.id,
+      })
+    ).json()) as { lostReason: string | null }
+    expect(reopened.lostReason).toBeNull()
+    const renamed = await call('PATCH', `/records/pipelines/${pipeline.id}/stages/${open?.id}`, {
+      version: open?.version,
+      kind: 'nonsense',
+    })
+    expect(renamed.status).toBe(400)
+  })
+
   it('gives the deal card its client and company without a second request', async () => {
     const pipeline = (await (
       await call('POST', '/records/pipelines', {

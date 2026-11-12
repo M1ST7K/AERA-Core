@@ -323,7 +323,15 @@ async function absorbCrm(
     }
   }
   for (const stage of stages) {
-    if (state.stages.some((row) => row.id === stage.id)) continue
+    const known = state.stages.find((row) => row.id === stage.id)
+    if (known) {
+      // Rows saved before stages had a kind pick it up from the CRM table.
+      if (known.kind === undefined && stage.kind !== 'open') {
+        known.kind = stage.kind
+        changed++
+      }
+      continue
+    }
     changed++
     state.stages.push({
       id: stage.id,
@@ -331,6 +339,7 @@ async function absorbCrm(
       version: 1,
       name: stage.name,
       position: stage.position,
+      kind: stage.kind,
       createdAt: stage.createdAt,
       updatedAt: stage.updatedAt,
     })
@@ -354,6 +363,7 @@ async function absorbCrm(
       current.pipelineId = mapped.pipelineId
       current.stageId = mapped.stageId
       current.closeDate = mapped.closeDate
+      current.lostReason = mapped.lostReason ?? null
       current.tags = mapped.tags
       current.deletedAt = mapped.deletedAt
       current.updatedAt = mapped.updatedAt
@@ -512,6 +522,7 @@ function dealFromCrm(record: CrmDeal, tagName: Map<string, string>): NativeDeal 
     companyId: null,
     contactId: null,
     closeDate: record.expectedCloseDate,
+    lostReason: record.lostReason ?? null,
     tags: namesOf(record.tagIds, tagName),
     archived: false,
     deletedAt: record.deletedAt,
@@ -673,7 +684,7 @@ function stagesFor(
     .filter((stage) => stage.pipelineId === pipeline.id)
     .map((stage) => {
       const previous = existing.find((item) => item.id === stage.id)
-      const kind = previous?.kind ?? 'open'
+      const kind = stage.kind ?? previous?.kind ?? 'open'
       return {
         id: stage.id,
         workspaceId,
@@ -682,7 +693,10 @@ function stagesFor(
         position: stage.position,
         kind,
         probability: previous?.probability ?? null,
-        forecastCategory: previous?.forecastCategory ?? defaultForecastCategory(kind),
+        forecastCategory:
+          previous && previous.kind === kind
+            ? previous.forecastCategory
+            : defaultForecastCategory(kind),
         createdAt: stage.createdAt,
         updatedAt: stage.updatedAt,
       }
@@ -795,6 +809,8 @@ async function projectDeal(
 ) {
   if (!row.pipelineId || !row.stageId) return
   const existing = await crm.getRecord(workspaceId, 'deal', row.id)
+  const stageKind = state.stages.find((stage) => stage.id === row.stageId)?.kind ?? 'open'
+  const closed = stageKind !== 'open'
   const tagIds = await ensureTags(crm, workspaceId, row.tags, row.updatedAt)
   const record: CrmDeal = {
     objectType: 'deal',
@@ -820,7 +836,13 @@ async function projectDeal(
       existing?.objectType === 'deal' && existing.stageId === row.stageId
         ? existing.stageChangedAt
         : row.updatedAt,
-    closedAt: existing?.objectType === 'deal' ? existing.closedAt : null,
+    // Won and lost stages close the deal; plans and forecasts count it from this moment.
+    closedAt: closed
+      ? existing?.objectType === 'deal' && existing.closedAt && existing.stageId === row.stageId
+        ? existing.closedAt
+        : row.updatedAt
+      : null,
+    lostReason: row.lostReason ?? null,
   }
   await upsert(crm, existing, record, row)
   if (row.companyId) {
