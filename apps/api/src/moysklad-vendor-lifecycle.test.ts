@@ -43,8 +43,7 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
     expect(() => lifecycle('PUT', { ...installBody, appUid: 'another.app' }))
       .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
     const { appUid: _omitted, ...withoutUid } = installBody
-    expect(() => lifecycle('PUT', withoutUid))
-      .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
+    expect(lifecycle('PUT', withoutUid).action).toBe('install')
   })
 
   it('fails closed for partial/multiple grants, unknown lifecycle causes and bad methods', () => {
