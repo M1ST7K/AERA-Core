@@ -1019,9 +1019,14 @@ export function registerEffectiveEntitlementRoutes(
     if (!fileQuestion && moyskladScopeQuestion(message) && coreResponse.kind === 'open')
       return c.json<AskAeraResponseDto>(await remember(coreResponse))
 
-    // The coverage verdict must remain deterministic: asking a model to improvise
-    // a ranking from generic revenue/deal counts would reintroduce the iPhone bug.
-    if (!fileQuestion && isProductSalesRankingQuestion(message) && coreResponse.kind === 'open')
+    // Without the model the coverage verdict stays deterministic: nothing may improvise
+    // a ranking from generic revenue/deal counts (the iPhone bug).
+    if (
+      !cloudRu &&
+      !fileQuestion &&
+      isProductSalesRankingQuestion(message) &&
+      coreResponse.kind === 'open'
+    )
       return c.json<AskAeraResponseDto>(await remember(coreResponse))
 
     if (asksAboutAssistantOrigin(message))
@@ -1037,12 +1042,28 @@ export function registerEffectiveEntitlementRoutes(
         }),
       )
 
-    if (cloudRu && (fileQuestion || (coreResponse.kind === 'help' && !coreResponse.recognized))) {
+    // User decision 12.11.2026: every data question is answered by the model, in its own
+    // words, from all imported data. Core's computed answer for the question (metric,
+    // changes, sources, products) is handed to the model as one more verified fact, so the
+    // numbers stay Core's while the reply is no longer a fixed template. Owner field reads
+    // by id stay first-party; they carry their own disclosure grant.
+    const coreAnswerFact =
+      coreResponse.recognized && coreResponse.answer.trim() ? coreResponse.answer.trim() : null
+    const modelAnswers =
+      cloudRu &&
+      (fileQuestion ||
+        (coreResponse.kind === 'help' && !coreResponse.recognized) ||
+        (coreAnswerFact !== null &&
+          !askRestNativeQuestion(message) &&
+          !askConsentedRecordDetailQuestion(message)))
+    // A deterministic Core answer has already spent this question's request.
+    const alreadyPaid = coreResponse.aiRequests !== null
+    if (cloudRu && modelAnswers) {
       // Free-form question: answered by the model from verified Core facts. The quota is spent
       // only after the model has answered, so a provider failure never costs the customer.
       const at = now()
       const usage = await deps.aiRequests.getUsage(workspace.id, at)
-      if (usage.remaining <= 0)
+      if (!alreadyPaid && usage.remaining <= 0)
         throw new HttpError(429, 'AI_REQUEST_LIMIT_REACHED', 'errors.aiRequestLimitReached', {
           used: String(usage.used),
           limit: String(usage.limit),
@@ -1065,9 +1086,12 @@ export function registerEffectiveEntitlementRoutes(
           : []
         // Do not send generated facts to an external model after role loss.
         await assertCurrentAskAccess()
+        const facts = coreAnswerFact
+          ? `${open.facts}\n\nAERA's own calculation for this exact question (authoritative; use these numbers and periods as given, explain them in your own words):\n${coreAnswerFact.slice(0, 6000)}`
+          : open.facts
         const answer = await answerOpenWithCloudRu({
           question: message,
-          facts: open.facts,
+          facts,
           history: modelSafeHistory(history).map((turn) => ({
             role: turn.role,
             text: turn.text,
@@ -1078,16 +1102,21 @@ export function registerEffectiveEntitlementRoutes(
           ...(fileQuestion ? { attachments } : {}),
         })
         await assertCurrentAskAccess()
-        const quota = await deps.aiRequests.consume(workspace.id, at)
+        const spent = alreadyPaid
+          ? coreResponse.aiRequests
+          : (await deps.aiRequests.consume(workspace.id, at)).usage
         return c.json<AskAeraResponseDto>(
           await remember({
             ...coreResponse,
             recognized: true,
             kind: 'open',
             answer,
-            periodDays: open.periodDays,
-            sources: open.sources,
-            aiRequests: quota.usage,
+            periodDays: coreAnswerFact
+              ? (coreResponse.periodDays ?? open.periodDays)
+              : open.periodDays,
+            sources:
+              coreAnswerFact && coreResponse.sources.length ? coreResponse.sources : open.sources,
+            aiRequests: spent,
           }),
         )
       } catch (error) {
@@ -1105,10 +1134,7 @@ export function registerEffectiveEntitlementRoutes(
       }
     }
 
-    // Recognized insight, brief, changes and metric answers are authoritative
-    // Core outputs. Their free-text labels may contain personal data. Never
-    // transmit these answers as "factualAnswer" in a second Cloud.ru call
-    // without an independently approved AI-use purpose and field-level gate.
+    // Without the model (or for owner field reads) Core's own answer is returned as is.
     return c.json<AskAeraResponseDto>(await remember(coreResponse))
   })
 }

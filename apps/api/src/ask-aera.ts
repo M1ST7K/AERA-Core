@@ -1299,7 +1299,7 @@ export async function openQuestionFacts(input: {
         }
       }
       const moysklad = connections.filter(isConnectedMoysklad)
-      if (input.productReader && moysklad.length > 0 && (productQuestion(question) || !question)) {
+      if (input.productReader && moysklad.length > 0) {
         for (const source of moysklad.slice(0, 2)) {
           try {
             const facts = await loadProductFacts({

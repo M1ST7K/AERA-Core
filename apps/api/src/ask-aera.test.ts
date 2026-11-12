@@ -272,10 +272,14 @@ describe('Ask Aera HTTP route', () => {
     expect(meter.consumeCalls).toBe(0)
   })
 
-  it('reproduces iPhone best-selling products and never invents a deal-count answer', async () => {
+  it('hands the iPhone product-coverage verdict to the model instead of inventing a ranking', async () => {
     const { app, meter, workspaceId } = await setup({ cloudRu: true })
-    const model = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
-      throw new Error('model must not receive a product ranking question')
+    const calls: Array<{ messages: Array<{ role: string; content: string }> }> = []
+    const model = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      calls.push(JSON.parse(String(init?.body)))
+      return Response.json({
+        choices: [{ message: { content: 'Товарных продаж в данных пока нет.' } }],
+      })
     })
     try {
       const response = await ask(app, workspaceId, {
@@ -285,10 +289,11 @@ describe('Ask Aera HTTP route', () => {
       const body = (await response.json()) as { kind: string; answer: string; recognized: boolean }
       expect(response.status).toBe(200)
       expect(body).toMatchObject({ kind: 'open', recognized: true })
-      expect(body.answer).toContain('нет подтверждённых товарных позиций')
-      expect(body.answer).not.toMatch(/клиентов по выручке|сделок за 30 дней|ТОП-5 клиентов/)
-      expect(meter.consumeCalls).toBe(0)
-      expect(model).not.toHaveBeenCalled()
+      expect(body.answer).toBe('Товарных продаж в данных пока нет.')
+      // The model sees Core's verdict as a verified fact, so it cannot rank from deal totals.
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.messages[0]!.content).toContain('нет подтверждённых товарных позиций')
+      expect(meter.consumeCalls).toBe(1)
     } finally {
       model.mockRestore()
     }
@@ -540,7 +545,10 @@ describe('Ask Aera open questions and history', () => {
       attachments: [{ name: 'продажи.csv', text: 'товар;сумма\nЧай;100\nКофе;200\nСахар;50' }],
     })
     expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({ kind: 'open', answer: 'В файле 3 строки продаж.' })
+    expect(await response.json()).toMatchObject({
+      kind: 'open',
+      answer: 'В файле 3 строки продаж.',
+    })
     expect(calls).toHaveLength(1)
     const user = calls[0]!.messages.at(-1)!
     expect(user.role).toBe('user')
@@ -561,7 +569,11 @@ describe('Ask Aera open questions and history', () => {
       [{ name: 'a.txt', text: 'x'.repeat(30_001) }],
       Array.from({ length: 4 }, (_, i) => ({ name: `${i}.txt`, text: 'x' })),
     ]) {
-      const response = await ask(app, workspaceId, { message: 'что в файле?', locale: 'ru', attachments })
+      const response = await ask(app, workspaceId, {
+        message: 'что в файле?',
+        locale: 'ru',
+        attachments,
+      })
       expect(response.status).toBe(400)
     }
     expect(meter.consumeCalls).toBe(0)
@@ -590,15 +602,29 @@ describe('Ask Aera open questions and history', () => {
     expect(meter.consumeCalls).toBe(0)
   })
 
-  it('returns a recognized financial answer directly without exposing it to Cloud.ru', async () => {
-    const calls = stubModel('Should never see a recognized KPI answer')
+  it('explains a recognized financial answer with the model, using Core numbers, for one request', async () => {
+    const calls = stubModel('За неделю выручка такая, как посчитала AERA.')
+    const { app, meter, workspaceId } = await setup({ cloudRu: true, role: 'owner' })
+    const response = await ask(app, workspaceId, { message: 'выручка за неделю', locale: 'ru' })
+    expect(response.status).toBe(200)
+    const payload = (await response.json()) as { kind: string; recognized: boolean; answer: string }
+    expect(payload).toMatchObject({ kind: 'open', recognized: true })
+    expect(payload.answer).toBe('За неделю выручка такая, как посчитала AERA.')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.messages[0]!.content).toContain(
+      "AERA's own calculation for this exact question",
+    )
+    // Core already spent the request for this question; the model call does not spend another.
+    expect(meter.consumeCalls).toBe(1)
+  })
+
+  it('returns the Core answer when the model fails on a recognized question', async () => {
+    stubModel(null)
     const { app, workspaceId } = await setup({ cloudRu: true, role: 'owner' })
     const response = await ask(app, workspaceId, { message: 'выручка за неделю', locale: 'ru' })
     expect(response.status).toBe(200)
     const payload = (await response.json()) as { kind: string; recognized: boolean }
-    expect(payload.kind).toBe('metric')
-    expect(payload.recognized).toBe(true)
-    expect(calls).toHaveLength(0)
+    expect(payload).toMatchObject({ kind: 'metric', recognized: true })
   })
 
   it('does not forward prior recognized business answers as free-form model history', async () => {

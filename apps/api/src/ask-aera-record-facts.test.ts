@@ -77,4 +77,47 @@ describe('Ask record facts across integrations', () => {
     expect(text).toContain('Records matching the question')
     expect(text).toContain('unconfirmed amount 99 000 ₽')
   })
+
+  it('counts every stored record by state, stage and month, and lists all of a named client', () => {
+    const connections = [{ id: 'crm', displayName: 'amoCRM', workspaceId: 'ws' }] as Connection[]
+    const client = rec({
+      id: 'c1',
+      canonicalType: 'customer',
+      attributes: { displayLabel: 'ИП Соколов' },
+    })
+    const deals = Array.from({ length: 300 }, (_, i) =>
+      rec({
+        id: `d${i}`,
+        canonicalType: 'opportunity',
+        state: i % 3 === 0 ? 'completed' : 'committed',
+        occurredAt: i % 2 ? '2026-10-10T10:00:00.000Z' : '2026-11-05T10:00:00.000Z',
+        attributes: {
+          displayLabel: `Сделка ${i}`,
+          expectedValue: { amountMinor: 100_00, currency: 'RUB' },
+          funnelStage: {
+            pipelineId: 'p',
+            stageId: 's',
+            observedAt: '2026-11-05T10:00:00.000Z',
+            pipelineName: 'Продажи',
+            stageName: 'Переговоры',
+          },
+        },
+        relations:
+          i < 2 ? { customer: { providerEntityType: 'customer', providerEntityId: 'c1' } } : {},
+      }),
+    )
+    const text = recordFactsText({
+      records: [client, ...deals],
+      connections,
+      question: 'Что по Соколову?',
+      at: AT,
+    })
+    // Totals cover all 300 deals, not a capped sample.
+    expect(text).toContain('- deals committed: 200, 20 000 ₽')
+    expect(text).toContain('- deals completed: 100, 10 000 ₽')
+    expect(text).toContain('- Продажи → Переговоры: 200, 20 000 ₽')
+    expect(text).toContain('- 2026-11: created 150, completed 50 (5 000 ₽)')
+    expect(text).toContain('- 2026-10: created 150, completed 50 (5 000 ₽)')
+    expect(text).toContain('Everything linked to «ИП Соколов» (2 records):')
+  })
 })
