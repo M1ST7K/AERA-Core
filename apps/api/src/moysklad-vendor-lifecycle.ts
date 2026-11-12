@@ -35,6 +35,7 @@ export type MoyskladInstallation = Readonly<{
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const TOKEN = /^[\x21-\x7e]{1,4096}$/
+const REMAP_RESOURCE = 'https://api.moysklad.ru/api/remap/1.2'
 
 function invalid(): never {
   // Never print a vendor callback or any access token.
@@ -43,6 +44,33 @@ function invalid(): never {
 function object(value: unknown): Readonly<Record<string, unknown>> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Readonly<Record<string, unknown>> : null
+}
+
+/**
+ * The app's descriptor grants custom read-only permissions. An install carrying
+ * admin scope or write rights must not be accepted or stored as a usable grant.
+ * Unknown elevated permissions fail closed; read flags alone do not constitute
+ * a workspace claim or permission to start syncing.
+ */
+function isReadOnlyPermissions(value: unknown, depth = 0): boolean {
+  const permissions = object(value)
+  if (!permissions || depth > 5) return false
+  const entries = Object.entries(permissions)
+  if (entries.length === 0 || entries.length > 256) return false
+  for (const [key, raw] of entries) {
+    if (/^(?:create|update|delete|remove|edit|admin|approve|write|modify|post|put|patch)$/i.test(key)) {
+      if (raw !== false && raw !== null && raw !== 'NONE' && raw !== 'NO') return false
+      continue
+    }
+    if (typeof raw === 'boolean') {
+      if (raw && !/^(?:view|read|list|viewDashboard|viewAudit)$/i.test(key)) return false
+    } else if (typeof raw === 'string') {
+      if (!['ALL', 'OWN', 'NONE', 'NO'].includes(raw.toUpperCase())) return false
+    } else if (!isReadOnlyPermissions(raw, depth + 1)) {
+      return false
+    }
+  }
+  return true
 }
 
 /** Consume only after HS256/JTI verification, under the validated appId/accountId route. */
@@ -57,7 +85,8 @@ export function parseMoyskladVendorLifecycle(
   const payload = object(body)
   const cause = payload?.['cause']
   const appUid = payload?.['appUid']
-  // Official Vendor API makes appUid optional; if present it must match our registered app.\n  if (appUid !== undefined && appUid !== config.appUid) return invalid()
+  // The signed request must belong to this exact registered application.
+  if (appUid !== config.appUid) return invalid()
   if (method === 'PUT') {
     if (cause !== 'Install' && cause !== 'Resume' &&
         cause !== 'TariffChanged' && cause !== 'Autoprolongation')
@@ -70,13 +99,20 @@ export function parseMoyskladVendorLifecycle(
       return invalid()
     let accessTokens: string[] | undefined
     if (access !== undefined) {
-      if (!Array.isArray(access) || access.length === 0 || access.length > 16) return invalid()
+      if (action === 'metadata') return invalid()
+      if (!Array.isArray(access) || access.length !== 1) return invalid()
       accessTokens = access.map((item) => {
-        const token = object(item)?.['access_token']
-        if (typeof token !== 'string' || !TOKEN.test(token)) return invalid()
+        const grant = object(item)
+        const token = grant?.['access_token']
+        const scope = grant?.['scope']
+        if (
+          grant?.['resource'] !== REMAP_RESOURCE ||
+          !Array.isArray(scope) || scope.length !== 1 || scope[0] !== 'custom' ||
+          !isReadOnlyPermissions(grant?.['permissions']) ||
+          typeof token !== 'string' || !TOKEN.test(token)
+        ) return invalid()
         return token
       })
-      if (new Set(accessTokens).size !== accessTokens.length) return invalid()
     }
     return {
       appId: appId.toLowerCase(), accountId: accountId.toLowerCase(),
