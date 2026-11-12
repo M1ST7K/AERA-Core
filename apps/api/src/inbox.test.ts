@@ -166,6 +166,82 @@ describe('shared inbox', () => {
     ).toHaveLength(1)
   })
 
+  it('site chat: a visitor writes from the client site, the manager answers, the visitor reads it', async () => {
+    const created = await call('POST', '/inbox/channels', { provider: 'site_chat' })
+    expect(created.status).toBe(201)
+    const channel = created.body.channel as Json
+    expect(channel.widgetUrl).toBe(
+      `https://api.example.test/v1/public/chat/${channel.id}/widget.js`,
+    )
+    const script = await ctx.app.request(`/v1/public/chat/${channel.id}/widget.js`)
+    expect(script.headers.get('content-type')).toContain('javascript')
+    const js = await script.text()
+    expect(js).toContain(`https://api.example.test/v1/public/chat/${channel.id}`)
+    expect(() => new Function(js)).not.toThrow()
+
+    const visitor = 'v_abcdefghijklmnopqrstuv'
+    const post = (body: Json) =>
+      ctx.app.request(`/v1/public/chat/${channel.id}/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://shop.example' },
+        body: JSON.stringify(body),
+      })
+    const first = await post({
+      visitor,
+      text: 'Есть ли доставка в Тверь?',
+      name: 'Иван Соколов',
+      phone: '+7 999 111-22-33',
+      page: 'https://shop.example/catalog/oslo',
+    })
+    expect(first.status).toBe(201)
+    expect(first.headers.get('access-control-allow-origin')).toBe('*')
+    expect((await post({ visitor: 'short', text: 'x' })).status).toBe(400)
+    expect((await post({ visitor, text: '' })).status).toBe(400)
+
+    const list = await call('GET', '/inbox/conversations')
+    const conversation = (list.body.conversations as Json[])[0]!
+    expect(conversation).toMatchObject({
+      provider: 'site_chat',
+      title: 'Иван Соколов',
+      transport: 'site',
+    })
+    expect(conversation.contactId).toMatch(/\S/)
+    const thread = await call('GET', `/inbox/conversations/${conversation.id}`)
+    expect(thread.body.messages[0].attachments).toEqual([
+      { kind: 'page', name: 'shop.example/catalog/oslo', url: 'https://shop.example/catalog/oslo' },
+    ])
+
+    const reply = await call('POST', `/inbox/conversations/${conversation.id}/messages`, {
+      text: 'Да, доставим за 2 дня.',
+    })
+    expect(reply.body.message.status).toBe('sent')
+    const read = await ctx.app.request(`/v1/public/chat/${channel.id}/messages?visitor=${visitor}`)
+    const seen = (await read.json()) as Json
+    // The test clock stands still, so both messages share one time; order is checked by the store.
+    expect(seen.messages.map((m: Json) => [m.direction, m.body])).toEqual(
+      expect.arrayContaining([
+        ['in', 'Есть ли доставка в Тверь?'],
+        ['out', 'Да, доставим за 2 дня.'],
+      ]),
+    )
+    expect(seen.messages).toHaveLength(2)
+    expect(JSON.stringify(seen)).not.toContain('authorUserId')
+    // Another visitor sees nothing of this chat.
+    const other = await ctx.app.request(
+      `/v1/public/chat/${channel.id}/messages?visitor=v_zzzzzzzzzzzzzzzzzzzzzz`,
+    )
+    expect(((await other.json()) as Json).messages).toEqual([])
+    // A bot channel id is not a site chat.
+    const bot = await connect()
+    expect(
+      (await ctx.app.request(`/v1/public/chat/${bot.id}/messages?visitor=${visitor}`)).status,
+    ).toBe(404)
+    // Flooding from one visitor is cut off.
+    let last = 0
+    for (let i = 0; i < 21; i += 1) last = (await post({ visitor, text: `спам ${i}` })).status
+    expect(last).toBe(429)
+  })
+
   it('keeps a failed send visible and does not mark it as delivered', async () => {
     const channel = await connect()
     await deliver(channel.id, telegramUpdate(1, 'Привет'))

@@ -5,7 +5,7 @@
  * caller never blindly resends a message to a customer.
  */
 
-export const INBOX_PROVIDERS = ['telegram_bot', 'max_bot', 'wazzup'] as const
+export const INBOX_PROVIDERS = ['telegram_bot', 'max_bot', 'wazzup', 'site_chat'] as const
 export type InboxProviderKey = (typeof INBOX_PROVIDERS)[number]
 
 export const isInboxProvider = (value: unknown): value is InboxProviderKey =>
@@ -441,10 +441,29 @@ export class WazzupInboxAdapter implements InboxAdapter {
   }
 }
 
+/**
+ * Chat on the client's own website. There is no outside provider: visitors post through AERA's
+ * public chat routes and read replies from the same store, so sending only records the reply.
+ */
+export class SiteChatInboxAdapter implements InboxAdapter {
+  async verify(): Promise<InboxAccount> {
+    return { externalId: null, name: 'Чат на сайте' }
+  }
+  async connectWebhook() {}
+  async disconnectWebhook() {}
+  parse(): InboxInbound[] {
+    return []
+  }
+  async send(): Promise<InboxSendResult> {
+    return { state: 'sent', externalMessageId: null }
+  }
+}
+
 export function inboxAdapters(doFetch?: Fetch): Record<InboxProviderKey, InboxAdapter> {
   return {
     telegram_bot: new TelegramInboxAdapter(doFetch),
     max_bot: new MaxInboxAdapter(doFetch),
     wazzup: new WazzupInboxAdapter(doFetch),
+    site_chat: new SiteChatInboxAdapter(),
   }
 }

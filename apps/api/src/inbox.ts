@@ -17,8 +17,11 @@ import {
 } from '@aera/domain'
 import type { CredentialVault } from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
+import { cors } from 'hono/cors'
 import type { CrmService } from './crm-service'
 import { bearer, HttpError, jsonObject, type Env } from './http'
+import { RateLimiter } from './rate-limit'
+import { siteChatWidgetScript } from './site-chat-widget'
 import type { TeamTenantStore } from './team'
 import {
   inboxAdapters,
@@ -90,7 +93,12 @@ const samePhone = (a: string | null | undefined, b: string | null | undefined) =
   return x.length >= 7 && x === y
 }
 
-const channelDto = (channel: InboxChannel) => ({
+const VISITOR = /^[A-Za-z0-9_-]{22,64}$/
+const SITE_TEXT_MAX = 2000
+
+const chatEndpoint = (base: string, channelId: string) => `${base}/v1/public/chat/${channelId}`
+
+const channelDto = (channel: InboxChannel, base?: string) => ({
   id: channel.id,
   provider: channel.provider,
   name: channel.name,
@@ -99,6 +107,9 @@ const channelDto = (channel: InboxChannel) => ({
   lastError: channel.lastError,
   lastInboundAt: channel.lastInboundAt,
   createdAt: channel.createdAt,
+  /** The `<script src>` a client puts on their website for the site chat. */
+  widgetUrl:
+    channel.provider === 'site_chat' && base ? `${chatEndpoint(base, channel.id)}/widget.js` : null,
 })
 
 const messageDto = (message: InboxMessage) => ({
@@ -387,6 +398,104 @@ export function registerInboxRoutes(
     hook(c, 'wazzup', c.req.param('secret')),
   )
 
+  // --- Chat on the client's website -----------------------------------------------------------
+
+  const visitorLimiter = new RateLimiter(now, 20, 10 * 60_000)
+  const siteLimiter = new RateLimiter(now, 600, 10 * 60_000)
+  app.use(
+    '/public/chat/*',
+    cors({
+      origin: '*',
+      allowMethods: ['GET', 'POST'],
+      allowHeaders: ['content-type'],
+      maxAge: 86_400,
+    }),
+  )
+
+  const siteChannel = async (channelId: string) => {
+    const channel = await deps.inbox.getChannel(channelId)
+    if (!channel || channel.provider !== 'site_chat') throw notFound()
+    const workspace = await (await deps.store.forWorkspace(channel.workspaceId)).getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active') throw notFound()
+    return channel
+  }
+
+  /** What a visitor may see of their own chat: text, side and time; never who answered. */
+  const visitorMessages = async (channel: InboxChannel, visitor: string) => {
+    const conversation = await deps.inbox.findConversation(channel.id, '', visitor)
+    if (!conversation) return []
+    const rows = await deps.inbox.listMessages(channel.workspaceId, conversation.id, { limit: 100 })
+    return rows
+      .filter((item) => item.status !== 'failed' && item.body.trim())
+      .map((item) => ({
+        id: item.id,
+        direction: item.direction,
+        body: item.body,
+        sentAt: item.sentAt,
+      }))
+  }
+
+  app.get('/public/chat/:channelId/widget.js', async (c) => {
+    const channel = await deps.inbox.getChannel(c.req.param('channelId'))
+    const base = deps.publicBaseUrl
+    const script =
+      channel?.provider === 'site_chat' && base
+        ? siteChatWidgetScript({ endpoint: chatEndpoint(base, channel.id), channelId: channel.id })
+        : '/* AERA chat is not connected */'
+    return c.body(script, 200, {
+      'content-type': 'application/javascript; charset=utf-8',
+      'cache-control': 'public, max-age=300',
+    })
+  })
+
+  app.get('/public/chat/:channelId/messages', async (c) => {
+    const visitor = c.req.query('visitor') ?? ''
+    if (!VISITOR.test(visitor)) throw invalid({ visitor: 'INVALID' })
+    const channel = await siteChannel(c.req.param('channelId'))
+    c.header('cache-control', 'no-store')
+    return c.json({ messages: await visitorMessages(channel, visitor) })
+  })
+
+  app.post('/public/chat/:channelId/messages', async (c) => {
+    const body = await jsonObject(c)
+    const visitor = typeof body['visitor'] === 'string' ? body['visitor'] : ''
+    const text = typeof body['text'] === 'string' ? body['text'].trim() : ''
+    const field = (key: string, max: number) =>
+      typeof body[key] === 'string' && body[key].trim() ? body[key].trim().slice(0, max) : null
+    const problems: Record<string, string> = {}
+    if (!VISITOR.test(visitor)) problems['visitor'] = 'INVALID'
+    if (!text || text.length > SITE_TEXT_MAX) problems['text'] = text ? 'TOO_LONG' : 'REQUIRED'
+    const phone = field('phone', 30)
+    if (phone && !isCrmPhone(phone)) problems['phone'] = 'INVALID'
+    if (Object.keys(problems).length) throw invalid(problems)
+    const channel = await siteChannel(c.req.param('channelId'))
+    if (!siteLimiter.allow(channel.id) || !visitorLimiter.allow(`${channel.id}:${visitor}`))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const page = field('page', 500)
+    // The page of the first message tells the manager where the question came from.
+    const fresh = !(await deps.inbox.findConversation(channel.id, '', visitor))
+    const link = fresh && page && /^https?:\/\/[^\s]+$/.test(page) ? page : null
+    await ingest(channel, [
+      {
+        externalChannelId: '',
+        externalChatId: visitor,
+        transport: 'site',
+        externalMessageId: `site_${randomUUID()}`,
+        text,
+        attachments: link
+          ? [{ kind: 'page', name: link.replace(/^https?:\/\//, '').slice(0, 120), url: link }]
+          : [],
+        fromName: field('name', 100),
+        phone,
+        username: null,
+        sentAt: now().toISOString(),
+        echo: false,
+      },
+    ])
+    c.header('cache-control', 'no-store')
+    return c.json({ messages: await visitorMessages(channel, visitor) }, 201)
+  })
+
   // --- Channels -----------------------------------------------------------------------------
 
   const base = '/workspaces/:workspaceId/inbox'
@@ -394,14 +503,23 @@ export function registerInboxRoutes(
   app.get(`${base}/channels`, async (c) => {
     const { workspaceId } = await access(c, 'crm.read')
     const channels = await deps.inbox.listChannels(workspaceId)
-    return c.json({ channels: channels.map(channelDto), connectable: Boolean(deps.publicBaseUrl) })
+    return c.json({
+      channels: channels.map((item) => channelDto(item, deps.publicBaseUrl)),
+      connectable: Boolean(deps.publicBaseUrl),
+    })
   })
 
   app.post(`${base}/channels`, async (c) => {
     const { workspaceId, userId, repo } = await access(c, 'crm.settings')
     const body = await jsonObject(c)
     const provider = body['provider']
-    const token = typeof body['token'] === 'string' ? body['token'].trim() : ''
+    // The site chat has no outside provider and so no token.
+    const token =
+      provider === 'site_chat'
+        ? 'site_chat'
+        : typeof body['token'] === 'string'
+          ? body['token'].trim()
+          : ''
     const problems: Record<string, string> = {}
     if (!isInboxProvider(provider)) problems['provider'] = 'INVALID'
     if (!token || token.length > 256) problems['token'] = 'REQUIRED'
@@ -483,7 +601,7 @@ export function registerInboxRoutes(
       at,
       details: { provider },
     })
-    return c.json({ channel: channelDto(channel) }, 201)
+    return c.json({ channel: channelDto(channel, deps.publicBaseUrl) }, 201)
   })
 
   app.patch(`${base}/channels/:channelId`, async (c) => {
@@ -502,7 +620,7 @@ export function registerInboxRoutes(
       patch.autoCreateDeal = body['autoCreateDeal']
     }
     await deps.inbox.updateChannel(channel.id, { ...patch, updatedAt: now().toISOString() })
-    return c.json({ channel: channelDto({ ...channel, ...patch }) })
+    return c.json({ channel: channelDto({ ...channel, ...patch }, deps.publicBaseUrl) })
   })
 
   app.delete(`${base}/channels/:channelId`, async (c) => {

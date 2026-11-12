@@ -461,7 +461,11 @@ export function createApp(options: ApiOptions) {
     cors({ origin: '*', allowMethods: ['POST'], allowHeaders: ['content-type'], maxAge: 86_400 }),
   )
   app.use('*', async (c, next) => {
-    if (c.req.path.startsWith('/v1/tracking/') || c.req.path.startsWith('/v1/public/forms/'))
+    if (
+      c.req.path.startsWith('/v1/tracking/') ||
+      c.req.path.startsWith('/v1/public/forms/') ||
+      c.req.path.startsWith('/v1/public/chat/')
+    )
       return next()
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),

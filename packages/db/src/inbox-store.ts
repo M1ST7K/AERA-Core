@@ -117,6 +117,12 @@ export interface InboxStore {
   deleteChannel(workspaceId: string, channelId: string): Promise<boolean>
   /** Finds the chat by (channel, external channel, external chat) or inserts `candidate`. */
   upsertConversation(candidate: InboxConversation): Promise<InboxConversation>
+  /** The chat of one external participant (a site visitor), without creating it. */
+  findConversation(
+    channelId: string,
+    externalChannelId: string,
+    externalChatId: string,
+  ): Promise<InboxConversation | null>
   getConversation(workspaceId: string, id: string): Promise<InboxConversation | null>
   listConversations(
     workspaceId: string,
@@ -191,6 +197,16 @@ export class MemoryInboxStore implements InboxStore {
     if (existing) return clone(existing)
     this.conversations.set(candidate.id, clone(candidate))
     return clone(candidate)
+  }
+
+  async findConversation(channelId: string, externalChannelId: string, externalChatId: string) {
+    const found = [...this.conversations.values()].find(
+      (item) =>
+        item.channelId === channelId &&
+        item.externalChannelId === externalChannelId &&
+        item.externalChatId === externalChatId,
+    )
+    return found ? clone(found) : null
   }
 
   async getConversation(workspaceId: string, id: string): Promise<InboxConversation | null> {
@@ -373,6 +389,21 @@ export class DrizzleInboxStore implements InboxStore {
       .limit(1)
     if (!row) throw new Error('INBOX_CONVERSATION_UPSERT_FAILED')
     return conversationFromRow(row)
+  }
+
+  async findConversation(channelId: string, externalChannelId: string, externalChatId: string) {
+    const [row] = await this.db
+      .select()
+      .from(inboxConversations)
+      .where(
+        and(
+          eq(inboxConversations.channelId, channelId),
+          eq(inboxConversations.externalChannelId, externalChannelId),
+          eq(inboxConversations.externalChatId, externalChatId),
+        ),
+      )
+      .limit(1)
+    return row ? conversationFromRow(row) : null
   }
 
   async getConversation(workspaceId: string, id: string): Promise<InboxConversation | null> {
