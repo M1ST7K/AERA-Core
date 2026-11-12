@@ -23,11 +23,14 @@ const lifecycle = (method: string, body: unknown, appId = config.appId, tenant =
 describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => {
   it('validates app and account identity before processing a signed event', () => {
     const event = lifecycle('PUT', installBody)
+    expect(lifecycle('PUT', { ...installBody, access: [
+      { access_token: 'scope-a' }, { access_token: 'scope-b' },
+    ] }).accessTokens).toEqual(['scope-a', 'scope-b'])
     expect(event).toMatchObject({
       appId: config.appId,
       accountId,
       action: 'install',
-      accessToken: 'test-not-real-customer-token',
+      accessTokens: ['test-not-real-customer-token'],
     })
     expect(() => lifecycle('PUT', installBody, '00000000-0000-4000-8000-000000000001'))
       .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
@@ -35,12 +38,15 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
       .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
     expect(() => lifecycle('PUT', { ...installBody, appUid: 'another.app' }))
       .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
+    const { appUid: _omitted, ...withoutUid } = installBody
+    expect(lifecycle('PUT', withoutUid).action).toBe('install')
   })
 
   it('fails closed for partial/multiple grants, unknown lifecycle causes and bad methods', () => {
     for (const [method, body] of [
       ['PUT', { appUid: config.appUid, cause: 'Install', access: [] }],
-      ['PUT', { ...installBody, access: [{ access_token: 'a' }, { access_token: 'b' }] }],
+      ['PUT', { ...installBody, access: [{ access_token: 'same' }, { access_token: 'same' }] }],
+      ['PUT', { ...installBody, access: Array.from({ length: 17 }, (_, i) => ({ access_token: 'token' + i })) }],
       ['PUT', { ...installBody, access: [{ access_token: 'secret\nunsafe' }] }],
       ['PUT', { ...installBody, cause: 'Uninstall' }],
       ['POST', installBody],
