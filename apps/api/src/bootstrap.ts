@@ -216,6 +216,8 @@ export type BootstrapOptions = {
   }
   /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
   mailTransport?: MailTransport
+  /** Public API origin for open-tracking pixels in letters (tests). */
+  mailPublicBaseUrl?: string
   /** Telephony: test fetch for MANGO OFFICE call control. */
   telephonyFetch?: typeof fetch
   /** Replaces the Bot API call for report deliveries (tests). */
@@ -437,6 +439,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     crm: crmService,
     now,
     ...(options.mailTransport ? { transport: options.mailTransport } : {}),
+    ...(options.mailPublicBaseUrl ? { publicBaseUrl: options.mailPublicBaseUrl } : {}),
   })
   const demoSequences = registerSequenceRoutes(app, {
     auth,
@@ -942,6 +945,7 @@ export async function bootstrapProductionApi(
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
     crm: crmService,
     now,
+    ...(options.inboxPublicBaseUrl ? { publicBaseUrl: options.inboxPublicBaseUrl } : {}),
   })
   const stopMailSync = startMailSyncScheduler(prodMail.syncAll)
   const prodSequences = registerSequenceRoutes(app, {

@@ -125,6 +125,8 @@ export function buildMail(input: {
   text: string
   inReplyTo: string | null
   domain: string
+  /** With a tracking pixel the letter goes out as text plus a plain HTML copy carrying it. */
+  pixelUrl?: string | null
 }): { messageId: string; data: string } {
   const from = mailbox(input.from, 'from')
   const to = mailbox(input.to, 'recipient')
@@ -141,12 +143,45 @@ export function buildMail(input: {
     ...(reply ? [`In-Reply-To: ${reply}`, `References: ${reply}`] : []),
     `Subject: =?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`,
     'MIME-Version: 1.0',
+  ]
+  const pixel =
+    input.pixelUrl && /^https:\/\/[^\s"<>]+$/.test(input.pixelUrl) ? input.pixelUrl : null
+  if (!pixel) {
+    lines.push(
+      'Content-Type: text/plain; charset=UTF-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      base64Lines(input.text),
+    )
+    return { messageId, data: lines.join('\r\n') }
+  }
+  const boundary = `aera-${randomUUID()}`
+  lines.push(
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: base64',
     '',
     base64Lines(input.text),
-  ]
+    `--${boundary}`,
+    'Content-Type: text/html; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    base64Lines(htmlLetter(input.text, pixel)),
+    `--${boundary}--`,
+    '',
+  )
   return { messageId, data: lines.join('\r\n') }
+}
+
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
+
+/** The plain text as simple HTML, plus a 1×1 image whose download marks the letter opened. */
+export function htmlLetter(text: string, pixelUrl: string) {
+  const body = escapeHtml(text).replace(/\r?\n/g, '<br>\n')
+  return `<!doctype html><html><body><div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5">${body}</div><img src="${escapeHtml(pixelUrl)}" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px"></body></html>`
 }
 
 const iso = (value: unknown, fallback: string) =>

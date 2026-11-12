@@ -701,6 +701,13 @@
       "when": 1794312022000,
       "tag": "0099_unsorted_dismissals",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1794312023000,
+      "tag": "0100_mail_templates_tracking",
+      "breakpoints": true
     }
   ]
 }

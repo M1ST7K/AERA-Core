@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
-import type { MailAccount, MailMessage, MailStore } from '@aera/db'
+import type { MailAccount, MailMessage, MailStore, MailTemplate } from '@aera/db'
 import { workspaceRoleHasPermission, type CrmRecord, type WorkspacePermission } from '@aera/domain'
 import type { CredentialVault } from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
@@ -16,6 +16,7 @@ import {
   type MailServer,
   type MailTransport,
 } from './mail-transport'
+import { renderMergeFields } from './sequences'
 import type { TeamTenantStore } from './team'
 
 /**
@@ -33,6 +34,8 @@ export type MailDeps = {
   transport?: MailTransport
   now?: () => Date
   log?: (message: string, fields: Record<string, unknown>) => void
+  /** Public API origin (https://api.…); open tracking is offered only when it is known. */
+  publicBaseUrl?: string
 }
 
 const EMAIL = /^[^\s@<>()",;:\\[\]]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,63}$/i
@@ -43,6 +46,10 @@ const AUTOMATED =
   /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?|notify|news(letter)?|robot|auto(mailer)?|daemon|alerts?|marketing|promo|digest|support-noreply)([+._-]|@)/i
 export const isAutomatedSender = (address: string) => AUTOMATED.test(address)
 const MAX_ACCOUNTS_PER_USER = 3
+const MAX_TEMPLATES = 100
+const TOKEN = /^[A-Za-z0-9_-]{20,64}$/
+/** The smallest transparent GIF, served for every pixel request whatever the token. */
+const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
 
 const invalid = (fields: Record<string, string>) =>
   new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', fields)
@@ -73,6 +80,17 @@ const messageDto = (message: MailMessage) => ({
   dealId: message.dealId,
   status: message.status,
   sentAt: message.sentAt,
+  tracked: Boolean(message.trackToken),
+  openedAt: message.openedAt ?? null,
+  openCount: message.openCount ?? 0,
+})
+
+const templateDto = (template: MailTemplate) => ({
+  id: template.id,
+  name: template.name,
+  subject: template.subject,
+  body: template.body,
+  updatedAt: template.updatedAt,
 })
 
 export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
@@ -111,6 +129,37 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
     smtpHost: account.smtpHost,
     smtpPort: account.smtpPort,
   })
+
+  const trackingBase = (() => {
+    const value = deps.publicBaseUrl?.trim().replace(/\/+$/, '')
+    return value && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(value) ? value : null
+  })()
+
+  /** `{{first_name}}`, `{{company}}`, `{{deal}}`, `{{manager}}` for a letter to a CRM contact. */
+  const mergeValues = async (
+    workspaceId: string,
+    contactId: string | null,
+    dealId: string | null,
+    account: MailAccount,
+  ): Promise<Record<string, string | null>> => {
+    const record = async (type: 'contact' | 'company' | 'deal', id: string | null) => {
+      if (!id || !deps.crm) return null
+      const found = await deps.crm.store.getRecord(workspaceId, type, id)
+      return found && !found.deletedAt ? found : null
+    }
+    const contact = await record('contact', contactId)
+    const person = contact?.objectType === 'contact' ? contact : null
+    const company = await record('company', person?.primaryCompanyId ?? null)
+    const deal = await record('deal', dealId)
+    return {
+      first_name: person?.firstName ?? null,
+      last_name: person?.lastName ?? null,
+      name: person ? [person.firstName, person.lastName].filter(Boolean).join(' ') : null,
+      company: company?.objectType === 'company' ? company.name : null,
+      deal: deal?.objectType === 'deal' ? deal.name : null,
+      manager: account.displayName ?? null,
+    }
+  }
 
   // --- CRM matching -------------------------------------------------------------------------
 
@@ -386,8 +435,8 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
     body: Record<string, unknown>,
   ): Promise<MailMessage> => {
     const to = typeof body['to'] === 'string' ? body['to'].trim().toLowerCase() : ''
-    const subject = typeof body['subject'] === 'string' ? body['subject'].trim() : ''
-    const text = typeof body['text'] === 'string' ? body['text'] : ''
+    let subject = typeof body['subject'] === 'string' ? body['subject'].trim() : ''
+    let text = typeof body['text'] === 'string' ? body['text'] : ''
     const problems: Record<string, string> = {}
     if (!EMAIL.test(to)) problems['to'] = 'INVALID'
     if (subject.length > 300 || /[\r\n]/.test(subject)) problems['subject'] = 'INVALID'
@@ -415,6 +464,13 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
       if (contactId && !dealId) dealId = await openDealFor(workspaceId, contactId)
     }
     const inReplyTo = typeof body['inReplyTo'] === 'string' ? body['inReplyTo'] : null
+    if (`${subject}${text}`.includes('{{')) {
+      const values = await mergeValues(workspaceId, contactId, dealId, account)
+      subject = renderMergeFields(subject, values)
+      text = renderMergeFields(text, values)
+    }
+    const trackToken =
+      body['track'] === true && trackingBase ? randomUUID().replace(/-/g, '') : null
     const mail = buildMail({
       from: account.address,
       fromName: account.displayName,
@@ -423,6 +479,7 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
       text,
       inReplyTo,
       domain: account.address.split('@')[1] ?? 'aera.local',
+      pixelUrl: trackToken ? `${trackingBase}/v1/mail/o/${trackToken}.gif` : null,
     })
     const at = now().toISOString()
     let status: MailMessage['status'] = 'sent'
@@ -453,6 +510,9 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
       error,
       sentAt: at,
       createdAt: at,
+      trackToken: status === 'sent' ? trackToken : null,
+      openedAt: null,
+      openCount: 0,
     }
     // Only mail tied to a CRM record is kept; anything else just goes out.
     if (contactId || dealId) await deps.mail.insertMessage(message)
@@ -466,6 +526,77 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
     const { workspaceId, userId } = await access(c, 'crm.write')
     const message = await send(workspaceId, userId, await jsonObject(c))
     return c.json({ message: messageDto(message) }, 201)
+  })
+
+  // --- Templates and open tracking ----------------------------------------------------------
+
+  app.get(`${base}/templates`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.read')
+    const items = await deps.mail.listTemplates(workspaceId)
+    return c.json({ items: items.map(templateDto), tracking: Boolean(trackingBase) })
+  })
+
+  const templateInput = (body: Record<string, unknown>) => {
+    const name = typeof body['name'] === 'string' ? body['name'].trim() : ''
+    const subject = typeof body['subject'] === 'string' ? body['subject'].trim() : ''
+    const text = typeof body['body'] === 'string' ? body['body'] : ''
+    const problems: Record<string, string> = {}
+    if (!name || name.length > 120) problems['name'] = 'REQUIRED'
+    if (subject.length > 300 || /[\r\n]/.test(subject)) problems['subject'] = 'INVALID'
+    if (!text.trim() || text.length > 20_000) problems['body'] = 'REQUIRED'
+    if (Object.keys(problems).length) throw invalid(problems)
+    return { name, subject, body: text }
+  }
+
+  app.post(`${base}/templates`, async (c) => {
+    const { workspaceId, userId } = await access(c, 'crm.write')
+    const input = templateInput(await jsonObject(c))
+    if ((await deps.mail.listTemplates(workspaceId)).length >= MAX_TEMPLATES)
+      throw new HttpError(409, 'MAIL_TEMPLATE_LIMIT', 'errors.conflict')
+    const at = now().toISOString()
+    const template: MailTemplate = {
+      id: `mlt_${randomUUID()}`,
+      workspaceId,
+      ...input,
+      createdBy: userId,
+      createdAt: at,
+      updatedAt: at,
+    }
+    await deps.mail.saveTemplate(template)
+    return c.json({ template: templateDto(template) }, 201)
+  })
+
+  app.patch(`${base}/templates/:templateId`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.write')
+    const current = (await deps.mail.listTemplates(workspaceId)).find(
+      (item) => item.id === c.req.param('templateId'),
+    )
+    if (!current) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    const input = templateInput({ ...current, ...(await jsonObject(c)) })
+    const template = { ...current, ...input, updatedAt: now().toISOString() }
+    await deps.mail.saveTemplate(template)
+    return c.json({ template: templateDto(template) })
+  })
+
+  app.delete(`${base}/templates/:templateId`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.write')
+    if (!(await deps.mail.deleteTemplate(workspaceId, c.req.param('templateId'))))
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    return c.json({ deleted: true })
+  })
+
+  /**
+   * Open-tracking pixel. Public by design (mail clients fetch it without a session); the token
+   * is 128 random bits, unknown tokens get the same image, and nothing about the letter leaks.
+   */
+  app.get('/mail/o/:file', async (c) => {
+    const token = c.req.param('file').replace(/\.gif$/, '')
+    if (TOKEN.test(token)) await deps.mail.markOpened(token, now().toISOString()).catch(() => false)
+    return c.body(PIXEL, 200, {
+      'content-type': 'image/gif',
+      'cache-control': 'no-store, no-cache, must-revalidate, private',
+      'referrer-policy': 'no-referrer',
+    })
   })
 
   return { sync, syncAll, send }

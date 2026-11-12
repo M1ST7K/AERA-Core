@@ -82,6 +82,7 @@ beforeEach(async () => {
   ctx = await bootstrapDemoApi({
     now: () => new Date('2026-11-11T12:00:00.000Z'),
     mailTransport: fake,
+    mailPublicBaseUrl: 'https://api.aera.test',
   })
   const session = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
   owner = ((await session.json()) as AuthSessionDto).accessToken
@@ -188,6 +189,78 @@ describe('manager mailbox', () => {
     ]
     expect((await call('POST', `/mail/accounts/${account.id}/sync`)).body.stored).toBe(1)
     expect(fake.downloaded).not.toContain('<m3@client.ru>')
+  })
+
+  it('fills a template from the contact and marks the letter opened by its pixel', async () => {
+    const contact = await call('POST', '/crm/contacts', {
+      firstName: 'Ольга',
+      lastName: 'Ким',
+      email: 'olga@client.ru',
+    })
+    const contactId = contact.body.record.id as string
+    await call('POST', '/mail/accounts', {
+      address: 'sales@yandex.ru',
+      password: 'app-password',
+      displayName: 'Максим',
+    })
+    const created = await call('POST', '/mail/templates', {
+      name: 'Коммерческое предложение',
+      subject: 'КП для {{company | вас}}',
+      body: 'Здравствуйте, {{first_name | коллега}}!\nС уважением, {{manager}}',
+    })
+    expect(created.status).toBe(201)
+    const listed = await call('GET', '/mail/templates')
+    expect(listed.body).toMatchObject({
+      tracking: true,
+      items: [{ name: 'Коммерческое предложение' }],
+    })
+    expect((await call('POST', '/mail/templates', { name: '', body: '' })).status).toBe(400)
+    const renamed = await call('PATCH', `/mail/templates/${created.body.template.id}`, {
+      name: 'КП',
+    })
+    expect(renamed.body.template).toMatchObject({ name: 'КП', subject: 'КП для {{company | вас}}' })
+
+    const sent = await call('POST', '/mail/send', {
+      to: 'olga@client.ru',
+      contactId,
+      subject: created.body.template.subject,
+      text: created.body.template.body,
+      track: true,
+    })
+    expect(sent.status).toBe(201)
+    expect(sent.body.message).toMatchObject({
+      subject: 'КП для вас',
+      body: 'Здравствуйте, Ольга!\nС уважением, Максим',
+      tracked: true,
+      openedAt: null,
+      openCount: 0,
+    })
+    const raw = fake.sent[0]?.data ?? ''
+    expect(raw).toContain('multipart/alternative')
+    const html = raw
+      .split(/--aera-[^\r\n]+/)
+      .find((part) => part.includes('text/html'))
+      ?.split('\r\n\r\n')[1]
+    const decoded = Buffer.from((html ?? '').replace(/\s+/g, ''), 'base64').toString('utf8')
+    const pixel = decoded.match(/https:\/\/api\.aera\.test(\/v1\/mail\/o\/[A-Za-z0-9]+\.gif)/)
+    expect(pixel).not.toBeNull()
+
+    const open = await ctx.app.request(pixel?.[1] ?? '')
+    expect(open.status).toBe(200)
+    expect(open.headers.get('content-type')).toBe('image/gif')
+    await ctx.app.request(pixel?.[1] ?? '')
+    const unknown = await ctx.app.request('/v1/mail/o/AAAAAAAAAAAAAAAAAAAAAAAA.gif')
+    expect(unknown.status).toBe(200)
+    const thread = await call('GET', `/mail/messages?contactId=${contactId}`)
+    expect(thread.body.messages[0]).toMatchObject({ openCount: 2 })
+    expect(thread.body.messages[0].openedAt).toBe('2026-11-11T12:00:00.000Z')
+
+    // Without tracking the letter stays plain text.
+    await call('POST', '/mail/send', { to: 'olga@client.ru', subject: 's', text: 't' })
+    expect(fake.sent[1]?.data).toContain('Content-Type: text/plain')
+    expect(fake.sent[1]?.data).not.toContain('multipart')
+    expect((await call('DELETE', `/mail/templates/${created.body.template.id}`)).status).toBe(200)
+    expect((await call('GET', '/mail/templates')).body.items).toEqual([])
   })
 
   it('reports a failed send and needs a connected mailbox', async () => {
