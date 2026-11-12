@@ -19,6 +19,8 @@ export type BitrixInstallGrant = Readonly<{
   portal: string
   memberId: string
   applicationToken: string
+  /** Installer token is optional for system-user callbacks once application_token is trusted. */
+  installerAccessToken: string | null
   kind: 'installer' | 'system'
   accessToken: string
   refreshToken: string
@@ -43,6 +45,45 @@ function normalizeHost(v: unknown): string {
   return v
 }
 
+/**
+ * Bitrix REST-only callbacks arrive as application/x-www-form-urlencoded:
+ * auth[member_id]=...&auth[application_token]=...&data[access_token]=...
+ * Never pass raw URLSearchParams or untrusted nested structures into a store.
+ * Caller must enforce a 32 KiB HTTP body limit before constructing this form.
+ */
+export function parseBitrixInstallForm(
+  form: URLSearchParams,
+  expectedPortal: string,
+): BitrixInstallGrant {
+  if ([...form.keys()].length > 80) return invalid()
+  const auth: Record<string, string> = Object.create(null) as Record<string, string>
+  const data: Record<string, string> = Object.create(null) as Record<string, string>
+  const permitted = new Set([
+    'auth[domain]', 'auth[member_id]', 'auth[application_token]',
+    'auth[access_token]', 'auth[refresh_token]', 'auth[expires_in]',
+    'auth[scope]', 'data[access_token]', 'data[refresh_token]',
+    'data[expires_in]', 'data[scope]', 'data[member_id]', 'data[client_endpoint]',
+  ])
+  let event: string | null = null
+  const seen = new Set<string>()
+  for (const [key, value] of form) {
+    if (key === 'event') {
+      if (event !== null || value.length > 64) return invalid()
+      event = value
+      continue
+    }
+    if (!permitted.has(key)) continue
+    if (seen.has(key) || value.length > 8192) return invalid()
+    seen.add(key)
+    const match = /^(auth|data)\[([a-z_]+)\]$/.exec(key)
+    if (!match) return invalid()
+    const name = match[2]!
+    if (match[1] === 'auth') auth[name] = value
+    else data[name] = value
+  }
+  return parseBitrixInstallEvent({ event, auth, data }, expectedPortal)
+}
+
 /** Parsed only after HTTP request size limit and provider URL path allowlist. */
 export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): BitrixInstallGrant {
   const value = object(raw)
@@ -58,7 +99,8 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
   if (
     typeof memberId !== 'string' || !MEMBER.test(memberId) ||
     typeof applicationToken !== 'string' || !APPLICATION_TOKEN.test(applicationToken) ||
-    typeof installerAccessToken !== 'string' || !TOKEN.test(installerAccessToken)
+    (installerAccessToken !== undefined &&
+      (typeof installerAccessToken !== 'string' || !TOKEN.test(installerAccessToken)))
   ) return invalid()
   // ONAPPUSERREADY: system-user tokens are in data; auth contains installer grant.
   const source = event === 'ONAPPUSERREADY' ? data : auth
@@ -90,6 +132,7 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
     portal,
     memberId,
     applicationToken,
+    installerAccessToken: typeof installerAccessToken === 'string' ? installerAccessToken : null,
     kind: event === 'ONAPPUSERREADY' ? 'system' : 'installer',
     accessToken,
     refreshToken,
@@ -102,7 +145,7 @@ export type BitrixInstallProof = Readonly<{
   portal: string
   memberId: string
   applicationToken: string
-  installerAccessToken: string
+  installerAccessToken: string | null
 }>
 
 export type BitrixInstallVerifier = (request: Request) => Promise<Response>
@@ -134,11 +177,13 @@ export async function attestBitrixInstall(
   if (
     !MEMBER.test(input.memberId) ||
     !APPLICATION_TOKEN.test(input.applicationToken) ||
-    !TOKEN.test(input.installerAccessToken) ||
+    (input.installerAccessToken !== null && !TOKEN.test(input.installerAccessToken)) ||
     !/^[A-Za-z0-9._-]{4,256}$/.test(expectedClientId)
   ) return invalid()
   if (savedApplicationToken !== null && sameSecret(input.applicationToken, savedApplicationToken))
     return
+  if (!input.installerAccessToken)
+    throw new BitrixInstallError('BITRIX_INSTALL_UNVERIFIED')
 
   let verified = false
   try {
