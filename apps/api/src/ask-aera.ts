@@ -1308,7 +1308,22 @@ export async function openQuestionFacts(input: {
               connectionId: source.id,
               at: input.at,
             })
-            lines.push(productFactsText(facts, question, input.at))
+            // Counts only (no names) so a missing product answer can be traced in the logs.
+            console.info(
+              '[ask-aera] product facts:',
+              JSON.stringify({
+                cards: facts.cards.length,
+                stock: facts.stock?.length ?? null,
+                lines: facts.lines.length,
+                withoutLines: facts.documentsWithoutLines,
+                missing: facts.missing,
+              }),
+            )
+            const text = productFactsText(facts, question, input.at)
+            // A product question gets the product block first, so it is not lost after
+            // the long deal and client lists.
+            if (productQuestion(question)) lines.splice(1, 0, text)
+            else lines.push(text)
           } catch (error) {
             console.error(
               '[ask-aera] product facts failed:',
