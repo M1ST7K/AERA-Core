@@ -64,6 +64,7 @@ async function contract(store: MailStore) {
   expect(await store.insertMessage(message)).toBe(true)
   expect(await store.insertMessage({ ...message, id: 'mlm_dup' })).toBe(false)
   expect((await store.listMessages('ws_mail', { dealId: 'dl_1', limit: 10 })).length).toBe(1)
+  expect((await store.listMessages('ws_mail', { dealId: 'dl_1', limit: 10 }))[0]?.sentAt).toBe(at)
   expect((await store.listMessages('ws_mail', { contactId: 'ct_1', limit: 10 })).length).toBe(1)
   expect((await store.listMessages('ws_mail', { limit: 10 })).length).toBe(0)
   expect(await store.deleteAccount('ws_mail', 'mla_1')).toBe(true)

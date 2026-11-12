@@ -136,6 +136,8 @@ export interface CrmStore {
     workspaceId: string,
     ref: { type: string; id: string },
   ): Promise<CrmAssociation[]>
+  /** Every live association of the workspace, oldest first. */
+  listWorkspaceAssociations(workspaceId: string): Promise<CrmAssociation[]>
   /** Returns the live association for the pair when it already exists. */
   insertAssociation(
     association: CrmAssociation,
@@ -850,6 +852,16 @@ export class DrizzleCrmStore implements CrmStore {
     return tagFromRow(existing!)
   }
 
+  async listWorkspaceAssociations(workspaceId: string) {
+    const a = c.crmAssociations
+    const rows = await this.db
+      .select()
+      .from(a)
+      .where(and(eq(a.workspaceId, workspaceId), isNull(a.deletedAt)))
+      .orderBy(asc(a.createdAt), sql`${a.id} collate "C"`)
+    return rows.map(associationFromRow)
+  }
+
   async listAssociations(workspaceId: string, ref: { type: string; id: string }) {
     const a = c.crmAssociations
     const rows = await this.db
@@ -1254,6 +1266,13 @@ export class MemoryCrmStore implements CrmStore {
     this.tags.set(tag.id, clone(tag))
     this.audit.push(...audit.map(clone))
     return clone(tag)
+  }
+
+  async listWorkspaceAssociations(workspaceId: string) {
+    return [...this.associations.values()]
+      .filter((a) => a.workspaceId === workspaceId && !a.deletedAt)
+      .sort((a, b) => compareIds(a.createdAt, b.createdAt) || compareIds(a.id, b.id))
+      .map(clone)
   }
 
   async listAssociations(workspaceId: string, ref: { type: string; id: string }) {

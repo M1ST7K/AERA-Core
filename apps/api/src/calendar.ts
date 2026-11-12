@@ -16,6 +16,7 @@ import {
   type CrmRecord,
 } from '@aera/domain'
 import type { Context, Hono } from 'hono'
+import { bookingLetters, type BookingNotifier } from './booking-mail'
 import type { CrmService } from './crm-service'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import { RateLimiter } from './rate-limit'
@@ -33,6 +34,10 @@ export type CalendarDeps = {
   calendar: CalendarStore
   profiles: ProfileDirectory
   crm?: CrmService
+  /** Confirmation letters with a calendar invite; booking never fails because of them. */
+  notify?: BookingNotifier
+  /** Link to the cabinet calendar for the manager's letter. */
+  cabinetUrl?: string
   now?: () => Date
 }
 
@@ -183,6 +188,39 @@ export function registerCalendarRoutes(app: Hono<Env>, deps: CalendarDeps) {
   const bookingBySlug = new RateLimiter(now, 10, 60_000)
   const bookingGlobal = new RateLimiter(now, 300, 60_000)
   const readBySlug = new RateLimiter(now, 120, 60_000)
+
+  const sendLetters = async (
+    kind: 'booked' | 'cancelled',
+    page: BookingPage,
+    event: CalendarEvent,
+  ) => {
+    if (!deps.notify) return
+    try {
+      const host = await deps.profiles.getUser(event.ownerUserId)
+      if (!host?.email) return
+      const workspace = await (await deps.store.forWorkspace(page.workspaceId)).getWorkspace()
+      const letters = bookingLetters({
+        kind,
+        page,
+        event,
+        host: { name: host.displayName || host.email, email: host.email },
+        company: workspace.name ?? '',
+        cabinetUrl: deps.cabinetUrl ?? null,
+        now: now().toISOString(),
+      })
+      for (const letter of letters)
+        await deps
+          .notify(letter)
+          .catch((error: unknown) =>
+            console.warn(
+              '[api] booking letter failed',
+              error instanceof Error ? error.message.slice(0, 200) : 'unknown',
+            ),
+          )
+    } catch {
+      // A letter is a courtesy; the booking itself is already saved.
+    }
+  }
 
   const access = async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -362,6 +400,14 @@ export function registerCalendarRoutes(app: Hono<Env>, deps: CalendarDeps) {
     }
     checkSpan(next.startsAt, next.endsAt)
     await deps.calendar.saveEvent(workspaceId, next)
+    if (
+      current.source === 'booking' &&
+      current.status === 'scheduled' &&
+      next.status === 'cancelled'
+    ) {
+      const page = await deps.calendar.getBookingPage(workspaceId, current.ownerUserId)
+      if (page) await sendLetters('cancelled', page, next)
+    }
     return c.json({ event: eventDto(next) })
   })
 
@@ -545,6 +591,8 @@ export function registerCalendarRoutes(app: Hono<Env>, deps: CalendarDeps) {
               ...(rest.length ? { lastName: rest.join(' ').slice(0, 100) } : {}),
               email: email!,
               ...(phoneRaw ? { phone: phoneRaw } : {}),
+              // The person who takes the meeting owns the new client (HubSpot does the same).
+              ownerUserId: page.ownerUserId,
             },
             system,
             { scope: 'booking', key: `${key}:contact` },
@@ -556,7 +604,10 @@ export function registerCalendarRoutes(app: Hono<Env>, deps: CalendarDeps) {
         const created = await crm.create(
           page.workspaceId,
           'deal',
-          { name: `Встреча: ${crmDisplayName(contact)}`.slice(0, 200) },
+          {
+            name: `Встреча: ${crmDisplayName(contact)}`.slice(0, 200),
+            ownerUserId: page.ownerUserId,
+          },
           system,
           { scope: 'booking', key: `${key}:deal` },
         )
@@ -592,6 +643,7 @@ export function registerCalendarRoutes(app: Hono<Env>, deps: CalendarDeps) {
       updatedAt: at,
     }
     await deps.calendar.saveEvent(page.workspaceId, event)
+    await sendLetters('booked', page, event)
     return c.json(
       { booked: true, startsAt: event.startsAt, endsAt: event.endsAt, timeZone: page.timezone },
       201,

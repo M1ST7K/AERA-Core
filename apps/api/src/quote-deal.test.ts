@@ -138,3 +138,82 @@ describe('accepted quote deal amount', () => {
     expect(stored && stored.objectType === 'deal' ? stored.amountMinor : null).toBe(8800)
   })
 })
+
+describe('links made outside the cabinet', () => {
+  it('shows the contact of an inbox deal and removes the link everywhere on delete', async () => {
+    const crm = new MemoryCrmStore()
+    const records = new CrmNativeRecordsStore(crm, new MemoryCabinetOverlay())
+    await crm.insertRecord(
+      {
+        id: 'ct_1',
+        workspaceId: 'ws',
+        objectType: 'contact',
+        ownerUserId: null,
+        properties: {},
+        tagIds: [],
+        version: 1,
+        createdAt: NOW,
+        updatedAt: NOW,
+        createdBy: 'system',
+        updatedBy: null,
+        deletedAt: null,
+        firstName: 'Иван',
+        lastName: 'Петров',
+        email: null,
+        phone: null,
+        primaryCompanyId: null,
+      } as never,
+      [],
+    )
+    await crm.insertRecord(deal(null), [])
+    await crm.insertAssociation(
+      {
+        id: 'asc_inbox',
+        workspaceId: 'ws',
+        fromType: 'deal',
+        fromId: 'dl_1',
+        toType: 'contact',
+        toId: 'ct_1',
+        label: null,
+        createdAt: NOW,
+        createdBy: null,
+        deletedAt: null,
+      },
+      [],
+    )
+    const got = await records.run('ws', { type: 'get', object: 'deal', id: 'dl_1' }, ctx('owner'))
+    const body = (got.kind === 'entity' ? got.body : null) as {
+      contactId: string | null
+      associations: Array<{ id: string; type: string; fromObject: string; toObject: string }>
+    } | null
+    expect(body?.contactId).toBe('ct_1')
+    expect(body?.associations).toEqual([
+      expect.objectContaining({
+        id: 'asc_inbox',
+        type: 'contact_deal',
+        fromObject: 'contact',
+        toObject: 'deal',
+      }),
+    ])
+    const contact = await records.run(
+      'ws',
+      { type: 'get', object: 'contact', id: 'ct_1' },
+      ctx('owner'),
+    )
+    expect(
+      (contact.kind === 'entity' ? (contact.body as { associations: unknown[] }) : null)
+        ?.associations,
+    ).toHaveLength(1)
+
+    await records.run('ws', { type: 'associate', op: 'delete', id: 'asc_inbox' }, ctx('owner'))
+    expect(await crm.listWorkspaceAssociations('ws')).toEqual([])
+    const after = await records.run(
+      'ws',
+      { type: 'get', object: 'contact', id: 'ct_1' },
+      ctx('owner'),
+    )
+    expect(
+      (after.kind === 'entity' ? (after.body as { associations: unknown[] }) : null)?.associations,
+    ).toEqual([])
+  })
+})

@@ -113,6 +113,7 @@ export class CrmNativeRecordsStore implements NativeRecordsStore {
       const current = structuredClone(loaded)
       await absorbCrm(this.crm, workspaceId, current)
       const next = reduceNativeRecords(current, command, ctx)
+      await dropAssociations(this.crm, workspaceId, current, next.state, ctx)
       const knownAudit = new Set(loaded.audit.map((event) => event.id))
       await projectCrm(this.crm, workspaceId, next.state, ctx, knownAudit)
       await this.overlay.save(workspaceId, next.state)
@@ -236,6 +237,90 @@ async function absorbCrm(crm: CrmStore, workspaceId: string, state: NativeRecord
       current.updatedAt = mapped.updatedAt
       current.version = mapped.version
     }
+  }
+  absorbAssociations(state, await crm.listWorkspaceAssociations(workspaceId))
+}
+
+const NATIVE_PAIR: Record<string, { type: NativeAssociation['type']; flip: boolean }> = {
+  'contact:company': { type: 'contact_company', flip: false },
+  'company:contact': { type: 'contact_company', flip: true },
+  'contact:deal': { type: 'contact_deal', flip: false },
+  'deal:contact': { type: 'contact_deal', flip: true },
+  'company:deal': { type: 'company_deal', flip: false },
+  'deal:company': { type: 'company_deal', flip: true },
+}
+
+/**
+ * Links made outside the cabinet (inbox, booking, imports) live only in the CRM store; bring
+ * them in so the client card and the deal show who they belong to.
+ */
+function absorbAssociations(state: NativeRecordsState, links: readonly CrmAssociation[]) {
+  const pair = (a: string, b: string) => (a < b ? `${a}\0${b}` : `${b}\0${a}`)
+  const known = new Set(state.associations.map((link) => pair(link.fromId, link.toId)))
+  const live = (object: string, id: string) =>
+    (object === 'contact'
+      ? state.contacts
+      : object === 'company'
+        ? state.companies
+        : object === 'deal'
+          ? state.deals
+          : []
+    ).some((row) => row.id === id && !row.deletedAt)
+  for (const link of links) {
+    const shape = NATIVE_PAIR[`${link.fromType}:${link.toType}`]
+    if (!shape || known.has(pair(link.fromId, link.toId))) continue
+    if (!live(link.fromType, link.fromId) || !live(link.toType, link.toId)) continue
+    const [from, to] = shape.flip
+      ? [
+          { object: link.toType, id: link.toId },
+          { object: link.fromType, id: link.fromId },
+        ]
+      : [
+          { object: link.fromType, id: link.fromId },
+          { object: link.toType, id: link.toId },
+        ]
+    state.associations.push({
+      id: link.id,
+      type: shape.type,
+      fromObject: from.object as NativeAssociation['fromObject'],
+      fromId: from.id,
+      toObject: to.object as NativeAssociation['toObject'],
+      toId: to.id,
+      createdAt: link.createdAt,
+    })
+    known.add(pair(link.fromId, link.toId))
+    if (to.object === 'deal') {
+      const deal = state.deals.find((row) => row.id === to.id)
+      if (deal && from.object === 'contact' && !deal.contactId) deal.contactId = from.id
+      if (deal && from.object === 'company' && !deal.companyId) deal.companyId = from.id
+    }
+  }
+}
+
+/** Links removed in the cabinet are removed from the CRM store too, or they would come back. */
+async function dropAssociations(
+  crm: CrmStore,
+  workspaceId: string,
+  before: NativeRecordsState,
+  after: NativeRecordsState,
+  ctx: NativeCommandContext,
+) {
+  const kept = new Set(after.associations.map((link) => link.id))
+  for (const link of before.associations) {
+    if (kept.has(link.id)) continue
+    const dealId =
+      link.toObject === 'deal' ? link.toId : link.fromObject === 'deal' ? link.fromId : null
+    const otherId = dealId === link.toId ? link.fromId : link.toId
+    const deal = dealId ? after.deals.find((row) => row.id === dealId) : undefined
+    if (deal?.contactId === otherId) deal.contactId = null
+    if (deal?.companyId === otherId) deal.companyId = null
+    const rows = await crm.listAssociations(workspaceId, { type: link.fromObject, id: link.fromId })
+    for (const row of rows)
+      if (
+        (row.fromId === link.fromId && row.toId === link.toId) ||
+        (row.fromId === link.toId && row.toId === link.fromId)
+      )
+        await crm.deleteAssociation(workspaceId, row.id, ctx.now, [])
   }
 }
 

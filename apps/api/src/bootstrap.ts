@@ -104,6 +104,7 @@ import {
   writeAutomationAudits,
 } from './automation'
 import { startAutomationEmailScheduler } from './automation-email-delivery'
+import type { BookingNotifier } from './booking-mail'
 import { startAutomationResumeScheduler } from './automation-scheduler'
 import { startNativeImportProjectionScheduler } from './work-import-reconciler'
 import { createHttpsWebhookTransport } from './automation-webhook'
@@ -236,6 +237,8 @@ export type BootstrapOptions = {
   /** Demo/test transport for «Напоминания об оплате»; without it sending answers 503. */
   reminderMail?: ReminderMail
   classifyTopic?: ServiceDeskRouteDeps['classifyTopic']
+  /** Test transport for booking confirmations. */
+  bookingNotify?: BookingNotifier
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -388,6 +391,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     calendar: demoCalendar,
     profiles,
     crm: crmService,
+    ...(options.bookingNotify ? { notify: options.bookingNotify } : {}),
     now,
   })
   const demoMailStore = new MemoryMailStore()
@@ -826,12 +830,31 @@ export async function bootstrapProductionApi(
     now,
   })
   const prodCalendar = new DrizzleCalendarStore(pg.db)
+  const bookingFrom = config.email?.from
   registerCalendarRoutes(app, {
     auth,
     store,
     calendar: prodCalendar,
     profiles,
     crm: crmService,
+    ...(salesMail && bookingFrom
+      ? {
+          notify: async ({ workspaceId, to, replyTo, subject, text, calendar }) => {
+            await salesMail({
+              workspaceId,
+              from: bookingFrom,
+              to,
+              subject,
+              text,
+              ...(replyTo ? { replyTo } : {}),
+              ...(calendar ? { calendar } : {}),
+            })
+          },
+        }
+      : {}),
+    ...(config.email?.verifyUrl
+      ? { cabinetUrl: new URL('/sales/calendar', config.email.verifyUrl).toString() }
+      : {}),
     now,
   })
   const prodMailStore = new DrizzleMailStore(pg.db)

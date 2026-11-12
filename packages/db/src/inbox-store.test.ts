@@ -109,6 +109,9 @@ async function contract(store: InboxStore) {
   expect(await store.getConversation('ws_other', first.id)).toBeNull()
   const messages = await store.listMessages('ws_inbox', first.id, { limit: 10 })
   expect(messages.map((m) => m.id)).toEqual(['inm_1', 'inm_2'])
+  // ISO in, ISO out: callers compare these strings with other ISO times.
+  expect(messages[0]?.sentAt).toBe(at)
+  expect((await store.getConversation('ws_inbox', first.id))?.lastMessageAt).toMatch(/T.*Z$/)
   expect(
     (
       await store.listMessages('ws_inbox', first.id, {

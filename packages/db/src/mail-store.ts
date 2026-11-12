@@ -142,18 +142,26 @@ export class MemoryMailStore implements MailStore {
   }
 }
 
+// Postgres hands timestamps back as "2026-11-12 07:53:20+00"; callers compare and parse ISO.
+const iso = (value: string) => new Date(value).toISOString()
+
 type AccountRow = typeof mailAccounts.$inferSelect
 type MessageRow = typeof mailMessages.$inferSelect
 
 const accountFromRow = (row: AccountRow): MailAccount => ({
   ...row,
   status: row.status === 'error' ? 'error' : 'active',
+  lastSyncAt: row.lastSyncAt ? iso(row.lastSyncAt) : null,
+  createdAt: iso(row.createdAt),
+  updatedAt: iso(row.updatedAt),
 })
 
 const messageFromRow = (row: MessageRow): MailMessage => ({
   ...row,
   direction: row.direction === 'out' ? 'out' : 'in',
   status: row.status === 'sent' || row.status === 'failed' ? row.status : 'received',
+  sentAt: iso(row.sentAt),
+  createdAt: iso(row.createdAt),
 })
 
 export class DrizzleMailStore implements MailStore {

@@ -2,6 +2,8 @@ import type { AuthSessionDto } from '@aera/contracts'
 import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
+import type { BookingLetter } from './booking-mail'
+import { bookingIcs } from './booking-mail'
 import { availableSlots, zonedTime } from './calendar'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -12,6 +14,7 @@ const W = `/v1/workspaces/${DEMO_WORKSPACE_ID}`
 const NOW = new Date('2026-11-11T12:00:00.000Z')
 let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
 let owner: string
+let letters: BookingLetter[] = []
 
 async function call(method: string, path: string, body?: unknown, auth = true) {
   const response = await ctx.app.request(path.startsWith('/v1') ? path : `${W}${path}`, {
@@ -27,7 +30,13 @@ async function call(method: string, path: string, body?: unknown, auth = true) {
 }
 
 beforeEach(async () => {
-  ctx = await bootstrapDemoApi({ now: () => NOW })
+  letters = []
+  ctx = await bootstrapDemoApi({
+    now: () => NOW,
+    bookingNotify: async (letter) => {
+      letters.push(letter)
+    },
+  })
   const session = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
   owner = ((await session.json()) as AuthSessionDto).accessToken
 })
@@ -164,8 +173,69 @@ describe('calendar routes', () => {
     })
     expect(event.contactId).toBeTruthy()
     expect(event.dealId).toBeTruthy()
+    const bookedDeal = await call('GET', `/crm/deals/${event.dealId}`)
+    expect(bookedDeal.body.record.ownerUserId).toBe(event.ownerUserId)
+
+    // Guest gets a confirmation with the invite; the manager gets the guest's details.
+    expect(letters.map((letter) => letter.to)).toEqual(['olga@client.ru', expect.any(String)])
+    const [guest, host] = letters
+    expect(guest!.subject).toContain(
+      'Встреча подтверждена: Знакомство, четверг, 12 ноября, 10:00–10:30',
+    )
+    expect(guest!.replyTo).toBe(host!.to)
+    expect(guest!.calendar?.method).toBe('REQUEST')
+    expect(guest!.calendar?.ics).toContain('DTSTART:20261112T070000Z')
+    expect(guest!.calendar?.ics).toContain('mailto:olga@client.ru')
+    expect(host!.text).toContain('Телефон: +79165551234')
+    expect(host!.text).toContain('Комментарий: Про кресла')
+
+    // Cancelling the booking tells the guest, with a calendar cancel.
+    letters = []
+    expect(
+      (await call('PATCH', `/calendar/events/${event.id}`, { status: 'cancelled' })).status,
+    ).toBe(200)
+    expect(letters).toHaveLength(1)
+    expect(letters[0]).toMatchObject({ to: 'olga@client.ru', calendar: { method: 'CANCEL' } })
+    expect(letters[0]!.calendar?.ics).toContain('STATUS:CANCELLED')
 
     await call('PUT', '/calendar/booking', { ...saved.body['page'], enabled: false })
     expect((await call('GET', '/v1/public/booking/maria-demo', undefined, false)).status).toBe(404)
+  })
+})
+
+describe('calendar invite', () => {
+  it('folds long lines and escapes text', () => {
+    const ics = bookingIcs({
+      event: {
+        id: 'cev_1',
+        ownerUserId: 'u',
+        title: 't',
+        kind: 'meeting',
+        startsAt: '2026-11-12T07:00:00.000Z',
+        endsAt: '2026-11-12T07:30:00.000Z',
+        status: 'scheduled',
+        source: 'booking',
+        location: null,
+        notes: null,
+        contactId: null,
+        dealId: null,
+        guestName: null,
+        guestEmail: null,
+        guestPhone: null,
+        createdAt: '',
+        updatedAt: '',
+      },
+      method: 'REQUEST',
+      organizer: { name: 'Мария', email: 'm@a.ru' },
+      attendee: { name: 'Ольга', email: 'o@b.ru' },
+      summary: 'Знакомство, кресла; '.repeat(8),
+      description: 'Строка 1\nСтрока 2',
+      now: '2026-11-11T12:00:00.000Z',
+    })
+    for (const line of ics.split('\r\n'))
+      expect(Buffer.byteLength(line, 'utf8')).toBeLessThanOrEqual(75)
+    expect(ics).toContain('DESCRIPTION:Строка 1\\nСтрока 2')
+    expect(ics).toContain('SUMMARY:Знакомство\\, кресла\\;')
+    expect(ics.endsWith('END:VCALENDAR\r\n')).toBe(true)
   })
 })

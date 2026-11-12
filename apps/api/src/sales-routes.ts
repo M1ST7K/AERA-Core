@@ -57,6 +57,9 @@ export type SalesMail = (input: {
   to: string
   subject: string
   text: string
+  replyTo?: string
+  /** A calendar invite sent as invite.ics (text/calendar). */
+  calendar?: { method: 'REQUEST' | 'CANCEL'; ics: string }
 }) => Promise<{ acceptanceId: string }>
 
 class CachedSalesResponse extends Error {

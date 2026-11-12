@@ -277,6 +277,10 @@ export class MemoryInboxStore implements InboxStore {
   }
 }
 
+// Postgres hands timestamps back as "2026-11-12 07:53:20+00"; callers compare and parse ISO.
+const iso = (value: string) => new Date(value).toISOString()
+const isoOrNull = (value: string | null) => (value ? iso(value) : null)
+
 type ChannelRow = typeof inboxChannels.$inferSelect
 type ConversationRow = typeof inboxConversations.$inferSelect
 type MessageRow = typeof inboxMessages.$inferSelect
@@ -285,18 +289,26 @@ const channelFromRow = (row: ChannelRow): InboxChannel => ({
   ...row,
   provider: row.provider as InboxProvider,
   status: row.status as InboxChannelStatus,
+  lastInboundAt: isoOrNull(row.lastInboundAt),
+  createdAt: iso(row.createdAt),
+  updatedAt: iso(row.updatedAt),
 })
 
 const conversationFromRow = (row: ConversationRow): InboxConversation => ({
   ...row,
   status: row.status as InboxConversation['status'],
   lastDirection: row.lastDirection as InboxDirection,
+  lastMessageAt: iso(row.lastMessageAt),
+  createdAt: iso(row.createdAt),
+  updatedAt: iso(row.updatedAt),
 })
 
 const messageFromRow = (row: MessageRow): InboxMessage => ({
   ...row,
   direction: row.direction as InboxDirection,
   status: row.status as InboxMessageStatus,
+  sentAt: iso(row.sentAt),
+  createdAt: iso(row.createdAt),
 })
 
 export class DrizzleInboxStore implements InboxStore {
