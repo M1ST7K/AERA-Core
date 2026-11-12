@@ -38,6 +38,13 @@ export type CalendarDeps = {
   notify?: BookingNotifier
   /** Link to the cabinet calendar for the manager's letter. */
   cabinetUrl?: string
+  /** Busy time from the managers' outside calendars (iCal sync). */
+  busy?: (
+    workspaceId: string,
+    ownerUserIds: readonly string[] | undefined,
+    from: string,
+    to: string,
+  ) => Promise<Array<{ startsAt: string; endsAt: string; ownerUserId: string }>>
   now?: () => Date
 }
 
@@ -296,11 +303,16 @@ export function registerCalendarRoutes(app: Hono<Env>, deps: CalendarDeps) {
           ownerId: task.ownerId,
         })),
     )
+    const busy = deps.busy ? await deps.busy(workspaceId, owners, from, to).catch(() => []) : []
     return c.json({
       timeZone: validZone(workspace.timezone) ? workspace.timezone : 'UTC',
       canSeeTeam: manager,
       events: events.map(eventDto),
       tasks,
+      // Outside calendars give time only: «Занято», never a title.
+      busy: busy
+        .slice(0, 2000)
+        .map(({ startsAt, endsAt, ownerUserId }) => ({ startsAt, endsAt, ownerUserId })),
     })
   })
 
@@ -508,13 +520,20 @@ export function registerCalendarRoutes(app: Hono<Env>, deps: CalendarDeps) {
   const freeSlots = async (page: BookingPage) => {
     const start = now()
     const end = new Date(start.getTime() + (page.horizonDays + 1) * 86_400_000)
-    const busy = (
+    const from = new Date(start.getTime() - 86_400_000).toISOString()
+    const busy: Array<{ startsAt: string; endsAt: string }> = (
       await deps.calendar.listEvents(page.workspaceId, {
-        from: new Date(start.getTime() - 86_400_000).toISOString(),
+        from,
         to: end.toISOString(),
         ownerUserIds: [page.ownerUserId],
       })
     ).filter((event) => event.status === 'scheduled')
+    if (deps.busy)
+      busy.push(
+        ...(await deps
+          .busy(page.workspaceId, [page.ownerUserId], from, end.toISOString())
+          .catch(() => [])),
+      )
     return availableSlots(page, busy, start)
   }
 

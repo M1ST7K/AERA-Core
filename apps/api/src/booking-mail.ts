@@ -14,15 +14,15 @@ export type BookingNotifier = (letter: BookingLetter) => Promise<void>
 
 type Party = { name: string; email: string }
 
-const stamp = (iso: string) => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+export const icsStamp = (iso: string) => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '')
 
-const escapeText = (value: string) =>
+export const icsEscape = (value: string) =>
   value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
 
 const quoted = (value: string) => `"${value.replace(/["\r\n]/g, ' ').slice(0, 120)}"`
 
 /** RFC 5545 §3.1: lines longer than 75 octets continue on the next line after a space. */
-function fold(line: string): string {
+export function icsFold(line: string): string {
   const out: string[] = []
   let current = ''
   let size = 0
@@ -59,20 +59,20 @@ export function bookingIcs(input: {
     `METHOD:${method}`,
     'BEGIN:VEVENT',
     `UID:${event.id}@aera-platform.ru`,
-    `DTSTAMP:${stamp(input.now)}`,
-    `DTSTART:${stamp(event.startsAt)}`,
-    `DTEND:${stamp(event.endsAt)}`,
+    `DTSTAMP:${icsStamp(input.now)}`,
+    `DTSTART:${icsStamp(event.startsAt)}`,
+    `DTEND:${icsStamp(event.endsAt)}`,
     `SEQUENCE:${method === 'CANCEL' ? 1 : 0}`,
     `STATUS:${method === 'CANCEL' ? 'CANCELLED' : 'CONFIRMED'}`,
-    `SUMMARY:${escapeText(input.summary)}`,
-    `DESCRIPTION:${escapeText(input.description)}`,
-    ...(event.location ? [`LOCATION:${escapeText(event.location)}`] : []),
+    `SUMMARY:${icsEscape(input.summary)}`,
+    `DESCRIPTION:${icsEscape(input.description)}`,
+    ...(event.location ? [`LOCATION:${icsEscape(event.location)}`] : []),
     `ORGANIZER;CN=${quoted(input.organizer.name)}:mailto:${input.organizer.email}`,
     `ATTENDEE;CN=${quoted(input.attendee.name)};ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=FALSE:mailto:${input.attendee.email}`,
     'END:VEVENT',
     'END:VCALENDAR',
   ]
-  return `${lines.map(fold).join('\r\n')}\r\n`
+  return `${lines.map(icsFold).join('\r\n')}\r\n`
 }
 
 /** «четверг, 13 ноября, 10:00–10:30 (Москва)» in the booking page's time zone. */

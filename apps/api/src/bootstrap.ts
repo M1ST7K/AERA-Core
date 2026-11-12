@@ -42,7 +42,9 @@ import {
   DrizzleSalesPlanStore,
   MemorySalesPlanStore,
   DrizzleCalendarStore,
+  DrizzleCalendarSyncStore,
   MemoryCalendarStore,
+  MemoryCalendarSyncStore,
   DrizzleOutreachStore,
   MemoryOutreachStore,
   MemoryTelephonyExtensionStore,
@@ -126,6 +128,8 @@ import { registerInboxRoutes } from './inbox'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
 import { registerSalesPlanRoutes } from './sales-plans'
 import { registerCalendarRoutes } from './calendar'
+import { registerCalendarSyncRoutes, startCalendarSyncScheduler } from './calendar-sync'
+import { createIcsFetcher, type IcsFetcher } from './ics-fetch'
 import { registerSequenceRoutes, startSequenceScheduler } from './sequences'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import { registerSellerProfileRoutes } from './commerce-seller'
@@ -240,6 +244,8 @@ export type BootstrapOptions = {
   classifyTopic?: ServiceDeskRouteDeps['classifyTopic']
   /** Test transport for booking confirmations. */
   bookingNotify?: BookingNotifier
+  /** Reads outside iCal calendars (tests pass a stub; default is the pinned HTTPS fetcher). */
+  fetchIcs?: IcsFetcher
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -386,10 +392,22 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
   })
   const demoCalendar = new MemoryCalendarStore()
+  const demoCalendarSync = new MemoryCalendarSyncStore()
+  registerCalendarSyncRoutes(app, {
+    auth,
+    store,
+    sync: demoCalendarSync,
+    calendar: demoCalendar,
+    vault,
+    fetchIcs: options.fetchIcs ?? createIcsFetcher(),
+    now,
+  })
   registerCalendarRoutes(app, {
     auth,
     store,
     calendar: demoCalendar,
+    busy: (workspaceId, owners, from, to) =>
+      demoCalendarSync.listBlocks(workspaceId, owners, from, to),
     profiles,
     crm: crmService,
     ...(options.bookingNotify ? { notify: options.bookingNotify } : {}),
@@ -844,11 +862,23 @@ export async function bootstrapProductionApi(
     now,
   })
   const prodCalendar = new DrizzleCalendarStore(pg.db)
+  const prodCalendarSync = new DrizzleCalendarSyncStore(pg.db)
+  const calendarSync = registerCalendarSyncRoutes(app, {
+    auth,
+    store,
+    sync: prodCalendarSync,
+    calendar: prodCalendar,
+    vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
+    fetchIcs: createIcsFetcher(),
+    now,
+  })
+  const stopCalendarSync = startCalendarSyncScheduler(calendarSync.runDue)
   const bookingFrom = config.email?.from
   registerCalendarRoutes(app, {
     auth,
     store,
     calendar: prodCalendar,
+    busy: calendarSync.busy,
     profiles,
     crm: crmService,
     ...(salesMail && bookingFrom
@@ -1225,6 +1255,7 @@ export async function bootstrapProductionApi(
       stopClientRisk()
       stopMailSync()
       stopSequences()
+      stopCalendarSync()
       stopAutomationEmail?.()
       stopAppNotifications()
       await reportScheduler.stop()

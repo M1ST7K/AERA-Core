@@ -95,6 +95,7 @@ export * from './plan-schema'
 export * from './plan-store'
 export * from './calendar-schema'
 export * from './calendar-store'
+export * from './calendar-sync-store'
 export * from './sequence-schema'
 export * from './sequence-store'
 export const schema = {
