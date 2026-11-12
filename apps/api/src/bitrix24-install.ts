@@ -22,9 +22,10 @@ export type BitrixInstallGrant = Readonly<{
   /** Installer token is optional for system-user callbacks once application_token is trusted. */
   installerAccessToken: string | null
   kind: 'installer' | 'system'
-  accessToken: string
-  refreshToken: string
-  expiresIn: number
+  /** No new grant means no credential update; Bitrix may send a token-less event. */
+  accessToken: string | null
+  refreshToken: string | null
+  expiresIn: number | null
   scope: readonly string[]
 }>
 
@@ -107,26 +108,37 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
   const accessToken = source?.['access_token']
   const refreshToken = source?.['refresh_token']
   const expiresRaw = source?.['expires_in']
-  // Real Bitrix events come as application/x-www-form-urlencoded; expires_in is a
-  // decimal string even though the REST documentation labels it an integer.
-  const expiresIn = typeof expiresRaw === 'string' && /^[1-9]\d{1,5}$/.test(expiresRaw)
-    ? Number(expiresRaw)
-    : expiresRaw
   const scopes = source?.['scope']
-  if (
-    typeof accessToken !== 'string' || !TOKEN.test(accessToken) ||
-    typeof refreshToken !== 'string' || !TOKEN.test(refreshToken) ||
-    !Number.isSafeInteger(expiresIn) || (expiresIn as number) < 60 || (expiresIn as number) > 172800 ||
-    typeof scopes !== 'string' || scopes.length > 1024
-  ) return invalid()
+  const hasAny = accessToken !== undefined || refreshToken !== undefined ||
+    expiresRaw !== undefined || scopes !== undefined
+  // Official REST-only install callbacks can carry no grant. Do not clear or
+  // replace existing encrypted credentials just because a provider omitted them.
+  let normalizedAccess: string | null = null
+  let normalizedRefresh: string | null = null
+  let normalizedExpiry: number | null = null
+  let scope: string[] = []
+  if (hasAny) {
+    const expiresIn = typeof expiresRaw === 'string' && /^[1-9]\\d{1,5}$/.test(expiresRaw)
+      ? Number(expiresRaw)
+      : expiresRaw
+    if (
+      typeof accessToken !== 'string' || !TOKEN.test(accessToken) ||
+      typeof refreshToken !== 'string' || !TOKEN.test(refreshToken) ||
+      !Number.isSafeInteger(expiresIn) || (expiresIn as number) < 60 || (expiresIn as number) > 172800 ||
+      typeof scopes !== 'string' || scopes.length > 1024
+    ) return invalid()
+    scope = scopes.split(',').map((x) => x.trim()).filter(Boolean)
+    if (!scope.length || !scope.every((x) => /^[a-z0-9_.-]{1,64}$/.test(x))) return invalid()
+    normalizedAccess = accessToken
+    normalizedRefresh = refreshToken
+    normalizedExpiry = expiresIn as number
+  }
   // ONAPPUSERREADY names the actual system-user tenant separately. The app may
   // not claim a different customer when auth.member_id and data.member_id differ.
   if (event === 'ONAPPUSERREADY') {
     if (data?.['member_id'] !== memberId ||
         data?.['client_endpoint'] !== `https://${portal}/rest/`) return invalid()
   }
-  const scope = scopes.split(',').map((x) => x.trim()).filter(Boolean)
-  if (!scope.length || !scope.every((s) => /^[a-z0-9_.-]{1,64}$/.test(s))) return invalid()
   return {
     event,
     portal,
@@ -134,9 +146,9 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
     applicationToken,
     installerAccessToken: typeof installerAccessToken === 'string' ? installerAccessToken : null,
     kind: event === 'ONAPPUSERREADY' ? 'system' : 'installer',
-    accessToken,
-    refreshToken,
-    expiresIn: expiresIn as number,
+    accessToken: normalizedAccess,
+    refreshToken: normalizedRefresh,
+    expiresIn: normalizedExpiry,
     scope,
   }
 }
