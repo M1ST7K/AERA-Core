@@ -1,4 +1,5 @@
 import type { AuditAction } from './audit'
+import { isCrmEmail, isCrmPhone } from './crm'
 
 /**
  * Native contacts, companies and deals. Deal `amountMinor` is a commercial amount on the
@@ -13,12 +14,22 @@ export type NativeRelated = (typeof NATIVE_RELATED)[number]
 
 export const NATIVE_PROPERTY_TYPES = [
   'string',
+  'textarea',
   'number',
   'boolean',
   'date',
+  'datetime',
   'enum',
+  'multi_enum',
   'money',
+  'user',
+  'email',
+  'phone',
+  'url',
 ] as const
+
+/** Types that choose from the definition's options. */
+const OPTION_TYPES = new Set<string>(['enum', 'multi_enum'])
 export type NativePropertyType = (typeof NATIVE_PROPERTY_TYPES)[number]
 
 export const NATIVE_ASSOCIATION_TYPES = ['contact_company', 'contact_deal', 'company_deal'] as const
@@ -94,6 +105,8 @@ export type NativeDeal = {
   companyId: string | null
   contactId: string | null
   closeDate: string | null
+  /** Why the deal was lost; kept only while it sits on a lost stage. */
+  lostReason?: string | null
   tags: string[]
   archived: boolean
   deletedAt: string | null
@@ -118,8 +131,21 @@ export type NativeStage = {
   version: number
   name: string
   position: number
+  /** Where a deal lands: still in work, won or lost. Absent on older rows means open. */
+  kind?: NativeStageKind
   createdAt: string
   updatedAt: string
+}
+
+export const NATIVE_STAGE_KINDS = ['open', 'won', 'lost'] as const
+export type NativeStageKind = (typeof NATIVE_STAGE_KINDS)[number]
+
+function stageKindOf(value: unknown, fields: Record<string, string>): NativeStageKind | undefined {
+  if (value === undefined || value === null) return undefined
+  if ((NATIVE_STAGE_KINDS as readonly string[]).includes(String(value)))
+    return value as NativeStageKind
+  fields.kind = 'INVALID'
+  return undefined
 }
 
 export type NativePropertyDefinition = {
@@ -832,6 +858,7 @@ function dealSummary(row: NativeDeal) {
     companyId: row.companyId,
     contactId: row.contactId,
     closeDate: row.closeDate,
+    lostReason: row.lostReason ?? null,
     tags: row.tags,
     archived: row.archived,
     deletedAt: row.deletedAt,
@@ -878,6 +905,7 @@ function stagesOf(state: NativeRecordsState, pipelineId: string) {
       name: stage.name,
       position: stage.position,
       version: stage.version,
+      kind: stage.kind ?? 'open',
     }))
 }
 
@@ -937,11 +965,26 @@ function valuesFor(state: NativeRecordsState, object: NativeRelated, id: string)
       definitionId: value.definitionId,
       key: value.key,
       type: value.type,
-      value: value.valueBoolean ?? value.valueNumber ?? value.valueText,
+      value:
+        value.type === 'multi_enum'
+          ? multiValues(value.valueText)
+          : (value.valueBoolean ?? value.valueNumber ?? value.valueText),
       ...(value.type === 'money'
         ? { amountMinor: value.amountMinor, currency: value.currency }
         : {}),
     }))
+}
+
+export function multiValues(text: string | null): string[] {
+  if (!text) return []
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : []
+  } catch {
+    return []
+  }
 }
 
 function auditDto(event: NativeAuditEvent) {
@@ -1107,14 +1150,16 @@ function createPipeline(
   }
   state.pipelines.push(row)
   stageNames.forEach((stage, index) => {
-    const item = stage as { name: string; position?: unknown }
+    const item = stage as { name: string; position?: unknown; kind?: unknown }
     const position = Number.isInteger(item.position) ? Number(item.position) : index
+    const kind = stageKindOf(item.kind, {})
     state.stages.push({
       id: allocate(ctx, 'stg'),
       pipelineId: row.id,
       version: 1,
       name: item.name.trim(),
       position,
+      ...(kind ? { kind } : {}),
       createdAt: now,
       updatedAt: now,
     })
@@ -1147,8 +1192,10 @@ function createProperty(
     )
       ? body.options
       : null
-  if (type === 'enum' && (!options || options.length === 0)) fields.options = 'REQUIRED'
-  if (type !== 'enum' && body.options !== undefined && options === null) fields.options = 'INVALID'
+  if (OPTION_TYPES.has(String(type)) && (!options || options.length === 0))
+    fields.options = 'REQUIRED'
+  if (!OPTION_TYPES.has(String(type)) && body.options !== undefined && options === null)
+    fields.options = 'INVALID'
   if (
     key &&
     appliesTo &&
@@ -1266,6 +1313,47 @@ function parseProperty(
   if (definition.type === 'string') {
     if (typeof raw !== 'string' || raw.length > 2_000) return null
     return { ...base, valueText: raw }
+  }
+  if (definition.type === 'textarea') {
+    if (typeof raw !== 'string' || raw.length > 10_000) return null
+    return { ...base, valueText: raw }
+  }
+  if (definition.type === 'datetime') {
+    if (
+      typeof raw !== 'string' ||
+      Number.isNaN(Date.parse(raw)) ||
+      !/T.*(Z|[+-]\d{2}:\d{2})$/.test(raw)
+    )
+      return null
+    return { ...base, valueText: new Date(raw).toISOString() }
+  }
+  if (definition.type === 'multi_enum') {
+    // Stored as a JSON array in valueText; the CRM projection writes it back as an array.
+    if (
+      !Array.isArray(raw) ||
+      raw.length > definition.options.length ||
+      raw.some((item) => typeof item !== 'string' || !definition.options.includes(item)) ||
+      new Set(raw).size !== raw.length
+    )
+      return null
+    return { ...base, valueText: JSON.stringify(raw) }
+  }
+  if (definition.type === 'user') {
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(raw)) return null
+    return { ...base, valueText: raw }
+  }
+  if (definition.type === 'email') {
+    if (!isCrmEmail(raw)) return null
+    return { ...base, valueText: raw.trim().toLowerCase() }
+  }
+  if (definition.type === 'phone') {
+    if (!isCrmPhone(raw)) return null
+    return { ...base, valueText: raw.trim() }
+  }
+  if (definition.type === 'url') {
+    if (typeof raw !== 'string' || raw.length > 2_048 || !/^https?:\/\/[^\s]+$/i.test(raw.trim()))
+      return null
+    return { ...base, valueText: raw.trim() }
   }
   if (definition.type === 'number') {
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return null
@@ -1452,6 +1540,16 @@ function updateDeal(
   if (body.closeDate !== undefined) row.closeDate = dateOf(body.closeDate, fields, 'closeDate')
   if (body.tags !== undefined) row.tags = tagsOf(body, fields)
   if (body.archived !== undefined) row.archived = body.archived === true
+  const lost = state.stages.find((stage) => stage.id === row.stageId)?.kind === 'lost'
+  if (body.lostReason !== undefined) {
+    const reason = typeof body.lostReason === 'string' ? body.lostReason.trim() : ''
+    if (body.lostReason !== null && typeof body.lostReason !== 'string')
+      fields.lostReason = 'INVALID'
+    else if (reason.length > 300) fields.lostReason = 'TOO_LONG'
+    else row.lostReason = lost && reason ? reason : null
+  }
+  // A reason only describes a lost deal; reopening or winning clears it.
+  if (!lost && row.lostReason) row.lostReason = null
   const existing = state.values.filter(
     (value) => value.recordObject === 'deal' && value.recordId === id,
   )
@@ -1505,7 +1603,7 @@ function updateProperty(
   if (body.label !== undefined) row.label = nameOf(body, 'label', fields)
   if (body.required !== undefined) row.required = body.required === true
   if (body.archived !== undefined) row.archived = body.archived === true
-  if (body.options !== undefined && row.type === 'enum') {
+  if (body.options !== undefined && OPTION_TYPES.has(row.type)) {
     if (!Array.isArray(body.options) || body.options.some((option) => typeof option !== 'string'))
       fields.options = 'INVALID'
     else row.options = body.options as string[]
@@ -1594,6 +1692,7 @@ function stageCommand(
       Number.isInteger(body.position) && Number(body.position) >= 0
         ? Number(body.position)
         : state.stages.filter((stage) => stage.pipelineId === pipeline.id).length
+    const kind = stageKindOf(body.kind, fields)
     throwFields(fields)
     const row: NativeStage = {
       id: allocate(ctx, 'stg'),
@@ -1601,6 +1700,7 @@ function stageCommand(
       version: 1,
       name,
       position,
+      ...(kind ? { kind } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -1619,6 +1719,7 @@ function stageCommand(
         name: row.name,
         position: row.position,
         version: row.version,
+        kind: row.kind ?? 'open',
         pipelineId: pipeline.id,
       },
     }
@@ -1645,13 +1746,25 @@ function stageCommand(
     if (!Number.isInteger(body.position) || Number(body.position) < 0) fields.position = 'INVALID'
     else row.position = Number(body.position)
   }
+  const kind = stageKindOf(body.kind, fields)
   throwFields(fields)
+  if (kind && kind !== (row.kind ?? 'open')) {
+    row.kind = kind
+    // Deals already on the stage become closed or reopened with it, so they are saved again.
+    for (const deal of state.deals) {
+      if (deal.stageId !== row.id || deal.deletedAt) continue
+      if (kind !== 'lost') deal.lostReason = null
+      deal.version += 1
+      deal.updatedAt = now
+    }
+  }
   row.version += 1
   row.updatedAt = now
   audit(state, ctx, 'update', 'stage', row.id, before, {
     id: row.id,
     name: row.name,
     position: row.position,
+    kind: row.kind ?? 'open',
   })
   return {
     kind: 'entity',
@@ -1661,6 +1774,7 @@ function stageCommand(
       name: row.name,
       position: row.position,
       version: row.version,
+      kind: row.kind ?? 'open',
       pipelineId: pipeline.id,
     },
   }

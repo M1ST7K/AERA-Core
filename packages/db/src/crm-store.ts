@@ -334,6 +334,7 @@ const dealFromRow = (row: typeof c.crmDeals.$inferSelect, tagIds: string[]): Crm
   expectedCloseDate: row.expectedCloseDate,
   stageChangedAt: iso(row.stageChangedAt),
   closedAt: isoOrNull(row.closedAt),
+  lostReason: row.lostReason ?? null,
 })
 
 function recordToRow(record: CrmRecord) {
@@ -369,6 +370,7 @@ function recordToRow(record: CrmRecord) {
         expectedCloseDate: record.expectedCloseDate,
         stageChangedAt: record.stageChangedAt,
         closedAt: record.closedAt,
+        lostReason: record.lostReason ?? null,
       }
   }
 }

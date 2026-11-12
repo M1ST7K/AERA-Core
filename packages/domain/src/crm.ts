@@ -106,6 +106,8 @@ export type CrmDeal = CrmRecordBase & {
   expectedCloseDate: string | null
   stageChangedAt: string
   closedAt: string | null
+  /** Why a lost deal was lost; null for open and won deals. */
+  lostReason?: string | null
 }
 
 export type CrmRecord = CrmContact | CrmCompany | CrmDeal

@@ -144,6 +144,100 @@ describe('native records', () => {
     )
   })
 
+  it('keeps a stage kind and a lost reason only while the deal is lost', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Outcome',
+        stages: [
+          { name: 'New', position: 0 },
+          { name: 'Won', position: 1, kind: 'won' },
+          { name: 'Lost', position: 2, kind: 'lost' },
+        ],
+      })
+    ).json()) as { id: string; stages: Array<{ id: string; kind: string; version: number }> }
+    expect(pipeline.stages.map((stage) => stage.kind)).toEqual(['open', 'won', 'lost'])
+    const [open, , lost] = pipeline.stages
+    const deal = (await (
+      await call('POST', '/records/deals', {
+        name: 'Maybe',
+        pipelineId: pipeline.id,
+        stageId: open?.id,
+      })
+    ).json()) as { id: string; version: number }
+    const ignored = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, {
+        version: deal.version,
+        lostReason: 'Price',
+      })
+    ).json()) as { version: number; lostReason: string | null }
+    expect(ignored.lostReason).toBeNull()
+    const moved = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, {
+        version: ignored.version,
+        stageId: lost?.id,
+        lostReason: ' Price ',
+      })
+    ).json()) as { version: number; lostReason: string | null }
+    expect(moved.lostReason).toBe('Price')
+    const reopened = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, {
+        version: moved.version,
+        stageId: open?.id,
+      })
+    ).json()) as { lostReason: string | null }
+    expect(reopened.lostReason).toBeNull()
+    const renamed = await call('PATCH', `/records/pipelines/${pipeline.id}/stages/${open?.id}`, {
+      version: open?.version,
+      kind: 'nonsense',
+    })
+    expect(renamed.status).toBe(400)
+  })
+
+  it('stores the richer field types the CRM already knows', async () => {
+    const define = async (key: string, type: string, extra: Record<string, unknown> = {}) =>
+      (
+        await call('POST', '/records/properties', {
+          key,
+          label: key,
+          type,
+          appliesTo: 'contact',
+          ...extra,
+        })
+      ).status
+    expect(await define('channels', 'multi_enum', { options: ['email', 'phone', 'chat'] })).toBe(
+      201,
+    )
+    expect(await define('site', 'url')).toBe(201)
+    expect(await define('backup_phone', 'phone')).toBe(201)
+    expect(await define('notes_long', 'textarea')).toBe(201)
+    expect(await define('broken', 'multi_enum')).toBe(400)
+    const created = await call('POST', '/records/contacts', {
+      displayName: 'Typed',
+      properties: [
+        { key: 'channels', value: ['email', 'chat'] },
+        { key: 'site', value: 'https://typed.example' },
+        { key: 'backup_phone', value: '+7 999 000-00-01' },
+        { key: 'notes_long', value: 'Line one\nLine two' },
+      ],
+    })
+    expect(created.status).toBe(201)
+    const body = (await created.json()) as { properties: Array<{ key: string; value: unknown }> }
+    expect(body.properties).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'channels', value: ['email', 'chat'] }),
+        expect.objectContaining({ key: 'site', value: 'https://typed.example' }),
+      ]),
+    )
+    const rejected = await call('POST', '/records/contacts', {
+      displayName: 'Typed bad',
+      properties: [
+        { key: 'channels', value: ['fax'] },
+        { key: 'site', value: 'not a url' },
+      ],
+    })
+    expect(rejected.status).toBe(400)
+  })
+
   it('gives the deal card its client and company without a second request', async () => {
     const pipeline = (await (
       await call('POST', '/records/pipelines', {
