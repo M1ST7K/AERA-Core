@@ -15,7 +15,12 @@ import {
   type NativeRelated,
   type WorkspaceRole,
 } from '@aera/domain'
-import type { NativeRecordsStore } from '@aera/db'
+import type {
+  DealAutomationEvent,
+  DealAutomationPort,
+  DealAutomationSnapshot,
+  NativeRecordsStore,
+} from '@aera/db'
 import type { Context, Hono } from 'hono'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import type { TeamTenantStore } from './team'
@@ -34,6 +39,112 @@ export type NativeRecordRoutesDeps = {
   store: TeamTenantStore
   records: NativeRecordsStore
   now?: () => Date
+  /** Starts deal workflows after a person or an integration changes a deal. */
+  dealEvents?: () => ((workspaceId: string, event: DealAutomationEvent) => Promise<unknown>) | null
+}
+
+/** Actor on deal changes a workflow makes; it is not a member, so it can never own a record. */
+export const NATIVE_AUTOMATION_ACTOR = 'system:automation'
+
+/**
+ * The CRM's own deals as workflows see them. Reads and changes go through the same reducer as
+ * people's edits, so a workflow cannot do what a person could not, and every change is audited.
+ */
+export function nativeDealAutomation(
+  records: NativeRecordsStore,
+  store: TeamTenantStore,
+  now: () => Date = () => new Date(),
+): DealAutomationPort {
+  const context = async (workspaceId: string, route: string): Promise<NativeCommandContext> => {
+    const repo = await store.forWorkspace(workspaceId)
+    const members = (await repo.listTeamMemberships())
+      .filter((item) => item.status === 'active')
+      .map((item) => item.userId)
+    return {
+      now: now().toISOString(),
+      actorId: NATIVE_AUTOMATION_ACTOR,
+      origin: 'workflow',
+      confirmed: false,
+      correlationId: null,
+      idempotencyKey: null,
+      route,
+      bodyHash: '',
+      activeMemberIds: members,
+      allocateId: (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`,
+    }
+  }
+  const get = async (workspaceId: string, dealId: string) => {
+    try {
+      const result = await records.run(
+        workspaceId,
+        { type: 'get', object: 'deal', id: dealId },
+        await context(workspaceId, 'automation read deal'),
+      )
+      const body = result.body as Record<string, unknown>
+      return body.deletedAt ? null : body
+    } catch (error) {
+      if (error instanceof NativeRecordFailure) return null
+      throw error
+    }
+  }
+  return {
+    async read(workspaceId, dealId): Promise<DealAutomationSnapshot | null> {
+      const body = await get(workspaceId, dealId)
+      if (!body) return null
+      const linked = (body.linked ?? {}) as {
+        contact?: { name?: string; email?: string | null; phone?: string | null } | null
+        company?: { name?: string } | null
+      }
+      const text = (value: unknown) => (typeof value === 'string' ? value : null)
+      const contactEmail = text(linked.contact?.email)
+      const subject: Record<string, string | number | boolean | null | string[]> = {}
+      // Custom fields first, so a field named like a built-in one cannot hide the real value.
+      for (const value of (body.properties as Array<{ key: string; value: unknown }>) ?? []) {
+        const raw = value.value
+        if (
+          typeof raw === 'string' ||
+          typeof raw === 'number' ||
+          typeof raw === 'boolean' ||
+          raw === null
+        )
+          subject[value.key] = raw
+        else if (Array.isArray(raw)) subject[value.key] = raw.map(String)
+      }
+      Object.assign(subject, {
+        recordType: 'deal',
+        name: text(body.name),
+        pipelineId: text(body.pipelineId),
+        stageId: text(body.stageId),
+        ownerId: text(body.ownerId),
+        amountMinor: typeof body.amountMinor === 'number' ? body.amountMinor : null,
+        currency: text(body.currency),
+        closeDate: text(body.closeDate),
+        lostReason: text(body.lostReason),
+        tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
+        contactName: text(linked.contact?.name),
+        contactPhone: text(linked.contact?.phone),
+        companyName: text(linked.company?.name),
+        email: contactEmail,
+      })
+      return { subject, ownerId: text(body.ownerId), contactEmail }
+    },
+    async patch(workspaceId, dealId, patch) {
+      const body = await get(workspaceId, dealId)
+      if (!body) return 'not_found'
+      try {
+        await records.run(
+          workspaceId,
+          { type: 'update', object: 'deal', id: dealId, body: { ...patch, version: body.version } },
+          await context(workspaceId, 'automation update deal'),
+        )
+        return 'ok'
+      } catch (error) {
+        if (error instanceof NativeRecordFailure)
+          return error.kind === 'not_found' ? 'not_found' : 'invalid'
+        throw error
+      }
+    },
+  }
 }
 
 export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRoutesDeps) {
@@ -109,6 +220,41 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
         .digest('hex'),
       activeMemberIds: access.members,
       allocateId: (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`,
+    }
+  }
+
+  /** The deal's stage before a change, or undefined when it cannot be read. */
+  const dealStage = async (c: Context<Env>, id: string) => {
+    if (!deps.dealEvents?.()) return undefined
+    try {
+      const access = await gate(c, 'records.read')
+      const result = await deps.records.run(
+        access.workspaceId,
+        { type: 'get', object: 'deal', id },
+        contextFor(c, access, { idempotent: false, body: null }),
+      )
+      const stageId = (result.body as { stageId?: unknown }).stageId
+      return typeof stageId === 'string' ? stageId : null
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Starts deal workflows after the change is saved. A failure here never undoes or fails the
+   * change itself; changes a workflow made do not start workflows again.
+   */
+  const dealEvent = async (
+    c: Context<Env>,
+    body: Record<string, unknown> | null,
+    event: DealAutomationEvent,
+  ) => {
+    const dispatch = deps.dealEvents?.()
+    if (!dispatch || originOf(c, body) === 'workflow') return
+    try {
+      await dispatch(c.req.param('workspaceId') ?? '', event)
+    } catch (error) {
+      console.error('deal workflow dispatch failed', error instanceof Error ? error.message : error)
     }
   }
 
@@ -219,7 +365,22 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     )
     app.post(`/workspaces/:workspaceId/records/${collection}`, async (c) => {
       const body = await jsonObject(c)
-      return run(c, 'records.write', { type: 'create', object, body }, { idempotent: true, body })
+      const response = await run(
+        c,
+        'records.write',
+        { type: 'create', object, body },
+        { idempotent: true, body },
+      )
+      if (object === 'deal' && response.status === 201) {
+        const created = (await response.clone().json()) as { id?: unknown; stageId?: unknown }
+        if (typeof created.id === 'string')
+          await dealEvent(c, body, {
+            dealId: created.id,
+            triggers: ['record_created'],
+            stageId: typeof created.stageId === 'string' ? created.stageId : null,
+          })
+      }
+      return response
     })
     app.get(`/workspaces/:workspaceId/records/${collection}/:id`, async (c) =>
       run(
@@ -231,12 +392,24 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     )
     app.patch(`/workspaces/:workspaceId/records/${collection}/:id`, async (c) => {
       const body = await jsonObject(c)
-      return run(
+      const id = c.req.param('id')
+      const before = object === 'deal' ? await dealStage(c, id) : undefined
+      const response = await run(
         c,
         'records.write',
-        { type: 'update', object, id: c.req.param('id'), body },
+        { type: 'update', object, id, body },
         { idempotent: false, body },
       )
+      if (object === 'deal' && response.status === 200 && before !== undefined) {
+        const updated = (await response.clone().json()) as { stageId?: unknown }
+        const stageId = typeof updated.stageId === 'string' ? updated.stageId : null
+        await dealEvent(c, body, {
+          dealId: id,
+          triggers: stageId !== before ? ['record_updated', 'stage_changed'] : ['record_updated'],
+          stageId,
+        })
+      }
+      return response
     })
     app.delete(`/workspaces/:workspaceId/records/${collection}/:id`, async (c) =>
       run(

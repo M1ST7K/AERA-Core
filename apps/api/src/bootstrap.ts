@@ -67,6 +67,7 @@ import {
   MemoryReportSubscriptionStore,
   TeamDrizzleTenantStore,
   AutomationService,
+  type DealAutomationEvent,
   MemoryAutomationRepository,
   MemoryNotificationStore,
   MemoryTelegramStore,
@@ -192,7 +193,7 @@ import {
   type ProfileDirectory,
   type TeamTenantStore,
 } from './team'
-import { registerNativeRecordRoutes } from './native-records'
+import { nativeDealAutomation, registerNativeRecordRoutes } from './native-records'
 import { registerSyncedRecordRoutes } from './synced-records'
 import { TeamMemoryTenantStore } from './team-memory-store'
 import { consoleInviteTransport, type InviteTransport } from './invite-email'
@@ -365,7 +366,16 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     },
   })
   registerSyncedRecordRoutes(app, { auth, store })
-  registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
+  // Deal workflows: the automation service is built further down, so the routes ask for it late.
+  let dealEvents: ((workspaceId: string, event: DealAutomationEvent) => Promise<unknown>) | null =
+    null
+  registerNativeRecordRoutes(app, {
+    auth,
+    store,
+    records: nativeRecords,
+    now,
+    dealEvents: () => dealEvents,
+  })
   const crmService = registerCrmRoutes(app, {
     auth,
     store,
@@ -478,15 +488,23 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     auth,
     store: runtime.store,
     now,
-    service: new AutomationService(
-      new MemoryAutomationRepository({
-        work: async (workspaceId) => (await runtime.store.forWorkspace(workspaceId)).work(),
-      }),
-      now,
-      () => `auto_${randomUUID()}`,
-      () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
-      options.webhookTransport ?? createHttpsWebhookTransport(),
-      { isActiveMember: activeMember(runtime.store) },
+    service: ((service: AutomationService) => {
+      dealEvents = (workspaceId, event) => service.dispatchDealEvent(workspaceId, event)
+      return service
+    })(
+      new AutomationService(
+        new MemoryAutomationRepository({
+          work: async (workspaceId) => (await runtime.store.forWorkspace(workspaceId)).work(),
+        }),
+        now,
+        () => `auto_${randomUUID()}`,
+        () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
+        options.webhookTransport ?? createHttpsWebhookTransport(),
+        {
+          isActiveMember: activeMember(runtime.store),
+          deals: nativeDealAutomation(nativeRecords, store, now),
+        },
+      ),
     ),
     ...(options.billingReader && options.onboardingReader
       ? {
@@ -821,7 +839,16 @@ export async function bootstrapProductionApi(
       }
     : undefined
   registerSyncedRecordRoutes(app, { auth, store })
-  registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
+  // Deal workflows: the automation service is built further down, so the routes ask for it late.
+  let dealEvents: ((workspaceId: string, event: DealAutomationEvent) => Promise<unknown>) | null =
+    null
+  registerNativeRecordRoutes(app, {
+    auth,
+    store,
+    records: nativeRecords,
+    now,
+    dealEvents: () => dealEvents,
+  })
   registerTeamRoutes(app, {
     auth,
     store,
@@ -982,8 +1009,10 @@ export async function bootstrapProductionApi(
     {
       isActiveMember: activeMember(runtime.store),
       emailDelivery: Boolean(salesMail && config.email),
+      deals: nativeDealAutomation(nativeRecords, store, now),
     },
   )
+  dealEvents = (workspaceId, event) => automationService.dispatchDealEvent(workspaceId, event)
   registerAutomationRoutes(app, {
     auth,
     store: runtime.store,

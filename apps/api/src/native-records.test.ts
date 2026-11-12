@@ -259,6 +259,80 @@ describe('native records', () => {
     expect(renamed.status).toBe(400)
   })
 
+  it('asks for the fields a stage requires when a deal arrives there', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Gate',
+        stages: [
+          { name: 'New', position: 0 },
+          { name: 'Offer', position: 1, requiredFields: ['amount', 'closeDate'] },
+          { name: 'Lost', position: 2, kind: 'lost' },
+        ],
+      })
+    ).json()) as {
+      id: string
+      stages: Array<{ id: string; version: number; requiredFields: string[] }>
+    }
+    const [open, offer, lost] = pipeline.stages
+    expect(offer?.requiredFields).toEqual(['amount', 'closeDate'])
+    const blockedCreate = await call('POST', '/records/deals', {
+      name: 'Too early',
+      pipelineId: pipeline.id,
+      stageId: offer?.id,
+    })
+    expect(blockedCreate.status).toBe(400)
+    expect(await blockedCreate.text()).toContain('REQUIRED_FOR_STAGE')
+    const deal = (await (
+      await call('POST', '/records/deals', {
+        name: 'Gate deal',
+        pipelineId: pipeline.id,
+        stageId: open?.id,
+      })
+    ).json()) as { id: string; version: number }
+    const blocked = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: deal.version,
+      stageId: offer?.id,
+      amountMinor: 500000,
+      currency: 'RUB',
+    })
+    expect(blocked.status).toBe(400)
+    const body = await blocked.text()
+    expect(body).toContain('closeDate')
+    expect(body).not.toContain('"amount"')
+    const moved = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: deal.version,
+      stageId: offer?.id,
+      amountMinor: 500000,
+      currency: 'RUB',
+      closeDate: '2026-12-01',
+    })
+    expect(moved.status).toBe(200)
+    const lostRule = (await (
+      await call('PATCH', `/records/pipelines/${pipeline.id}/stages/${lost?.id}`, {
+        version: lost?.version,
+        requiredFields: ['lostReason'],
+      })
+    ).json()) as { requiredFields: string[] }
+    expect(lostRule.requiredFields).toEqual(['lostReason'])
+    const moving = (await moved.json()) as { version: number }
+    const noReason = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: moving.version,
+      stageId: lost?.id,
+    })
+    expect(noReason.status).toBe(400)
+    const withReason = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: moving.version,
+      stageId: lost?.id,
+      lostReason: 'Price',
+    })
+    expect(withReason.status).toBe(200)
+    const bad = await call('PATCH', `/records/pipelines/${pipeline.id}/stages/${open?.id}`, {
+      version: open?.version,
+      requiredFields: ['Not a key!'],
+    })
+    expect(bad.status).toBe(400)
+  })
+
   it('stores the richer field types the CRM already knows', async () => {
     const define = async (key: string, type: string, extra: Record<string, unknown> = {}) =>
       (

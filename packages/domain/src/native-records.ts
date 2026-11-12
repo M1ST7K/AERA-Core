@@ -133,12 +133,83 @@ export type NativeStage = {
   position: number
   /** Where a deal lands: still in work, won or lost. Absent on older rows means open. */
   kind?: NativeStageKind
+  /** Deal fields that must be filled before a deal can be on this stage. */
+  requiredFields?: string[]
   createdAt: string
   updatedAt: string
 }
 
 export const NATIVE_STAGE_KINDS = ['open', 'won', 'lost'] as const
 export type NativeStageKind = (typeof NATIVE_STAGE_KINDS)[number]
+
+/** Built-in deal fields a stage can require; anything else must be a deal property key. */
+export const STAGE_REQUIRED_BUILTINS = [
+  'amount',
+  'closeDate',
+  'contactId',
+  'companyId',
+  'ownerId',
+  'lostReason',
+] as const
+
+function requiredFieldsOf(value: unknown, fields: Record<string, string>): string[] | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return []
+  if (!Array.isArray(value) || value.length > 20) {
+    fields.requiredFields = 'INVALID'
+    return undefined
+  }
+  const keys = [...new Set(value.map((item) => (typeof item === 'string' ? item.trim() : '')))]
+  if (
+    keys.some(
+      (key) => !(STAGE_REQUIRED_BUILTINS as readonly string[]).includes(key) && !KEY.test(key),
+    )
+  ) {
+    fields.requiredFields = 'INVALID'
+    return undefined
+  }
+  return keys
+}
+
+/** Fields the deal's stage requires that the deal leaves empty, as field errors. */
+function missingForStage(
+  state: NativeRecordsState,
+  deal: Pick<
+    NativeDeal,
+    'stageId' | 'amountMinor' | 'closeDate' | 'contactId' | 'companyId' | 'ownerId' | 'lostReason'
+  >,
+  values: readonly Pick<
+    NativePropertyValue,
+    'key' | 'valueText' | 'valueNumber' | 'valueBoolean' | 'amountMinor'
+  >[],
+  fields: Record<string, string>,
+) {
+  const stage = state.stages.find((row) => row.id === deal.stageId)
+  for (const key of stage?.requiredFields ?? []) {
+    let filled: boolean
+    if (key === 'amount') filled = deal.amountMinor !== null && deal.amountMinor !== undefined
+    else if (key === 'closeDate') filled = Boolean(deal.closeDate)
+    else if (key === 'contactId') filled = Boolean(deal.contactId)
+    else if (key === 'companyId') filled = Boolean(deal.companyId)
+    else if (key === 'ownerId') filled = Boolean(deal.ownerId)
+    else if (key === 'lostReason') filled = stage?.kind !== 'lost' || Boolean(deal.lostReason)
+    else {
+      const definition = state.properties.find(
+        (row) => row.key === key && row.appliesTo === 'deal' && !row.archived,
+      )
+      if (!definition) continue
+      filled = values.some(
+        (value) =>
+          value.key === key &&
+          (value.valueText !== null ||
+            value.valueNumber !== null ||
+            value.valueBoolean !== null ||
+            value.amountMinor !== null),
+      )
+    }
+    if (!filled && !fields[key]) fields[key] = 'REQUIRED_FOR_STAGE'
+  }
+}
 
 function stageKindOf(value: unknown, fields: Record<string, string>): NativeStageKind | undefined {
   if (value === undefined || value === null) return undefined
@@ -906,6 +977,7 @@ function stagesOf(state: NativeRecordsState, pipelineId: string) {
       position: stage.position,
       version: stage.version,
       kind: stage.kind ?? 'open',
+      requiredFields: stage.requiredFields ?? [],
     }))
 }
 
@@ -1103,6 +1175,21 @@ function createObject(
       fields.contactId = 'INVALID_ID'
     const tags = tagsOf(body, fields)
     const values = readValues(state, 'deal', body, fields, true, [])
+    if (stage)
+      missingForStage(
+        state,
+        {
+          stageId: stage.id,
+          amountMinor: money.amountMinor,
+          closeDate,
+          contactId,
+          companyId,
+          ownerId,
+          lostReason: null,
+        },
+        values,
+        fields,
+      )
     throwFields(fields)
     const row: NativeDeal = {
       id: allocate(ctx, 'deal'),
@@ -1163,9 +1250,15 @@ function createPipeline(
   }
   state.pipelines.push(row)
   stageNames.forEach((stage, index) => {
-    const item = stage as { name: string; position?: unknown; kind?: unknown }
+    const item = stage as {
+      name: string
+      position?: unknown
+      kind?: unknown
+      requiredFields?: unknown
+    }
     const position = Number.isInteger(item.position) ? Number(item.position) : index
     const kind = stageKindOf(item.kind, {})
+    const requiredFields = requiredFieldsOf(item.requiredFields, {})
     state.stages.push({
       id: allocate(ctx, 'stg'),
       pipelineId: row.id,
@@ -1173,6 +1266,7 @@ function createPipeline(
       name: item.name.trim(),
       position,
       ...(kind ? { kind } : {}),
+      ...(requiredFields?.length ? { requiredFields } : {}),
       createdAt: now,
       updatedAt: now,
     })
@@ -1567,6 +1661,9 @@ function updateDeal(
     (value) => value.recordObject === 'deal' && value.recordId === id,
   )
   const values = readValues(state, 'deal', body, fields, false, existing)
+  // A stage's required fields are checked when a deal arrives there, not on every edit.
+  if (before.stageId !== row.stageId || before.pipelineId !== row.pipelineId)
+    missingForStage(state, row, body.properties !== undefined ? values : existing, fields)
   throwFields(fields)
   if (body.properties !== undefined)
     state.values = state.values
@@ -1706,6 +1803,7 @@ function stageCommand(
         ? Number(body.position)
         : state.stages.filter((stage) => stage.pipelineId === pipeline.id).length
     const kind = stageKindOf(body.kind, fields)
+    const requiredFields = requiredFieldsOf(body.requiredFields, fields)
     throwFields(fields)
     const row: NativeStage = {
       id: allocate(ctx, 'stg'),
@@ -1714,6 +1812,7 @@ function stageCommand(
       name,
       position,
       ...(kind ? { kind } : {}),
+      ...(requiredFields?.length ? { requiredFields } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -1733,6 +1832,7 @@ function stageCommand(
         position: row.position,
         version: row.version,
         kind: row.kind ?? 'open',
+        requiredFields: row.requiredFields ?? [],
         pipelineId: pipeline.id,
       },
     }
@@ -1760,7 +1860,10 @@ function stageCommand(
     else row.position = Number(body.position)
   }
   const kind = stageKindOf(body.kind, fields)
+  const requiredFields = requiredFieldsOf(body.requiredFields, fields)
   throwFields(fields)
+  // Deals already on the stage keep their place; the rule applies to the next move.
+  if (requiredFields !== undefined) row.requiredFields = requiredFields
   if (kind && kind !== (row.kind ?? 'open')) {
     row.kind = kind
     // Deals already on the stage become closed or reopened with it, so they are saved again.
@@ -1778,6 +1881,7 @@ function stageCommand(
     name: row.name,
     position: row.position,
     kind: row.kind ?? 'open',
+    requiredFields: row.requiredFields ?? [],
   })
   return {
     kind: 'entity',
@@ -1788,6 +1892,7 @@ function stageCommand(
       position: row.position,
       version: row.version,
       kind: row.kind ?? 'open',
+      requiredFields: row.requiredFields ?? [],
       pipelineId: pipeline.id,
     },
   }
