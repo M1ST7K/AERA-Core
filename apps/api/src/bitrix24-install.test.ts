@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest'
+import { attestBitrixInstall, parseBitrixInstallEvent, BitrixInstallError } from './bitrix24-install'
+
+const portal = 'b24-ncybzo.bitrix24.ru'
+const installerAccessToken = 'installer-access-token-not-real'
+const installed = {
+  event: 'ONAPPINSTALL',
+  auth: {
+    domain: portal,
+    member_id: 'member_id_example_12345678',
+    application_token: 'application-token-example-long',
+    access_token: installerAccessToken,
+    refresh_token: 'refresh-token-employee-long',
+    expires_in: 3600,
+    scope: 'crm,user',
+  },
+  data: {},
+}
+const system = {
+  event: 'ONAPPUSERREADY',
+  auth: installed.auth,
+  data: {
+    access_token: 'system-user-access-token-long',
+    refresh_token: 'system-user-refresh-token-long',
+    expires_in: 3600,
+    scope: 'crm,user',
+  },
+}
+
+describe('Bitrix24 REST-only installation attestation', () => {
+  it('parses employee and system-user credentials separately', () => {
+    const first = parseBitrixInstallEvent(installed, portal)
+    const second = parseBitrixInstallEvent(system, portal)
+    expect(first.kind).toBe('installer')
+    expect(first.accessToken).toBe(installerAccessToken)
+    expect(second.kind).toBe('system')
+    expect(second.accessToken).toBe(system.data.access_token)
+    expect(second.refreshToken).toBe(system.data.refresh_token)
+    expect(second.memberId).toBe(first.memberId)
+    expect(second.scope).toEqual(['crm', 'user'])
+  })
+
+  it('blocks spoofed portals, missing auth and improperly shaped system user payloads', () => {
+    const invalid = [
+      { ...installed, auth: { ...installed.auth, domain: 'localhost' } },
+      { ...installed, auth: { ...installed.auth, domain: 'b24-ncybzo.bitrix24.ru.attacker.invalid' } },
+      { ...installed, auth: { ...installed.auth, domain: 'other.bitrix24.ru' } },
+      { ...installed, auth: { ...installed.auth, application_token: '' } },
+      { ...installed, auth: { ...installed.auth, scope: 'crm,*' } },
+      { ...system, data: {} },
+      { ...installed, event: 'ONAPPUNINSTALL' },
+    ]
+    for (const payload of invalid)
+      expect(() => parseBitrixInstallEvent(payload, portal)).toThrow(BitrixInstallError)
+  })
+
+  it('probes only the official portal profile with installer token for first installation', async () => {
+    let called = 0
+    const proof = {
+      portal,
+      memberId: installed.auth.member_id,
+      applicationToken: installed.auth.application_token,
+      installerAccessToken,
+    }
+    await expect(attestBitrixInstall(proof, null, async request => {
+      called += 1
+      expect(request.url).toBe('https://' + portal + '/rest/profile')
+      expect(request.method).toBe('POST')
+      expect(request.redirect).toBe('error')
+      expect(await request.text()).toBe(new URLSearchParams({ auth: installerAccessToken }).toString())
+      expect(request.headers.get('content-type')).toBe('application/x-www-form-urlencoded')
+      return Response.json({ result: { ID: '1', NAME: 'Test' } })
+    })).resolves.toBeUndefined()
+    expect(called).toBe(1)
+  })
+
+  it('rejects first install without provider proof, never allows an attacker endpoint', async () => {
+    const proof = {
+      portal,
+      memberId: installed.auth.member_id,
+      applicationToken: installed.auth.application_token,
+      installerAccessToken,
+    }
+    await expect(attestBitrixInstall(proof, null, async () => Response.json({
+      error: 'INVALID_CREDENTIALS',
+    }))).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
+    await expect(attestBitrixInstall(proof, null, async () => new Response('error', { status: 403 })))
+      .rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
+    await expect(attestBitrixInstall({ ...proof, portal: '169.254.169.254' }, null, async () => {
+      throw new Error('should not call transport')
+    })).rejects.toMatchObject({ code: 'BITRIX_INSTALL_INVALID' })
+  })
+
+  it('requires exact saved application token for subsequent events without network access', async () => {
+    const proof = {
+      portal,
+      memberId: installed.auth.member_id,
+      applicationToken: installed.auth.application_token,
+      installerAccessToken,
+    }
+    await expect(attestBitrixInstall(proof, proof.applicationToken, async () => {
+      throw new Error('should not probe')
+    })).resolves.toBeUndefined()
+    await expect(attestBitrixInstall(proof, 'different-application-token-long'))
+      .rejects.toMatchObject({ code: 'BITRIX_INSTALL_TOKEN_MISMATCH' })
+  })
+})
