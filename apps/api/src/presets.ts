@@ -303,6 +303,14 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
     // sources readable, but never mint a new unauthenticated Albato Wazzup source.
     if (preset.id === 'wazzup')
       throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
+    // New official connections must never silently fall back to unaudited manual
+    // credential collection. The OAuth/install and account-login routes are the
+    // only authoritative onboarding paths. Existing connections and their sync
+    // are unchanged: this rejects creation through the legacy preset endpoint.
+    if (preset.id === 'bitrix24')
+      throw new HttpError(409, 'OAUTH_REQUIRED', 'errors.oauthRequired', { provider: preset.id })
+    if (preset.id === 'moysklad' && !c.req.path.endsWith('/login'))
+      throw new HttpError(409, 'ACCOUNT_LOGIN_REQUIRED', 'errors.presetInvalid', { provider: preset.id })
     if (c.req.path.endsWith('/login')) {
       if (preset.method !== 'api' || !preset.accountLogin)
         throw new HttpError(409, 'ACCOUNT_LOGIN_UNSUPPORTED', 'errors.presetInvalid')
