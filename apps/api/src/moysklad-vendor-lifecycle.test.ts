@@ -14,7 +14,12 @@ const accountId = '00000000-0000-4000-8000-000000000003'
 const installBody = {
   appUid: config.appUid,
   cause: 'Install',
-  access: [{ access_token: 'test-not-real-customer-token' }],
+  access: [{
+    resource: 'https://api.moysklad.ru/api/remap/1.2',
+    scope: ['custom'],
+    permissions: { supply: { view: 'ALL' }, viewDashboard: true },
+    access_token: 'test-not-real-customer-token',
+  }],
 }
 
 const lifecycle = (method: string, body: unknown, appId = config.appId, tenant = accountId) =>
@@ -23,9 +28,8 @@ const lifecycle = (method: string, body: unknown, appId = config.appId, tenant =
 describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => {
   it('validates app and account identity before processing a signed event', () => {
     const event = lifecycle('PUT', installBody)
-    expect(lifecycle('PUT', { ...installBody, access: [
-      { access_token: 'scope-a' }, { access_token: 'scope-b' },
-    ] }).accessTokens).toEqual(['scope-a', 'scope-b'])
+    expect(lifecycle('PUT', installBody).accessTokens)
+      .toEqual(['test-not-real-customer-token'])
     expect(event).toMatchObject({
       appId: config.appId,
       accountId,
@@ -39,15 +43,20 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
     expect(() => lifecycle('PUT', { ...installBody, appUid: 'another.app' }))
       .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
     const { appUid: _omitted, ...withoutUid } = installBody
-    expect(lifecycle('PUT', withoutUid).action).toBe('install')
+    expect(() => lifecycle('PUT', withoutUid))
+      .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
   })
 
   it('fails closed for partial/multiple grants, unknown lifecycle causes and bad methods', () => {
     for (const [method, body] of [
       ['PUT', { appUid: config.appUid, cause: 'Install', access: [] }],
-      ['PUT', { ...installBody, access: [{ access_token: 'same' }, { access_token: 'same' }] }],
-      ['PUT', { ...installBody, access: Array.from({ length: 17 }, (_, i) => ({ access_token: 'token' + i })) }],
-      ['PUT', { ...installBody, access: [{ access_token: 'secret\nunsafe' }] }],
+      ['PUT', { ...installBody, access: [installBody.access[0], installBody.access[0]] }],
+      ['PUT', { ...installBody, access: Array.from({ length: 17 }, () => installBody.access[0]) }],
+      ['PUT', { ...installBody, access: [{ ...installBody.access[0], access_token: 'secret\nunsafe' }] }],
+      ['PUT', { ...installBody, access: [{ ...installBody.access[0], scope: ['admin'] }] }],
+      ['PUT', { ...installBody, access: [{ ...installBody.access[0], permissions: { supply: { view: 'ALL', update: 'ALL' } } }] }],
+      ['PUT', { ...installBody, access: [{ ...installBody.access[0], resource: 'https://attacker.invalid' }] }],
+      ['PUT', { ...installBody, cause: 'TariffChanged' }],
       ['PUT', { ...installBody, cause: 'Uninstall' }],
       ['POST', installBody],
       ['DELETE', { appUid: config.appUid, cause: 'Install' }],
