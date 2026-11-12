@@ -298,6 +298,11 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     let preset = presetById(c.req.param('presetId') ?? '')
     if (!preset) throw new HttpError(404, 'PRESET_NOT_FOUND', 'errors.presetNotFound')
+    // Wazzup Label requires account-specific partner OAuth, not an arbitrary
+    // generic webhook impersonating a verified customer account. Keep historical
+    // sources readable, but never mint a new unauthenticated Albato Wazzup source.
+    if (preset.id === 'wazzup')
+      throw new HttpError(409, 'OAUTH_NOT_CONFIGURED', 'errors.oauthNotConfigured')
     if (c.req.path.endsWith('/login')) {
       if (preset.method !== 'api' || !preset.accountLogin)
         throw new HttpError(409, 'ACCOUNT_LOGIN_UNSUPPORTED', 'errors.presetInvalid')
