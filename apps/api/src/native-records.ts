@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import {
+  listAll,
   NATIVE_ORIGINS,
   NativeRecordFailure,
+  normalizePhone,
   workspaceRoleHasPermission,
   type NativeCommand,
   type NativeCommandContext,
@@ -78,8 +80,23 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     if (options.idempotent && (!key || !IDEMPOTENCY.test(key))) {
       throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'errors.validation')
     }
+    const ctx = contextFor(c, access, options)
+    try {
+      return answer(c, await deps.records.run(access.workspaceId, command, ctx))
+    } catch (error) {
+      if (error instanceof NativeRecordFailure) throw httpFailure(error)
+      throw error
+    }
+  }
+
+  const contextFor = (
+    c: Context<Env>,
+    access: Awaited<ReturnType<typeof gate>>,
+    options: { idempotent: boolean; body: Record<string, unknown> | null },
+  ): NativeCommandContext => {
+    const key = c.req.header('idempotency-key')
     const origin = originOf(c, options.body)
-    const ctx: NativeCommandContext = {
+    return {
       now: now().toISOString(),
       actorId: access.actorId,
       origin,
@@ -93,13 +110,65 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
       activeMemberIds: access.members,
       allocateId: (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`,
     }
+  }
+
+  /**
+   * Calls for one deal's feed, the way amoCRM and Pipedrive show them: calls logged against the
+   * deal itself plus calls to or from its client's phone over the last year.
+   */
+  app.get('/workspaces/:workspaceId/records/deals/:id/calls', async (c) => {
+    const access = await gate(c, 'records.read')
+    if (!workspaceRoleHasPermission(access.role, 'sales.read')) return c.json({ items: [] })
+    const id = c.req.param('id')
+    let detail: NativeRecordsResult
     try {
-      return answer(c, await deps.records.run(access.workspaceId, command, ctx))
+      detail = await deps.records.run(
+        access.workspaceId,
+        { type: 'get', object: 'deal', id },
+        contextFor(c, access, { idempotent: false, body: null }),
+      )
     } catch (error) {
       if (error instanceof NativeRecordFailure) throw httpFailure(error)
       throw error
     }
-  }
+    const linked = (detail.body as { linked?: { contact?: { phone?: unknown } | null } }).linked
+    const phoneKey = normalizePhone(linked?.contact?.phone ?? null)
+    const since = new Date(now().getTime() - 365 * 86_400_000).toISOString()
+    const repo = await deps.store.forWorkspace(access.workspaceId)
+    const documents = await repo.runSales((writer) =>
+      listAll(writer, {
+        kind: 'call',
+        status: null,
+        ownerId: null,
+        subjectType: null,
+        subjectId: null,
+        q: null,
+        periodStart: since,
+        periodEnd: null,
+        cursor: null,
+        limit: 50,
+      }),
+    )
+    const items = documents
+      .flatMap((doc) => (doc.kind === 'call' ? [doc] : []))
+      .filter(
+        (doc) =>
+          (doc.subjectType === 'deal' && doc.subjectId === id) ||
+          (phoneKey !== null && doc.phoneKey === phoneKey),
+      )
+      .sort((a, b) => (b.occurredAt ?? '').localeCompare(a.occurredAt ?? ''))
+      .slice(0, 50)
+      .map((doc) => ({
+        id: doc.id,
+        direction: doc.direction,
+        outcome: doc.outcome,
+        durationSeconds: doc.durationSeconds,
+        occurredAt: doc.occurredAt,
+        ownerId: doc.ownerId,
+        source: doc.source,
+      }))
+    return c.json({ items })
+  })
 
   for (const [collection, object] of Object.entries(OBJECTS) as Array<
     [keyof typeof OBJECTS, NativeObject]

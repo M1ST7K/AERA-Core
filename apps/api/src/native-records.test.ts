@@ -144,6 +144,56 @@ describe('native records', () => {
     )
   })
 
+  it('lists the calls of a deal: logged on it or with its client phone', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Calls',
+        stages: [{ name: 'New', position: 0 }],
+      })
+    ).json()) as { id: string; stages: Array<{ id: string }> }
+    const contact = (await (
+      await call('POST', '/records/contacts', {
+        displayName: 'Caller',
+        phone: '+7 (999) 123-45-67',
+      })
+    ).json()) as { id: string }
+    const deal = (await (
+      await call('POST', '/records/deals', {
+        name: 'Phone deal',
+        pipelineId: pipeline.id,
+        stageId: pipeline.stages[0]?.id,
+        contactId: contact.id,
+      })
+    ).json()) as { id: string }
+    const log = (extra: Record<string, unknown>) =>
+      call('POST', '/sales-operations', {
+        action: 'log_call',
+        origin: 'user',
+        confirm: true,
+        direction: 'inbound',
+        outcome: 'answered',
+        durationSeconds: 65,
+        occurredAt: new Date().toISOString(),
+        ...extra,
+      })
+    expect(
+      (await log({ phone: '89991234567', subjectType: 'telephony_call', subjectId: 'ext_1' }))
+        .status,
+    ).toBeLessThan(300)
+    expect(
+      (await log({ subjectType: 'deal', subjectId: deal.id, direction: 'outbound' })).status,
+    ).toBeLessThan(300)
+    expect(
+      (await log({ phone: '+7 900 000-00-00', subjectType: 'telephony_call', subjectId: 'ext_2' }))
+        .status,
+    ).toBeLessThan(300)
+    const listed = (await (await call('GET', `/records/deals/${deal.id}/calls`)).json()) as {
+      items: Array<{ direction: string; durationSeconds: number }>
+    }
+    expect(listed.items.map((item) => item.direction).sort()).toEqual(['inbound', 'outbound'])
+    expect((await call('GET', '/records/deals/deal_missing/calls')).status).toBe(404)
+  })
+
   it('keeps a stage kind and a lost reason only while the deal is lost', async () => {
     const pipeline = (await (
       await call('POST', '/records/pipelines', {
