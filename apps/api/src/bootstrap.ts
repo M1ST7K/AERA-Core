@@ -194,7 +194,11 @@ import {
   type ProfileDirectory,
   type TeamTenantStore,
 } from './team'
-import { nativeDealAutomation, registerNativeRecordRoutes } from './native-records'
+import {
+  crmContactFinder,
+  nativeDealAutomation,
+  registerNativeRecordRoutes,
+} from './native-records'
 import { registerSyncedRecordRoutes } from './synced-records'
 import { TeamMemoryTenantStore } from './team-memory-store'
 import { consoleInviteTransport, type InviteTransport } from './invite-email'
@@ -849,6 +853,7 @@ export async function bootstrapProductionApi(
     records: nativeRecords,
     now,
     dealEvents: () => dealEvents,
+    unsorted: { mail: new DrizzleMailStore(pg.db), findContact: crmContactFinder(pg.db) },
   })
   registerTeamRoutes(app, {
     auth,

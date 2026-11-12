@@ -38,6 +38,10 @@ export type MailDeps = {
 const EMAIL = /^[^\s@<>()",;:\\[\]]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,63}$/i
 const FIRST_SYNC_DAYS = 30
 const SYNC_LIMIT = 300
+/** Robots, bounces and newsletters are not new clients; their letters are never downloaded. */
+const AUTOMATED =
+  /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?|notify|news(letter)?|robot|auto(mailer)?|daemon|alerts?|marketing|promo|digest|support-noreply)([+._-]|@)/i
+export const isAutomatedSender = (address: string) => AUTOMATED.test(address)
 const MAX_ACCOUNTS_PER_USER = 3
 
 const invalid = (fields: Record<string, string>) =>
@@ -49,6 +53,7 @@ const accountDto = (account: MailAccount, userId: string) => ({
   displayName: account.displayName,
   mine: account.userId === userId,
   status: account.status,
+  collectUnsorted: account.collectUnsorted,
   lastError: account.lastError,
   lastSyncAt: account.lastSyncAt,
 })
@@ -148,6 +153,18 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
     try {
       const own = account.address.toLowerCase()
       const contacts = new Map<string, CrmRecord | null>()
+      // Letters from strangers land in «Неразобранное», unless the sender was ignored before.
+      const dismissed = await deps.mail.listDismissed(account.workspaceId)
+      const stranger = (envelope: MailEnvelope) => {
+        const address = envelope.folder === 'inbox' ? envelope.from?.address : undefined
+        return Boolean(
+          account.collectUnsorted &&
+          address &&
+          address !== own &&
+          !isAutomatedSender(address) &&
+          !dismissed.has(`email:${address}`),
+        )
+      }
       const counterpart = (envelope: MailEnvelope) =>
         envelope.folder === 'inbox'
           ? envelope.from && envelope.from.address !== own
@@ -166,7 +183,7 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
         pick: async (envelope) => {
           const addresses = counterpart(envelope)
           await known(addresses)
-          return addresses.some((address) => Boolean(contacts.get(address)))
+          return addresses.some((address) => Boolean(contacts.get(address))) || stranger(envelope)
         },
       })
       let stored = 0
@@ -174,7 +191,7 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
         const contact = counterpart(message)
           .map((address) => contacts.get(address))
           .find((item): item is CrmRecord => Boolean(item))
-        if (!contact) continue
+        if (!contact && !stranger(message)) continue
         const at = now().toISOString()
         const inserted = await deps.mail.insertMessage({
           id: `mlm_${randomUUID()}`,
@@ -189,8 +206,8 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
           subject: message.subject,
           body: message.body,
           hasAttachments: message.hasAttachments,
-          contactId: contact.id,
-          dealId: await openDealFor(account.workspaceId, contact.id),
+          contactId: contact?.id ?? null,
+          dealId: contact ? await openDealFor(account.workspaceId, contact.id) : null,
           authorUserId: message.folder === 'sent' ? account.userId : null,
           status: message.folder === 'inbox' ? 'received' : 'sent',
           error: null,
@@ -298,6 +315,7 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
         at,
       ),
       status: 'active',
+      collectUnsorted: body['collectUnsorted'] === true,
       lastError: null,
       lastSyncAt: null,
       cursors: {},
@@ -308,6 +326,22 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
       throw new HttpError(409, 'MAIL_ACCOUNT_EXISTS', 'errors.conflict')
     void sync(account)
     return c.json({ account: accountDto(account, userId) }, 201)
+  })
+
+  /** The owner of a mailbox turns «Неразобранное» on or off for it. */
+  app.patch(`${base}/accounts/:accountId`, async (c) => {
+    const { workspaceId, userId } = await access(c, 'crm.write')
+    const account = await deps.mail.getAccount(workspaceId, c.req.param('accountId'))
+    if (!account || account.userId !== userId)
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    const body = await jsonObject(c)
+    if (typeof body['collectUnsorted'] !== 'boolean') throw invalid({ collectUnsorted: 'INVALID' })
+    await deps.mail.updateAccount(workspaceId, account.id, {
+      collectUnsorted: body['collectUnsorted'],
+      updatedAt: now().toISOString(),
+    })
+    const fresh = await deps.mail.getAccount(workspaceId, account.id)
+    return c.json({ account: fresh ? accountDto(fresh, userId) : null })
   })
 
   app.delete(`${base}/accounts/:accountId`, async (c) => {

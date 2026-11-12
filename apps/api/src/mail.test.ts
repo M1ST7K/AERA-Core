@@ -169,6 +169,27 @@ describe('manager mailbox', () => {
     expect((thread.body.messages as Json[]).map((m) => m.direction)).toEqual(['out', 'in'])
   })
 
+  it('puts letters from strangers into «Неразобранное» only when the mailbox owner turns it on', async () => {
+    const account = (
+      await call('POST', '/mail/accounts', { address: 'sales@yandex.ru', password: 'app-password' })
+    ).body.account
+    expect(account.collectUnsorted).toBe(false)
+    fake.inbox = [incoming(1, 'friend@private.ru', 'Личное')]
+    expect((await call('POST', `/mail/accounts/${account.id}/sync`)).body.stored).toBe(0)
+
+    const on = await call('PATCH', `/mail/accounts/${account.id}`, { collectUnsorted: true })
+    expect(on.body.account.collectUnsorted).toBe(true)
+    expect(
+      (await call('PATCH', `/mail/accounts/${account.id}`, { collectUnsorted: 'yes' })).status,
+    ).toBe(400)
+    fake.inbox = [
+      incoming(2, 'buyer@client.ru', 'Хотим купить'),
+      incoming(3, 'noreply@bank.ru', 'Выписка'),
+    ]
+    expect((await call('POST', `/mail/accounts/${account.id}/sync`)).body.stored).toBe(1)
+    expect(fake.downloaded).not.toContain('<m3@client.ru>')
+  })
+
   it('reports a failed send and needs a connected mailbox', async () => {
     expect(
       (await call('POST', '/mail/send', { to: 'a@b.ru', subject: 'x', text: 'y' })).status,

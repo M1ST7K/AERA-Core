@@ -20,8 +20,11 @@ import type {
   DealAutomationEvent,
   DealAutomationPort,
   DealAutomationSnapshot,
+  AeraDatabase,
+  MailStore,
   NativeRecordsStore,
 } from '@aera/db'
+import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import type { TeamTenantStore } from './team'
@@ -42,7 +45,38 @@ export type NativeRecordRoutesDeps = {
   now?: () => Date
   /** Starts deal workflows after a person or an integration changes a deal. */
   dealEvents?: () => ((workspaceId: string, event: DealAutomationEvent) => Promise<unknown>) | null
+  /** «Неразобранное»: letters and calls from people who are not clients yet. */
+  unsorted?: {
+    mail: MailStore
+    /** The client with this phone or e-mail, if one exists. */
+    findContact: (
+      workspaceId: string,
+      match: { phoneKey?: string; email?: string },
+    ) => Promise<string | null>
+  }
 }
+
+/** Finds a live CRM client by e-mail or by the last ten digits of the phone, however it is typed. */
+export function crmContactFinder(
+  db: AeraDatabase,
+): NonNullable<NativeRecordRoutesDeps['unsorted']>['findContact'] {
+  return async (workspaceId, match) => {
+    const where = match.email
+      ? sql`lower(email) = ${match.email.toLowerCase()}`
+      : sql`right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 10) = ${(match.phoneKey ?? '').slice(-10)}`
+    const result = (await db.execute(sql`
+      SELECT id FROM crm_contacts
+      WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL AND ${where}
+      ORDER BY updated_at DESC LIMIT 1`)) as unknown
+    const rows = Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
+    const id = (rows[0] as { id?: unknown } | undefined)?.id
+    return typeof id === 'string' ? id : null
+  }
+}
+
+const UNSORTED_DAYS = 30
+const UNSORTED_GROUPS = 100
+const UNSORTED_KEY = /^(phone:\d{10,15}|email:[^\s@]{1,64}@[^\s@]{1,190})$/
 
 /** Actor on deal changes a workflow makes; it is not a member, so it can never own a record. */
 export const NATIVE_AUTOMATION_ACTOR = 'system:automation'
@@ -350,6 +384,203 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
           source: doc.source,
         }))
       return c.json({ items })
+    })
+  }
+
+  /**
+   * «Неразобранное», like Kommo's: calls and letters from people who are not clients yet, one
+   * row per phone or address. Taking one makes the client (and, if asked, a deal) and links the
+   * letters; ignoring one hides the caller or sender for good and forgets their letters.
+   */
+  if (deps.unsorted) {
+    const unsorted = deps.unsorted
+    app.get('/workspaces/:workspaceId/unsorted', async (c) => {
+      const access = await gate(c, 'records.read')
+      const since = new Date(now().getTime() - UNSORTED_DAYS * 86_400_000).toISOString()
+      const dismissed = await unsorted.mail.listDismissed(access.workspaceId)
+      type Row = {
+        key: string
+        kind: 'email' | 'call'
+        email: string | null
+        phone: string | null
+        name: string | null
+        count: number
+        missed: number
+        lastAt: string
+        subject: string | null
+        preview: string | null
+      }
+      const rows = new Map<string, Row>()
+      for (const message of await unsorted.mail.listUnsorted(access.workspaceId, since, 500)) {
+        const email = message.fromAddress.toLowerCase()
+        const key = `email:${email}`
+        if (dismissed.has(key)) continue
+        const row = rows.get(key)
+        if (row) {
+          row.count += 1
+          row.name ??= message.fromName
+          continue
+        }
+        if (rows.size >= UNSORTED_GROUPS) continue
+        rows.set(key, {
+          key,
+          kind: 'email',
+          email,
+          phone: null,
+          name: message.fromName,
+          count: 1,
+          missed: 0,
+          lastAt: message.sentAt,
+          subject: message.subject || null,
+          preview: message.body.replace(/\s+/g, ' ').trim().slice(0, 240) || null,
+        })
+      }
+      if (workspaceRoleHasPermission(access.role, 'sales.read')) {
+        const repo = await deps.store.forWorkspace(access.workspaceId)
+        const documents = await repo.runSales((writer) =>
+          listAll(writer, {
+            kind: 'call',
+            status: null,
+            ownerId: null,
+            subjectType: null,
+            subjectId: null,
+            q: null,
+            periodStart: since,
+            periodEnd: null,
+            cursor: null,
+            limit: 50,
+          }),
+        )
+        const calls = documents
+          .flatMap((doc) => (doc.kind === 'call' ? [doc] : []))
+          .filter(
+            (doc) =>
+              doc.direction === 'inbound' &&
+              doc.phoneKey &&
+              !['deal', 'contact', 'company'].includes(doc.subjectType ?? ''),
+          )
+          .sort((a, b) => (b.occurredAt ?? '').localeCompare(a.occurredAt ?? ''))
+        for (const call of calls) {
+          const key = `phone:${call.phoneKey}`
+          if (dismissed.has(key)) continue
+          const missed = call.outcome === 'missed' ? 1 : 0
+          const row = rows.get(key)
+          if (row) {
+            row.count += 1
+            row.missed += missed
+            continue
+          }
+          if (rows.size >= UNSORTED_GROUPS * 2) continue
+          rows.set(key, {
+            key,
+            kind: 'call',
+            email: null,
+            phone: `+${call.phoneKey}`,
+            name: null,
+            count: 1,
+            missed,
+            lastAt: call.occurredAt ?? since,
+            subject: null,
+            preview: null,
+          })
+        }
+      }
+      // Someone may have become a client since: their letters are linked, the row goes away.
+      const items: Row[] = []
+      for (const row of rows.values()) {
+        const contactId = await unsorted.findContact(
+          access.workspaceId,
+          row.kind === 'email' ? { email: row.email! } : { phoneKey: row.phone!.slice(1) },
+        )
+        if (!contactId) {
+          items.push(row)
+          continue
+        }
+        if (row.kind === 'email')
+          await unsorted.mail.assignSender(access.workspaceId, row.email!, {
+            contactId,
+            dealId: null,
+          })
+      }
+      items.sort((a, b) => b.lastAt.localeCompare(a.lastAt))
+      c.header('Cache-Control', 'no-store, private')
+      return c.json({ items })
+    })
+
+    const keyOf = (body: Record<string, unknown>) => {
+      const key = body['key']
+      if (typeof key !== 'string' || !UNSORTED_KEY.test(key))
+        throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { key: 'INVALID' })
+      return key
+    }
+
+    app.post('/workspaces/:workspaceId/unsorted/accept', async (c) => {
+      const body = await jsonObject(c)
+      const key = keyOf(body)
+      const access = await gate(c, 'records.write')
+      const ctx = contextFor(c, access, { idempotent: false, body })
+      const create = async (object: 'contact' | 'deal', input: Record<string, unknown>) => {
+        try {
+          const result = await deps.records.run(
+            access.workspaceId,
+            { type: 'create', object, body: input },
+            ctx,
+          )
+          return String((result.body as { id?: unknown }).id ?? '')
+        } catch (error) {
+          if (error instanceof NativeRecordFailure) throw httpFailure(error)
+          throw error
+        }
+      }
+      const [kind, value] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]
+      const existing = await unsorted.findContact(
+        access.workspaceId,
+        kind === 'email' ? { email: value } : { phoneKey: value },
+      )
+      const rawName = typeof body['name'] === 'string' ? body['name'].trim().slice(0, 200) : ''
+      const contactId =
+        existing ??
+        (await create('contact', {
+          displayName: rawName || (kind === 'email' ? value : `+${value}`),
+          ...(kind === 'email' ? { email: value } : { phone: `+${value}` }),
+        }))
+      const deal =
+        body['deal'] && typeof body['deal'] === 'object' && !Array.isArray(body['deal'])
+          ? (body['deal'] as Record<string, unknown>)
+          : null
+      const dealId = deal
+        ? await create('deal', {
+            name:
+              typeof deal['name'] === 'string' && deal['name'].trim()
+                ? deal['name'].trim().slice(0, 200)
+                : `Обращение: ${rawName || (kind === 'email' ? value : `+${value}`)}`.slice(0, 200),
+            pipelineId: deal['pipelineId'],
+            stageId: deal['stageId'],
+            contactId,
+          })
+        : null
+      if (dealId)
+        await dealEvent(c, body, {
+          dealId,
+          triggers: ['record_created'],
+          stageId: typeof deal?.['stageId'] === 'string' ? deal['stageId'] : null,
+        })
+      const linked =
+        kind === 'email'
+          ? await unsorted.mail.assignSender(access.workspaceId, value, { contactId, dealId })
+          : 0
+      return c.json({ contactId, dealId, linkedLetters: linked, existing: existing !== null })
+    })
+
+    app.post('/workspaces/:workspaceId/unsorted/dismiss', async (c) => {
+      const body = await jsonObject(c)
+      const key = keyOf(body)
+      const access = await gate(c, 'records.write')
+      await unsorted.mail.dismiss(access.workspaceId, key, access.actorId, now().toISOString())
+      const forgotten = key.startsWith('email:')
+        ? await unsorted.mail.deleteUnsorted(access.workspaceId, key.slice('email:'.length))
+        : 0
+      return c.json({ dismissed: true, forgottenLetters: forgotten })
     })
   }
 
