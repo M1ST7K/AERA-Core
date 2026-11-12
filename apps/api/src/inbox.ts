@@ -20,6 +20,7 @@ import type { Context, Hono } from 'hono'
 import { cors } from 'hono/cors'
 import type { CrmService } from './crm-service'
 import { bearer, HttpError, jsonObject, type Env } from './http'
+import type { LiveHub } from './live-events'
 import { RateLimiter } from './rate-limit'
 import {
   botReplies,
@@ -46,6 +47,8 @@ import {
  */
 
 export type InboxDeps = {
+  /** Live updates for open cabinets; optional. */
+  live?: LiveHub
   auth: AuthService
   store: TeamTenantStore
   inbox: InboxStore
@@ -313,6 +316,7 @@ export function registerInboxRoutes(
     }
     // A provider echo may already have stored this message id; then that row stands.
     await deps.inbox.insertMessage(message)
+    deps.live?.publish(channel.workspaceId, { type: 'inbox', conversationId: conversation.id })
     if (result.state !== 'failed')
       await deps.inbox.updateConversation(channel.workspaceId, conversation.id, {
         lastMessageAt: at,
@@ -419,6 +423,7 @@ export function registerInboxRoutes(
       const inserted = await deps.inbox.insertMessage(inboundMessage)
       if (!inserted) continue
       stored += 1
+      deps.live?.publish(channel.workspaceId, { type: 'inbox', conversationId: conversation.id })
       if (!item.echo) answer.set(conversation.id, inboundMessage)
       const newest = item.sentAt >= conversation.lastMessageAt || !conversation.lastMessagePreview
       await deps.inbox.updateConversation(channel.workspaceId, conversation.id, {

@@ -134,6 +134,7 @@ import type { DavRequester } from './caldav'
 import { registerCalendarSyncRoutes, startCalendarSyncScheduler } from './calendar-sync'
 import { createIcsFetcher, type IcsFetcher } from './ics-fetch'
 import { registerSequenceRoutes, startSequenceScheduler } from './sequences'
+import { LiveHub, registerLiveRoutes } from './live-events'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import { registerSellerProfileRoutes } from './commerce-seller'
 import type { MailTransport } from './mail-transport'
@@ -393,7 +394,10 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     policies: recordAccess,
     now,
   })
+  const liveHub = new LiveHub()
+  registerLiveRoutes(app, { auth, store, hub: liveHub })
   registerInboxRoutes(app, {
+    live: liveHub,
     auth,
     store,
     inbox: new MemoryInboxStore(),
@@ -455,7 +459,9 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     send: demoMail.send,
     now,
   })
-  const liveCalls = new LiveCallRegistry()
+  const liveCalls = new LiveCallRegistry(Date.now, (workspaceId) =>
+    liveHub.publish(workspaceId, { type: 'call' }),
+  )
   registerTelephonyRoutes(app, {
     auth,
     store,
@@ -884,7 +890,10 @@ export async function bootstrapProductionApi(
     policies: recordAccess,
     now,
   })
+  const liveHub = new LiveHub()
+  registerLiveRoutes(app, { auth, store, hub: liveHub })
   registerInboxRoutes(app, {
+    live: liveHub,
     auth,
     store,
     inbox: new DrizzleInboxStore(pg.db),
@@ -963,7 +972,9 @@ export async function bootstrapProductionApi(
     now,
   })
   const stopSequences = startSequenceScheduler(prodSequences.runDue)
-  const liveCalls = new LiveCallRegistry()
+  const liveCalls = new LiveCallRegistry(Date.now, (workspaceId) =>
+    liveHub.publish(workspaceId, { type: 'call' }),
+  )
   registerTelephonyRoutes(app, {
     auth,
     store,

@@ -44,7 +44,11 @@ export type LiveCall = MangoCallState & { workspaceId: string; updatedAt: number
 export class LiveCallRegistry {
   private readonly calls = new Map<string, Map<string, LiveCall>>()
 
-  constructor(private readonly clock: () => number = Date.now) {}
+  constructor(
+    private readonly clock: () => number = Date.now,
+    /** Told after each accepted change, e.g. to push a live update to the cabinet. */
+    private readonly onChange?: (workspaceId: string) => void,
+  ) {}
 
   record(workspaceId: string, event: MangoCallState): void {
     const now = this.clock()
@@ -57,6 +61,7 @@ export class LiveCallRegistry {
     // Ended calls stay as tombstones until the TTL so a late «Connected» cannot revive them.
     calls.set(event.callId, { ...event, workspaceId, updatedAt: now })
     this.calls.set(workspaceId, calls)
+    this.onChange?.(workspaceId)
   }
 
   forExtension(workspaceId: string, extension: string): LiveCall[] {

@@ -488,3 +488,42 @@ describe('inbox chat bot', () => {
     expect(fake.sent.map((item) => item.text)).toEqual(['Сейчас мы не на связи, ответим утром.'])
   })
 })
+
+describe('live updates', () => {
+  it('streams «a chat changed» to members and refuses strangers', async () => {
+    const stranger = await ctx.app.request(`${W}/live`, {
+      headers: { authorization: 'Bearer nope' },
+    })
+    expect(stranger.status).toBe(401)
+    const channel = await connect()
+    const controller = new AbortController()
+    const response = await ctx.app.request(`${W}/live`, {
+      headers: { authorization: `Bearer ${owner}` },
+      signal: controller.signal,
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    const until = async (needle: string) => {
+      while (!text.includes(needle)) {
+        const { value, done } = await reader.read()
+        if (done) break
+        text += decoder.decode(value)
+      }
+      return text.includes(needle)
+    }
+    expect(await until('event: ready')).toBe(true)
+    await deliver(channel.id, telegramUpdate(1, 'Привет'))
+    expect(await until('event: inbox')).toBe(true)
+    const conversation = (
+      (await call('GET', '/inbox/conversations')).body.conversations as Json[]
+    )[0]!
+    expect(text).toContain(`"conversationId":"${conversation.id}"`)
+    // Only what changed, never the message itself.
+    expect(text).not.toContain('Привет')
+    controller.abort()
+    await reader.cancel().catch(() => undefined)
+  })
+})
