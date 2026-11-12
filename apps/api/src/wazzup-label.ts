@@ -250,13 +250,13 @@ export async function probeWazzupLabelChannels(
   return data.map((entry: unknown) => {
     const c = record(entry)
     if (
-      !c || typeof c['id'] !== 'string' ||
-      !UUID.test(c['id']) ||
+      !c || typeof c['channel_id'] !== 'string' ||
+      !UUID.test(c['channel_id']) ||
       typeof c['transport'] !== 'string' ||
       !/^[a-z0-9_-]{1,40}$/.test(c['transport'])
     ) throw new WazzupLabelError('WAZZUP_TOKEN_INVALID')
     return {
-      id: c['id'] as string,
+      id: c['channel_id'] as string,
       transport: c['transport'] as string,
       status: typeof c['status'] === 'string' && /^[a-z_]{1,40}$/.test(c['status']) ? c['status'] : null,
     }
