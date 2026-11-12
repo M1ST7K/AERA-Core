@@ -14,7 +14,13 @@ import { users, workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
 
-export const NOTIFICATION_KINDS = ['digest', 'signal', 'data_problem', 'trial'] as const
+export const NOTIFICATION_KINDS = [
+  'digest',
+  'signal',
+  'data_problem',
+  'trial',
+  'task_reminder',
+] as const
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
 
 /** The cabinet notification feed; one row per user and event (dedup_key). */
@@ -41,7 +47,7 @@ export const userNotifications = pgTable(
     index('user_notifications_feed_idx').on(table.userId, table.createdAt),
     check(
       'user_notifications_kind_check',
-      sql`${table.kind} in ('digest', 'signal', 'data_problem', 'trial')`,
+      sql`${table.kind} in ('digest', 'signal', 'data_problem', 'trial', 'task_reminder')`,
     ),
   ],
 )
@@ -55,6 +61,8 @@ export const userNotificationSettings = pgTable('user_notification_settings', {
   signals: boolean('signals').notNull().default(true),
   dataProblems: boolean('data_problems').notNull().default(true),
   trial: boolean('trial').notNull().default(true),
+  /** Reminders before a task is due, for the task's owner. */
+  taskReminders: boolean('task_reminders').notNull().default(true),
   /** Copy notices to the linked MAX chat. Linking MAX is itself the opt-in. */
   channelMax: boolean('channel_max').notNull().default(true),
   /** Copy notices to the account email. Off until the user turns it on. */
@@ -91,7 +99,10 @@ export const notificationDeliveries = pgTable(
     index('notification_deliveries_due_idx')
       .on(table.nextAttemptAt)
       .where(sql`${table.status} in ('retrying', 'sending')`),
-    check('notification_deliveries_channel_check', sql`${table.channel} in ('max', 'email', 'telegram')`),
+    check(
+      'notification_deliveries_channel_check',
+      sql`${table.channel} in ('max', 'email', 'telegram')`,
+    ),
     check(
       'notification_deliveries_status_check',
       sql`${table.status} in ('sent', 'retrying', 'sending', 'failed', 'unknown')`,

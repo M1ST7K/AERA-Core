@@ -14,16 +14,31 @@ import type { NoticeChannelAdapter } from './channels'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import type { NotificationCenter } from './notifications'
 
-const KIND_SETTING: Record<NotificationKind, 'digest' | 'signals' | 'dataProblems' | 'trial'> = {
+const KIND_SETTING: Record<
+  NotificationKind,
+  'digest' | 'signals' | 'dataProblems' | 'trial' | 'taskReminders'
+> = {
   digest: 'digest',
   signal: 'signals',
   data_problem: 'dataProblems',
   trial: 'trial',
+  task_reminder: 'taskReminders',
 }
+/** Telegram digests and signals have their own scheduler; only these kinds are copied there. */
+const TELEGRAM_KINDS: ReadonlySet<NotificationKind> = new Set(['trial', 'task_reminder'])
 const CHANNEL_SETTING: Record<NoticeCopyChannel, 'channelMax' | 'channelEmail' | 'trial'> = {
   max: 'channelMax',
   email: 'channelEmail',
   telegram: 'trial',
+}
+/** Telegram copies of trial notices follow the trial switch; other kinds follow their own switch
+ * and the bot's own notification setting, which the adapter checks. */
+function channelOn(
+  settings: Record<string, boolean>,
+  channel: NoticeCopyChannel,
+  kind: NotificationKind,
+) {
+  return channel === 'telegram' && kind !== 'trial' ? true : settings[CHANNEL_SETTING[channel]]
 }
 const LEASE_MS = 5 * 60_000
 const OVERLAP_MS = 5 * 60_000
@@ -162,11 +177,12 @@ export function startNoticeChannelRuntime(options: {
       if (!settings[KIND_SETTING[item.kind]]) continue
       if (!(await activeMember(options.tenants, item.userId, item.workspaceId))) continue
       for (const adapter of options.adapters) {
-        // Telegram digest/signal delivery has its own scheduler. Only trial messages belong here.
-        if (adapter.channel === 'telegram' && item.kind !== 'trial') continue
+        // Telegram digest/signal delivery has its own scheduler. Only trial notices and task
+        // reminders belong here.
+        if (adapter.channel === 'telegram' && !TELEGRAM_KINDS.has(item.kind)) continue
         const decision = `${item.id}|${adapter.channel}`
         if (declined.has(decision)) continue
-        if (!settings[CHANNEL_SETTING[adapter.channel]]) {
+        if (!channelOn(settings, adapter.channel, item.kind)) {
           declined.add(decision)
           continue
         }
@@ -209,8 +225,8 @@ export function startNoticeChannelRuntime(options: {
       const settings = await options.store.getSettings(notification.userId)
       if (
         !adapter ||
-        (delivery.channel === 'telegram' && notification.kind !== 'trial') ||
-        !settings[CHANNEL_SETTING[delivery.channel]] ||
+        (delivery.channel === 'telegram' && !TELEGRAM_KINDS.has(notification.kind)) ||
+        !channelOn(settings, delivery.channel, notification.kind) ||
         !settings[KIND_SETTING[notification.kind]] ||
         !(await activeMember(options.tenants, notification.userId, notification.workspaceId))
       ) {

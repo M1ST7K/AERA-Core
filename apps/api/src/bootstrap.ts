@@ -122,6 +122,7 @@ import {
 } from './call-followup'
 import { clientRiskTelegramAlerts, registerClientRiskRoutes } from './client-risk'
 import { startClientRiskScheduler } from './client-risk-scheduler'
+import { startTaskReminderScheduler } from './task-reminders'
 import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
@@ -1153,6 +1154,13 @@ export async function bootstrapProductionApi(
     isFrozen,
     now,
   })
+  const stopTaskReminders = startTaskReminderScheduler({
+    db: pg.db,
+    tenantStore: runtime.store,
+    center: notifications,
+    isFrozen,
+    now,
+  })
   registerPaymentReminderRoutes(app, {
     auth,
     store: runtime.store,
@@ -1282,6 +1290,7 @@ export async function bootstrapProductionApi(
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()
       stopClientRisk()
+      stopTaskReminders()
       stopMailSync()
       stopSequences()
       stopCalendarSync()
