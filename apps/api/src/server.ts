@@ -57,6 +57,7 @@ import { loadApiConfig } from './config'
 import { configureEffectiveEntitlementAiSpend } from './effective-entitlements'
 import { registerGoogleAnalyticsBrowserRoutes } from './google-analytics-browser'
 import { registerMangoCallAnalysisRoutes } from './mango-call-analysis'
+import { registerZadarmaRoutes } from './telephony-zadarma'
 import {
   MANGO_OFFICE_PROVIDER_KEY,
   downloadMangoRecording,
@@ -256,6 +257,12 @@ if (config.mode === 'production') {
     runtime,
     db: machineDb.db,
     callAnalysis: callStore,
+    live: ctx.liveCalls,
+    ...(inboxPublicBaseUrl ? { publicBaseUrl: inboxPublicBaseUrl } : {}),
+  })
+  registerZadarmaRoutes(app, {
+    auth,
+    runtime,
     live: ctx.liveCalls,
     ...(inboxPublicBaseUrl ? { publicBaseUrl: inboxPublicBaseUrl } : {}),
   })
