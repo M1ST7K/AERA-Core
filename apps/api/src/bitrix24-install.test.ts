@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attestBitrixInstall, parseBitrixInstallEvent, BitrixInstallError } from './bitrix24-install'
+import { attestBitrixInstall, parseBitrixInstallEvent, parseBitrixInstallForm, BitrixInstallError } from './bitrix24-install'
 
 const portal = 'b24-ncybzo.bitrix24.ru'
 const clientId = 'app.test-id'
@@ -60,6 +60,49 @@ describe('Bitrix24 REST-only installation attestation', () => {
     ]
     for (const payload of invalid)
       expect(() => parseBitrixInstallEvent(payload, portal)).toThrow(BitrixInstallError)
+  })
+
+  it('parses real URL-encoded nested form without prototype pollution or duplicate-key overrides', () => {
+    const form = new URLSearchParams({
+      event: 'ONAPPUSERREADY',
+      'auth[domain]': portal,
+      'auth[member_id]': installed.auth.member_id,
+      'auth[application_token]': installed.auth.application_token,
+      'data[member_id]': installed.auth.member_id,
+      'data[client_endpoint]': 'https://' + portal + '/rest/',
+      'data[access_token]': system.data.access_token,
+      'data[refresh_token]': system.data.refresh_token,
+      'data[expires_in]': '3600',
+      'data[scope]': 'crm,user',
+    })
+    const parsed = parseBitrixInstallForm(form, portal)
+    expect(parsed.kind).toBe('system')
+    expect(parsed.installerAccessToken).toBeNull()
+    expect(parsed.expiresIn).toBe(3600)
+    expect(parsed.memberId).toBe(installed.auth.member_id)
+    form.append('auth[member_id]', 'an-attacker-tenant')
+    expect(() => parseBitrixInstallForm(form, portal)).toThrow(BitrixInstallError)
+    form.delete('auth[member_id]')
+    form.append('auth[member_id]', installed.auth.member_id)
+    form.set('data[client_endpoint]', 'https://attacker.invalid/')
+    expect(() => parseBitrixInstallForm(form, portal)).toThrow(BitrixInstallError)
+  })
+
+  it('accepts verified later system-user event without employee token but blocks unverified first event', async () => {
+    const grant = parseBitrixInstallEvent({
+      ...system, auth: { ...system.auth, access_token: undefined },
+    }, portal)
+    expect(grant.installerAccessToken).toBeNull()
+    const proof = {
+      portal: grant.portal,
+      memberId: grant.memberId,
+      applicationToken: grant.applicationToken,
+      installerAccessToken: grant.installerAccessToken,
+    }
+    await expect(attestBitrixInstall(proof, clientId, proof.applicationToken))
+      .resolves.toBeUndefined()
+    await expect(attestBitrixInstall(proof, clientId, null))
+      .rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
   })
 
   it('attests first install only through fixed OAuth server app.info with trusted identity', async () => {
