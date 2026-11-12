@@ -68,7 +68,7 @@ const validZone = (zone: unknown): zone is string => {
 
 // --- Time zone arithmetic ----------------------------------------------------------------------
 
-const zoneParts = (time: number, timeZone: string) => {
+export const zoneParts = (time: number, timeZone: string) => {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     hourCycle: 'h23',

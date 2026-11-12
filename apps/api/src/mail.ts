@@ -342,9 +342,15 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
     return c.json({ messages: messages.map(messageDto) })
   })
 
-  app.post(`${base}/send`, async (c) => {
-    const { workspaceId, userId } = await access(c, 'crm.write')
-    const body = await jsonObject(c)
+  /**
+   * Sends one email from a user's own mailbox and files it on the contact and deal. Shared by
+   * the «Написать письмо» route and by sequences («Цепочки»).
+   */
+  const send = async (
+    workspaceId: string,
+    userId: string,
+    body: Record<string, unknown>,
+  ): Promise<MailMessage> => {
     const to = typeof body['to'] === 'string' ? body['to'].trim().toLowerCase() : ''
     const subject = typeof body['subject'] === 'string' ? body['subject'].trim() : ''
     const text = typeof body['text'] === 'string' ? body['text'] : ''
@@ -419,10 +425,16 @@ export function registerMailRoutes(app: Hono<Env>, deps: MailDeps) {
     // Gmail and Outlook file SMTP mail into «Sent» themselves; others need an IMAP copy.
     if (status === 'sent' && !/(gmail|office365)\.com$/.test(account.smtpHost))
       void transport.appendSent(server(account), mail.data).catch(() => undefined)
+    return message
+  }
+
+  app.post(`${base}/send`, async (c) => {
+    const { workspaceId, userId } = await access(c, 'crm.write')
+    const message = await send(workspaceId, userId, await jsonObject(c))
     return c.json({ message: messageDto(message) }, 201)
   })
 
-  return { sync, syncAll }
+  return { sync, syncAll, send }
 }
 
 /** Polls every connected mailbox; one mailbox at a time so a slow server cannot pile up. */

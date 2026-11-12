@@ -43,6 +43,8 @@ import {
   MemorySalesPlanStore,
   DrizzleCalendarStore,
   MemoryCalendarStore,
+  DrizzleOutreachStore,
+  MemoryOutreachStore,
   MemoryTelephonyExtensionStore,
   MemorySellerProfileStore,
   MemoryCommerceBookStore,
@@ -123,6 +125,7 @@ import { registerInboxRoutes } from './inbox'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
 import { registerSalesPlanRoutes } from './sales-plans'
 import { registerCalendarRoutes } from './calendar'
+import { registerSequenceRoutes, startSequenceScheduler } from './sequences'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import { registerSellerProfileRoutes } from './commerce-seller'
 import type { MailTransport } from './mail-transport'
@@ -378,22 +381,35 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     crm: crmService,
     now,
   })
+  const demoCalendar = new MemoryCalendarStore()
   registerCalendarRoutes(app, {
     auth,
     store,
-    calendar: new MemoryCalendarStore(),
+    calendar: demoCalendar,
     profiles,
     crm: crmService,
     now,
   })
-  registerMailRoutes(app, {
+  const demoMailStore = new MemoryMailStore()
+  const demoMail = registerMailRoutes(app, {
     auth,
     store,
-    mail: new MemoryMailStore(),
+    mail: demoMailStore,
     vault,
     crm: crmService,
     now,
     ...(options.mailTransport ? { transport: options.mailTransport } : {}),
+  })
+  const demoSequences = registerSequenceRoutes(app, {
+    auth,
+    store,
+    outreach: new MemoryOutreachStore(),
+    mail: demoMailStore,
+    calendar: demoCalendar,
+    profiles,
+    crm: crmService,
+    send: demoMail.send,
+    now,
   })
   const liveCalls = new LiveCallRegistry()
   registerTelephonyRoutes(app, {
@@ -579,6 +595,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     reports,
     telegramStore,
     liveCalls,
+    runSequences: demoSequences.runDue,
     syncIdle: () => drain,
   }
 }
@@ -808,23 +825,37 @@ export async function bootstrapProductionApi(
     crm: crmService,
     now,
   })
+  const prodCalendar = new DrizzleCalendarStore(pg.db)
   registerCalendarRoutes(app, {
     auth,
     store,
-    calendar: new DrizzleCalendarStore(pg.db),
+    calendar: prodCalendar,
     profiles,
     crm: crmService,
     now,
   })
+  const prodMailStore = new DrizzleMailStore(pg.db)
   const prodMail = registerMailRoutes(app, {
     auth,
     store,
-    mail: new DrizzleMailStore(pg.db),
+    mail: prodMailStore,
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
     crm: crmService,
     now,
   })
   const stopMailSync = startMailSyncScheduler(prodMail.syncAll)
+  const prodSequences = registerSequenceRoutes(app, {
+    auth,
+    store,
+    outreach: new DrizzleOutreachStore(pg.db),
+    mail: prodMailStore,
+    calendar: prodCalendar,
+    profiles,
+    crm: crmService,
+    send: prodMail.send,
+    now,
+  })
+  const stopSequences = startSequenceScheduler(prodSequences.runDue)
   const liveCalls = new LiveCallRegistry()
   registerTelephonyRoutes(app, {
     auth,
@@ -1152,6 +1183,7 @@ export async function bootstrapProductionApi(
       stopMaxCallFollowup?.()
       stopClientRisk()
       stopMailSync()
+      stopSequences()
       stopAutomationEmail?.()
       stopAppNotifications()
       await reportScheduler.stop()
