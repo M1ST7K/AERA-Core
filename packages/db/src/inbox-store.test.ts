@@ -126,6 +126,19 @@ async function contract(store: InboxStore) {
   expect(await store.deleteChannel('ws_other', 'inch_1')).toBe(false)
   expect(await store.deleteChannel('ws_inbox', 'inch_1')).toBe(true)
   expect(await store.getConversation('ws_inbox', first.id)).toBeNull()
+
+  expect(await store.getBotSettings('ws_inbox')).toBeNull()
+  await store.saveBotSettings(
+    'ws_inbox',
+    { enabled: true, name: 'Бот' },
+    '2026-11-11T10:00:00.000Z',
+  )
+  await store.saveBotSettings(
+    'ws_inbox',
+    { enabled: false, name: 'Бот' },
+    '2026-11-11T11:00:00.000Z',
+  )
+  expect(await store.getBotSettings('ws_inbox')).toEqual({ enabled: false, name: 'Бот' })
 }
 
 describe('inbox store', () => {

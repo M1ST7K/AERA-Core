@@ -401,3 +401,90 @@ describe('inbox provider payloads', () => {
     ).toEqual({ state: 'unknown', error: 'NETWORK_OUTCOME_UNKNOWN' })
   })
 })
+
+describe('inbox chat bot', () => {
+  const fresh = Date.parse('2026-11-11T11:59:30.000Z') / 1000
+  const from = (id: number) => ({
+    chat: { id, type: 'private' },
+    from: { id, is_bot: false, first_name: 'Гость' },
+  })
+
+  it('greets, answers by keyword, keeps quiet while a manager writes, and covers off-hours', async () => {
+    const channel = await connect()
+    let sequence = 0
+    const send = fake.send.bind(fake)
+    fake.send = async (token, to, text) => {
+      await send(token, to, text)
+      return { state: 'sent', externalMessageId: `out-${(sequence += 1)}` }
+    }
+    // Off by default: nothing is sent.
+    expect((await call('GET', '/inbox/bot')).body.bot.enabled).toBe(false)
+    await deliver(channel.id, telegramUpdate(1, 'Привет', { date: fresh }))
+    expect(fake.sent).toEqual([])
+
+    const bad = await call('PUT', '/inbox/bot', {
+      enabled: true,
+      greeting: { enabled: true, text: '' },
+    })
+    expect(bad.status).toBe(400)
+    expect(bad.body.error.fields.greeting).toBe('REQUIRED')
+
+    const settings = {
+      enabled: true,
+      name: 'Помощник',
+      greeting: { enabled: true, text: 'Здравствуйте! Менеджер скоро ответит.' },
+      offHours: {
+        enabled: true,
+        text: 'Сейчас мы не на связи, ответим утром.',
+        timezone: 'Europe/Moscow',
+        days: [1, 2, 3, 4, 5],
+        start: '09:00',
+        end: '18:00',
+      },
+      rules: [
+        { keywords: ['доставк'], reply: 'Доставка по Москве бесплатно от 3000 ₽.' },
+        { keywords: ['цена', 'стоит'], reply: 'Цены в каталоге: example.ru/price' },
+      ],
+    }
+    const saved = await call('PUT', '/inbox/bot', settings)
+    expect(saved.status).toBe(200)
+
+    // A new chat on Wednesday 15:00 Moscow: greeting plus the keyword answer.
+    await deliver(channel.id, telegramUpdate(2, 'А ДОСТАВКА есть?', { date: fresh, ...from(7001) }))
+    expect(fake.sent.map((item) => item.text)).toEqual([
+      'Здравствуйте! Менеджер скоро ответит.',
+      'Доставка по Москве бесплатно от 3000 ₽.',
+    ])
+    const list = await call('GET', '/inbox/conversations')
+    const chat = (list.body.conversations as Json[]).find((item) => item.title === 'Гость')!
+    // The bot answering does not mark the chat as read.
+    expect(chat.unreadCount).toBe(1)
+    const messages = await call('GET', `/inbox/conversations/${chat.id}`)
+    expect(
+      (messages.body.messages as Json[]).filter((m) => m.authorName === 'Помощник'),
+    ).toHaveLength(2)
+
+    // The same question again: no repeat, no second greeting.
+    fake.sent = []
+    await deliver(channel.id, telegramUpdate(3, 'доставка?', { date: fresh, ...from(7001) }))
+    expect(fake.sent).toEqual([])
+
+    // A manager joins: the bot steps aside.
+    await call('POST', `/inbox/conversations/${chat.id}/messages`, { text: 'Добрый день, я Мария' })
+    fake.sent = []
+    await deliver(channel.id, telegramUpdate(4, 'Сколько стоит?', { date: fresh, ...from(7001) }))
+    expect(fake.sent).toEqual([])
+
+    // History from long ago is never answered.
+    await deliver(channel.id, telegramUpdate(5, 'цена', from(7002)))
+    expect(fake.sent).toEqual([])
+
+    // Off-hours: only weekends are working days now.
+    await call('PUT', '/inbox/bot', {
+      ...settings,
+      offHours: { ...settings.offHours, days: [6, 7] },
+    })
+    await deliver(channel.id, telegramUpdate(6, 'Здравствуйте', { date: fresh, ...from(7003) }))
+    expect(fake.sent.map((item) => item.text)).toEqual(['Сейчас мы не на связи, ответим утром.'])
+  })
+})

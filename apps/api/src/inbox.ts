@@ -21,6 +21,13 @@ import { cors } from 'hono/cors'
 import type { CrmService } from './crm-service'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import { RateLimiter } from './rate-limit'
+import {
+  botReplies,
+  BotSettingsError,
+  parseBotSettings,
+  storedBotSettings,
+  type BotSettings,
+} from './inbox-bot'
 import { siteChatWidgetScript } from './site-chat-widget'
 import type { TeamTenantStore } from './team'
 import {
@@ -276,8 +283,96 @@ export function registerInboxRoutes(
 
   // --- Inbound ------------------------------------------------------------------------------
 
+  /** Sends one text into a chat and stores it; a manager's reply or the bot's. */
+  const sendOut = async (
+    channel: InboxChannel,
+    conversation: InboxConversation,
+    text: string,
+    author: { userId: string | null; name: string | null },
+  ): Promise<InboxMessage> => {
+    const result = await adapters[channel.provider as InboxProviderKey].send(
+      tokenOf(channel),
+      conversation,
+      text,
+    )
+    const at = now().toISOString()
+    const message: InboxMessage = {
+      id: `inm_${randomUUID()}`,
+      workspaceId: channel.workspaceId,
+      conversationId: conversation.id,
+      direction: 'out',
+      externalMessageId: result.state === 'sent' ? result.externalMessageId : null,
+      body: text,
+      attachments: [],
+      authorUserId: author.userId,
+      authorName: author.name,
+      status: result.state === 'sent' ? 'sent' : result.state,
+      error: result.state === 'sent' ? null : result.error,
+      sentAt: at,
+      createdAt: at,
+    }
+    // A provider echo may already have stored this message id; then that row stands.
+    await deps.inbox.insertMessage(message)
+    if (result.state !== 'failed')
+      await deps.inbox.updateConversation(channel.workspaceId, conversation.id, {
+        lastMessageAt: at,
+        lastMessagePreview: preview(text, []),
+        lastDirection: 'out',
+        // The bot answering does not mean a manager has read the chat.
+        ...(author.userId
+          ? {
+              unreadCount: 0,
+              ...(conversation.assigneeUserId ? {} : { assigneeUserId: author.userId }),
+            }
+          : {}),
+        updatedAt: at,
+      })
+    if (result.state === 'failed' && result.error.startsWith('HTTP_401'))
+      await deps.inbox.updateChannel(channel.id, {
+        status: 'error',
+        lastError: 'TOKEN_REJECTED',
+        updatedAt: at,
+      })
+    return message
+  }
+
+  /** The chat bot's turn after fresh inbound messages; a failure never loses the message. */
+  const runBot = async (channel: InboxChannel, inbound: InboxMessage[]) => {
+    try {
+      if (!isInboxProvider(channel.provider)) return
+      const settings = storedBotSettings(await deps.inbox.getBotSettings(channel.workspaceId))
+      if (!settings.enabled) return
+      for (const message of inbound) {
+        const history = await deps.inbox.listMessages(channel.workspaceId, message.conversationId, {
+          limit: 50,
+        })
+        const replies = botReplies({
+          settings,
+          channelId: channel.id,
+          history,
+          inbound: message,
+          now: now(),
+        })
+        if (!replies.length) continue
+        const conversation = await deps.inbox.getConversation(
+          channel.workspaceId,
+          message.conversationId,
+        )
+        if (!conversation) continue
+        for (const text of replies)
+          await sendOut(channel, conversation, text, { userId: null, name: settings.name })
+      }
+    } catch (error) {
+      log('inbox.bot_failed', {
+        workspaceId: channel.workspaceId,
+        error: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
+      })
+    }
+  }
+
   const ingest = async (channel: InboxChannel, items: InboxInbound[]): Promise<number> => {
     let stored = 0
+    const answer = new Map<string, InboxMessage>()
     for (const item of items) {
       const at = now().toISOString()
       const title =
@@ -306,7 +401,7 @@ export function registerInboxRoutes(
         createdAt: at,
         updatedAt: at,
       })
-      const inserted = await deps.inbox.insertMessage({
+      const inboundMessage: InboxMessage = {
         id: `inm_${randomUUID()}`,
         workspaceId: channel.workspaceId,
         conversationId: conversation.id,
@@ -320,9 +415,11 @@ export function registerInboxRoutes(
         error: null,
         sentAt: item.sentAt,
         createdAt: at,
-      })
+      }
+      const inserted = await deps.inbox.insertMessage(inboundMessage)
       if (!inserted) continue
       stored += 1
+      if (!item.echo) answer.set(conversation.id, inboundMessage)
       const newest = item.sentAt >= conversation.lastMessageAt || !conversation.lastMessagePreview
       await deps.inbox.updateConversation(channel.workspaceId, conversation.id, {
         ...(newest
@@ -354,6 +451,7 @@ export function registerInboxRoutes(
           })
         }
     }
+    if (answer.size) await runBot(channel, [...answer.values()])
     if (stored > 0)
       await deps.inbox.updateChannel(channel.id, {
         lastInboundAt: now().toISOString(),
@@ -775,41 +873,27 @@ export function registerInboxRoutes(
     const channel = await deps.inbox.getChannel(conversation.channelId)
     if (!channel || channel.workspaceId !== workspaceId || !isInboxProvider(channel.provider))
       throw new HttpError(409, 'INBOX_CHANNEL_REMOVED', 'errors.conflict')
-    const result = await adapters[channel.provider].send(tokenOf(channel), conversation, text)
-    const at = now().toISOString()
-    const message: InboxMessage = {
-      id: `inm_${randomUUID()}`,
-      workspaceId,
-      conversationId: conversation.id,
-      direction: 'out',
-      externalMessageId: result.state === 'sent' ? result.externalMessageId : null,
-      body: text,
-      attachments: [],
-      authorUserId: userId,
-      authorName: null,
-      status: result.state === 'sent' ? 'sent' : result.state,
-      error: result.state === 'sent' ? null : result.error,
-      sentAt: at,
-      createdAt: at,
-    }
-    // A provider echo may already have stored this message id; then that row stands.
-    await deps.inbox.insertMessage(message)
-    if (result.state !== 'failed')
-      await deps.inbox.updateConversation(workspaceId, conversation.id, {
-        lastMessageAt: at,
-        lastMessagePreview: preview(text, []),
-        lastDirection: 'out',
-        unreadCount: 0,
-        ...(conversation.assigneeUserId ? {} : { assigneeUserId: userId }),
-        updatedAt: at,
-      })
-    if (result.state === 'failed' && result.error.startsWith('HTTP_401'))
-      await deps.inbox.updateChannel(channel.id, {
-        status: 'error',
-        lastError: 'TOKEN_REJECTED',
-        updatedAt: at,
-      })
+    const message = await sendOut(channel, conversation, text, { userId, name: null })
     return c.json({ message: messageDto(message) }, 201)
+  })
+
+  // The chat bot: greeting, out-of-hours reply and keyword answers for every connected chat.
+  app.get(`${base}/bot`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.read')
+    return c.json({ bot: storedBotSettings(await deps.inbox.getBotSettings(workspaceId)) })
+  })
+
+  app.put(`${base}/bot`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.settings')
+    let settings: BotSettings
+    try {
+      settings = parseBotSettings(await jsonObject(c))
+    } catch (error) {
+      if (error instanceof BotSettingsError) throw invalid(error.fields)
+      throw error
+    }
+    await deps.inbox.saveBotSettings(workspaceId, settings, now().toISOString())
+    return c.json({ bot: settings })
   })
 
   return { ingest }

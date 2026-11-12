@@ -109,3 +109,12 @@ export const inboxMessages = pgTable(
     index('inbox_messages_conversation_idx').on(t.conversationId, t.sentAt),
   ],
 )
+
+/** The workspace's chat bot settings; the API validates the document. */
+export const inboxBotSettings = pgTable('inbox_bot_settings', {
+  workspaceId: text('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  settings: jsonb('settings').$type<Record<string, unknown>>().notNull(),
+  updatedAt: tstz('updated_at').notNull(),
+})
