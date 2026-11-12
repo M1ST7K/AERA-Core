@@ -20,7 +20,7 @@ export type MoyskladLifecycleEvent = Readonly<{
   cause: MoyskladVendorCause
   action: 'install' | 'resume' | 'metadata' | 'suspend' | 'uninstall'
   /** Sensitive customer JSON API token: only the encrypted installation store may persist it. */
-  accessToken?: string
+  accessTokens?: readonly string[]
 }>
 
 export type MoyskladInstallationPhase = 'PENDING_OWNER_CLAIM' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
@@ -57,7 +57,7 @@ export function parseMoyskladVendorLifecycle(
   const payload = object(body)
   const cause = payload?.['cause']
   const appUid = payload?.['appUid']
-  if (typeof appUid !== 'string' || appUid !== config.appUid) return invalid()
+  // Official Vendor API makes appUid optional; if present it must match our registered app.\n  if (appUid !== undefined && appUid !== config.appUid) return invalid()
   if (method === 'PUT') {
     if (cause !== 'Install' && cause !== 'Resume' &&
         cause !== 'TariffChanged' && cause !== 'Autoprolongation')
@@ -66,19 +66,22 @@ export function parseMoyskladVendorLifecycle(
       cause === 'Resume' ? 'resume' : 'metadata'
     const access = payload?.['access']
     if ((cause === 'Install' || cause === 'Resume') &&
-        (!Array.isArray(access) || access.length !== 1))
+        (!Array.isArray(access) || access.length === 0))
       return invalid()
-    let accessToken: string | undefined
-    if (Array.isArray(access)) {
-      if (access.length !== 1 || !object(access[0])) return invalid()
-      const token = object(access[0])?.['access_token']
-      if (typeof token !== 'string' || !TOKEN.test(token)) return invalid()
-      accessToken = token
+    let accessTokens: string[] | undefined
+    if (access !== undefined) {
+      if (!Array.isArray(access) || access.length === 0 || access.length > 16) return invalid()
+      accessTokens = access.map((item) => {
+        const token = object(item)?.['access_token']
+        if (typeof token !== 'string' || !TOKEN.test(token)) return invalid()
+        return token
+      })
+      if (new Set(accessTokens).size !== accessTokens.length) return invalid()
     }
     return {
       appId: appId.toLowerCase(), accountId: accountId.toLowerCase(),
       cause, action,
-      ...(accessToken ? { accessToken } : {}),
+      ...(accessTokens ? { accessTokens } : {}),
     }
   }
   if (method === 'DELETE') {
