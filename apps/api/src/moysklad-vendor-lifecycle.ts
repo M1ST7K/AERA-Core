@@ -85,8 +85,9 @@ export function parseMoyskladVendorLifecycle(
   const payload = object(body)
   const cause = payload?.['cause']
   const appUid = payload?.['appUid']
-  // The signed request must belong to this exact registered application.
-  if (appUid !== config.appUid) return invalid()
+  // Vendor API allows omitting appUid. The signed route appId and HS256/JTI
+  // validation are authoritative; a supplied appUid must match exactly.
+  if (appUid !== undefined && appUid !== config.appUid) return invalid()
   if (method === 'PUT') {
     if (cause !== 'Install' && cause !== 'Resume' &&
         cause !== 'TariffChanged' && cause !== 'Autoprolongation')
