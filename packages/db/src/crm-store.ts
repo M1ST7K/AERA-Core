@@ -18,6 +18,7 @@ import {
   count,
   desc,
   eq,
+  gte,
   inArray,
   isNotNull,
   isNull,
@@ -56,6 +57,8 @@ export type CrmListQuery = {
   /** Records associated (either direction) with this record. */
   associatedWith?: { type: string; id: string }
   deleted?: 'exclude' | 'only'
+  /** Only records with updatedAt at or after this instant (incremental readers). */
+  updatedSince?: string
   sort: CrmSortKey
   direction: 'asc' | 'desc'
   cursor?: string
@@ -69,6 +72,29 @@ export type CrmListQuery = {
 }
 
 export type CrmPage<T> = { items: T[]; nextCursor: string | null }
+
+export type CrmDealPeriodTotal = {
+  ownerUserId: string | null
+  stageId: string
+  /** Created inside the period. */
+  created: number
+  /** Closed inside the period. */
+  closed: number
+  /** Known closed amounts in the requested currency. */
+  closedAmountMinor: number
+  /** Closed without an amount or in another currency. */
+  closedAmountUnknown: number
+  /** Days from creation to close, summed over `cycleCount` closed deals. */
+  cycleDaysSum: number
+  cycleCount: number
+}
+
+export type CrmDealTotal = {
+  ownerUserId: string | null
+  stageId: string
+  count: number
+  amountMinor: number
+}
 
 export type CrmIdempotency = { scope: string; key: string }
 
@@ -105,6 +131,19 @@ export interface CrmStore {
     audit: readonly CrmAuditEvent[],
   ): Promise<CrmUpdateResult>
   countDealsInStage(workspaceId: string, stageId: string): Promise<number>
+  /**
+   * Live deals grouped by owner and stage, counted in the database; `amountMinor` sums only
+   * known amounts in `currency`.
+   */
+  dealTotals(
+    workspaceId: string,
+    options: { currency: string; ownerUserIds?: readonly string[] },
+  ): Promise<CrmDealTotal[]>
+  /** Deals created or closed in [from, to), grouped by owner and stage. */
+  dealPeriodTotals(
+    workspaceId: string,
+    options: { from: string; to: string; currency: string; ownerUserIds?: readonly string[] },
+  ): Promise<CrmDealPeriodTotal[]>
   countDealsInPipeline(workspaceId: string, pipelineId: string): Promise<number>
 
   listPipelines(workspaceId: string): Promise<CrmPipeline[]>
@@ -136,6 +175,8 @@ export interface CrmStore {
     workspaceId: string,
     ref: { type: string; id: string },
   ): Promise<CrmAssociation[]>
+  /** Every live association of the workspace, oldest first. */
+  listWorkspaceAssociations(workspaceId: string, since?: string): Promise<CrmAssociation[]>
   /** Returns the live association for the pair when it already exists. */
   insertAssociation(
     association: CrmAssociation,
@@ -485,6 +526,7 @@ export class DrizzleCrmStore implements CrmStore {
     const table = TABLES[type]
     const filters: SQL[] = [eq(table.workspaceId, workspaceId)]
     filters.push(query.deleted === 'only' ? isNotNull(table.deletedAt) : isNull(table.deletedAt))
+    if (query.updatedSince) filters.push(gte(table.updatedAt, query.updatedSince))
     if (query.ownerUserId === null) filters.push(isNull(table.ownerUserId))
     else if (query.ownerUserId) filters.push(eq(table.ownerUserId, query.ownerUserId))
     if (query.ownerUserIds) {
@@ -642,6 +684,79 @@ export class DrizzleCrmStore implements CrmStore {
     const current = await this.getRecord(next.workspaceId, next.objectType, next.id)
     if (!current) return { kind: 'missing' }
     return updated ? { kind: 'ok', record: current } : { kind: 'conflict', current }
+  }
+
+  async dealTotals(
+    workspaceId: string,
+    options: { currency: string; ownerUserIds?: readonly string[] },
+  ) {
+    const d = c.crmDeals
+    if (options.ownerUserIds && options.ownerUserIds.length === 0) return []
+    const rows = await this.db
+      .select({
+        ownerUserId: d.ownerUserId,
+        stageId: d.stageId,
+        count: count(),
+        amountMinor: sql<string>`coalesce(sum(${d.amountMinor}) filter (where ${d.currency} = ${options.currency} and ${d.amountMinor} is not null), 0)`,
+      })
+      .from(d)
+      .where(
+        and(
+          eq(d.workspaceId, workspaceId),
+          isNull(d.deletedAt),
+          ...(options.ownerUserIds ? [inArray(d.ownerUserId, [...options.ownerUserIds])] : []),
+        ),
+      )
+      .groupBy(d.ownerUserId, d.stageId)
+    return rows.map((row) => ({
+      ownerUserId: row.ownerUserId,
+      stageId: row.stageId,
+      count: Number(row.count),
+      amountMinor: Number(row.amountMinor),
+    }))
+  }
+
+  async dealPeriodTotals(
+    workspaceId: string,
+    options: { from: string; to: string; currency: string; ownerUserIds?: readonly string[] },
+  ) {
+    const d = c.crmDeals
+    if (options.ownerUserIds && options.ownerUserIds.length === 0) return []
+    const created = sql`(${d.createdAt} >= ${options.from} and ${d.createdAt} < ${options.to})`
+    const closed = sql`(${d.closedAt} >= ${options.from} and ${d.closedAt} < ${options.to})`
+    const known = sql`(${d.amountMinor} is not null and ${d.currency} = ${options.currency})`
+    const cycle = sql`(${closed} and ${d.closedAt} >= ${d.createdAt})`
+    const rows = await this.db
+      .select({
+        ownerUserId: d.ownerUserId,
+        stageId: d.stageId,
+        created: sql<string>`count(*) filter (where ${created})`,
+        closed: sql<string>`count(*) filter (where ${closed})`,
+        closedAmountMinor: sql<string>`coalesce(sum(${d.amountMinor}) filter (where ${closed} and ${known}), 0)`,
+        closedAmountUnknown: sql<string>`count(*) filter (where ${closed} and not ${known})`,
+        cycleDaysSum: sql<string>`coalesce(sum(extract(epoch from (${d.closedAt} - ${d.createdAt})) / 86400) filter (where ${cycle}), 0)`,
+        cycleCount: sql<string>`count(*) filter (where ${cycle})`,
+      })
+      .from(d)
+      .where(
+        and(
+          eq(d.workspaceId, workspaceId),
+          isNull(d.deletedAt),
+          or(created, closed),
+          ...(options.ownerUserIds ? [inArray(d.ownerUserId, [...options.ownerUserIds])] : []),
+        ),
+      )
+      .groupBy(d.ownerUserId, d.stageId)
+    return rows.map((row) => ({
+      ownerUserId: row.ownerUserId,
+      stageId: row.stageId,
+      created: Number(row.created),
+      closed: Number(row.closed),
+      closedAmountMinor: Number(row.closedAmountMinor),
+      closedAmountUnknown: Number(row.closedAmountUnknown),
+      cycleDaysSum: Number(row.cycleDaysSum),
+      cycleCount: Number(row.cycleCount),
+    }))
   }
 
   async countDealsInStage(workspaceId: string, stageId: string) {
@@ -850,6 +965,22 @@ export class DrizzleCrmStore implements CrmStore {
     return tagFromRow(existing!)
   }
 
+  async listWorkspaceAssociations(workspaceId: string, since?: string) {
+    const a = c.crmAssociations
+    const rows = await this.db
+      .select()
+      .from(a)
+      .where(
+        and(
+          eq(a.workspaceId, workspaceId),
+          isNull(a.deletedAt),
+          ...(since ? [gte(a.createdAt, since)] : []),
+        ),
+      )
+      .orderBy(asc(a.createdAt), sql`${a.id} collate "C"`)
+    return rows.map(associationFromRow)
+  }
+
   async listAssociations(workspaceId: string, ref: { type: string; id: string }) {
     const a = c.crmAssociations
     const rows = await this.db
@@ -1035,6 +1166,10 @@ export class MemoryCrmStore implements CrmStore {
     const matches = [...this.records.values()]
       .filter((record) => record.workspaceId === workspaceId && record.objectType === type)
       .filter((record) => (query.deleted === 'only' ? record.deletedAt : !record.deletedAt))
+      .filter(
+        (record) =>
+          !query.updatedSince || Date.parse(record.updatedAt) >= Date.parse(query.updatedSince),
+      )
       .filter((record) =>
         query.ownerUserId === undefined ? true : record.ownerUserId === query.ownerUserId,
       )
@@ -1118,6 +1253,76 @@ export class MemoryCrmStore implements CrmStore {
     this.records.set(key, stored)
     this.audit.push(...audit.map(clone))
     return { kind: 'ok', record: clone(stored) } as const
+  }
+
+  async dealTotals(
+    workspaceId: string,
+    options: { currency: string; ownerUserIds?: readonly string[] },
+  ) {
+    const out = new Map<string, CrmDealTotal>()
+    for (const r of this.records.values()) {
+      if (r.workspaceId !== workspaceId || r.objectType !== 'deal' || r.deletedAt) continue
+      if (options.ownerUserIds && !(r.ownerUserId && options.ownerUserIds.includes(r.ownerUserId)))
+        continue
+      const key = `${r.ownerUserId ?? ''}\0${r.stageId}`
+      const row = out.get(key) ?? {
+        ownerUserId: r.ownerUserId,
+        stageId: r.stageId,
+        count: 0,
+        amountMinor: 0,
+      }
+      row.count += 1
+      if (r.amountMinor !== null && r.currency === options.currency)
+        row.amountMinor += r.amountMinor
+      out.set(key, row)
+    }
+    return [...out.values()]
+  }
+
+  async dealPeriodTotals(
+    workspaceId: string,
+    options: { from: string; to: string; currency: string; ownerUserIds?: readonly string[] },
+  ) {
+    const from = Date.parse(options.from)
+    const to = Date.parse(options.to)
+    const inside = (iso: string | null) => {
+      const at = iso ? Date.parse(iso) : NaN
+      return at >= from && at < to
+    }
+    const out = new Map<string, CrmDealPeriodTotal>()
+    for (const r of this.records.values()) {
+      if (r.workspaceId !== workspaceId || r.objectType !== 'deal' || r.deletedAt) continue
+      if (options.ownerUserIds && !(r.ownerUserId && options.ownerUserIds.includes(r.ownerUserId)))
+        continue
+      const created = inside(r.createdAt)
+      const closed = inside(r.closedAt)
+      if (!created && !closed) continue
+      const key = `${r.ownerUserId ?? ''}\0${r.stageId}`
+      const row = out.get(key) ?? {
+        ownerUserId: r.ownerUserId,
+        stageId: r.stageId,
+        created: 0,
+        closed: 0,
+        closedAmountMinor: 0,
+        closedAmountUnknown: 0,
+        cycleDaysSum: 0,
+        cycleCount: 0,
+      }
+      if (created) row.created += 1
+      if (closed) {
+        row.closed += 1
+        if (r.amountMinor !== null && r.currency === options.currency)
+          row.closedAmountMinor += r.amountMinor
+        else row.closedAmountUnknown += 1
+        const days = (Date.parse(r.closedAt!) - Date.parse(r.createdAt)) / 86_400_000
+        if (days >= 0) {
+          row.cycleDaysSum += days
+          row.cycleCount += 1
+        }
+      }
+      out.set(key, row)
+    }
+    return [...out.values()]
   }
 
   async countDealsInStage(workspaceId: string, stageId: string) {
@@ -1254,6 +1459,18 @@ export class MemoryCrmStore implements CrmStore {
     this.tags.set(tag.id, clone(tag))
     this.audit.push(...audit.map(clone))
     return clone(tag)
+  }
+
+  async listWorkspaceAssociations(workspaceId: string, since?: string) {
+    return [...this.associations.values()]
+      .filter(
+        (a) =>
+          a.workspaceId === workspaceId &&
+          !a.deletedAt &&
+          (!since || Date.parse(a.createdAt) >= Date.parse(since)),
+      )
+      .sort((a, b) => compareIds(a.createdAt, b.createdAt) || compareIds(a.id, b.id))
+      .map(clone)
   }
 
   async listAssociations(workspaceId: string, ref: { type: string; id: string }) {

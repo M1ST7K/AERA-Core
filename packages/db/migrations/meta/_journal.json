@@ -624,6 +624,55 @@
       "when": 1794312002000,
       "tag": "0088_prodamus_payment_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1794312003000,
+      "tag": "0089_inbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1794312004000,
+      "tag": "0090_mail",
+      "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1794312005000,
+      "tag": "0091_telephony_extensions",
+      "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1794312006000,
+      "tag": "0092_seller_profiles",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1794312007000,
+      "tag": "0093_sales_plans",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1794312008000,
+      "tag": "0094_calendar",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1794312009000,
+      "tag": "0095_outreach_sequences",
+      "breakpoints": true
     }
   ]
 }

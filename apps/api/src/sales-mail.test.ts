@@ -37,6 +37,30 @@ describe('Sales mail transport', () => {
     expect(deliveries[0]?.data).toContain('From: AERA Sales <sales@aera-platform.ru>')
   })
 
+  it('attaches a calendar invite and a reply-to address', async () => {
+    const deliveries: SmtpDelivery[] = []
+    const mail = createSalesMail(
+      {
+        provider: 'smtp',
+        host: 'smtp.example.com',
+        port: 465,
+        username: 'sales@aera-platform.ru',
+        password: 'secret',
+        from: 'AERA <sales@aera-platform.ru>',
+      },
+      { smtpSender: async (delivery) => void deliveries.push(delivery) },
+    )
+    const ics = 'BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nEND:VCALENDAR\r\n'
+    await mail({ ...INPUT, replyTo: 'maria@shop.ru', calendar: { method: 'REQUEST', ics } })
+    const data = deliveries[0]!.data
+    expect(data).toContain('Reply-To: maria@shop.ru')
+    expect(data).toMatch(/Content-Type: multipart\/mixed; boundary="aera-/)
+    expect(data).toContain(
+      'Content-Type: text/calendar; charset=UTF-8; method=REQUEST; name="invite.ics"',
+    )
+    expect(data).toContain(Buffer.from(ics, 'utf8').toString('base64'))
+  })
+
   it('rejects a Sales mailbox that is not authorised by the configured sender', async () => {
     const smtpSender = vi.fn(async (_delivery: SmtpDelivery) => undefined)
     const mail = createSalesMail(

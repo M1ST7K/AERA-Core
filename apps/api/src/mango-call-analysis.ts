@@ -23,6 +23,7 @@ import {
   mangoRecordingRef,
   parseMangoNotification,
   probeMangoCredentials,
+  type MangoCallState,
   type MangoCallSummary,
   type MangoNotification,
 } from './mango-office'
@@ -103,7 +104,7 @@ async function manageAccess(c: Context<Env>, auth: AuthService, runtime: Integra
   return { userId, workspaceId, repo: await runtime.store.forWorkspace(workspaceId) }
 }
 
-async function upsertMangoConnection(input: {
+export async function upsertMangoConnection(input: {
   runtime: IntegrationRuntime
   workspaceId: string
   actorId: string
@@ -264,6 +265,10 @@ export function registerMangoCallAnalysisRoutes(
     callAnalysis: CallAnalysisStore
     now?: () => Date
     fetcher?: typeof fetch
+    /** Public API origin (no path), so the cabinet can show the full webhook address. */
+    publicBaseUrl?: string
+    /** Receives live call states for the incoming-call pop-up. */
+    live?: { record(workspaceId: string, event: MangoCallState): void }
   },
 ) {
   const now = deps.now ?? (() => new Date())
@@ -294,12 +299,16 @@ export function registerMangoCallAnalysisRoutes(
       apiSalt,
       now: now(),
     })
+    const webhookPath = `/v1/webhooks/mango/${encodeURIComponent(access.workspaceId)}/${encodeURIComponent(connection.id)}`
     return c.json({
       provider: MANGO_OFFICE_PROVIDER_KEY,
       connectionId: connection.id,
       displayName: connection.displayName,
       status: connection.health.status,
-      webhookPath: `/v1/webhooks/mango/${encodeURIComponent(access.workspaceId)}/${encodeURIComponent(connection.id)}`,
+      webhookPath,
+      webhookUrl: deps.publicBaseUrl
+        ? `${deps.publicBaseUrl.replace(/\/+$/, '')}${webhookPath}`
+        : null,
     })
   })
 
@@ -342,6 +351,10 @@ export function registerMangoCallAnalysisRoutes(
 
     if (notification.kind === 'ignored') {
       return c.json({ accepted: true, logged: false, reason: notification.reason }, 202)
+    }
+    if (notification.kind === 'call') {
+      deps.live?.record(workspaceId, notification.event)
+      return c.json({ accepted: true, live: Boolean(deps.live) }, 202)
     }
     if (notification.kind === 'summary') {
       const result = await logMangoCall(repo, connectionId, notification.event, now())

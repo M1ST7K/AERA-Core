@@ -1,4 +1,9 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import {
+  answerChannelQuestion,
+  modelTextToTelegramHtml,
+  type AskChannelModel,
+} from './ask-aera-channel'
 import type { AuthService } from '@aera/auth'
 import type { TelegramAccount, TelegramLanguage, TelegramStore } from '@aera/db'
 import { workspaceRoleHasPermission, type AiRequestMeter, type WorkspaceRole } from '@aera/domain'
@@ -211,11 +216,21 @@ export function validateTelegramInitData(
   const rawUser = params.get('user')
   if (!rawUser) throw new Error('TELEGRAM_INIT_INVALID')
   let user: unknown
-  try { user = JSON.parse(rawUser) } catch { throw new Error('TELEGRAM_INIT_INVALID') }
-  if (!user || typeof user !== 'object' || Array.isArray(user)) throw new Error('TELEGRAM_INIT_INVALID')
+  try {
+    user = JSON.parse(rawUser)
+  } catch {
+    throw new Error('TELEGRAM_INIT_INVALID')
+  }
+  if (!user || typeof user !== 'object' || Array.isArray(user))
+    throw new Error('TELEGRAM_INIT_INVALID')
   const parsed = user as Partial<TgUser>
-  if (typeof parsed.id !== 'number' || !Number.isSafeInteger(parsed.id) || parsed.id <= 0 ||
-      typeof parsed.first_name !== 'string' || !parsed.first_name.trim())
+  if (
+    typeof parsed.id !== 'number' ||
+    !Number.isSafeInteger(parsed.id) ||
+    parsed.id <= 0 ||
+    typeof parsed.first_name !== 'string' ||
+    !parsed.first_name.trim()
+  )
     throw new Error('TELEGRAM_INIT_INVALID')
   return { user: parsed as TgUser, authDate, queryId: params.get('query_id') }
 }
@@ -339,6 +354,8 @@ type TelegramRouteOptions = {
   onSyncEnqueued?: (workspaceId: string) => void
   /** Each answered question spends one AI request of the workspace. */
   aiRequests?: AiRequestMeter
+  /** The model for answers, as in the cabinet's Ask. */
+  askModel?: AskChannelModel
   /** True for a workspace frozen after its trial: the bot shows no business data. */
   isFrozen?: (workspaceId: string) => Promise<boolean>
   /** «Задача» under a call-without-CRM alert: creates the AERA call-back task (call-followup). */
@@ -442,18 +459,21 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
 
   /** Support-ticket PII is delivered only to currently linked, active AERA admins. */
   const sendAdminAlert = async (text: (lang: Lang) => string) => {
-    const recipients = await Promise.all([...configuredAdmins].map(async (id) => {
-      try {
-        // A configured Telegram ID alone is not enough: the same identity and
-        // active workspace membership gate protects the privileged admin API.
-        const linked = await resolveAccount(id)
-        return linked ? { id, language: linked.account.language } : null
-      } catch {
-        return null // Identity lookup failure must not cause a privileged delivery.
-      }
-    }))
+    const recipients = await Promise.all(
+      [...configuredAdmins].map(async (id) => {
+        try {
+          // A configured Telegram ID alone is not enough: the same identity and
+          // active workspace membership gate protects the privileged admin API.
+          const linked = await resolveAccount(id)
+          return linked ? { id, language: linked.account.language } : null
+        } catch {
+          return null // Identity lookup failure must not cause a privileged delivery.
+        }
+      }),
+    )
     await Promise.allSettled(
-      recipients.filter((row): row is { id: string; language: Lang } => row !== null)
+      recipients
+        .filter((row): row is { id: string; language: Lang } => row !== null)
         .map(({ id, language }) => bot.sendMessage(id, text(language))),
     )
   }
@@ -837,8 +857,12 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const resolved = await resolveAccount(tgId)
         // Inline keyboards can be copied into group chats. Never send tenant
         // summaries, source health or callback-task results to a group.
-        if (!query.message || query.message.chat.type !== 'private' ||
-            query.message.chat.id !== query.from.id) return c.json({ ok: true })
+        if (
+          !query.message ||
+          query.message.chat.type !== 'private' ||
+          query.message.chat.id !== query.from.id
+        )
+          return c.json({ ok: true })
         const lang = resolved?.account.language ?? languageFromCode(query.from.language_code)
         const chosen = query.data?.startsWith('language:') ? query.data.slice(9) : null
         if (chosen !== null) {
@@ -921,10 +945,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       if (command === '/claim') {
         // Legacy bootstrap command is display-only for explicitly configured admins.
         // Neither a retained code nor the absence of an old admin link can grant rights.
-        if (!isAdmin(tgId, resolved?.account))
-          await bot.sendMessage(message.chat.id, t.adminOnly)
-        else
-          await bot.sendMessage(message.chat.id, t.adminOn, mainKeyboard(options.config, lang))
+        if (!isAdmin(tgId, resolved?.account)) await bot.sendMessage(message.chat.id, t.adminOnly)
+        else await bot.sendMessage(message.chat.id, t.adminOn, mainKeyboard(options.config, lang))
         return c.json({ ok: true })
       }
 
@@ -980,13 +1002,15 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           )
           // Bulk delivery must obey current AERA identity and tenant membership
           // just like individual state, sessions and scheduled notifications.
-          const eligible = await Promise.all(accounts.map(async (account) => {
-            try {
-              return (await resolveAccount(account.telegramUserId))?.account ?? null
-            } catch {
-              return null
-            }
-          }))
+          const eligible = await Promise.all(
+            accounts.map(async (account) => {
+              try {
+                return (await resolveAccount(account.telegramUserId))?.account ?? null
+              } catch {
+                return null
+              }
+            }),
+          )
           const recipients = eligible.filter((row): row is TelegramAccount => row !== null)
           const results = await Promise.allSettled(
             recipients.map((x) =>
@@ -1063,7 +1087,29 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         const intent = interpretQuestion(text.slice(0, 500))
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         let reply = questionHelp(lang)
-        if (intent && (await isFrozen(repo.workspaceId))) reply = workspaceFrozen(lang)
+        // Same as Ask in the cabinet: the model answers from all imported data (12.11.2026).
+        const channel =
+          options.askModel && options.aiRequests
+            ? await answerChannelQuestion({
+                model: options.askModel,
+                repo,
+                message: text.slice(0, 500),
+                locale: lang,
+                at: now(),
+                actorId: resolved.account.userId,
+                actorRole: resolved.membership.role,
+                aiRequests: options.aiRequests,
+                frozen: await isFrozen(repo.workspaceId),
+              })
+            : null
+        if (channel?.kind === 'model') reply = modelTextToTelegramHtml(channel.text)
+        else if (channel && 'telegramHtml' in channel.outcome) reply = channel.outcome.telegramHtml
+        else if (channel)
+          reply =
+            lang === 'en'
+              ? 'Requested data is unavailable. Check your AERA workspace.'
+              : 'Сейчас данные недоступны. Проверьте рабочее пространство в кабинете AERA.'
+        else if (intent && (await isFrozen(repo.workspaceId))) reply = workspaceFrozen(lang)
         else if (intent?.kind === 'sources')
           reply = composeSources(await repo.listConnections(), lang)
         else if (intent) {

@@ -33,6 +33,20 @@ import {
   MoyskladReadCipher,
   DrizzleCommerceBookStore,
   DrizzleMaxStore,
+  DrizzleInboxStore,
+  MemoryInboxStore,
+  DrizzleMailStore,
+  DrizzleTelephonyExtensionStore,
+  DrizzleSellerProfileStore,
+  MemoryMailStore,
+  DrizzleSalesPlanStore,
+  MemorySalesPlanStore,
+  DrizzleCalendarStore,
+  MemoryCalendarStore,
+  DrizzleOutreachStore,
+  MemoryOutreachStore,
+  MemoryTelephonyExtensionStore,
+  MemorySellerProfileStore,
   MemoryCommerceBookStore,
   type CommerceBookStore,
   MemoryForecastSnapshotStore,
@@ -90,6 +104,7 @@ import {
   writeAutomationAudits,
 } from './automation'
 import { startAutomationEmailScheduler } from './automation-email-delivery'
+import type { BookingNotifier } from './booking-mail'
 import { startAutomationResumeScheduler } from './automation-scheduler'
 import { startNativeImportProjectionScheduler } from './work-import-reconciler'
 import { createHttpsWebhookTransport } from './automation-webhook'
@@ -107,9 +122,19 @@ import { startClientRiskScheduler } from './client-risk-scheduler'
 import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
+import { registerInboxRoutes } from './inbox'
+import { registerMailRoutes, startMailSyncScheduler } from './mail'
+import { registerSalesPlanRoutes } from './sales-plans'
+import { registerCalendarRoutes } from './calendar'
+import { registerSequenceRoutes, startSequenceScheduler } from './sequences'
+import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
+import { registerSellerProfileRoutes } from './commerce-seller'
+import type { MailTransport } from './mail-transport'
+import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
 import { registerServiceDeskRoutes, type ServiceDeskRouteDeps } from './service-desk'
 import { cloudRuFoundationModelsConfigFromEnv } from './gigachat'
+import type { AskChannelModel } from './ask-aera-channel'
 import { cloudRuTicketClassifier } from './service-desk-classify'
 import { applyAcceptedQuoteToDeal } from './quote-deal'
 import { CloudPaymentsClient, type CloudPaymentsConfig } from './cloudpayments'
@@ -119,7 +144,7 @@ import {
   ResendVerificationMailer,
   SmtpVerificationMailer,
 } from './email'
-import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
+import { recordChannelAskSpend, registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { readAskRestResource } from './ask-aera-source-native'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerPlatformRoutes } from './platform'
@@ -174,6 +199,15 @@ import { YooKassaClient, type YooKassaConfig } from './yookassa'
 
 export type BootstrapOptions = {
   now?: () => Date
+  /** Shared inbox: public API origin for messenger webhooks and test adapters. */
+  inbox?: {
+    publicBaseUrl?: string
+    adapters?: Partial<Record<InboxProviderKey, InboxAdapter>>
+  }
+  /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
+  mailTransport?: MailTransport
+  /** Telephony: test fetch for MANGO OFFICE call control. */
+  telephonyFetch?: typeof fetch
   /** Replaces the Bot API call for report deliveries (tests). */
   reportSender?: TelegramReportSender
   buildSha?: string
@@ -204,6 +238,8 @@ export type BootstrapOptions = {
   /** Demo/test transport for «Напоминания об оплате»; without it sending answers 503. */
   reminderMail?: ReminderMail
   classifyTopic?: ServiceDeskRouteDeps['classifyTopic']
+  /** Test transport for booking confirmations. */
+  bookingNotify?: BookingNotifier
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -324,7 +360,75 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   registerSyncedRecordRoutes(app, { auth, store })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
-  registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  const crmService = registerCrmRoutes(app, {
+    auth,
+    store,
+    profiles,
+    crm,
+    policies: recordAccess,
+    now,
+  })
+  registerInboxRoutes(app, {
+    auth,
+    store,
+    inbox: new MemoryInboxStore(),
+    vault,
+    crm: crmService,
+    now,
+    ...(options.inbox?.publicBaseUrl ? { publicBaseUrl: options.inbox.publicBaseUrl } : {}),
+    ...(options.inbox?.adapters ? { adapters: options.inbox.adapters } : {}),
+  })
+  registerSalesPlanRoutes(app, {
+    auth,
+    store,
+    plans: new MemorySalesPlanStore(),
+    crm: crmService,
+    now,
+  })
+  const demoCalendar = new MemoryCalendarStore()
+  registerCalendarRoutes(app, {
+    auth,
+    store,
+    calendar: demoCalendar,
+    profiles,
+    crm: crmService,
+    ...(options.bookingNotify ? { notify: options.bookingNotify } : {}),
+    now,
+  })
+  const demoMailStore = new MemoryMailStore()
+  const demoMail = registerMailRoutes(app, {
+    auth,
+    store,
+    mail: demoMailStore,
+    vault,
+    crm: crmService,
+    now,
+    ...(options.mailTransport ? { transport: options.mailTransport } : {}),
+  })
+  const demoSequences = registerSequenceRoutes(app, {
+    auth,
+    store,
+    outreach: new MemoryOutreachStore(),
+    mail: demoMailStore,
+    calendar: demoCalendar,
+    profiles,
+    crm: crmService,
+    send: demoMail.send,
+    now,
+  })
+  const liveCalls = new LiveCallRegistry()
+  registerTelephonyRoutes(app, {
+    auth,
+    store,
+    profiles,
+    runtime,
+    extensions: new MemoryTelephonyExtensionStore(),
+    live: liveCalls,
+    crm: crmService,
+    now,
+    ...(options.telephonyFetch ? { fetcher: options.telephonyFetch } : {}),
+  })
+  registerSellerProfileRoutes(app, { auth, store, sellers: new MemorySellerProfileStore(), now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
@@ -395,6 +499,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     freeAccess: new MemoryFreeAccessStore(),
     insightStates: new MemoryInsightStateStore(),
     forecastSnapshots: new MemoryForecastSnapshotStore(),
+    askCrm: crm,
+    askOwnerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
     askHistory: new MemoryAskAeraHistoryStore(),
     checkout,
     paymentsEnabled: options.billing !== undefined,
@@ -487,7 +593,18 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
         : {}),
     })
   }
-  return { app, runtime, auth, registry, dataset, reports, telegramStore, syncIdle: () => drain }
+  return {
+    app,
+    runtime,
+    auth,
+    registry,
+    dataset,
+    reports,
+    telegramStore,
+    liveCalls,
+    runSequences: demoSequences.runDue,
+    syncIdle: () => drain,
+  }
 }
 
 export type ProductionApiConfig = {
@@ -517,6 +634,8 @@ export async function bootstrapProductionApi(
     scrypt?: ScryptParams
     telegram?: TelegramRuntimeConfig
     max?: MaxRuntimeConfig
+    /** Public API origin for shared-inbox messenger webhooks. */
+    inboxPublicBaseUrl?: string
     oauth?: OAuthRuntimeConfig
     yookassa?: YooKassaConfig
     tbank?: TBankConfig
@@ -672,6 +791,17 @@ export async function bootstrapProductionApi(
   })
   const inviteTransport = options.inviteTransport ?? loginAlertTransport
   const profiles = new DrizzleProfileDirectory(pg.db)
+  const askCloudRu = cloudRuFoundationModelsConfigFromEnv(process.env)
+  // Telegram and MAX answer with the model like the cabinet's Ask (user decision 12.11.2026).
+  const askModel: AskChannelModel | undefined = askCloudRu
+    ? {
+        cloudRu: askCloudRu,
+        ...(moyskladArchive ? { productReader: moyskladArchive } : {}),
+        crmReader: crm,
+        ownerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
+        onUsage: recordChannelAskSpend,
+      }
+    : undefined
   registerSyncedRecordRoutes(app, { auth, store })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
   registerTeamRoutes(app, {
@@ -689,7 +819,97 @@ export async function bootstrapProductionApi(
       : {}),
   })
   registerPlatformRoutes(app, { auth, store, profiles, now })
-  registerCrmRoutes(app, { auth, store, profiles, crm, policies: recordAccess, now })
+  const crmService = registerCrmRoutes(app, {
+    auth,
+    store,
+    profiles,
+    crm,
+    policies: recordAccess,
+    now,
+  })
+  registerInboxRoutes(app, {
+    auth,
+    store,
+    inbox: new DrizzleInboxStore(pg.db),
+    vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
+    crm: crmService,
+    now,
+    ...(options.inboxPublicBaseUrl ? { publicBaseUrl: options.inboxPublicBaseUrl } : {}),
+  })
+  registerSalesPlanRoutes(app, {
+    auth,
+    store,
+    plans: new DrizzleSalesPlanStore(pg.db),
+    crm: crmService,
+    now,
+  })
+  const prodCalendar = new DrizzleCalendarStore(pg.db)
+  const bookingFrom = config.email?.from
+  registerCalendarRoutes(app, {
+    auth,
+    store,
+    calendar: prodCalendar,
+    profiles,
+    crm: crmService,
+    ...(salesMail && bookingFrom
+      ? {
+          notify: async ({ workspaceId, to, replyTo, subject, text, calendar }) => {
+            await salesMail({
+              workspaceId,
+              from: bookingFrom,
+              to,
+              subject,
+              text,
+              ...(replyTo ? { replyTo } : {}),
+              ...(calendar ? { calendar } : {}),
+            })
+          },
+        }
+      : {}),
+    ...(config.email?.verifyUrl
+      ? { cabinetUrl: new URL('/sales/calendar', config.email.verifyUrl).toString() }
+      : {}),
+    now,
+  })
+  const prodMailStore = new DrizzleMailStore(pg.db)
+  const prodMail = registerMailRoutes(app, {
+    auth,
+    store,
+    mail: prodMailStore,
+    vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
+    crm: crmService,
+    now,
+  })
+  const stopMailSync = startMailSyncScheduler(prodMail.syncAll)
+  const prodSequences = registerSequenceRoutes(app, {
+    auth,
+    store,
+    outreach: new DrizzleOutreachStore(pg.db),
+    mail: prodMailStore,
+    calendar: prodCalendar,
+    profiles,
+    crm: crmService,
+    send: prodMail.send,
+    now,
+  })
+  const stopSequences = startSequenceScheduler(prodSequences.runDue)
+  const liveCalls = new LiveCallRegistry()
+  registerTelephonyRoutes(app, {
+    auth,
+    store,
+    profiles,
+    runtime,
+    extensions: new DrizzleTelephonyExtensionStore(pg.db),
+    live: liveCalls,
+    crm: crmService,
+    now,
+  })
+  registerSellerProfileRoutes(app, {
+    auth,
+    store,
+    sellers: new DrizzleSellerProfileStore(pg.db),
+    now,
+  })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
@@ -837,6 +1057,8 @@ export async function bootstrapProductionApi(
     ...(moyskladArchive
       ? { moyskladScopeReader: moyskladArchive, askProductFacts: moyskladArchive }
       : {}),
+    askCrm: crm,
+    askOwnerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
     checkout,
     paymentsEnabled: options.yookassa !== undefined,
     now,
@@ -958,6 +1180,7 @@ export async function bootstrapProductionApi(
       config: options.telegram,
       now,
       aiRequests,
+      ...(askModel ? { askModel } : {}),
       isFrozen,
       callTask: telegramCallTask(runtime.store, crm, now),
     })
@@ -994,10 +1217,14 @@ export async function bootstrapProductionApi(
     runtime,
     auth,
     registry,
+    liveCalls,
+    askModel,
     close: async () => {
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()
       stopClientRisk()
+      stopMailSync()
+      stopSequences()
       stopAutomationEmail?.()
       stopAppNotifications()
       await reportScheduler.stop()

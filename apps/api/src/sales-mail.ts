@@ -35,21 +35,50 @@ function authorisedSender(
   return { requested: requestedMailbox, configured: configuredMailbox }
 }
 
-function smtpMessage(input: { from: string; to: string; subject: string; text: string }): string {
+type MailInput = Parameters<SalesMail>[0]
+
+function smtpMessage(
+  input: Pick<MailInput, 'from' | 'to' | 'subject' | 'text' | 'replyTo' | 'calendar'>,
+): string {
   const from = headerValue(input.from, 'from')
   const recipient = mailbox(input.to, 'recipient')
   const subject = headerValue(input.subject, 'subject')
   const encodedSubject = `=?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`
-  return [
+  const head = [
     `From: ${from}`,
     `To: ${recipient}`,
+    ...(input.replyTo ? [`Reply-To: ${mailbox(input.replyTo, 'reply-to')}`] : []),
     `Date: ${new Date().toUTCString()}`,
     `Subject: ${encodedSubject}`,
     'MIME-Version: 1.0',
+  ]
+  if (!input.calendar)
+    return [
+      ...head,
+      'Content-Type: text/plain; charset=UTF-8',
+      'Content-Transfer-Encoding: base64',
+      '',
+      base64Lines(input.text),
+    ].join('\r\n')
+  const boundary = `aera-${randomUUID()}`
+  const method = input.calendar.method === 'CANCEL' ? 'CANCEL' : 'REQUEST'
+  return [
+    ...head,
+    `Content-Type: multipart/mixed; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
     'Content-Type: text/plain; charset=UTF-8',
     'Content-Transfer-Encoding: base64',
     '',
     base64Lines(input.text),
+    `--${boundary}`,
+    `Content-Type: text/calendar; charset=UTF-8; method=${method}; name="invite.ics"`,
+    'Content-Disposition: attachment; filename="invite.ics"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    base64Lines(input.calendar.ics),
+    `--${boundary}--`,
+    '',
   ].join('\r\n')
 }
 
@@ -78,6 +107,18 @@ export function createSalesMail(
           to: [recipient],
           subject,
           text: input.text,
+          ...(input.replyTo ? { reply_to: mailbox(input.replyTo, 'reply-to') } : {}),
+          ...(input.calendar
+            ? {
+                attachments: [
+                  {
+                    filename: 'invite.ics',
+                    content: Buffer.from(input.calendar.ics, 'utf8').toString('base64'),
+                    content_type: `text/calendar; method=${input.calendar.method === 'CANCEL' ? 'CANCEL' : 'REQUEST'}`,
+                  },
+                ],
+              }
+            : {}),
         }),
         signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
       })
@@ -110,6 +151,8 @@ export function createSalesMail(
         to: recipient,
         subject: input.subject,
         text: input.text,
+        ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+        ...(input.calendar ? { calendar: input.calendar } : {}),
       }),
       timeoutMs: options.timeoutMs ?? 10_000,
     })

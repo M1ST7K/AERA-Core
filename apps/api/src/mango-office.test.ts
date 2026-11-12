@@ -182,8 +182,25 @@ describe('MANGO OFFICE summary (call finished)', () => {
     ).toEqual({ kind: 'ignored', reason: 'internal_or_unknown_direction' })
     expect(parseMangoNotification(signed({ entry_id: 'x' }), credentials, '/events/call')).toEqual({
       kind: 'ignored',
-      reason: 'unsupported:events/call',
+      reason: 'incomplete_call',
     })
+    expect(parseMangoNotification(signed({ entry_id: 'x' }), credentials, '/events/dtmf')).toEqual({
+      kind: 'ignored',
+      reason: 'unsupported:events/dtmf',
+    })
+    expect(
+      parseMangoNotification(
+        signed({
+          entry_id: 'x',
+          call_id: 'c',
+          call_state: 'Appeared',
+          from: { extension: '101' },
+          to: { extension: '102' },
+        }),
+        credentials,
+        '/events/call',
+      ),
+    ).toEqual({ kind: 'ignored', reason: 'internal_call' })
     const forged = signed(summary).replace(/sign=[a-f0-9]+/, `sign=${'0'.repeat(64)}`)
     expect(() => parseMangoNotification(forged, credentials, '/events/summary')).toThrow(
       MangoOfficeError,

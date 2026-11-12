@@ -19,6 +19,13 @@ import * as onboardingSchema from './onboarding-schema'
 import * as telegramSchema from './telegram-schema'
 import * as maxSchema from './max-schema'
 import * as clientRiskSchema from './client-risk-schema'
+import * as inboxSchema from './inbox-schema'
+import * as mailSchema from './mail-schema'
+import * as telephonySchema from './telephony-schema'
+import * as sellerSchema from './seller-schema'
+import * as planSchema from './plan-schema'
+import * as calendarSchema from './calendar-schema'
+import * as sequenceSchema from './sequence-schema'
 
 export * from './schema'
 export * from './sales-schema'
@@ -76,6 +83,20 @@ export * from './service-store'
 export * from './client-risk-schema'
 export * from './client-risk-settings-store'
 export * from './client-risk-episode-store'
+export * from './inbox-schema'
+export * from './inbox-store'
+export * from './mail-schema'
+export * from './mail-store'
+export * from './telephony-schema'
+export * from './telephony-store'
+export * from './seller-schema'
+export * from './seller-store'
+export * from './plan-schema'
+export * from './plan-store'
+export * from './calendar-schema'
+export * from './calendar-store'
+export * from './sequence-schema'
+export * from './sequence-store'
 export const schema = {
   ...coreSchema,
   ...salesSchema,
@@ -91,6 +112,13 @@ export const schema = {
   ...accessSchema,
   ...serviceSchema,
   ...clientRiskSchema,
+  ...inboxSchema,
+  ...mailSchema,
+  ...telephonySchema,
+  ...sellerSchema,
+  ...planSchema,
+  ...calendarSchema,
+  ...sequenceSchema,
 }
 
 export const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url))

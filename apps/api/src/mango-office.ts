@@ -5,6 +5,8 @@ export const MANGO_OFFICE_PROVIDER_KEY = 'mango-office'
 export const MANGO_API_BASE_URL = 'https://app.mango-office.ru'
 export const MANGO_RECORDING_ENDPOINT = `${MANGO_API_BASE_URL}/vpbx/queries/recording/post/`
 export const MANGO_BALANCE_ENDPOINT = `${MANGO_API_BASE_URL}/vpbx/account/balance`
+export const MANGO_CALLBACK_ENDPOINT = `${MANGO_API_BASE_URL}/vpbx/commands/callback`
+export const MANGO_USERS_ENDPOINT = `${MANGO_API_BASE_URL}/vpbx/config/users/request`
 const MANGO_FILE_HOST = 'files.mango-office.ru'
 const MAX_RECORDING_BYTES = 25 * 1024 * 1024
 
@@ -106,9 +108,23 @@ export type MangoCallSummary = {
   durationSeconds: number | null
 }
 
+/** Live call state from MANGO `call` notifications, used for the incoming-call pop-up. */
+export type MangoCallState = {
+  entryId: string
+  callId: string
+  state: 'ringing' | 'connected' | 'ended'
+  direction: 'inbound' | 'outbound'
+  /** The PBX employee's extension on this leg, if any. */
+  extension: string | null
+  externalNumber: string | null
+  seq: number
+  at: string
+}
+
 export type MangoNotification =
   | { kind: 'record_added'; event: MangoRecordAdded }
   | { kind: 'summary'; event: MangoCallSummary }
+  | { kind: 'call'; event: MangoCallState }
   /** Valid, signed, but not used by AERA (internal calls, other notification types). */
   | { kind: 'ignored'; reason: string }
 
@@ -184,6 +200,68 @@ export function mangoCallSummary(event: Record<string, unknown>): MangoNotificat
   }
 }
 
+function partyExtension(value: unknown): string | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const extension = (value as Record<string, unknown>)['extension']
+  const text = typeof extension === 'number' ? String(extension) : extension
+  return typeof text === 'string' && /^\d{1,10}$/.test(text.trim()) ? text.trim() : null
+}
+
+/**
+ * Parses MANGO `call` (state change of one call leg). Inbound: an outside number calls an
+ * employee extension; outbound: an employee extension calls an outside number. Internal calls
+ * and legs still in the IVR/queue are ignored.
+ */
+export function mangoCallState(event: Record<string, unknown>): MangoNotification {
+  const entryId = typeof event['entry_id'] === 'string' ? event['entry_id'].trim() : ''
+  const callId = typeof event['call_id'] === 'string' ? event['call_id'].trim() : ''
+  if (!entryId || !callId || entryId.length > 512 || callId.length > 512)
+    return { kind: 'ignored', reason: 'incomplete_call' }
+  const raw = typeof event['call_state'] === 'string' ? event['call_state'] : ''
+  const state =
+    raw === 'Appeared'
+      ? 'ringing'
+      : raw === 'Connected' || raw === 'OnHold'
+        ? 'connected'
+        : raw === 'Disconnected'
+          ? 'ended'
+          : null
+  if (!state) return { kind: 'ignored', reason: 'unknown_call_state' }
+  const fromExtension = partyExtension(event['from'])
+  const toExtension = partyExtension(event['to'])
+  const fromNumber = partyNumber(event['from'])
+  const toNumber = partyNumber(event['to'])
+  let direction: MangoCallState['direction']
+  let extension: string | null
+  let externalNumber: string | null
+  if (toExtension && !fromExtension) {
+    direction = 'inbound'
+    extension = toExtension
+    externalNumber = fromNumber
+  } else if (fromExtension && !toExtension) {
+    direction = 'outbound'
+    extension = fromExtension
+    externalNumber = toNumber
+  } else {
+    return { kind: 'ignored', reason: toExtension ? 'internal_call' : 'not_on_employee' }
+  }
+  const at = mangoTime(event['timestamp']) ?? Date.now()
+  const seq = Number(event['seq'])
+  return {
+    kind: 'call',
+    event: {
+      entryId,
+      callId,
+      state,
+      direction,
+      extension,
+      externalNumber,
+      seq: Number.isFinite(seq) ? seq : 0,
+      at: new Date(at).toISOString(),
+    },
+  }
+}
+
 /**
  * Verifies and classifies one MANGO Realtime notification. MANGO posts every type to
  * `<webhook>/events/<type>`; the path is only a hint, the signed payload decides.
@@ -206,6 +284,9 @@ export function parseMangoNotification(
     (hint === '' && 'call_direction' in event && 'create_time' in event)
   ) {
     return mangoCallSummary(event)
+  }
+  if (hint === 'events/call' || (hint === '' && 'call_state' in event && 'call_id' in event)) {
+    return mangoCallState(event)
   }
   return { kind: 'ignored', reason: hint ? `unsupported:${hint.slice(0, 40)}` : 'unsupported' }
 }
@@ -283,6 +364,79 @@ export async function probeMangoCredentials(
         : `MANGO_PROBE_HTTP_${response.status}`,
     )
   }
+}
+
+function mangoResult(payload: unknown): number | null {
+  const value = (payload as { result?: unknown } | null)?.result
+  return typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : null
+}
+
+/**
+ * Click-to-call: MANGO rings the employee's extension first, then dials the client from the
+ * company line. `commandId` is ours, so a retried request is recognisable in MANGO logs.
+ */
+export async function startMangoCallback(
+  credentials: MangoOfficeCredentials,
+  input: { commandId: string; extension: string; toNumber: string },
+  fetcher: typeof fetch = fetch,
+): Promise<void> {
+  let response: Response
+  try {
+    response = await signedMangoPost(
+      MANGO_CALLBACK_ENDPOINT,
+      credentials,
+      {
+        command_id: input.commandId,
+        from: { extension: input.extension },
+        to_number: input.toNumber,
+      },
+      fetcher,
+    )
+  } catch {
+    throw new MangoOfficeError('MANGO_UNREACHABLE')
+  }
+  if (!response.ok) {
+    throw new MangoOfficeError(
+      response.status === 401 || response.status === 403
+        ? 'MANGO_AUTH_FAILED'
+        : 'MANGO_CALL_FAILED',
+    )
+  }
+  const result = mangoResult(await response.json().catch(() => null))
+  // 1000 = accepted. Anything else (unknown extension, no money, line busy) is a refusal.
+  if (result !== 1000) throw new MangoOfficeError('MANGO_CALL_REJECTED')
+}
+
+export type MangoUser = { name: string; email: string | null; extension: string }
+
+/** PBX employees with their extensions; used to match AERA users by e-mail. */
+export async function listMangoUsers(
+  credentials: MangoOfficeCredentials,
+  fetcher: typeof fetch = fetch,
+): Promise<MangoUser[]> {
+  let response: Response
+  try {
+    response = await signedMangoPost(MANGO_USERS_ENDPOINT, credentials, {}, fetcher)
+  } catch {
+    throw new MangoOfficeError('MANGO_UNREACHABLE')
+  }
+  if (!response.ok) throw new MangoOfficeError('MANGO_USERS_FAILED')
+  const payload = (await response.json().catch(() => null)) as { users?: unknown } | null
+  const users = Array.isArray(payload?.users) ? payload.users : []
+  return users.slice(0, 500).flatMap((raw: unknown) => {
+    const row = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+    const general = (row['general'] ?? {}) as Record<string, unknown>
+    const extension = partyExtension(row['telephony'])
+    if (!extension) return []
+    const email = typeof general['email'] === 'string' ? general['email'].trim().toLowerCase() : ''
+    return [
+      {
+        name: typeof general['name'] === 'string' ? general['name'].slice(0, 200) : extension,
+        email: email.includes('@') ? email.slice(0, 254) : null,
+        extension,
+      },
+    ]
+  })
 }
 
 function allowedAudioType(value: string | null): string | null {

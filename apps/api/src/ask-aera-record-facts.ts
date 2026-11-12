@@ -147,7 +147,7 @@ export function recordFactsText(input: {
     )
     .sort((a, b) => value(b) - value(a) || b.occurredAt.localeCompare(a.occurredAt))
   out.push(`Open deals/orders/bookings: ${open.length}.`)
-  section('Largest open deals/orders:', open.slice(0, 15))
+  section('Largest open deals/orders:', open.slice(0, 25))
 
   const won = live
     .filter(
@@ -159,20 +159,23 @@ export function recordFactsText(input: {
     .sort((a, b) => value(b) - value(a))
   section(
     `Largest completed deals/orders, last 30 days (${won.length} in total):`,
-    won.slice(0, 10),
+    won.slice(0, 15),
   )
 
   const lost = live
     .filter((r) => (r.state === 'lost' || r.state === 'cancelled') && recent(r, since30))
     .sort((a, b) => value(b) - value(a))
-  section(`Largest lost/cancelled deals, last 30 days (${lost.length} in total):`, lost.slice(0, 8))
+  section(
+    `Largest lost/cancelled deals, last 30 days (${lost.length} in total):`,
+    lost.slice(0, 10),
+  )
 
   const payments = live
     .filter((r) => r.canonicalType === 'payment' && recent(r, since30) && r.attributes.amount)
     .sort(
       (a, b) => (b.attributes.amount?.amountMinor ?? 0) - (a.attributes.amount?.amountMinor ?? 0),
     )
-  section(`Largest payments, last 30 days (${payments.length} in total):`, payments.slice(0, 10))
+  section(`Largest payments, last 30 days (${payments.length} in total):`, payments.slice(0, 15))
 
   // Clients by confirmed incoming payments, 90 days, per currency.
   const since90 = now - 90 * DAY
@@ -201,7 +204,7 @@ export function recordFactsText(input: {
     entry.count += 1
     paidBy.set(key, entry)
   }
-  const topClients = [...paidBy.values()].sort((a, b) => b.minor - a.minor).slice(0, 10)
+  const topClients = [...paidBy.values()].sort((a, b) => b.minor - a.minor).slice(0, 20)
   if (topClients.length) {
     out.push('Top clients by confirmed payments, last 90 days:')
     topClients.forEach((c, i) =>
@@ -216,7 +219,9 @@ export function recordFactsText(input: {
   )
   out.push(`New clients and leads, last 30 days: ${newClients.length}.`)
 
-  // Records the question names.
+  out.push(...aggregateLines(live, now, money))
+
+  // Records the question names, with everything linked to a named client.
   const terms = words(input.question).filter((w) => !STOP.has(w))
   if (terms.length) {
     const matched = live
@@ -235,10 +240,217 @@ export function recordFactsText(input: {
       .sort((a, b) => b.hits - a.hits || b.r.occurredAt.localeCompare(a.r.occurredAt))
     if (matched.length) {
       out.push(
-        `Records matching the question (${matched.length} found, ${Math.min(20, matched.length)} shown):`,
+        `Records matching the question (${matched.length} found, ${Math.min(40, matched.length)} shown):`,
       )
-      matched.slice(0, 20).forEach((m) => out.push(`- ${describe(m.r)}`))
+      matched.slice(0, 40).forEach((m) => out.push(`- ${describe(m.r)}`))
+      // A named client: list their deals, orders and payments too (HubSpot's record timeline).
+      const clients = matched
+        .map((m) => m.r)
+        .filter((r) => r.canonicalType === 'customer' || r.canonicalType === 'lead')
+        .slice(0, 3)
+      for (const client of clients) {
+        const ref = `${client.source.providerEntityType}\u0000${client.source.providerEntityId}`
+        const linked = live
+          .filter((r) => {
+            if (r.connectionId !== client.connectionId || r.id === client.id) return false
+            const own = r.relations.customer ?? r.relations.lead
+            return own ? `${own.providerEntityType}\u0000${own.providerEntityId}` === ref : false
+          })
+          .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
+        if (!linked.length) continue
+        out.push(`Everything linked to «${name(client)}» (${linked.length} records):`)
+        linked.slice(0, 25).forEach((r) => out.push(`- ${describe(r)}`))
+      }
     }
   }
   return out.join('\n')
+}
+
+type MoneyFormat = (value: Money | undefined) => string
+
+/** Adds a money value into a per-currency bucket; currencies are never summed together. */
+function addMoney(bucket: Map<string, number>, value: Money | undefined) {
+  if (!value) return
+  bucket.set(value.currency, (bucket.get(value.currency) ?? 0) + value.amountMinor)
+}
+
+function moneyList(bucket: Map<string, number>, money: MoneyFormat): string {
+  if (!bucket.size) return 'amount unknown'
+  return [...bucket].map(([currency, amountMinor]) => money({ amountMinor, currency })).join(' + ')
+}
+
+const MONTH = (iso: string) => iso.slice(0, 7)
+
+/**
+ * Totals over EVERY stored record (not a sample): pipeline stages, outcome states, a 12-month
+ * trend, marketing campaigns, communications and tasks. Lists elsewhere are capped; these
+ * counts and sums are not, so the model can answer "how many / how much" for any source.
+ */
+export function aggregateLines(
+  live: readonly CanonicalRecord[],
+  now: number,
+  money: MoneyFormat,
+): string[] {
+  const out: string[] = []
+  const deals = live.filter((r) => r.canonicalType === 'opportunity' || r.canonicalType === 'order')
+
+  // Outcome states over all deals/orders.
+  const states = new Map<string, { count: number; expected: Map<string, number> }>()
+  for (const r of deals) {
+    const key = `${r.canonicalType === 'order' ? 'orders' : 'deals'} ${r.state ?? 'unknown'}`
+    const entry = states.get(key) ?? { count: 0, expected: new Map() }
+    entry.count += 1
+    addMoney(entry.expected, r.attributes.expectedValue ?? r.attributes.amount)
+    states.set(key, entry)
+  }
+  if (states.size) {
+    out.push('All deals/orders by state (every stored record):')
+    for (const [key, v] of [...states].sort((a, b) => b[1].count - a[1].count))
+      out.push(`- ${key}: ${v.count}, ${moneyList(v.expected, money)}`)
+  }
+
+  // Pipeline stages as the source names them (amoCRM, Bitrix24, Pipedrive …).
+  const stages = new Map<string, { count: number; expected: Map<string, number> }>()
+  for (const r of deals) {
+    if (!r.state || !OPEN_OUTCOME_STATES.includes(r.state)) continue
+    const stage = r.attributes.funnelStage
+    const label = stage?.stageName
+      ? `${stage.pipelineName ?? 'pipeline'} → ${stage.stageName}`
+      : r.nativeStatus
+    if (!label) continue
+    const entry = stages.get(label) ?? { count: 0, expected: new Map() }
+    entry.count += 1
+    addMoney(entry.expected, r.attributes.expectedValue)
+    stages.set(label, entry)
+  }
+  if (stages.size) {
+    out.push('Open deals by pipeline stage:')
+    for (const [label, v] of [...stages].sort((a, b) => b[1].count - a[1].count).slice(0, 30))
+      out.push(`- ${label.slice(0, 120)}: ${v.count}, ${moneyList(v.expected, money)}`)
+  }
+
+  // Stale open deals: no change for two weeks.
+  const staleFrom = now - 14 * DAY
+  const stale = deals.filter(
+    (r) => r.state && OPEN_OUTCOME_STATES.includes(r.state) && Date.parse(r.updatedAt) < staleFrom,
+  )
+  if (stale.length) out.push(`Open deals/orders without changes for 14+ days: ${stale.length}.`)
+
+  // 12-month trend.
+  const months = new Map<
+    string,
+    {
+      created: number
+      won: number
+      wonMoney: Map<string, number>
+      lost: number
+      paid: Map<string, number>
+      payments: number
+    }
+  >()
+  const firstMonth = new Date(now - 365 * DAY).toISOString().slice(0, 7)
+  const bucket = (iso: string) => {
+    const key = MONTH(iso)
+    if (key < firstMonth || Date.parse(iso) > now) return null
+    let entry = months.get(key)
+    if (!entry) {
+      entry = { created: 0, won: 0, wonMoney: new Map(), lost: 0, paid: new Map(), payments: 0 }
+      months.set(key, entry)
+    }
+    return entry
+  }
+  for (const r of deals) {
+    const entry = bucket(r.occurredAt)
+    if (!entry) continue
+    entry.created += 1
+    if (r.state === 'completed') {
+      entry.won += 1
+      addMoney(entry.wonMoney, r.attributes.amount ?? r.attributes.expectedValue)
+    } else if (r.state === 'lost' || r.state === 'cancelled') entry.lost += 1
+  }
+  for (const r of live) {
+    if (r.canonicalType !== 'payment' || !r.attributes.amount) continue
+    if (r.attributes.confirmed === false || r.attributes.direction === 'refund') continue
+    const entry = bucket(r.occurredAt)
+    if (!entry) continue
+    entry.payments += 1
+    addMoney(entry.paid, r.attributes.amount)
+  }
+  if (months.size) {
+    out.push(
+      'Monthly trend, last 12 months (by record date; deals/orders: created, of them completed with amount, lost; confirmed incoming payments):',
+    )
+    for (const [key, v] of [...months].sort((a, b) => a[0].localeCompare(b[0])))
+      out.push(
+        `- ${key}: created ${v.created}, completed ${v.won} (${moneyList(v.wonMoney, money)}), lost ${v.lost}; payments ${v.payments} (${moneyList(v.paid, money)})`,
+      )
+  }
+
+  // Advertising: campaigns, last 30 days.
+  const since30 = now - 30 * DAY
+  const campaigns = new Map<
+    string,
+    { spend: Map<string, number>; clicks: number; impressions: number; conversions: number }
+  >()
+  for (const r of live) {
+    if (r.canonicalType !== 'marketing_performance') continue
+    const at = Date.parse(r.attributes.periodStart ?? r.occurredAt)
+    if (at < since30 || at > now) continue
+    const key = r.attributes.campaignName ?? r.attributes.campaignId ?? 'без названия'
+    const entry = campaigns.get(key) ?? {
+      spend: new Map(),
+      clicks: 0,
+      impressions: 0,
+      conversions: 0,
+    }
+    addMoney(entry.spend, r.attributes.spend)
+    entry.clicks += r.attributes.clicks ?? 0
+    entry.impressions += r.attributes.impressions ?? 0
+    entry.conversions += r.attributes.conversions ?? 0
+    campaigns.set(key, entry)
+  }
+  if (campaigns.size) {
+    out.push('Ad campaigns, last 30 days (spend is cost, never revenue):')
+    const spendOf = (v: { spend: Map<string, number> }) =>
+      [...v.spend.values()].reduce((a, b) => a + b, 0)
+    for (const [key, v] of [...campaigns]
+      .sort((a, b) => spendOf(b[1]) - spendOf(a[1]))
+      .slice(0, 20))
+      out.push(
+        `- ${key.slice(0, 100)}: spend ${moneyList(v.spend, money)}, impressions ${v.impressions}, clicks ${v.clicks}, conversions ${v.conversions}`,
+      )
+  }
+
+  // Communications (metadata only) and tasks, last 30 days.
+  let incoming = 0
+  let outgoing = 0
+  let unanswered = 0
+  const tasks = new Map<string, number>()
+  for (const r of live) {
+    const at = Date.parse(r.occurredAt)
+    if (r.canonicalType === 'communication' && at >= since30 && at <= now) {
+      if (r.attributes.messageDirection === 'incoming') incoming += 1
+      else if (r.attributes.messageDirection === 'outgoing') outgoing += 1
+      if (r.attributes.closedWithoutReply) unanswered += 1
+    }
+    if (r.canonicalType === 'external_task') {
+      const key = r.nativeStatus ?? r.state ?? 'unknown'
+      tasks.set(key, (tasks.get(key) ?? 0) + 1)
+    }
+  }
+  if (incoming || outgoing)
+    out.push(
+      `Messages, last 30 days: incoming ${incoming}, outgoing ${outgoing}, closed without reply ${unanswered}.`,
+    )
+  if (tasks.size)
+    out.push(
+      'Tasks by status: ' +
+        [...tasks]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 12)
+          .map(([key, n]) => `${key.slice(0, 60)} ${n}`)
+          .join(', ') +
+        '.',
+    )
+  return out
 }

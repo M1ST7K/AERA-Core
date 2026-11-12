@@ -38,7 +38,9 @@ import { registerAmmaAgentRoutes } from './amma-agent-routes'
 import { registerApiKeyRoutes } from './api-key-routes'
 import { registerAskAeraVoiceRoutes } from './ask-aera-voice'
 import { WorkspaceApiKeyService } from './api-keys'
+import type { AskChannelModel } from './ask-aera-channel'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
+import { inboxWebhookOrigin } from './inbox-config'
 import {
   CallAnalysisStore,
   CloudRuCallAi,
@@ -94,6 +96,12 @@ import { loadYooKassaConfig } from './yookassa-config'
 const config = loadApiConfig(process.env)
 const maxConfig = loadMaxRuntimeConfig(process.env, config.mode === 'production')
 const mcpOAuthConfig = loadMcpOAuthConfig(process.env, config.mode === 'production')
+const inboxPublicBaseUrl = inboxWebhookOrigin([
+  process.env['AERA_INBOX_PUBLIC_BASE_URL'],
+  mcpOAuthConfig?.issuer,
+  process.env['TELEGRAM_PUBLIC_BASE_URL'],
+  maxConfig?.publicBaseUrl,
+])
 let close: (() => Promise<void>) | undefined
 let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
@@ -112,6 +120,7 @@ let machineAiRequests: AiRequestMeter | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
 let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
 let maxStore: MaxStore
+let askModel: AskChannelModel | undefined
 let noticeStore: NotificationStore | undefined
 
 if (config.mode === 'production') {
@@ -121,6 +130,7 @@ if (config.mode === 'production') {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
     ...(maxConfig ? { max: maxConfig } : {}),
+    ...(inboxPublicBaseUrl ? { inboxPublicBaseUrl } : {}),
     ...(config.oauth ? { oauth: config.oauth } : {}),
     ...(yookassa ? { yookassa } : {}),
     ...(revenuePayments.tbank ? { tbank: revenuePayments.tbank } : {}),
@@ -131,6 +141,7 @@ if (config.mode === 'production') {
   auth = ctx.auth
   runtime = ctx.runtime
   close = ctx.close
+  askModel = ctx.askModel
   const machineDb = createPostgresDb(config.production.databaseUrl)
   closeMachineDb = machineDb.close
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
@@ -245,6 +256,8 @@ if (config.mode === 'production') {
     runtime,
     db: machineDb.db,
     callAnalysis: callStore,
+    live: ctx.liveCalls,
+    ...(inboxPublicBaseUrl ? { publicBaseUrl: inboxPublicBaseUrl } : {}),
   })
   const callScheduler = startCallAnalysisScheduler({
     store: callStore,
@@ -375,6 +388,7 @@ registerMaxRoutes(app, {
   ...(maxConfig ? { config: maxConfig } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
   ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
+  ...(askModel ? { askModel } : {}),
 })
 if (noticeStore) registerNoticeChannelRoutes(app, { auth, store: noticeStore })
 registerPasswordResetRoutes(app, {

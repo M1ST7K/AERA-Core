@@ -1,0 +1,698 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { AuthService } from '@aera/auth'
+import type {
+  InboxChannel,
+  InboxConversation,
+  InboxConversationQuery,
+  InboxMessage,
+  InboxStore,
+} from '@aera/db'
+import {
+  crmDisplayName,
+  isCrmPhone,
+  workspaceRoleHasPermission,
+  type CrmActor,
+  type CrmRecord,
+  type WorkspacePermission,
+} from '@aera/domain'
+import type { CredentialVault } from '@aera/integration-runtime'
+import type { Context, Hono } from 'hono'
+import type { CrmService } from './crm-service'
+import { bearer, HttpError, jsonObject, type Env } from './http'
+import type { TeamTenantStore } from './team'
+import {
+  inboxAdapters,
+  InboxProviderError,
+  isInboxProvider,
+  type InboxAdapter,
+  type InboxInbound,
+  type InboxProviderKey,
+} from './inbox-providers'
+
+/**
+ * Shared inbox (amoCRM/Kommo-style chats): customer messages from the workspace's own Telegram
+ * and MAX bots and from Wazzup (WhatsApp, Instagram, VK, Avito, Telegram) land in one list, are
+ * linked to a CRM contact and deal, and managers answer from the cabinet.
+ */
+
+export type InboxDeps = {
+  auth: AuthService
+  store: TeamTenantStore
+  inbox: InboxStore
+  vault: CredentialVault
+  /** CRM writer; without it chats are kept but no contact/deal is created. */
+  crm?: CrmService
+  /** Public API origin for provider webhooks, e.g. https://api.aera-platform.ru (no path). */
+  publicBaseUrl?: string
+  adapters?: Partial<Record<InboxProviderKey, InboxAdapter>>
+  now?: () => Date
+  log?: (message: string, fields: Record<string, unknown>) => void
+}
+
+const MAX_CHANNELS = 10
+const TEXT_MAX = 4000
+const PREVIEW_MAX = 140
+
+const digest = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex')
+
+function secretMatches(expectedDigest: string, actual: string | undefined): boolean {
+  if (!actual || actual.length > 256) return false
+  const a = Buffer.from(expectedDigest, 'hex')
+  const b = Buffer.from(digest(actual), 'hex')
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+const invalid = (fields: Record<string, string>) =>
+  new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', fields)
+
+const notFound = () => new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+
+const providerKey = (provider: InboxProviderKey) => `inbox:${provider}`
+
+function webhookUrl(base: string, channel: { id: string; provider: string }, secret: string) {
+  const root = `${base}/v1/inbox/hooks/${channel.provider}/${channel.id}`
+  // Wazzup cannot send a custom header, so its secret travels in the path.
+  return channel.provider === 'wazzup' ? `${root}/${secret}` : root
+}
+
+function preview(text: string, attachments: InboxMessage['attachments']): string {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (clean) return clean.slice(0, PREVIEW_MAX)
+  const first = attachments[0]
+  return first ? `[${first.kind}]` : ''
+}
+
+const digits = (value: string | null | undefined) => (value ?? '').replace(/\D/g, '')
+
+const samePhone = (a: string | null | undefined, b: string | null | undefined) => {
+  const x = digits(a).slice(-10)
+  const y = digits(b).slice(-10)
+  return x.length >= 7 && x === y
+}
+
+const channelDto = (channel: InboxChannel) => ({
+  id: channel.id,
+  provider: channel.provider,
+  name: channel.name,
+  status: channel.status,
+  autoCreateDeal: channel.autoCreateDeal,
+  lastError: channel.lastError,
+  lastInboundAt: channel.lastInboundAt,
+  createdAt: channel.createdAt,
+})
+
+const messageDto = (message: InboxMessage) => ({
+  id: message.id,
+  direction: message.direction,
+  body: message.body,
+  attachments: message.attachments,
+  authorUserId: message.authorUserId,
+  authorName: message.authorName,
+  status: message.status,
+  error: message.error,
+  sentAt: message.sentAt,
+})
+
+export function registerInboxRoutes(
+  app: Hono<Env>,
+  deps: InboxDeps,
+): {
+  ingest: (channel: InboxChannel, items: InboxInbound[]) => Promise<number>
+} {
+  const now = deps.now ?? (() => new Date())
+  const adapters = { ...inboxAdapters(), ...deps.adapters }
+  const log = deps.log ?? ((message, fields) => console.warn(message, fields))
+  const system: CrmActor = { userId: null, origin: 'integration' }
+
+  const access = async (c: Context<Env>, permission: WorkspacePermission) => {
+    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    c.set('userId', userId)
+    const workspaceId = c.req.param('workspaceId') ?? ''
+    const membership = (await deps.store.listMemberships(userId)).find(
+      (item) => item.workspaceId === workspaceId,
+    )
+    if (!workspaceId || !membership || membership.status !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (!workspaceRoleHasPermission(membership.role, permission))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', { required: permission })
+    const repo = await deps.store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return { repo, workspaceId, userId, locale: workspace.locale }
+  }
+
+  const tokenOf = (channel: InboxChannel): string => {
+    const token = deps.vault.unseal(channel.credential)['token']
+    if (!token) throw new HttpError(409, 'INBOX_CHANNEL_BROKEN', 'errors.conflict')
+    return token
+  }
+
+  const conversationDto = (
+    conversation: InboxConversation,
+    channels: Map<string, InboxChannel>,
+  ) => {
+    const channel = channels.get(conversation.channelId)
+    return {
+      id: conversation.id,
+      channelId: conversation.channelId,
+      provider: channel?.provider ?? null,
+      channelName: channel?.name ?? null,
+      transport: conversation.transport,
+      title: conversation.title,
+      phone: conversation.phone,
+      username: conversation.username,
+      contactId: conversation.contactId,
+      dealId: conversation.dealId,
+      assigneeUserId: conversation.assigneeUserId,
+      status: conversation.status,
+      unreadCount: conversation.unreadCount,
+      lastMessageAt: conversation.lastMessageAt,
+      lastMessagePreview: conversation.lastMessagePreview,
+      lastDirection: conversation.lastDirection,
+    }
+  }
+
+  const channelMap = async (workspaceId: string) =>
+    new Map((await deps.inbox.listChannels(workspaceId)).map((item) => [item.id, item]))
+
+  // --- CRM linking --------------------------------------------------------------------------
+
+  const findContact = async (workspaceId: string, phone: string | null) => {
+    if (!deps.crm || !phone || digits(phone).length < 7) return null
+    const { items: records } = await deps.crm.store.listRecords(workspaceId, 'contact', {
+      q: digits(phone).slice(-4),
+      sort: 'updatedAt',
+      direction: 'desc',
+      limit: 100,
+    })
+    return (
+      records.find(
+        (record: CrmRecord) => record.objectType === 'contact' && samePhone(record.phone, phone),
+      ) ?? null
+    )
+  }
+
+  const openDealFor = async (workspaceId: string, contactId: string) => {
+    if (!deps.crm) return null
+    const pipelines = await deps.crm.listPipelines(workspaceId)
+    const openStages = new Set(
+      pipelines.flatMap((p) => p.stages.filter((s) => s.kind === 'open').map((s) => s.id)),
+    )
+    const { items: records } = await deps.crm.store.listRecords(workspaceId, 'deal', {
+      associatedWith: { type: 'contact', id: contactId },
+      sort: 'updatedAt',
+      direction: 'desc',
+      limit: 20,
+    })
+    return (
+      records.find(
+        (record: CrmRecord) => record.objectType === 'deal' && openStages.has(record.stageId),
+      ) ?? null
+    )
+  }
+
+  const linkCrm = async (
+    channel: InboxChannel,
+    conversation: InboxConversation,
+    item: InboxInbound,
+  ) => {
+    const crm = deps.crm
+    if (!crm) return
+    const workspaceId = channel.workspaceId
+    let contact = await findContact(workspaceId, conversation.phone ?? item.phone)
+    if (!contact) {
+      const name = (item.fromName ?? item.username ?? '').trim()
+      const [first, ...rest] = name.split(/\s+/)
+      const phone = conversation.phone ?? item.phone
+      const created = await crm.create(
+        workspaceId,
+        'contact',
+        {
+          firstName: (first || conversation.title || 'Клиент').slice(0, 100),
+          ...(rest.length ? { lastName: rest.join(' ').slice(0, 100) } : {}),
+          ...(phone && isCrmPhone(phone) ? { phone } : {}),
+        },
+        system,
+        { scope: 'inbox', key: `${conversation.id}:contact` },
+      )
+      contact = created.record
+    }
+    let deal = await openDealFor(workspaceId, contact.id)
+    if (!deal && channel.autoCreateDeal) {
+      const created = await crm.create(
+        workspaceId,
+        'deal',
+        { name: `Обращение: ${crmDisplayName(contact)}`.slice(0, 200) },
+        system,
+        { scope: 'inbox', key: `${conversation.id}:deal` },
+      )
+      deal = created.record
+      if (created.created)
+        await crm.associate(
+          workspaceId,
+          { type: 'deal', id: deal.id },
+          { type: 'contact', id: contact.id },
+          null,
+          system,
+        )
+    }
+    await deps.inbox.updateConversation(workspaceId, conversation.id, {
+      contactId: contact.id,
+      dealId: deal?.id ?? null,
+    })
+  }
+
+  // --- Inbound ------------------------------------------------------------------------------
+
+  const ingest = async (channel: InboxChannel, items: InboxInbound[]): Promise<number> => {
+    let stored = 0
+    for (const item of items) {
+      const at = now().toISOString()
+      const title =
+        item.fromName ??
+        (item.username ? `@${item.username}` : null) ??
+        item.phone ??
+        item.externalChatId
+      const conversation = await deps.inbox.upsertConversation({
+        id: `inc_${randomUUID()}`,
+        workspaceId: channel.workspaceId,
+        channelId: channel.id,
+        transport: item.transport,
+        externalChannelId: item.externalChannelId,
+        externalChatId: item.externalChatId,
+        title: title.slice(0, 200),
+        phone: item.phone,
+        username: item.username,
+        contactId: null,
+        dealId: null,
+        assigneeUserId: null,
+        status: 'open',
+        unreadCount: 0,
+        lastMessageAt: item.sentAt,
+        lastMessagePreview: '',
+        lastDirection: item.echo ? 'out' : 'in',
+        createdAt: at,
+        updatedAt: at,
+      })
+      const inserted = await deps.inbox.insertMessage({
+        id: `inm_${randomUUID()}`,
+        workspaceId: channel.workspaceId,
+        conversationId: conversation.id,
+        direction: item.echo ? 'out' : 'in',
+        externalMessageId: item.externalMessageId,
+        body: item.text,
+        attachments: item.attachments,
+        authorUserId: null,
+        authorName: item.echo ? null : item.fromName,
+        status: item.echo ? 'sent' : 'received',
+        error: null,
+        sentAt: item.sentAt,
+        createdAt: at,
+      })
+      if (!inserted) continue
+      stored += 1
+      const newest = item.sentAt >= conversation.lastMessageAt || !conversation.lastMessagePreview
+      await deps.inbox.updateConversation(channel.workspaceId, conversation.id, {
+        ...(newest
+          ? {
+              lastMessageAt: item.sentAt,
+              lastMessagePreview: preview(item.text, item.attachments),
+              lastDirection: item.echo ? 'out' : 'in',
+            }
+          : {}),
+        ...(!item.echo ? { status: 'open' as const } : {}),
+        ...(!conversation.phone && item.phone ? { phone: item.phone } : {}),
+        ...(!conversation.username && item.username ? { username: item.username } : {}),
+        ...(item.fromName && conversation.title === item.externalChatId
+          ? { title: item.fromName.slice(0, 200) }
+          : {}),
+        updatedAt: at,
+      })
+      if (item.echo) continue
+      await deps.inbox.bumpUnread(channel.workspaceId, conversation.id)
+      if (!conversation.contactId)
+        try {
+          await linkCrm(channel, { ...conversation, phone: conversation.phone ?? item.phone }, item)
+        } catch (error) {
+          // The chat itself is stored; a CRM hiccup must not make the provider resend it.
+          log('inbox.crm_link_failed', {
+            workspaceId: channel.workspaceId,
+            conversationId: conversation.id,
+            error: error instanceof Error ? error.message : 'unknown',
+          })
+        }
+    }
+    if (stored > 0)
+      await deps.inbox.updateChannel(channel.id, {
+        lastInboundAt: now().toISOString(),
+        ...(channel.status !== 'active' ? { status: 'active' as const, lastError: null } : {}),
+      })
+    return stored
+  }
+
+  const hook = async (c: Context<Env>, provider: InboxProviderKey, secret: string | undefined) => {
+    const channel = await deps.inbox.getChannel(c.req.param('channelId') ?? '')
+    if (
+      !channel ||
+      channel.provider !== provider ||
+      !secretMatches(channel.webhookSecretDigest, secret)
+    )
+      return c.json({ error: 'NOT_FOUND' }, 404)
+    const body = (await c.req.json().catch(() => null)) as unknown
+    if (body === null) return c.json({ error: 'VALIDATION_FAILED' }, 400)
+    // Wazzup checks a new webhook address with {"test": true} and expects 200.
+    if (provider === 'wazzup' && (body as { test?: unknown }).test === true)
+      return c.json({ ok: true })
+    const items = adapters[provider].parse(body, now().toISOString())
+    try {
+      await ingest(channel, items)
+    } catch (error) {
+      log('inbox.ingest_failed', {
+        channelId: channel.id,
+        error: error instanceof Error ? error.message : 'unknown',
+      })
+      return c.json({ error: 'INBOX_RETRY' }, 503)
+    }
+    return c.json({ ok: true })
+  }
+
+  app.post('/inbox/hooks/telegram_bot/:channelId', (c) =>
+    hook(c, 'telegram_bot', c.req.header('x-telegram-bot-api-secret-token')),
+  )
+  app.post('/inbox/hooks/max_bot/:channelId', (c) =>
+    hook(c, 'max_bot', c.req.header('x-max-bot-api-secret')),
+  )
+  app.post('/inbox/hooks/wazzup/:channelId/:secret', (c) =>
+    hook(c, 'wazzup', c.req.param('secret')),
+  )
+
+  // --- Channels -----------------------------------------------------------------------------
+
+  const base = '/workspaces/:workspaceId/inbox'
+
+  app.get(`${base}/channels`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.read')
+    const channels = await deps.inbox.listChannels(workspaceId)
+    return c.json({ channels: channels.map(channelDto), connectable: Boolean(deps.publicBaseUrl) })
+  })
+
+  app.post(`${base}/channels`, async (c) => {
+    const { workspaceId, userId, repo } = await access(c, 'crm.settings')
+    const body = await jsonObject(c)
+    const provider = body['provider']
+    const token = typeof body['token'] === 'string' ? body['token'].trim() : ''
+    const problems: Record<string, string> = {}
+    if (!isInboxProvider(provider)) problems['provider'] = 'INVALID'
+    if (!token || token.length > 256) problems['token'] = 'REQUIRED'
+    const name =
+      typeof body['name'] === 'string' && body['name'].trim() ? body['name'].trim() : null
+    if (name && name.length > 80) problems['name'] = 'INVALID'
+    if ('autoCreateDeal' in body && typeof body['autoCreateDeal'] !== 'boolean')
+      problems['autoCreateDeal'] = 'INVALID'
+    if (Object.keys(problems).length || !isInboxProvider(provider)) throw invalid(problems)
+    if (!deps.publicBaseUrl)
+      throw new HttpError(503, 'INBOX_NOT_CONFIGURED', 'errors.serviceUnavailable')
+    const existing = await deps.inbox.listChannels(workspaceId)
+    if (existing.length >= MAX_CHANNELS)
+      throw new HttpError(409, 'INBOX_CHANNEL_LIMIT', 'errors.conflict', {
+        limit: String(MAX_CHANNELS),
+      })
+
+    const adapter = adapters[provider]
+    let account
+    try {
+      account = await adapter.verify(token)
+    } catch (error) {
+      const code = error instanceof InboxProviderError ? error.code : 'TOKEN_REJECTED'
+      throw new HttpError(
+        code === 'PROVIDER_UNAVAILABLE' ? 502 : 400,
+        `INBOX_${code}`,
+        'errors.validation',
+        {
+          token: code,
+        },
+      )
+    }
+    if (
+      account.externalId &&
+      existing.some((item) => item.provider === provider && item.externalId === account.externalId)
+    )
+      throw new HttpError(409, 'INBOX_CHANNEL_EXISTS', 'errors.conflict')
+
+    const at = now().toISOString()
+    const id = `inch_${randomUUID()}`
+    const secret = randomBytes(32).toString('base64url')
+    const channel: InboxChannel = {
+      id,
+      workspaceId,
+      provider,
+      name: name ?? account.name,
+      status: 'active',
+      externalId: account.externalId,
+      credential: deps.vault.seal(
+        { workspaceId, connectionId: id, providerKey: providerKey(provider) },
+        { token },
+        at,
+      ),
+      webhookSecretDigest: digest(secret),
+      autoCreateDeal: body['autoCreateDeal'] !== false,
+      lastError: null,
+      lastInboundAt: null,
+      createdBy: userId,
+      createdAt: at,
+      updatedAt: at,
+    }
+    // Stored first: Wazzup calls the new address with a test request while we register it.
+    await deps.inbox.insertChannel(channel)
+    try {
+      await adapter.connectWebhook(token, {
+        url: webhookUrl(deps.publicBaseUrl, channel, secret),
+        secret,
+      })
+    } catch {
+      await deps.inbox.deleteChannel(workspaceId, id)
+      throw new HttpError(502, 'INBOX_WEBHOOK_FAILED', 'errors.serviceUnavailable')
+    }
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: userId,
+      action: 'connection_created',
+      targetType: 'inbox_channel',
+      targetId: id,
+      at,
+      details: { provider },
+    })
+    return c.json({ channel: channelDto(channel) }, 201)
+  })
+
+  app.patch(`${base}/channels/:channelId`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.settings')
+    const channel = await deps.inbox.getChannel(c.req.param('channelId'))
+    if (!channel || channel.workspaceId !== workspaceId) throw notFound()
+    const body = await jsonObject(c)
+    const patch: { name?: string; autoCreateDeal?: boolean } = {}
+    if ('name' in body) {
+      const value = typeof body['name'] === 'string' ? body['name'].trim() : ''
+      if (!value || value.length > 80) throw invalid({ name: 'INVALID' })
+      patch.name = value
+    }
+    if ('autoCreateDeal' in body) {
+      if (typeof body['autoCreateDeal'] !== 'boolean') throw invalid({ autoCreateDeal: 'INVALID' })
+      patch.autoCreateDeal = body['autoCreateDeal']
+    }
+    await deps.inbox.updateChannel(channel.id, { ...patch, updatedAt: now().toISOString() })
+    return c.json({ channel: channelDto({ ...channel, ...patch }) })
+  })
+
+  app.delete(`${base}/channels/:channelId`, async (c) => {
+    const { workspaceId, userId, repo } = await access(c, 'crm.settings')
+    const channel = await deps.inbox.getChannel(c.req.param('channelId'))
+    if (!channel || channel.workspaceId !== workspaceId) throw notFound()
+    if (isInboxProvider(channel.provider) && deps.publicBaseUrl)
+      try {
+        await adapters[channel.provider].disconnectWebhook(tokenOf(channel), {
+          url: webhookUrl(deps.publicBaseUrl, channel, ''),
+          secret: '',
+        })
+      } catch {
+        // The stored secret is deleted below, so a leftover webhook can no longer deliver.
+      }
+    await deps.inbox.deleteChannel(workspaceId, channel.id)
+    await repo.appendAudit({
+      id: randomUUID(),
+      actorId: userId,
+      action: 'connection_removed',
+      targetType: 'inbox_channel',
+      targetId: channel.id,
+      at: now().toISOString(),
+      details: { provider: channel.provider },
+    })
+    return c.json({ ok: true })
+  })
+
+  // --- Conversations ------------------------------------------------------------------------
+
+  app.get(`${base}/conversations`, async (c) => {
+    const { workspaceId, userId } = await access(c, 'crm.read')
+    const param = (key: string) => c.req.query(key)?.trim() || undefined
+    const status = param('status')
+    const assignee = param('assignee')
+    const rawLimit = param('limit')
+    const limit = rawLimit === undefined ? 50 : Number(rawLimit)
+    const problems: Record<string, string> = {}
+    if (status && status !== 'open' && status !== 'closed') problems['status'] = 'INVALID'
+    if (assignee && assignee !== 'me' && assignee !== 'none') problems['assignee'] = 'INVALID'
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) problems['limit'] = 'INVALID'
+    if (Object.keys(problems).length) throw invalid(problems)
+    const contactId = param('contactId')
+    const dealId = param('dealId')
+    const channelId = param('channelId')
+    const query: InboxConversationQuery = {
+      limit,
+      ...(status ? { status: status as 'open' | 'closed' } : {}),
+      ...(contactId ? { contactId } : {}),
+      ...(dealId ? { dealId } : {}),
+      ...(channelId ? { channelId } : {}),
+      ...(assignee === 'me'
+        ? { assigneeUserId: userId }
+        : assignee === 'none'
+          ? { assigneeUserId: null }
+          : {}),
+    }
+    const [conversations, channels, unread] = await Promise.all([
+      deps.inbox.listConversations(workspaceId, query),
+      channelMap(workspaceId),
+      deps.inbox.countUnread(workspaceId),
+    ])
+    return c.json({
+      conversations: conversations.map((item) => conversationDto(item, channels)),
+      unread,
+      channels: channels.size,
+    })
+  })
+
+  const loadConversation = async (workspaceId: string, id: string) => {
+    const conversation = await deps.inbox.getConversation(workspaceId, id)
+    if (!conversation) throw notFound()
+    return conversation
+  }
+
+  app.get(`${base}/conversations/:conversationId`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.read')
+    const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
+    const before = c.req.query('before')?.trim()
+    if (before && !Number.isFinite(Date.parse(before))) throw invalid({ before: 'INVALID' })
+    const messages = await deps.inbox.listMessages(workspaceId, conversation.id, {
+      limit: 100,
+      ...(before ? { before } : {}),
+    })
+    return c.json({
+      conversation: conversationDto(conversation, await channelMap(workspaceId)),
+      messages: messages.map(messageDto),
+    })
+  })
+
+  app.post(`${base}/conversations/:conversationId/read`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.read')
+    const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
+    await deps.inbox.updateConversation(workspaceId, conversation.id, { unreadCount: 0 })
+    return c.json({ ok: true })
+  })
+
+  app.patch(`${base}/conversations/:conversationId`, async (c) => {
+    const { workspaceId, repo } = await access(c, 'crm.write')
+    const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
+    const body = await jsonObject(c)
+    const patch: Partial<
+      Pick<InboxConversation, 'status' | 'assigneeUserId' | 'contactId' | 'dealId'>
+    > = {}
+    if ('status' in body) {
+      if (body['status'] !== 'open' && body['status'] !== 'closed')
+        throw invalid({ status: 'INVALID' })
+      patch.status = body['status']
+    }
+    if ('assigneeUserId' in body) {
+      const value = body['assigneeUserId']
+      if (value !== null) {
+        const members = await repo.listTeamMemberships()
+        if (
+          typeof value !== 'string' ||
+          !members.some((item) => item.userId === value && item.status === 'active')
+        )
+          throw invalid({ assigneeUserId: 'NOT_A_MEMBER' })
+      }
+      patch.assigneeUserId = value as string | null
+    }
+    for (const [field, type] of [
+      ['contactId', 'contact'],
+      ['dealId', 'deal'],
+    ] as const) {
+      if (!(field in body)) continue
+      const value = body[field]
+      if (value !== null) {
+        const found =
+          typeof value === 'string' && deps.crm
+            ? await deps.crm.store.getRecord(workspaceId, type, value)
+            : null
+        if (!found || found.deletedAt) throw invalid({ [field]: 'NOT_FOUND' })
+      }
+      patch[field] = value as string | null
+    }
+    await deps.inbox.updateConversation(workspaceId, conversation.id, {
+      ...patch,
+      updatedAt: now().toISOString(),
+    })
+    return c.json({
+      conversation: conversationDto({ ...conversation, ...patch }, await channelMap(workspaceId)),
+    })
+  })
+
+  app.post(`${base}/conversations/:conversationId/messages`, async (c) => {
+    const { workspaceId, userId } = await access(c, 'crm.write')
+    const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
+    const body = await jsonObject(c)
+    const text = typeof body['text'] === 'string' ? body['text'].trim() : ''
+    if (!text || text.length > TEXT_MAX) throw invalid({ text: text ? 'TOO_LONG' : 'REQUIRED' })
+    const channel = await deps.inbox.getChannel(conversation.channelId)
+    if (!channel || channel.workspaceId !== workspaceId || !isInboxProvider(channel.provider))
+      throw new HttpError(409, 'INBOX_CHANNEL_REMOVED', 'errors.conflict')
+    const result = await adapters[channel.provider].send(tokenOf(channel), conversation, text)
+    const at = now().toISOString()
+    const message: InboxMessage = {
+      id: `inm_${randomUUID()}`,
+      workspaceId,
+      conversationId: conversation.id,
+      direction: 'out',
+      externalMessageId: result.state === 'sent' ? result.externalMessageId : null,
+      body: text,
+      attachments: [],
+      authorUserId: userId,
+      authorName: null,
+      status: result.state === 'sent' ? 'sent' : result.state,
+      error: result.state === 'sent' ? null : result.error,
+      sentAt: at,
+      createdAt: at,
+    }
+    // A provider echo may already have stored this message id; then that row stands.
+    await deps.inbox.insertMessage(message)
+    if (result.state !== 'failed')
+      await deps.inbox.updateConversation(workspaceId, conversation.id, {
+        lastMessageAt: at,
+        lastMessagePreview: preview(text, []),
+        lastDirection: 'out',
+        unreadCount: 0,
+        ...(conversation.assigneeUserId ? {} : { assigneeUserId: userId }),
+        updatedAt: at,
+      })
+    if (result.state === 'failed' && result.error.startsWith('HTTP_401'))
+      await deps.inbox.updateChannel(channel.id, {
+        status: 'error',
+        lastError: 'TOKEN_REJECTED',
+        updatedAt: at,
+      })
+    return c.json({ message: messageDto(message) }, 201)
+  })
+
+  return { ingest }
+}

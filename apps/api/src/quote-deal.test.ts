@@ -138,3 +138,137 @@ describe('accepted quote deal amount', () => {
     expect(stored && stored.objectType === 'deal' ? stored.amountMinor : null).toBe(8800)
   })
 })
+
+describe('links made outside the cabinet', () => {
+  it('shows the contact of an inbox deal and removes the link everywhere on delete', async () => {
+    const crm = new MemoryCrmStore()
+    const records = new CrmNativeRecordsStore(crm, new MemoryCabinetOverlay())
+    await crm.insertRecord(
+      {
+        id: 'ct_1',
+        workspaceId: 'ws',
+        objectType: 'contact',
+        ownerUserId: null,
+        properties: {},
+        tagIds: [],
+        version: 1,
+        createdAt: NOW,
+        updatedAt: NOW,
+        createdBy: 'system',
+        updatedBy: null,
+        deletedAt: null,
+        firstName: 'Иван',
+        lastName: 'Петров',
+        email: null,
+        phone: null,
+        primaryCompanyId: null,
+      } as never,
+      [],
+    )
+    await crm.insertRecord(deal(null), [])
+    await crm.insertAssociation(
+      {
+        id: 'asc_inbox',
+        workspaceId: 'ws',
+        fromType: 'deal',
+        fromId: 'dl_1',
+        toType: 'contact',
+        toId: 'ct_1',
+        label: null,
+        createdAt: NOW,
+        createdBy: null,
+        deletedAt: null,
+      },
+      [],
+    )
+    const got = await records.run('ws', { type: 'get', object: 'deal', id: 'dl_1' }, ctx('owner'))
+    const body = (got.kind === 'entity' ? got.body : null) as {
+      contactId: string | null
+      associations: Array<{ id: string; type: string; fromObject: string; toObject: string }>
+    } | null
+    expect(body?.contactId).toBe('ct_1')
+    expect(body?.associations).toEqual([
+      expect.objectContaining({
+        id: 'asc_inbox',
+        type: 'contact_deal',
+        fromObject: 'contact',
+        toObject: 'deal',
+      }),
+    ])
+    const contact = await records.run(
+      'ws',
+      { type: 'get', object: 'contact', id: 'ct_1' },
+      ctx('owner'),
+    )
+    expect(
+      (contact.kind === 'entity' ? (contact.body as { associations: unknown[] }) : null)
+        ?.associations,
+    ).toHaveLength(1)
+
+    await records.run('ws', { type: 'associate', op: 'delete', id: 'asc_inbox' }, ctx('owner'))
+    expect(await crm.listWorkspaceAssociations('ws')).toEqual([])
+    const after = await records.run(
+      'ws',
+      { type: 'get', object: 'contact', id: 'ct_1' },
+      ctx('owner'),
+    )
+    expect(
+      (after.kind === 'entity' ? (after.body as { associations: unknown[] }) : null)?.associations,
+    ).toEqual([])
+  })
+})
+
+describe('records at scale', () => {
+  it('reads only what changed and leaves the stored document alone on a quiet read', async () => {
+    const crm = new MemoryCrmStore()
+    const overlay = new MemoryCabinetOverlay()
+    let saves = 0
+    const save = overlay.save.bind(overlay)
+    overlay.save = async (workspaceId, state) => {
+      saves++
+      await save(workspaceId, state)
+    }
+    const records = new CrmNativeRecordsStore(crm, overlay)
+    await crm.insertRecord(deal(null), [])
+    const list = async () => {
+      const result = await records.run(
+        'ws',
+        {
+          type: 'list',
+          object: 'deal',
+          query: {
+            limit: 25,
+            cursor: null,
+            sort: null,
+            q: '',
+            ownerId: null,
+            pipelineId: null,
+            stageId: null,
+            companyId: null,
+            contactId: null,
+            tag: null,
+            archived: null,
+            deleted: false,
+            viewId: null,
+          },
+        },
+        ctx('owner'),
+      )
+      return (result.kind === 'list' ? (result.body as { items: Array<{ name: string }> }) : null)
+        ?.items
+    }
+    expect((await list())?.map((row) => row.name)).toEqual(['Сделка'])
+    expect(saves).toBe(1)
+    expect(await list()).toHaveLength(1)
+    expect(saves).toBe(1)
+
+    // A change written straight to the CRM store (inbox, booking, sync) appears on the next read.
+    await crm.updateRecord(
+      { ...deal(5000), name: 'Сделка из чата', version: 2, updatedAt: '2026-10-23T12:05:00.000Z' },
+      1,
+      [],
+    )
+    expect((await list())?.map((row) => row.name)).toEqual(['Сделка из чата'])
+    expect(saves).toBe(2)
+  })
+})
