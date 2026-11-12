@@ -5,6 +5,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -97,8 +98,10 @@ export const calendarBusySources = pgTable(
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     ownerUserId: text('owner_user_id').notNull(),
     provider: text('provider').notNull(),
+    /** ics: read-only secret link; caldav: two-way over CalDAV. */
+    kind: text('kind').notNull().default('ics'),
     label: text('label').notNull(),
-    /** Sealed { url }: the secret address gives read access to the whole calendar. */
+    /** Sealed { url } (ics) or { url, username, password } (caldav). */
     credential: jsonb('credential').$type<StoredConnectorCredential>().notNull(),
     status: text('status').notNull(),
     lastError: text('last_error'),
@@ -122,4 +125,21 @@ export const calendarBusyBlocks = pgTable(
     endsAt: timestamp('ends_at', { withTimezone: true, mode: 'string' }).notNull(),
   },
   (t) => [index('calendar_busy_blocks_range_idx').on(t.workspaceId, t.ownerUserId, t.startsAt)],
+)
+
+/** AERA meetings written into an outside CalDAV calendar, so changes and removals follow them. */
+export const calendarPushItems = pgTable(
+  'calendar_push_items',
+  {
+    sourceId: text('source_id')
+      .notNull()
+      .references(() => calendarBusySources.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id').notNull(),
+    eventId: text('event_id').notNull(),
+    href: text('href').notNull(),
+    etag: text('etag'),
+    fingerprint: text('fingerprint').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).notNull(),
+  },
+  (t) => [primaryKey({ name: 'calendar_push_items_pk', columns: [t.sourceId, t.eventId] })],
 )

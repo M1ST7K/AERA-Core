@@ -708,6 +708,13 @@
       "when": 1794312023000,
       "tag": "0100_mail_templates_tracking",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1794398423000,
+      "tag": "0101_calendar_caldav",
+      "breakpoints": true
     }
   ]
 }

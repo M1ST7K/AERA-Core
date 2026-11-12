@@ -14,6 +14,7 @@ const account: MailAccount = {
   imapPort: 993,
   smtpHost: 'smtp.example.ru',
   smtpPort: 465,
+  collectUnsorted: false,
   credential: {
     workspaceId: 'ws_mail',
     connectionId: 'mla_1',

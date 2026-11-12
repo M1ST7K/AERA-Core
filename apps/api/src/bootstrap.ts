@@ -130,6 +130,7 @@ import { registerInboxRoutes } from './inbox'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
 import { registerSalesPlanRoutes } from './sales-plans'
 import { registerCalendarRoutes } from './calendar'
+import type { DavRequester } from './caldav'
 import { registerCalendarSyncRoutes, startCalendarSyncScheduler } from './calendar-sync'
 import { createIcsFetcher, type IcsFetcher } from './ics-fetch'
 import { registerSequenceRoutes, startSequenceScheduler } from './sequences'
@@ -254,6 +255,7 @@ export type BootstrapOptions = {
   bookingNotify?: BookingNotifier
   /** Reads outside iCal calendars (tests pass a stub; default is the pinned HTTPS fetcher). */
   fetchIcs?: IcsFetcher
+  davRequester?: DavRequester
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -417,6 +419,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     calendar: demoCalendar,
     vault,
     fetchIcs: options.fetchIcs ?? createIcsFetcher(),
+    ...(options.davRequester ? { dav: options.davRequester } : {}),
     now,
   })
   registerCalendarRoutes(app, {
