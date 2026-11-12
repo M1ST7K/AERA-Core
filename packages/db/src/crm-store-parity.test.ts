@@ -264,6 +264,17 @@ async function scenario(store: CrmStore, prefix: string) {
     associatedContacts: associatedContacts.items.map((r) => strip(r.id)),
     byAmount: [...byAmount.items, ...byAmountRest.items].map((r) => strip(r.id)),
     byClose: byClose.items.map((r) => strip(r.id)),
+    totals: (await store.dealTotals(ws, { currency: 'RUB' }))
+      .map((row) => ({ ...row, stageId: strip(row.stageId) }))
+      .sort((a, b) => String(a.ownerUserId).localeCompare(String(b.ownerUserId))),
+    since: (
+      await store.listRecords(ws, 'deal', {
+        sort: 'updatedAt',
+        direction: 'asc',
+        limit: 10,
+        updatedSince: at(2),
+      })
+    ).items.map((r) => strip(r.id)),
     history: [...history.items, ...historyRest.items].map((e) => strip(e.id)),
     foreignVisible: Boolean(await store.getRecord('ws_a', 'company', ids('co_foreign'))),
   }
@@ -279,6 +290,11 @@ describe('CRM store parity (PostgreSQL vs memory)', () => {
     expect(pg.conflict).toBe('conflict')
     expect(pg.byAmount).toEqual(['dl_1', 'dl_3', 'dl_2'])
     expect(pg.byClose).toEqual(['dl_3', 'dl_1', 'dl_2'])
+    // Unknown amounts are counted but never summed as zero-valued money.
+    expect(pg.totals.reduce((sum, row) => sum + row.count, 0)).toBe(3)
+    expect(pg.totals.reduce((sum, row) => sum + row.amountMinor, 0)).toBe(5100)
+    expect(pg.since).toContain('dl_2')
+    expect(pg.since).not.toContain('dl_1')
     expect(pg.foreignVisible).toBe(false)
   })
 

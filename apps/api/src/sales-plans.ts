@@ -2,12 +2,15 @@ import type { AuthService } from '@aera/auth'
 import {
   SALES_PLAN_METRICS,
   TEAM_PLAN_OWNER,
+  type CrmDealPeriodTotal,
+  type CrmDealTotal,
   type SalesPlan,
   type SalesPlanMetric,
   type SalesPlanStore,
 } from '@aera/db'
 import { workspaceRoleHasPermission, type CrmDeal, type CrmStage } from '@aera/domain'
 import type { Context, Hono } from 'hono'
+import { zonedTime } from './calendar'
 import type { CrmService } from './crm-service'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import type { TeamTenantStore } from './team'
@@ -25,14 +28,11 @@ export type SalesPlanDeps = {
   plans: SalesPlanStore
   crm: CrmService
   now?: () => Date
-  /** Deals read per request; past it the answer carries `truncated: true`. */
-  maxDeals?: number
 }
 
 const PERIOD = /^(\d{4})-(0[1-9]|1[0-2])$/
 const OWNER_KEY = /^[A-Za-z0-9_-]{1,80}$/
 const MAX_TARGET = 1_000_000_000_000_000
-const PAGE = 100
 export const UNASSIGNED_OWNER = 'unassigned'
 
 type Row = {
@@ -103,18 +103,22 @@ const metricValue = (row: Row, metric: SalesPlanMetric): number | null => {
 
 export function computeSalesResults(input: {
   deals: readonly CrmDeal[]
+  /** Open pipeline counted in the database; when given, open deals in `deals` are ignored. */
+  openTotals?: readonly CrmDealTotal[]
+  /** New, won and lost in the month, counted in the database. */
+  periodTotals?: readonly CrmDealPeriodTotal[]
   stages: ReadonlyMap<string, CrmStage>
   tasks: ReadonlyArray<{ ownerId: string | null; status: string; updatedAt: string }>
   period: string
   timeZone: string
   currency: string
 }) {
-  const rows = new Map<string, Row & { cycleDays: number[] }>()
+  const rows = new Map<string, Row & { cycleSum: number; cycleCount: number }>()
   const row = (owner: string | null) => {
     const key = owner ?? UNASSIGNED_OWNER
     let current = rows.get(key)
     if (!current) {
-      current = { ...emptyRow(key), cycleDays: [] }
+      current = { ...emptyRow(key), cycleSum: 0, cycleCount: 0 }
       rows.set(key, current)
     }
     return current
@@ -132,10 +136,13 @@ export function computeSalesResults(input: {
       if (known) target.wonAmountMinor += deal.amountMinor!
       else target.wonAmountUnknown += 1
       const days = (Date.parse(deal.closedAt!) - Date.parse(deal.createdAt)) / 86_400_000
-      if (Number.isFinite(days) && days >= 0) target.cycleDays.push(days)
+      if (Number.isFinite(days) && days >= 0) {
+        target.cycleSum += days
+        target.cycleCount += 1
+      }
     } else if (kind === 'lost' && inPeriod(deal.closedAt)) {
       row(deal.ownerUserId).lostCount += 1
-    } else if (kind === 'open') {
+    } else if (kind === 'open' && !input.openTotals) {
       const target = row(deal.ownerUserId)
       target.openCount += 1
       if (known) {
@@ -145,22 +152,45 @@ export function computeSalesResults(input: {
       }
     }
   }
+  for (const total of input.periodTotals ?? []) {
+    const kind = input.stages.get(total.stageId)?.kind ?? 'open'
+    const target = row(total.ownerUserId)
+    target.newDeals += total.created
+    if (kind === 'won') {
+      target.wonCount += total.closed
+      target.wonAmountMinor += total.closedAmountMinor
+      target.wonAmountUnknown += total.closedAmountUnknown
+      target.cycleSum += total.cycleDaysSum
+      target.cycleCount += total.cycleCount
+    } else if (kind === 'lost') target.lostCount += total.closed
+  }
+  for (const total of input.openTotals ?? []) {
+    const stage = input.stages.get(total.stageId)
+    if ((stage?.kind ?? 'open') !== 'open') continue
+    const target = row(total.ownerUserId)
+    target.openCount += total.count
+    target.pipelineMinor += total.amountMinor
+    if (stage?.probability !== null && stage?.probability !== undefined)
+      target.weightedMinor += Math.round((total.amountMinor * stage.probability) / 100)
+  }
   for (const task of input.tasks)
     if (task.status === 'completed' && task.ownerId && inPeriod(task.updatedAt))
       row(task.ownerId).tasksDone += 1
 
-  const finish = ({ cycleDays, ...item }: Row & { cycleDays: number[] }): Row => ({
+  const finish = ({
+    cycleSum,
+    cycleCount,
+    ...item
+  }: Row & { cycleSum: number; cycleCount: number }): Row => ({
     ...item,
     winRate:
       item.wonCount + item.lostCount > 0
         ? Math.round((item.wonCount / (item.wonCount + item.lostCount)) * 1000) / 1000
         : null,
-    avgCycleDays: cycleDays.length
-      ? Math.round((cycleDays.reduce((sum, days) => sum + days, 0) / cycleDays.length) * 10) / 10
-      : null,
+    avgCycleDays: cycleCount ? Math.round((cycleSum / cycleCount) * 10) / 10 : null,
   })
   const owners = [...rows.values()].map(finish)
-  const team = owners.reduce<Row & { cycleDays: number[] }>(
+  const team = owners.reduce<Row & { cycleSum: number; cycleCount: number }>(
     (sum, item) => {
       for (const field of [
         'wonAmountMinor',
@@ -176,15 +206,17 @@ export function computeSalesResults(input: {
         sum[field] += item[field]
       return sum
     },
-    { ...emptyRow(TEAM_PLAN_OWNER), cycleDays: [] },
+    { ...emptyRow(TEAM_PLAN_OWNER), cycleSum: 0, cycleCount: 0 },
   )
-  for (const item of rows.values()) team.cycleDays.push(...item.cycleDays)
+  for (const item of rows.values()) {
+    team.cycleSum += item.cycleSum
+    team.cycleCount += item.cycleCount
+  }
   return { owners, team: finish(team) }
 }
 
 export function registerSalesPlanRoutes(app: Hono<Env>, deps: SalesPlanDeps) {
   const now = deps.now ?? (() => new Date())
-  const maxDeals = deps.maxDeals ?? 5000
 
   const access = async (c: Context<Env>) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -219,25 +251,17 @@ export function registerSalesPlanRoutes(app: Hono<Env>, deps: SalesPlanDeps) {
     if (!PERIOD.test(period))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { period: 'INVALID' })
 
-    const deals: CrmDeal[] = []
-    let cursor: string | undefined
-    let truncated = false
-    for (;;) {
-      const page = await deps.crm.store.listRecords(workspaceId, 'deal', {
-        sort: 'updatedAt',
-        direction: 'desc',
-        limit: PAGE,
-        ...(cursor ? { cursor } : {}),
-        ...(manager ? {} : { ownerUserIds: [userId] }),
-      })
-      for (const item of page.items) if (item.objectType === 'deal') deals.push(item)
-      if (!page.nextCursor) break
-      if (deals.length >= maxDeals) {
-        truncated = true
-        break
-      }
-      cursor = page.nextCursor
-    }
+    // Everything is counted in the database: the answer costs the same for 100 deals or 100 000.
+    const [year, month] = period.split('-').map(Number) as [number, number]
+    const next =
+      month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`
+    const scope = manager ? {} : { ownerUserIds: [userId] }
+    const periodTotals = await deps.crm.store.dealPeriodTotals(workspaceId, {
+      from: new Date(zonedTime(`${period}-01`, 0, timeZone)).toISOString(),
+      to: new Date(zonedTime(next, 0, timeZone)).toISOString(),
+      currency: workspace.baseCurrency,
+      ...scope,
+    })
     const stages = new Map<string, CrmStage>()
     for (const pipeline of await deps.crm.listPipelines(workspaceId))
       for (const stage of pipeline.stages) stages.set(stage.id, stage)
@@ -247,8 +271,14 @@ export function registerSalesPlanRoutes(app: Hono<Env>, deps: SalesPlanDeps) {
         .tasks.filter((task) => manager || task.ownerId === userId)
         .map((task) => ({ ownerId: task.ownerId, status: task.status, updatedAt: task.updatedAt })),
     )
+    const openTotals = await deps.crm.store.dealTotals(workspaceId, {
+      currency: workspace.baseCurrency,
+      ...scope,
+    })
     const results = computeSalesResults({
-      deals,
+      deals: [],
+      openTotals,
+      periodTotals,
       stages,
       tasks,
       period,
@@ -292,7 +322,7 @@ export function registerSalesPlanRoutes(app: Hono<Env>, deps: SalesPlanDeps) {
       currency: workspace.baseCurrency,
       scope: manager ? 'team' : 'own',
       canEdit: manager,
-      truncated,
+      truncated: false,
       team: withPlans(results.team),
       owners: [...owners.values()]
         .filter((row) => manager || row.ownerKey === userId)

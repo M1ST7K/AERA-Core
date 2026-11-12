@@ -682,11 +682,20 @@ function paginate(
   limit: number,
 ) {
   const desc = sort.startsWith('-')
-  const sorted = [...rows].sort((left, right) => {
-    const compared = sortValue(object, left, sort).localeCompare(sortValue(object, right, sort))
-    if (compared !== 0) return desc ? -compared : compared
-    return desc ? right.id.localeCompare(left.id) : left.id.localeCompare(right.id)
-  })
+  // Dates and padded amounts sort as plain strings; only names need the locale (and it is slow).
+  const plain = /^-?(updatedAt|createdAt|amountMinor|closeDate)$/.test(sort)
+  const compare = (a: string, b: string) =>
+    plain ? (a < b ? -1 : a > b ? 1 : 0) : a.localeCompare(b)
+  const keyed = rows.map((row) => ({ row, key: sortValue(object, row, sort) }))
+  const sorted = keyed
+    .sort((left, right) => {
+      const compared = compare(left.key, right.key)
+      if (compared !== 0) return desc ? -compared : compared
+      return desc
+        ? right.row.id.localeCompare(left.row.id)
+        : left.row.id.localeCompare(right.row.id)
+    })
+    .map((item) => item.row)
   let start = 0
   if (cursor) {
     const parsed = decodeCursor(cursor)

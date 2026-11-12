@@ -62,26 +62,57 @@ export class MemoryCabinetOverlay implements CabinetOverlay {
 }
 
 export class DrizzleCabinetOverlay implements CabinetOverlay {
-  constructor(private readonly db: AeraDatabase) {}
+  /** Parsed documents by workspace; reused while the stored row has not changed. */
+  private readonly cache = new Map<string, { updatedAt: string; document: NativeRecordsState }>()
 
+  constructor(
+    private readonly db: AeraDatabase,
+    private readonly cacheSize = 20,
+  ) {}
+
+  /** The returned document is shared: callers clone it before changing anything. */
   async load(workspaceId: string) {
+    const [head] = await this.db
+      .select({ updatedAt: crmCabinetState.updatedAt })
+      .from(crmCabinetState)
+      .where(eq(crmCabinetState.workspaceId, workspaceId))
+    if (!head) return null
+    const cached = this.cache.get(workspaceId)
+    if (cached && cached.updatedAt === head.updatedAt) {
+      this.cache.delete(workspaceId)
+      this.cache.set(workspaceId, cached)
+      return cached.document
+    }
     const [row] = await this.db
       .select()
       .from(crmCabinetState)
       .where(eq(crmCabinetState.workspaceId, workspaceId))
     if (!row) return null
+    this.remember(workspaceId, row.updatedAt, row.document as NativeRecordsState)
     return row.document as NativeRecordsState
   }
 
   async save(workspaceId: string, state: NativeRecordsState) {
     const updatedAt = new Date().toISOString()
-    await this.db
+    const [row] = await this.db
       .insert(crmCabinetState)
       .values({ workspaceId, document: state, updatedAt })
       .onConflictDoUpdate({
         target: crmCabinetState.workspaceId,
         set: { document: state, updatedAt },
       })
+      .returning({ updatedAt: crmCabinetState.updatedAt })
+    if (row) this.remember(workspaceId, row.updatedAt, state)
+  }
+
+  private remember(workspaceId: string, updatedAt: string, document: NativeRecordsState) {
+    this.cache.delete(workspaceId)
+    this.cache.set(workspaceId, { updatedAt, document })
+    while (this.cache.size > this.cacheSize) {
+      const oldest = this.cache.keys().next().value
+      if (oldest === undefined) break
+      this.cache.delete(oldest)
+    }
   }
 }
 
@@ -109,17 +140,69 @@ export class CrmNativeRecordsStore implements NativeRecordsStore {
     const queue = this.queues.get(workspaceId) ?? new SerialQueue()
     this.queues.set(workspaceId, queue)
     return queue.enqueue(async () => {
-      const loaded = (await this.overlay.load(workspaceId)) ?? emptyNativeRecordsState()
-      const current = structuredClone(loaded)
-      await absorbCrm(this.crm, workspaceId, current)
+      const loaded = ((await this.overlay.load(workspaceId)) ??
+        emptyNativeRecordsState()) as BridgeState
+      // Reads never change the document, so they work on the shared copy; writes on their own.
+      const readOnly = READ_ONLY(command)
+      const current = readOnly ? loaded : structuredClone(loaded)
+      // Only records changed since the last pass are read from the CRM store, so a request
+      // costs the same with 100 deals or 100 000.
+      const absorbed = await absorbCrm(this.crm, workspaceId, current, loaded.crmSync ?? {})
+      const before = readOnly ? null : fingerprints(current)
+      const knownLinks = new Set(current.associations.map((link) => link.id))
       const next = reduceNativeRecords(current, command, ctx)
       await dropAssociations(this.crm, workspaceId, current, next.state, ctx)
       const knownAudit = new Set(loaded.audit.map((event) => event.id))
-      await projectCrm(this.crm, workspaceId, next.state, ctx, knownAudit)
-      await this.overlay.save(workspaceId, next.state)
+      const touched = before ? changedRows(before, next.state) : new Set<string>()
+      await projectCrm(this.crm, workspaceId, next.state, ctx, knownAudit, touched, knownLinks, {
+        structure: !readOnly,
+      })
+      // A read that found nothing new leaves the stored document as it was.
+      const moved =
+        absorbed.sync.records !== loaded.crmSync?.records ||
+        absorbed.sync.links !== loaded.crmSync?.links
+      if (absorbed.changed || moved || touched.size || !readOnly) {
+        const saved: BridgeState = { ...next.state, crmSync: absorbed.sync }
+        await this.overlay.save(workspaceId, saved)
+      }
       return next.result
     })
   }
+}
+
+/** The cabinet document plus the CRM watermarks it has absorbed up to. */
+type BridgeState = NativeRecordsState & { crmSync?: CrmSync }
+type CrmSync = { records?: string; links?: string }
+
+/** Reruns a little of the recent past: a write committed late is still picked up. */
+const SYNC_OVERLAP_MS = 5 * 60_000
+
+const READ_ONLY = (command: NativeCommand) =>
+  command.type === 'list' ||
+  command.type === 'get' ||
+  command.type === 'audit' ||
+  command.type === 'duplicates' ||
+  (command.type === 'associate' && command.op === 'list') ||
+  (command.type === 'views' && (command.op === 'list' || command.op === 'get'))
+
+function fingerprints(state: NativeRecordsState) {
+  const out = new Map<string, string>()
+  for (const row of state.contacts) out.set(`contact:${row.id}`, JSON.stringify(row))
+  for (const row of state.companies) out.set(`company:${row.id}`, JSON.stringify(row))
+  for (const row of state.deals) out.set(`deal:${row.id}`, JSON.stringify(row))
+  return out
+}
+
+/** Records the command created or changed; only these are written back to the CRM store. */
+function changedRows(before: Map<string, string>, state: NativeRecordsState) {
+  const out = new Set<string>()
+  const check = (key: string, row: unknown) => {
+    if (before.get(key) !== JSON.stringify(row)) out.add(key)
+  }
+  for (const row of state.contacts) check(`contact:${row.id}`, row)
+  for (const row of state.companies) check(`company:${row.id}`, row)
+  for (const row of state.deals) check(`deal:${row.id}`, row)
+  return out
 }
 
 const PROPERTY_TYPE: Record<NativePropertyType, CrmPropertyType> = {
@@ -131,7 +214,12 @@ const PROPERTY_TYPE: Record<NativePropertyType, CrmPropertyType> = {
   money: 'money',
 }
 
-async function listAll(crm: CrmStore, workspaceId: string, type: CrmObjectType) {
+async function listAll(
+  crm: CrmStore,
+  workspaceId: string,
+  type: CrmObjectType,
+  since: string | undefined,
+) {
   const out: CrmRecord[] = []
   for (const deleted of ['exclude', 'only'] as const) {
     let cursor: string | undefined
@@ -141,6 +229,7 @@ async function listAll(crm: CrmStore, workspaceId: string, type: CrmObjectType) 
         direction: 'asc',
         limit: 100,
         deleted,
+        ...(since ? { updatedSince: since } : {}),
         ...(cursor ? { cursor } : {}),
       }
       const page = await crm.listRecords(workspaceId, type, query)
@@ -151,15 +240,33 @@ async function listAll(crm: CrmStore, workspaceId: string, type: CrmObjectType) 
   return out
 }
 
-async function absorbCrm(crm: CrmStore, workspaceId: string, state: NativeRecordsState) {
+async function absorbCrm(
+  crm: CrmStore,
+  workspaceId: string,
+  state: NativeRecordsState,
+  sync: CrmSync,
+): Promise<{ changed: number; sync: CrmSync }> {
+  let changed = 0
+  const since = (value: string | undefined) =>
+    value ? new Date(Date.parse(value) - SYNC_OVERLAP_MS).toISOString() : undefined
+  let newest = sync.records
+  const seen = (record: CrmRecord) => {
+    if (!newest || Date.parse(record.updatedAt) > Date.parse(newest)) newest = record.updatedAt
+  }
   const tags = await crm.listTags(workspaceId)
   const tagName = new Map(tags.map((tag) => [tag.id, tag.name]))
-  for (const record of await listAll(crm, workspaceId, 'contact')) {
+  const contactsById = new Map(state.contacts.map((row) => [row.id, row]))
+  for (const record of await listAll(crm, workspaceId, 'contact', since(sync.records))) {
     if (record.objectType !== 'contact') continue
+    seen(record)
     const mapped = contactFromCrm(record, tagName)
-    const current = state.contacts.find((row) => row.id === record.id)
-    if (!current) state.contacts.push(mapped)
-    else if (record.version !== current.version) {
+    const current = contactsById.get(record.id)
+    if (!current) {
+      state.contacts.push(mapped)
+      contactsById.set(mapped.id, mapped)
+      changed++
+    } else if (record.version !== current.version) {
+      changed++
       current.displayName = mapped.displayName
       current.email = mapped.email
       current.phone = mapped.phone
@@ -171,12 +278,18 @@ async function absorbCrm(crm: CrmStore, workspaceId: string, state: NativeRecord
       current.version = mapped.version
     }
   }
-  for (const record of await listAll(crm, workspaceId, 'company')) {
+  const companiesById = new Map(state.companies.map((row) => [row.id, row]))
+  for (const record of await listAll(crm, workspaceId, 'company', since(sync.records))) {
     if (record.objectType !== 'company') continue
+    seen(record)
     const mapped = companyFromCrm(record, tagName)
-    const current = state.companies.find((row) => row.id === record.id)
-    if (!current) state.companies.push(mapped)
-    else if (record.version !== current.version) {
+    const current = companiesById.get(record.id)
+    if (!current) {
+      state.companies.push(mapped)
+      companiesById.set(mapped.id, mapped)
+      changed++
+    } else if (record.version !== current.version) {
+      changed++
       current.name = mapped.name
       current.domain = mapped.domain
       current.ownerId = mapped.ownerId
@@ -192,6 +305,7 @@ async function absorbCrm(crm: CrmStore, workspaceId: string, state: NativeRecord
     const current = state.pipelines.find((row) => row.id === pipeline.id)
     const archived = Boolean(pipeline.archivedAt)
     if (!current) {
+      changed++
       state.pipelines.push({
         id: pipeline.id,
         version: 1,
@@ -202,6 +316,7 @@ async function absorbCrm(crm: CrmStore, workspaceId: string, state: NativeRecord
         updatedAt: pipeline.updatedAt,
       })
     } else if (pipeline.updatedAt !== current.updatedAt) {
+      changed++
       current.name = pipeline.name
       current.archived = archived
       current.updatedAt = pipeline.updatedAt
@@ -209,6 +324,7 @@ async function absorbCrm(crm: CrmStore, workspaceId: string, state: NativeRecord
   }
   for (const stage of stages) {
     if (state.stages.some((row) => row.id === stage.id)) continue
+    changed++
     state.stages.push({
       id: stage.id,
       pipelineId: stage.pipelineId,
@@ -219,12 +335,18 @@ async function absorbCrm(crm: CrmStore, workspaceId: string, state: NativeRecord
       updatedAt: stage.updatedAt,
     })
   }
-  for (const record of await listAll(crm, workspaceId, 'deal')) {
+  const dealsById = new Map(state.deals.map((row) => [row.id, row]))
+  for (const record of await listAll(crm, workspaceId, 'deal', since(sync.records))) {
     if (record.objectType !== 'deal') continue
+    seen(record)
     const mapped = dealFromCrm(record, tagName)
-    const current = state.deals.find((row) => row.id === record.id)
-    if (!current) state.deals.push(mapped)
-    else if (record.version !== current.version) {
+    const current = dealsById.get(record.id)
+    if (!current) {
+      state.deals.push(mapped)
+      dealsById.set(mapped.id, mapped)
+      changed++
+    } else if (record.version !== current.version) {
+      changed++
       current.name = mapped.name
       current.amountMinor = mapped.amountMinor
       current.currency = mapped.currency
@@ -238,7 +360,16 @@ async function absorbCrm(crm: CrmStore, workspaceId: string, state: NativeRecord
       current.version = mapped.version
     }
   }
-  absorbAssociations(state, await crm.listWorkspaceAssociations(workspaceId))
+  const links = await crm.listWorkspaceAssociations(workspaceId, since(sync.links))
+  changed += absorbAssociations(state, links)
+  let newestLink = sync.links
+  for (const link of links)
+    if (!newestLink || Date.parse(link.createdAt) > Date.parse(newestLink))
+      newestLink = link.createdAt
+  return {
+    changed,
+    sync: { ...(newest ? { records: newest } : {}), ...(newestLink ? { links: newestLink } : {}) },
+  }
 }
 
 const NATIVE_PAIR: Record<string, { type: NativeAssociation['type']; flip: boolean }> = {
@@ -254,18 +385,22 @@ const NATIVE_PAIR: Record<string, { type: NativeAssociation['type']; flip: boole
  * Links made outside the cabinet (inbox, booking, imports) live only in the CRM store; bring
  * them in so the client card and the deal show who they belong to.
  */
-function absorbAssociations(state: NativeRecordsState, links: readonly CrmAssociation[]) {
+function absorbAssociations(state: NativeRecordsState, links: readonly CrmAssociation[]): number {
+  if (!links.length) return 0
+  let added = 0
   const pair = (a: string, b: string) => (a < b ? `${a}\0${b}` : `${b}\0${a}`)
   const known = new Set(state.associations.map((link) => pair(link.fromId, link.toId)))
-  const live = (object: string, id: string) =>
-    (object === 'contact'
-      ? state.contacts
-      : object === 'company'
-        ? state.companies
-        : object === 'deal'
-          ? state.deals
-          : []
-    ).some((row) => row.id === id && !row.deletedAt)
+  const alive = new Set(
+    [
+      ...state.contacts.map((row) => ['contact', row] as const),
+      ...state.companies.map((row) => ['company', row] as const),
+      ...state.deals.map((row) => ['deal', row] as const),
+    ]
+      .filter(([, row]) => !row.deletedAt)
+      .map(([object, row]) => `${object}:${row.id}`),
+  )
+  const live = (object: string, id: string) => alive.has(`${object}:${id}`)
+  const deals = new Map(state.deals.map((row) => [row.id, row]))
   for (const link of links) {
     const shape = NATIVE_PAIR[`${link.fromType}:${link.toType}`]
     if (!shape || known.has(pair(link.fromId, link.toId))) continue
@@ -289,12 +424,14 @@ function absorbAssociations(state: NativeRecordsState, links: readonly CrmAssoci
       createdAt: link.createdAt,
     })
     known.add(pair(link.fromId, link.toId))
+    added++
     if (to.object === 'deal') {
-      const deal = state.deals.find((row) => row.id === to.id)
+      const deal = deals.get(to.id)
       if (deal && from.object === 'contact' && !deal.contactId) deal.contactId = from.id
       if (deal && from.object === 'company' && !deal.companyId) deal.companyId = from.id
     }
   }
+  return added
 }
 
 /** Links removed in the cabinet are removed from the CRM store too, or they would come back. */
@@ -442,14 +579,26 @@ async function projectCrm(
   state: NativeRecordsState,
   ctx: NativeCommandContext,
   knownAudit: Set<string>,
+  touched: ReadonlySet<string>,
+  knownLinks: ReadonlySet<string>,
+  options: { structure: boolean },
 ) {
-  await projectPipelines(crm, workspaceId, state)
-  await projectProperties(crm, workspaceId, state)
-  for (const company of state.companies) await projectCompany(crm, workspaceId, state, company, ctx)
-  for (const contact of state.contacts) await projectContact(crm, workspaceId, state, contact, ctx)
-  for (const deal of state.deals) await projectDeal(crm, workspaceId, state, deal, ctx)
+  // Pipelines and property definitions only change through write commands.
+  if (options.structure) {
+    await projectPipelines(crm, workspaceId, state)
+    await projectProperties(crm, workspaceId, state)
+  }
+  for (const company of state.companies)
+    if (touched.has(`company:${company.id}`))
+      await projectCompany(crm, workspaceId, state, company, ctx)
+  for (const contact of state.contacts)
+    if (touched.has(`contact:${contact.id}`))
+      await projectContact(crm, workspaceId, state, contact, ctx)
+  for (const deal of state.deals)
+    if (touched.has(`deal:${deal.id}`)) await projectDeal(crm, workspaceId, state, deal, ctx)
   for (const association of state.associations)
-    await projectAssociation(crm, workspaceId, association, ctx)
+    if (!knownLinks.has(association.id))
+      await projectAssociation(crm, workspaceId, association, ctx)
   const fresh = state.audit.filter((event) => !knownAudit.has(event.id))
   if (fresh.length) {
     const events: CrmAuditEvent[] = fresh.map((event) => ({

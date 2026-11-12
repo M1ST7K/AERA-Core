@@ -217,3 +217,58 @@ describe('links made outside the cabinet', () => {
     ).toEqual([])
   })
 })
+
+describe('records at scale', () => {
+  it('reads only what changed and leaves the stored document alone on a quiet read', async () => {
+    const crm = new MemoryCrmStore()
+    const overlay = new MemoryCabinetOverlay()
+    let saves = 0
+    const save = overlay.save.bind(overlay)
+    overlay.save = async (workspaceId, state) => {
+      saves++
+      await save(workspaceId, state)
+    }
+    const records = new CrmNativeRecordsStore(crm, overlay)
+    await crm.insertRecord(deal(null), [])
+    const list = async () => {
+      const result = await records.run(
+        'ws',
+        {
+          type: 'list',
+          object: 'deal',
+          query: {
+            limit: 25,
+            cursor: null,
+            sort: null,
+            q: '',
+            ownerId: null,
+            pipelineId: null,
+            stageId: null,
+            companyId: null,
+            contactId: null,
+            tag: null,
+            archived: null,
+            deleted: false,
+            viewId: null,
+          },
+        },
+        ctx('owner'),
+      )
+      return (result.kind === 'list' ? (result.body as { items: Array<{ name: string }> }) : null)
+        ?.items
+    }
+    expect((await list())?.map((row) => row.name)).toEqual(['Сделка'])
+    expect(saves).toBe(1)
+    expect(await list()).toHaveLength(1)
+    expect(saves).toBe(1)
+
+    // A change written straight to the CRM store (inbox, booking, sync) appears on the next read.
+    await crm.updateRecord(
+      { ...deal(5000), name: 'Сделка из чата', version: 2, updatedAt: '2026-10-23T12:05:00.000Z' },
+      1,
+      [],
+    )
+    expect((await list())?.map((row) => row.name)).toEqual(['Сделка из чата'])
+    expect(saves).toBe(2)
+  })
+})
