@@ -193,6 +193,51 @@ describe('native records', () => {
     expect(renamed.status).toBe(400)
   })
 
+  it('stores the richer field types the CRM already knows', async () => {
+    const define = async (key: string, type: string, extra: Record<string, unknown> = {}) =>
+      (
+        await call('POST', '/records/properties', {
+          key,
+          label: key,
+          type,
+          appliesTo: 'contact',
+          ...extra,
+        })
+      ).status
+    expect(await define('channels', 'multi_enum', { options: ['email', 'phone', 'chat'] })).toBe(
+      201,
+    )
+    expect(await define('site', 'url')).toBe(201)
+    expect(await define('backup_phone', 'phone')).toBe(201)
+    expect(await define('notes_long', 'textarea')).toBe(201)
+    expect(await define('broken', 'multi_enum')).toBe(400)
+    const created = await call('POST', '/records/contacts', {
+      displayName: 'Typed',
+      properties: [
+        { key: 'channels', value: ['email', 'chat'] },
+        { key: 'site', value: 'https://typed.example' },
+        { key: 'backup_phone', value: '+7 999 000-00-01' },
+        { key: 'notes_long', value: 'Line one\nLine two' },
+      ],
+    })
+    expect(created.status).toBe(201)
+    const body = (await created.json()) as { properties: Array<{ key: string; value: unknown }> }
+    expect(body.properties).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'channels', value: ['email', 'chat'] }),
+        expect.objectContaining({ key: 'site', value: 'https://typed.example' }),
+      ]),
+    )
+    const rejected = await call('POST', '/records/contacts', {
+      displayName: 'Typed bad',
+      properties: [
+        { key: 'channels', value: ['fax'] },
+        { key: 'site', value: 'not a url' },
+      ],
+    })
+    expect(rejected.status).toBe(400)
+  })
+
   it('gives the deal card its client and company without a second request', async () => {
     const pipeline = (await (
       await call('POST', '/records/pipelines', {

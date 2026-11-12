@@ -17,6 +17,7 @@ import {
   type CrmPropertyType,
   type CrmPropertyValues,
   type CrmRecord,
+  multiValues,
   type CrmStage,
   type CrmTag,
   type NativeAssociation,
@@ -207,11 +208,18 @@ function changedRows(before: Map<string, string>, state: NativeRecordsState) {
 
 const PROPERTY_TYPE: Record<NativePropertyType, CrmPropertyType> = {
   string: 'text',
+  textarea: 'textarea',
   number: 'number',
   boolean: 'boolean',
   date: 'date',
+  datetime: 'datetime',
   enum: 'enum',
+  multi_enum: 'multi_enum',
   money: 'money',
+  user: 'user',
+  email: 'email',
+  phone: 'phone',
+  url: 'url',
 }
 
 async function listAll(
@@ -561,6 +569,7 @@ function propertyJson(value: NativePropertyValue): CrmPropertyValues[string] {
   }
   if (value.type === 'number') return value.valueNumber
   if (value.type === 'boolean') return value.valueBoolean
+  if (value.type === 'multi_enum') return multiValues(value.valueText)
   return value.valueText
 }
 

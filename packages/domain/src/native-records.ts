@@ -1,4 +1,5 @@
 import type { AuditAction } from './audit'
+import { isCrmEmail, isCrmPhone } from './crm'
 
 /**
  * Native contacts, companies and deals. Deal `amountMinor` is a commercial amount on the
@@ -13,12 +14,22 @@ export type NativeRelated = (typeof NATIVE_RELATED)[number]
 
 export const NATIVE_PROPERTY_TYPES = [
   'string',
+  'textarea',
   'number',
   'boolean',
   'date',
+  'datetime',
   'enum',
+  'multi_enum',
   'money',
+  'user',
+  'email',
+  'phone',
+  'url',
 ] as const
+
+/** Types that choose from the definition's options. */
+const OPTION_TYPES = new Set<string>(['enum', 'multi_enum'])
 export type NativePropertyType = (typeof NATIVE_PROPERTY_TYPES)[number]
 
 export const NATIVE_ASSOCIATION_TYPES = ['contact_company', 'contact_deal', 'company_deal'] as const
@@ -954,11 +965,26 @@ function valuesFor(state: NativeRecordsState, object: NativeRelated, id: string)
       definitionId: value.definitionId,
       key: value.key,
       type: value.type,
-      value: value.valueBoolean ?? value.valueNumber ?? value.valueText,
+      value:
+        value.type === 'multi_enum'
+          ? multiValues(value.valueText)
+          : (value.valueBoolean ?? value.valueNumber ?? value.valueText),
       ...(value.type === 'money'
         ? { amountMinor: value.amountMinor, currency: value.currency }
         : {}),
     }))
+}
+
+export function multiValues(text: string | null): string[] {
+  if (!text) return []
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : []
+  } catch {
+    return []
+  }
 }
 
 function auditDto(event: NativeAuditEvent) {
@@ -1166,8 +1192,10 @@ function createProperty(
     )
       ? body.options
       : null
-  if (type === 'enum' && (!options || options.length === 0)) fields.options = 'REQUIRED'
-  if (type !== 'enum' && body.options !== undefined && options === null) fields.options = 'INVALID'
+  if (OPTION_TYPES.has(String(type)) && (!options || options.length === 0))
+    fields.options = 'REQUIRED'
+  if (!OPTION_TYPES.has(String(type)) && body.options !== undefined && options === null)
+    fields.options = 'INVALID'
   if (
     key &&
     appliesTo &&
@@ -1285,6 +1313,47 @@ function parseProperty(
   if (definition.type === 'string') {
     if (typeof raw !== 'string' || raw.length > 2_000) return null
     return { ...base, valueText: raw }
+  }
+  if (definition.type === 'textarea') {
+    if (typeof raw !== 'string' || raw.length > 10_000) return null
+    return { ...base, valueText: raw }
+  }
+  if (definition.type === 'datetime') {
+    if (
+      typeof raw !== 'string' ||
+      Number.isNaN(Date.parse(raw)) ||
+      !/T.*(Z|[+-]\d{2}:\d{2})$/.test(raw)
+    )
+      return null
+    return { ...base, valueText: new Date(raw).toISOString() }
+  }
+  if (definition.type === 'multi_enum') {
+    // Stored as a JSON array in valueText; the CRM projection writes it back as an array.
+    if (
+      !Array.isArray(raw) ||
+      raw.length > definition.options.length ||
+      raw.some((item) => typeof item !== 'string' || !definition.options.includes(item)) ||
+      new Set(raw).size !== raw.length
+    )
+      return null
+    return { ...base, valueText: JSON.stringify(raw) }
+  }
+  if (definition.type === 'user') {
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(raw)) return null
+    return { ...base, valueText: raw }
+  }
+  if (definition.type === 'email') {
+    if (!isCrmEmail(raw)) return null
+    return { ...base, valueText: raw.trim().toLowerCase() }
+  }
+  if (definition.type === 'phone') {
+    if (!isCrmPhone(raw)) return null
+    return { ...base, valueText: raw.trim() }
+  }
+  if (definition.type === 'url') {
+    if (typeof raw !== 'string' || raw.length > 2_048 || !/^https?:\/\/[^\s]+$/i.test(raw.trim()))
+      return null
+    return { ...base, valueText: raw.trim() }
   }
   if (definition.type === 'number') {
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return null
@@ -1534,7 +1603,7 @@ function updateProperty(
   if (body.label !== undefined) row.label = nameOf(body, 'label', fields)
   if (body.required !== undefined) row.required = body.required === true
   if (body.archived !== undefined) row.archived = body.archived === true
-  if (body.options !== undefined && row.type === 'enum') {
+  if (body.options !== undefined && OPTION_TYPES.has(row.type)) {
     if (!Array.isArray(body.options) || body.options.some((option) => typeof option !== 'string'))
       fields.options = 'INVALID'
     else row.options = body.options as string[]
