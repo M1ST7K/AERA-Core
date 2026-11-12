@@ -1177,8 +1177,49 @@ describe('api: oauth connect', () => {
     }
   })
 
+  it('restricts draft Bitrix24 test login to the exact owner workspace and portal', async () => {
+    const sandbox: OAuthRuntimeConfig = {
+      ...OAUTH,
+      bitrix24Sandbox: { portal: 'acme.bitrix24.ru', workspaceId: '' },
+    }
+    const { call, owner, user, workspaceId } = await setup(sandbox)
+    sandbox.bitrix24Sandbox!.workspaceId = workspaceId
+    const prefix = `/workspaces/${workspaceId}/sources/oauth/bitrix24/start`
+    const plans = async (actor: string, query = '') =>
+      call<IntegrationProvidersDto>(actor, 'GET', '/integration-providers' + query)
+    const defaultPlan = await plans(owner)
+    expect(defaultPlan.body.providers.find((p) => p.id === 'bitrix24')).toMatchObject({
+      action: 'api_key', registration: 'APP_DRAFT_CREATED',
+    })
+    const allowed = await plans(owner, `?workspaceId=${workspaceId}`)
+    expect(allowed.body.providers.find((p) => p.id === 'bitrix24')).toMatchObject({
+      action: 'connect', method: 'oauth', testOnly: true, testPortal: 'acme.bitrix24.ru',
+      registration: 'APP_DRAFT_CREATED',
+    })
+    const other = await user(`other-${Math.random()}@oauth.example`)
+    const foreign = await plans(other, `?workspaceId=${workspaceId}`)
+    expect(foreign.body.providers.find((p) => p.id === 'bitrix24')).toMatchObject({
+      action: 'api_key',
+    })
+    expect(foreign.text).not.toContain('testPortal')
+    const wrongPortal = await call<ApiErrorDto>(owner, 'POST', prefix, {
+      portal: 'another.bitrix24.ru',
+    })
+    expect(wrongPortal.status).toBe(403)
+    const good = await call<OAuthStartDto>(owner, 'POST', prefix, {
+      portal: 'acme.bitrix24.ru',
+    })
+    expect(good.status).toBe(200)
+    expect(new URL(good.body.authorizeUrl).host).toBe('acme.bitrix24.ru')
+  })
+
   it('connects a Bitrix24 portal on the catalog template with the token in `auth`', async () => {
-    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const sandbox: OAuthRuntimeConfig = {
+      ...OAUTH,
+      bitrix24Sandbox: { portal: 'acme.bitrix24.ru', workspaceId: '' },
+    }
+    const { api, call, owner, workspaceId } = await setup(sandbox)
+    sandbox.bitrix24Sandbox!.workspaceId = workspaceId
     const bad = await call<ApiErrorDto>(
       owner,
       'POST',

@@ -47,6 +47,7 @@ prepare_runtime_env() {
   local max_keys=(AERA_MAX_BOT_TOKEN AERA_MAX_BOT_USERNAME AERA_MAX_WEBHOOK_SECRET AERA_MAX_PUBLIC_BASE_URL)
   local payment_keys=(AERA_TBANK_CHECKOUT_ENABLED AERA_TBANK_TERMINAL_KEY AERA_TBANK_PASSWORD AERA_TBANK_NOTIFICATION_URL AERA_TBANK_SUCCESS_URL AERA_TBANK_FAIL_URL AERA_TBANK_RECEIPTS_ENABLED AERA_TBANK_RECEIPT_TAXATION AERA_TBANK_RECEIPT_VAT AERA_CLOUDPAYMENTS_CHECKOUT_ENABLED AERA_CLOUDPAYMENTS_PUBLIC_ID AERA_CLOUDPAYMENTS_API_SECRET AERA_CLOUDPAYMENTS_SUCCESS_URL AERA_CLOUDPAYMENTS_FAIL_URL AERA_PRODAMUS_CHECKOUT_ENABLED AERA_PRODAMUS_FORM_URL AERA_PRODAMUS_SECRET_KEY AERA_PRODAMUS_NOTIFICATION_URL AERA_PRODAMUS_SUCCESS_URL AERA_PRODAMUS_RETURN_URL)
   local oauth_prefixes=(AMOCRM KOMMO BITRIX24 YANDEX_DIRECT YANDEX_METRICA VK_ADS GOOGLE_ADS HUBSPOT PIPEDRIVE ZENDESK_SELL KEAP ECWID META_ADS AIRTABLE SHOPIFY PLANFIX INTERCOM)
+  local sandbox_keys=(BITRIX24_TEST_PORTAL BITRIX24_TEST_WORKSPACE_ID)
   local woocommerce_keys=(WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL)
   local mcp_oauth_keys=(AERA_MCP_OAUTH_ISSUER AERA_MCP_OAUTH_CONSENT_URL)
   # Owner-approved feature flags (CRM actions #348, MoySklad archive #368). Off unless set to true.
@@ -72,6 +73,14 @@ prepare_runtime_env() {
     [[ "$present" == "3" ]] || fail "runtime env must set ${prefix}_CLIENT_ID, ${prefix}_CLIENT_SECRET and ${prefix}_REDIRECT_URI together"
     oauth_keys+=("${prefix}_CLIENT_ID" "${prefix}_CLIENT_SECRET" "${prefix}_REDIRECT_URI"); oauth_names+=("$prefix")
   done
+  local sandbox_count=0
+  for key in "${sandbox_keys[@]}"; do
+    count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"
+    [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"
+    count="$(grep -c "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"
+    sandbox_count="$((sandbox_count + count))"
+  done
+  [[ "$sandbox_count" == 0 || "$sandbox_count" == 2 ]] || fail "Bitrix24 sandbox requires both portal and workspace ID"
   count="$(grep -c '^GOOGLE_ADS_DEVELOPER_TOKEN=' "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one GOOGLE_ADS_DEVELOPER_TOKEN"
   count="$(grep -c '^GOOGLE_ADS_DEVELOPER_TOKEN=.*[^[:space:]]' "$RUNTIME_ENV_FILE" || true)"
   if [[ " ${oauth_names[*]} " == *" GOOGLE_ADS "* ]]; then [[ "$count" == "1" ]] || fail "runtime env must contain exactly one GOOGLE_ADS_DEVELOPER_TOKEN"; oauth_keys+=(GOOGLE_ADS_DEVELOPER_TOKEN); else [[ "$count" == "0" ]] || fail "GOOGLE_ADS_DEVELOPER_TOKEN requires the GOOGLE_ADS OAuth client"; fi
@@ -86,6 +95,9 @@ prepare_runtime_env() {
 
   RUNTIME_SHARED_ENV_FILE="$(mktemp "$RUNTIME_TEMP_DIR/aera-runtime-shared.XXXXXX.env")"; chmod 600 "$RUNTIME_SHARED_ENV_FILE"
   for key in "${shared_keys[@]}" "${oauth_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"; done
+  if [[ "$sandbox_count" == 2 ]]; then
+    for key in "${sandbox_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_SHARED_ENV_FILE"; done
+  fi
   local flags_on=()
   for key in "${flag_keys[@]}"; do
     count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"

@@ -1,7 +1,7 @@
 import { parseEgressAllowlist, type EgressPolicy } from '@aera/connector-rest'
 import { isValidCredentialsKey, oauthClientsFromEnv } from '@aera/integration-runtime'
 import type { ProductionApiConfig } from './bootstrap'
-import type { OAuthRuntimeConfig } from './oauth'
+import { parseBitrixPortal, type OAuthRuntimeConfig } from './oauth'
 import type { TelegramRuntimeConfig } from './telegram'
 
 export const LOCAL_DESKTOP_ORIGINS = [
@@ -164,11 +164,24 @@ function oauthConfig(env: Env, production: boolean): OAuthRuntimeConfig | undefi
       )
   }
   const woocommerce = wooCommerceConfig(env)
+  const sandboxPortal = env['BITRIX24_TEST_PORTAL']?.trim() ?? ''
+  const sandboxWorkspaceId = env['BITRIX24_TEST_WORKSPACE_ID']?.trim() ?? ''
+  if (Boolean(sandboxPortal) !== Boolean(sandboxWorkspaceId))
+    throw new ConfigError('BITRIX24_TEST_PORTAL and BITRIX24_TEST_WORKSPACE_ID must be set together')
+  if (sandboxPortal && (parseBitrixPortal(sandboxPortal) !== sandboxPortal ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sandboxWorkspaceId) ||
+      !clients.bitrix24))
+    throw new ConfigError('Bitrix24 sandbox requires a configured client, valid portal and workspace UUID')
   if (Object.keys(clients).length === 0 && !woocommerce) return undefined
   const stateSecret = env['AERA_OAUTH_STATE_SECRET']?.trim() ?? ''
   if (stateSecret.length < 32)
     throw new ConfigError('AERA_OAUTH_STATE_SECRET must be at least 32 characters')
-  return { stateSecret, clients, ...(woocommerce ? { woocommerce } : {}) }
+  return {
+    stateSecret,
+    clients,
+    ...(woocommerce ? { woocommerce } : {}),
+    ...(sandboxPortal ? { bitrix24Sandbox: { portal: sandboxPortal, workspaceId: sandboxWorkspaceId } } : {}),
+  }
 }
 
 /**

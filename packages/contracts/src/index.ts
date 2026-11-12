@@ -812,6 +812,10 @@ export type IntegrationProviderDto = {
   alternatives: Array<{ action: string; method: string }>
   /** Why one-click consent is not offered: APP_NOT_CONFIGURED, APP_NOT_APPROVED, … */
   delegatedUnavailable?: string
+  /** Restricted owner-only pre-publication Bitrix24 test, never a public app approval. */
+  testOnly?: boolean
+  /** Canonical portal of the test app. */
+  testPortal?: string
   /** The granted access also allows writing to the system; shown before consent. */
   writeAccess: boolean
   dataClass: 'business' | 'personal' | 'financial' | 'health'
