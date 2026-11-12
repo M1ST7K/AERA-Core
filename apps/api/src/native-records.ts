@@ -113,62 +113,98 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
   }
 
   /**
-   * Calls for one deal's feed, the way amoCRM and Pipedrive show them: calls logged against the
-   * deal itself plus calls to or from its client's phone over the last year.
+   * Calls for one record's feed, the way amoCRM and Pipedrive show them, over the last year:
+   * calls logged against the record itself plus calls with the phone that belongs to it. A deal
+   * uses its client's phone, a contact its own, a company the phones of its people.
    */
-  app.get('/workspaces/:workspaceId/records/deals/:id/calls', async (c) => {
-    const access = await gate(c, 'records.read')
-    if (!workspaceRoleHasPermission(access.role, 'sales.read')) return c.json({ items: [] })
-    const id = c.req.param('id')
-    let detail: NativeRecordsResult
-    try {
-      detail = await deps.records.run(
-        access.workspaceId,
-        { type: 'get', object: 'deal', id },
-        contextFor(c, access, { idempotent: false, body: null }),
+  const CALL_OWNERS = { deals: 'deal', contacts: 'contact', companies: 'company' } as const
+  for (const [collection, object] of Object.entries(CALL_OWNERS)) {
+    app.get(`/workspaces/:workspaceId/records/${collection}/:id/calls`, async (c) => {
+      const access = await gate(c, 'records.read')
+      if (!workspaceRoleHasPermission(access.role, 'sales.read')) return c.json({ items: [] })
+      const id = c.req.param('id')
+      const ctx = contextFor(c, access, { idempotent: false, body: null })
+      const read = async (command: NativeCommand) => {
+        try {
+          return (await deps.records.run(access.workspaceId, command, ctx)).body as Record<
+            string,
+            unknown
+          >
+        } catch (error) {
+          if (error instanceof NativeRecordFailure) throw httpFailure(error)
+          throw error
+        }
+      }
+      const detail = await read({ type: 'get', object, id })
+      const phones: unknown[] = []
+      if (object === 'deal') {
+        const linked = detail.linked as { contact?: { phone?: unknown } | null } | undefined
+        phones.push(linked?.contact?.phone)
+      } else if (object === 'contact') {
+        phones.push(detail.phone)
+      } else {
+        const people = await read({
+          type: 'list',
+          object: 'contact',
+          query: {
+            limit: 100,
+            cursor: null,
+            sort: null,
+            q: '',
+            ownerId: null,
+            pipelineId: null,
+            stageId: null,
+            companyId: id,
+            contactId: null,
+            tag: null,
+            archived: null,
+            deleted: false,
+            viewId: null,
+          },
+        })
+        for (const row of (people.items as Array<{ phone?: unknown }> | undefined) ?? [])
+          phones.push(row.phone)
+      }
+      const phoneKeys = new Set(
+        phones.map((phone) => normalizePhone(phone ?? null)).filter((key) => key !== null),
       )
-    } catch (error) {
-      if (error instanceof NativeRecordFailure) throw httpFailure(error)
-      throw error
-    }
-    const linked = (detail.body as { linked?: { contact?: { phone?: unknown } | null } }).linked
-    const phoneKey = normalizePhone(linked?.contact?.phone ?? null)
-    const since = new Date(now().getTime() - 365 * 86_400_000).toISOString()
-    const repo = await deps.store.forWorkspace(access.workspaceId)
-    const documents = await repo.runSales((writer) =>
-      listAll(writer, {
-        kind: 'call',
-        status: null,
-        ownerId: null,
-        subjectType: null,
-        subjectId: null,
-        q: null,
-        periodStart: since,
-        periodEnd: null,
-        cursor: null,
-        limit: 50,
-      }),
-    )
-    const items = documents
-      .flatMap((doc) => (doc.kind === 'call' ? [doc] : []))
-      .filter(
-        (doc) =>
-          (doc.subjectType === 'deal' && doc.subjectId === id) ||
-          (phoneKey !== null && doc.phoneKey === phoneKey),
+      const since = new Date(now().getTime() - 365 * 86_400_000).toISOString()
+      const repo = await deps.store.forWorkspace(access.workspaceId)
+      const documents = await repo.runSales((writer) =>
+        listAll(writer, {
+          kind: 'call',
+          status: null,
+          ownerId: null,
+          subjectType: null,
+          subjectId: null,
+          q: null,
+          periodStart: since,
+          periodEnd: null,
+          cursor: null,
+          limit: 50,
+        }),
       )
-      .sort((a, b) => (b.occurredAt ?? '').localeCompare(a.occurredAt ?? ''))
-      .slice(0, 50)
-      .map((doc) => ({
-        id: doc.id,
-        direction: doc.direction,
-        outcome: doc.outcome,
-        durationSeconds: doc.durationSeconds,
-        occurredAt: doc.occurredAt,
-        ownerId: doc.ownerId,
-        source: doc.source,
-      }))
-    return c.json({ items })
-  })
+      const items = documents
+        .flatMap((doc) => (doc.kind === 'call' ? [doc] : []))
+        .filter(
+          (doc) =>
+            (doc.subjectType === object && doc.subjectId === id) ||
+            (doc.phoneKey !== null && phoneKeys.has(doc.phoneKey)),
+        )
+        .sort((a, b) => (b.occurredAt ?? '').localeCompare(a.occurredAt ?? ''))
+        .slice(0, 50)
+        .map((doc) => ({
+          id: doc.id,
+          direction: doc.direction,
+          outcome: doc.outcome,
+          durationSeconds: doc.durationSeconds,
+          occurredAt: doc.occurredAt,
+          ownerId: doc.ownerId,
+          source: doc.source,
+        }))
+      return c.json({ items })
+    })
+  }
 
   for (const [collection, object] of Object.entries(OBJECTS) as Array<
     [keyof typeof OBJECTS, NativeObject]

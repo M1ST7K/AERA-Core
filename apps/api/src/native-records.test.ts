@@ -151,10 +151,16 @@ describe('native records', () => {
         stages: [{ name: 'New', position: 0 }],
       })
     ).json()) as { id: string; stages: Array<{ id: string }> }
+    const company = (await (
+      await call('POST', '/records/companies', { name: 'Callers Inc' })
+    ).json()) as {
+      id: string
+    }
     const contact = (await (
       await call('POST', '/records/contacts', {
         displayName: 'Caller',
         phone: '+7 (999) 123-45-67',
+        companyId: company.id,
       })
     ).json()) as { id: string }
     const deal = (await (
@@ -192,6 +198,16 @@ describe('native records', () => {
     }
     expect(listed.items.map((item) => item.direction).sort()).toEqual(['inbound', 'outbound'])
     expect((await call('GET', '/records/deals/deal_missing/calls')).status).toBe(404)
+    // A contact sees calls with its own phone; a company those with its people's phones.
+    for (const path of [
+      `/records/contacts/${contact.id}/calls`,
+      `/records/companies/${company.id}/calls`,
+    ]) {
+      const rows = (await (await call('GET', path)).json()) as {
+        items: Array<{ direction: string }>
+      }
+      expect(rows.items.map((item) => item.direction)).toEqual(['inbound'])
+    }
   })
 
   it('keeps a stage kind and a lost reason only while the deal is lost', async () => {
