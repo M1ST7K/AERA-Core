@@ -12,7 +12,7 @@ const installed = {
     application_token: 'application-token-example-long',
     access_token: installerAccessToken,
     refresh_token: 'refresh-token-employee-long',
-    expires_in: 3600,
+    expires_in: '3600',
     scope: 'crm,user',
   },
   data: {},
@@ -21,9 +21,11 @@ const system = {
   event: 'ONAPPUSERREADY',
   auth: installed.auth,
   data: {
+    member_id: installed.auth.member_id,
+    client_endpoint: 'https://' + portal + '/rest/',
     access_token: 'system-user-access-token-long',
     refresh_token: 'system-user-refresh-token-long',
-    expires_in: 3600,
+    expires_in: '3600',
     scope: 'crm,user',
   },
 }
@@ -49,6 +51,11 @@ describe('Bitrix24 REST-only installation attestation', () => {
       { ...installed, auth: { ...installed.auth, application_token: '' } },
       { ...installed, auth: { ...installed.auth, scope: 'crm,*' } },
       { ...system, data: {} },
+      { ...system, data: { ...system.data, member_id: 'other_account_1234567890' } },
+      { ...system, data: { ...system.data, client_endpoint: 'https://attacker.invalid/rest/' } },
+      { ...installed, auth: { ...installed.auth, expires_in: '0' } },
+      { ...installed, auth: { ...installed.auth, expires_in: '3600s' } },
+      { ...installed, auth: { ...installed.auth, expires_in: '9999999999999' } },
       { ...installed, event: 'ONAPPUNINSTALL' },
     ]
     for (const payload of invalid)
