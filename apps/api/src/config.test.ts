@@ -127,3 +127,38 @@ describe('production Google Analytics OAuth config', () => {
     )
   })
 })
+
+describe('Bitrix24 unpublished-app sandbox config', () => {
+  const oauth = {
+    AERA_OAUTH_STATE_SECRET: 's'.repeat(40),
+    BITRIX24_CLIENT_ID: 'app.test',
+    BITRIX24_CLIENT_SECRET: 'test-secret',
+    BITRIX24_REDIRECT_URI: 'https://aera-platform.ru/api/connect/callback/bitrix24',
+  }
+  const pair = {
+    BITRIX24_TEST_PORTAL: 'acme.bitrix24.ru',
+    BITRIX24_TEST_WORKSPACE_ID: 'c367029b-12c0-4a5a-bab9-3117619945b5',
+  }
+
+  it('loads only a complete, canonical portal and workspace allowlist', () => {
+    const config = loadApiConfig({ ...BASE, ...oauth, ...pair })
+    expect(config.oauth?.bitrix24Sandbox).toEqual({
+      portal: pair.BITRIX24_TEST_PORTAL,
+      workspaceId: pair.BITRIX24_TEST_WORKSPACE_ID,
+    })
+    expect(loadApiConfig({ ...BASE, ...oauth }).oauth?.bitrix24Sandbox).toBeUndefined()
+  })
+
+  it('rejects missing client, partial allowlist, URL and invalid workspace', () => {
+    expect(() => loadApiConfig({ ...BASE, ...oauth, BITRIX24_TEST_PORTAL: pair.BITRIX24_TEST_PORTAL }))
+      .toThrow('must be set together')
+    expect(() => loadApiConfig({ ...BASE, ...oauth, BITRIX24_TEST_WORKSPACE_ID: pair.BITRIX24_TEST_WORKSPACE_ID }))
+      .toThrow('must be set together')
+    expect(() => loadApiConfig({ ...BASE, ...oauth, ...pair, BITRIX24_TEST_PORTAL: 'https://acme.bitrix24.ru' }))
+      .toThrow('requires a configured client')
+    expect(() => loadApiConfig({ ...BASE, ...oauth, ...pair, BITRIX24_TEST_WORKSPACE_ID: 'admin' }))
+      .toThrow('requires a configured client')
+    expect(() => loadApiConfig({ ...BASE, AERA_OAUTH_STATE_SECRET: 's'.repeat(40), ...pair }))
+      .toThrow('requires a configured client')
+  })
+})
