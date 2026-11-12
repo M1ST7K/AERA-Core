@@ -13,6 +13,7 @@ import type { TenantStore } from '@aera/ingestion'
 import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { ApiApp } from './app'
 import { answerWorkspaceQuestion } from './ask-aera'
+import { answerChannelQuestion, modelTextToPlain, type AskChannelModel } from './ask-aera-channel'
 import { bearer, HttpError } from './http'
 import type { MaxRuntimeConfig } from './max-config'
 import { registerMaxMiniAppRoutes } from './max-miniapp'
@@ -156,6 +157,8 @@ export type MaxRouteDeps = {
   now?: () => Date
   isFrozen?: (workspaceId: string) => Promise<boolean>
   aiRequests?: AiRequestMeter
+  /** The model for answers, as in the cabinet's Ask. */
+  askModel?: AskChannelModel
   sendText?: (chatId: string, text: string) => Promise<DeliveryResult>
 }
 
@@ -304,15 +307,40 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
       return
     }
 
-    const outcome = await answerWorkspaceQuestion({
-      repo,
-      message: query,
-      locale: activeAccount.language,
-      at: now(),
-      ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
-      ...(deps.isFrozen ? { frozen: await deps.isFrozen(activeAccount.workspaceId) } : {}),
-      actorId: activeAccount.userId,
-    })
+    const frozen = deps.isFrozen ? await deps.isFrozen(activeAccount.workspaceId) : false
+    const role = memberships.find(
+      (item) => item.workspaceId === activeAccount.workspaceId && item.status === 'active',
+    )?.role
+    // Same as Ask in the cabinet: the model answers from all imported data (12.11.2026).
+    const channel =
+      deps.askModel && deps.aiRequests
+        ? await answerChannelQuestion({
+            model: deps.askModel,
+            repo,
+            message: query,
+            locale: activeAccount.language,
+            at: now(),
+            actorId: activeAccount.userId,
+            ...(role ? { actorRole: role } : {}),
+            aiRequests: deps.aiRequests,
+            frozen,
+          })
+        : null
+    if (channel?.kind === 'model') {
+      await reply(chatId, modelTextToPlain(channel.text))
+      return
+    }
+    const outcome =
+      channel?.outcome ??
+      (await answerWorkspaceQuestion({
+        repo,
+        message: query,
+        locale: activeAccount.language,
+        at: now(),
+        ...(deps.aiRequests ? { aiRequests: deps.aiRequests } : {}),
+        ...(deps.isFrozen ? { frozen } : {}),
+        actorId: activeAccount.userId,
+      }))
     if (outcome.state === 'answered') {
       await reply(chatId, outcome.response.answer)
     } else if (outcome.state === 'limit' || outcome.state === 'frozen') {

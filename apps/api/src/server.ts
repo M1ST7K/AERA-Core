@@ -38,6 +38,7 @@ import { registerAmmaAgentRoutes } from './amma-agent-routes'
 import { registerApiKeyRoutes } from './api-key-routes'
 import { registerAskAeraVoiceRoutes } from './ask-aera-voice'
 import { WorkspaceApiKeyService } from './api-keys'
+import type { AskChannelModel } from './ask-aera-channel'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
 import { inboxWebhookOrigin } from './inbox-config'
 import {
@@ -119,6 +120,7 @@ let machineAiRequests: AiRequestMeter | undefined
 let machineIsFrozen: ((workspaceId: string) => Promise<boolean>) | undefined
 let machineRequireWriteAccess: ((workspaceId: string) => Promise<void>) | undefined
 let maxStore: MaxStore
+let askModel: AskChannelModel | undefined
 let noticeStore: NotificationStore | undefined
 
 if (config.mode === 'production') {
@@ -139,6 +141,7 @@ if (config.mode === 'production') {
   auth = ctx.auth
   runtime = ctx.runtime
   close = ctx.close
+  askModel = ctx.askModel
   const machineDb = createPostgresDb(config.production.databaseUrl)
   closeMachineDb = machineDb.close
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
@@ -385,6 +388,7 @@ registerMaxRoutes(app, {
   ...(maxConfig ? { config: maxConfig } : {}),
   ...(machineIsFrozen ? { isFrozen: machineIsFrozen } : {}),
   ...(machineAiRequests ? { aiRequests: machineAiRequests } : {}),
+  ...(askModel ? { askModel } : {}),
 })
 if (noticeStore) registerNoticeChannelRoutes(app, { auth, store: noticeStore })
 registerPasswordResetRoutes(app, {

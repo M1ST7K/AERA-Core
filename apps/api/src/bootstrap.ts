@@ -134,6 +134,7 @@ import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
 import { registerServiceDeskRoutes, type ServiceDeskRouteDeps } from './service-desk'
 import { cloudRuFoundationModelsConfigFromEnv } from './gigachat'
+import type { AskChannelModel } from './ask-aera-channel'
 import { cloudRuTicketClassifier } from './service-desk-classify'
 import { applyAcceptedQuoteToDeal } from './quote-deal'
 import { CloudPaymentsClient, type CloudPaymentsConfig } from './cloudpayments'
@@ -143,7 +144,7 @@ import {
   ResendVerificationMailer,
   SmtpVerificationMailer,
 } from './email'
-import { registerEffectiveEntitlementRoutes } from './effective-entitlements'
+import { recordChannelAskSpend, registerEffectiveEntitlementRoutes } from './effective-entitlements'
 import { readAskRestResource } from './ask-aera-source-native'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerPlatformRoutes } from './platform'
@@ -790,6 +791,17 @@ export async function bootstrapProductionApi(
   })
   const inviteTransport = options.inviteTransport ?? loginAlertTransport
   const profiles = new DrizzleProfileDirectory(pg.db)
+  const askCloudRu = cloudRuFoundationModelsConfigFromEnv(process.env)
+  // Telegram and MAX answer with the model like the cabinet's Ask (user decision 12.11.2026).
+  const askModel: AskChannelModel | undefined = askCloudRu
+    ? {
+        cloudRu: askCloudRu,
+        ...(moyskladArchive ? { productReader: moyskladArchive } : {}),
+        crmReader: crm,
+        ownerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
+        onUsage: recordChannelAskSpend,
+      }
+    : undefined
   registerSyncedRecordRoutes(app, { auth, store })
   registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
   registerTeamRoutes(app, {
@@ -1168,6 +1180,7 @@ export async function bootstrapProductionApi(
       config: options.telegram,
       now,
       aiRequests,
+      ...(askModel ? { askModel } : {}),
       isFrozen,
       callTask: telegramCallTask(runtime.store, crm, now),
     })
@@ -1205,6 +1218,7 @@ export async function bootstrapProductionApi(
     auth,
     registry,
     liveCalls,
+    askModel,
     close: async () => {
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()

@@ -83,6 +83,28 @@ export function configureEffectiveEntitlementAiSpend(spend: AiSpendLedger | unde
   configuredAiSpend = spend
 }
 
+/** Ask spend for chat channels (Telegram, MAX) on the configured ledger; never fails an answer. */
+export const recordChannelAskSpend = (workspaceId: string, at: Date) => (usage: LlmUsage) => {
+  if (!configuredAiSpend) return
+  void configuredAiSpend
+    .record({
+      id: `ask:${randomUUID()}`,
+      workspaceId,
+      kind: 'ask',
+      subjectId: null,
+      promptTokens: usage.promptTokens,
+      completionTokens: usage.completionTokens,
+      audioMs: null,
+      at: at.toISOString(),
+    })
+    .catch((error: unknown) =>
+      console.error(
+        '[ai-spend] ask record failed:',
+        error instanceof Error ? error.message : 'unknown',
+      ),
+    )
+}
+
 export type EffectiveEntitlementRouteDeps = {
   auth: AuthService
   store: TenantStore
