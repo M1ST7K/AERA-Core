@@ -67,7 +67,7 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
   const expiresRaw = source?.['expires_in']
   // Real Bitrix events come as application/x-www-form-urlencoded; expires_in is a
   // decimal string even though the REST documentation labels it an integer.
-  const expiresIn = typeof expiresRaw === 'string' && /^[1-9]\\d{1,5}$/.test(expiresRaw)
+  const expiresIn = typeof expiresRaw === 'string' && /^[1-9]\d{1,5}$/.test(expiresRaw)
     ? Number(expiresRaw)
     : expiresRaw
   const scopes = source?.['scope']
