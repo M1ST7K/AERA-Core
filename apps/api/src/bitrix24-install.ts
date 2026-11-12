@@ -103,31 +103,35 @@ function sameSecret(a: string, b: string): boolean {
 }
 
 /**
- * If an application token for this member_id exists, it MUST match. On first install
- * do a live call to profile using the installer token (from auth), never the unproven
- * ONAPPUSERREADY system-user credential. Trusted fixed cloud portal, no redirects.
+ * Official installation attestation:
+ * https://apidocs.bitrix24.ru/settings/app-installation/mass-market-apps/installation-callback.html
+ * Existing application_token equality is sufficient; a missing or CHANGED token
+ * (e.g. reinstall/update) requires an app.info request to the *fixed* OAuth server.
+ * NEVER call an auth/client_endpoint supplied by the callback.
  *
- * Token and proof must be written atomically by the caller. A successful profile
- * check does not confer any AERA workspace ownership.
+ * The caller must derive expectedClientId from its own protected server config and
+ * atomically store (memberId, applicationToken, grants) after successful attestation.
+ * A successful app.info does not authorize any AERA workspace by itself.
  */
 export async function attestBitrixInstall(
   input: BitrixInstallProof,
+  expectedClientId: string,
   savedApplicationToken: string | null,
   verifier: BitrixInstallVerifier = fetch,
 ): Promise<void> {
-  const portal = normalizeHost(input.portal)
-  if (!MEMBER.test(input.memberId) ||
-      !APPLICATION_TOKEN.test(input.applicationToken) ||
-      !TOKEN.test(input.installerAccessToken))
-    return invalid()
-  if (savedApplicationToken !== null) {
-    if (!sameSecret(input.applicationToken, savedApplicationToken))
-      throw new BitrixInstallError('BITRIX_INSTALL_TOKEN_MISMATCH')
+  normalizeHost(input.portal)
+  if (
+    !MEMBER.test(input.memberId) ||
+    !APPLICATION_TOKEN.test(input.applicationToken) ||
+    !TOKEN.test(input.installerAccessToken) ||
+    !/^[A-Za-z0-9._-]{4,256}$/.test(expectedClientId)
+  ) return invalid()
+  if (savedApplicationToken !== null && sameSecret(input.applicationToken, savedApplicationToken))
     return
-  }
+
   let verified = false
   try {
-    const response = await verifier(new Request('https://' + portal + '/rest/profile', {
+    const response = await verifier(new Request('https://oauth.bitrix24.tech/rest/app.info', {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: new URLSearchParams({ auth: input.installerAccessToken }).toString(),
@@ -135,15 +139,15 @@ export async function attestBitrixInstall(
       redirect: 'error',
     }))
     if (response.status === 200 && Number(response.headers.get('content-length') ?? '0') <= 32_768) {
-      const body: unknown = await response.json()
-      const result = object(object(body)?.['result'])
-      verified = result !== null && (
-        (typeof result['ID'] === 'string' && /^\d+$/.test(result['ID'])) ||
-        (typeof result['ID'] === 'number' && Number.isSafeInteger(result['ID']) && result['ID'] > 0)
-      )
+      const raw: unknown = await response.json()
+      const result = object(object(raw)?.['result'])
+      const install = object(result?.['install'])
+      verified =
+        result?.['client_id'] === expectedClientId &&
+        install?.['member_id'] === input.memberId
     }
   } catch {
-    // No exception payload or provider token is ever logged.
+    // No exception payload, tokens or app identifiers in logs.
   }
   if (!verified) throw new BitrixInstallError('BITRIX_INSTALL_UNVERIFIED')
 }
