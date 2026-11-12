@@ -58,14 +58,20 @@ function isReadOnlyPermissions(value: unknown, depth = 0): boolean {
   const entries = Object.entries(permissions)
   if (entries.length === 0 || entries.length > 256) return false
   for (const [key, raw] of entries) {
+    // Never accept a future/unknown privilege simply because its value is "ALL".
+    // Preserve safe deny-only flags; reject prototype properties at any nesting.
+    if (!/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(key) ||
+        key === 'constructor' || key === 'prototype') return false
     if (/^(?:create|update|delete|remove|edit|admin|approve|write|modify|post|put|patch)$/i.test(key)) {
       if (raw !== false && raw !== null && raw !== 'NONE' && raw !== 'NO') return false
       continue
     }
     if (typeof raw === 'boolean') {
-      if (raw && !/^(?:view|read|list|viewDashboard|viewAudit)$/i.test(key)) return false
+      if (raw && !/^(?:view|read|list)(?:[A-Z][A-Za-z0-9]*)?$/.test(key)) return false
     } else if (typeof raw === 'string') {
-      if (!['ALL', 'OWN', 'NONE', 'NO'].includes(raw.toUpperCase())) return false
+      // The provider documents ALL/OWN/NONE on view permission leaves only.
+      if (!/^(?:view|read|list)(?:[A-Z][A-Za-z0-9]*)?$/.test(key) ||
+          !['ALL', 'OWN', 'NONE', 'NO'].includes(raw.toUpperCase())) return false
     } else if (!isReadOnlyPermissions(raw, depth + 1)) {
       return false
     }
