@@ -47,7 +47,20 @@ const bitrixConnection = (): Connection => {
     id: 'conn_b24',
     providerKey: 'rest-api',
     workspaceId: 'ws_a',
-    config: parsed.value as unknown as Record<string, unknown>,
+    config: {
+      ...(parsed.value as unknown as Record<string, unknown>),
+      pipelineCatalog: [
+        {
+          id: '1',
+          name: 'Продажи',
+          stages: [
+            { id: 'PREPARATION', name: 'Подготовка', order: 20 },
+            { id: 'NEW', name: 'Новая', order: 10 },
+          ],
+        },
+        { id: 'default', name: 'Общая', stages: [{ id: 'NEW', name: 'Новая', order: 10 }] },
+      ],
+    },
     health: { status: 'healthy' },
   } as unknown as Connection
 }
@@ -56,12 +69,34 @@ const amoConnection = (): Connection =>
     id: 'conn_amo',
     providerKey: 'amocrm',
     workspaceId: 'ws_a',
-    config: { subdomain: 'acme', zone: 'amocrm.ru', currency: 'RUB' },
+    config: {
+      subdomain: 'acme',
+      zone: 'amocrm.ru',
+      currency: 'RUB',
+      pipelineCatalog: [
+        {
+          id: '10',
+          name: 'Воронка',
+          order: 0,
+          stages: [
+            { id: '100', name: 'Первичный контакт', order: 0 },
+            { id: '101', name: 'Переговоры', order: 1 },
+          ],
+        },
+        { id: '11', name: 'Другая', order: 1, stages: [{ id: '110', name: 'Новая', order: 0 }] },
+      ],
+    },
     health: { status: 'healthy' },
   }) as unknown as Connection
 
 type Bitrix = {
-  deal: { ID: string; ASSIGNED_BY_ID: string; DATE_MODIFY: string }
+  deal: {
+    ID: string
+    ASSIGNED_BY_ID: string
+    DATE_MODIFY: string
+    CATEGORY_ID: string
+    STAGE_ID: string
+  }
   scopes: string[]
   updateStatus?: number
   users?: Record<string, 'Y' | 'N'>
@@ -95,7 +130,13 @@ async function setup(
   let clock = AT
   const now = () => new Date(clock)
   const bitrix: Bitrix = {
-    deal: { ID: '42', ASSIGNED_BY_ID: '7', DATE_MODIFY: '2026-11-06T10:00:00+03:00' },
+    deal: {
+      ID: '42',
+      ASSIGNED_BY_ID: '7',
+      DATE_MODIFY: '2026-11-06T10:00:00+03:00',
+      CATEGORY_ID: '1',
+      STAGE_ID: 'C1:NEW',
+    },
     scopes: ['crm', 'user'],
     users: { '7': 'Y', '9': 'Y', '11': 'N' },
     ...options.bitrix,
@@ -138,7 +179,10 @@ async function setup(
         const fields = (body?.['fields'] ?? {}) as Record<string, unknown>
         bitrix.deal = {
           ...bitrix.deal,
-          ASSIGNED_BY_ID: String(fields['ASSIGNED_BY_ID']),
+          ...(fields['ASSIGNED_BY_ID'] !== undefined
+            ? { ASSIGNED_BY_ID: String(fields['ASSIGNED_BY_ID']) }
+            : {}),
+          ...(typeof fields['STAGE_ID'] === 'string' ? { STAGE_ID: fields['STAGE_ID'] } : {}),
           DATE_MODIFY: '2026-11-06T12:00:05+03:00',
         }
         return ok(true)
@@ -154,14 +198,20 @@ async function setup(
 
   const amoCalls: AmoRequest[] = []
   const amoTasks = new Map<string, { entity_id: number; entity_type: string }>()
+  const amoLead = { pipeline_id: 10, status_id: 100, updated_at: 1_762_400_000 }
   const amoTransport = async (request: AmoRequest): Promise<AmoResponse> => {
     amoCalls.push(request)
     const path = new URL(request.url).pathname
+    if (path === '/api/v4/leads/77' && request.method === 'PATCH') {
+      const patch = JSON.parse(request.body ?? '{}') as { status_id: number; pipeline_id: number }
+      Object.assign(amoLead, patch, { updated_at: amoLead.updated_at + 5 })
+      return { status: 200, headers: {}, body: { id: 77 } }
+    }
     if (path === '/api/v4/leads/77')
       return {
         status: 200,
         headers: {},
-        body: { id: 77, responsible_user_id: 3, updated_at: 1_762_400_000 },
+        body: { id: 77, responsible_user_id: 3, ...amoLead },
       }
     if (path === '/api/v4/users/5')
       return { status: 200, headers: {}, body: { id: 5, rights: { is_active: true } } }
@@ -268,6 +318,86 @@ const writes = (calls: Array<{ path: string }>) =>
   )
 
 describe('Core #348 reviewed CRM actions', { timeout: 60_000 }, () => {
+  it('moves a deal to another stage of its pipeline, in Bitrix24 and amoCRM', async () => {
+    const t = await setup()
+    const caps = await t.call(
+      'GET',
+      '/workspaces/ws_a/crm-actions/capabilities?connectionId=conn_b24',
+    )
+    expect(caps.body['kinds']).toContain('change_stage')
+    const pipelines = await t.call(
+      'GET',
+      '/workspaces/ws_a/crm-actions/pipelines?connectionId=conn_b24',
+    )
+    expect(pipelines.body['items']).toEqual([
+      {
+        id: '1',
+        name: 'Продажи',
+        stages: [
+          { id: 'NEW', name: 'Новая', state: null },
+          { id: 'PREPARATION', name: 'Подготовка', state: null },
+        ],
+      },
+      { id: 'default', name: 'Общая', stages: [{ id: 'NEW', name: 'Новая', state: null }] },
+    ])
+
+    const move = { kind: 'change_stage', dealId: '42', pipelineId: '1', stageId: 'PREPARATION' }
+    const preview = await t.call('POST', '/workspaces/ws_a/crm-actions/preview', {
+      connectionId: 'conn_b24',
+      action: move,
+    })
+    expect(preview.status).toBe(200)
+    expect(preview.body['changes']).toEqual([
+      { field: 'deal.stage', before: 'NEW', after: 'PREPARATION' },
+    ])
+    expect(writes(t.bitrixCalls)).toHaveLength(0)
+    const confirm = await t.call(
+      'POST',
+      `/workspaces/ws_a/crm-actions/${preview.body['proposalId']}/confirm`,
+      { exactPayloadHash: preview.body['exactPayloadHash'], action: move },
+    )
+    expect(confirm.body).toMatchObject({ status: 'succeeded', verified: true })
+    expect(writes(t.bitrixCalls).map((c) => c.body)).toEqual([
+      { id: 42, fields: { STAGE_ID: 'C1:PREPARATION' } },
+    ])
+
+    // Unknown stage, another pipeline, or the stage it is already on: refused before any write.
+    for (const action of [
+      { ...move, stageId: 'WON' },
+      { ...move, pipelineId: 'default', stageId: 'NEW' },
+      move,
+    ]) {
+      const refused = await t.call('POST', '/workspaces/ws_a/crm-actions/preview', {
+        connectionId: 'conn_b24',
+        action,
+      })
+      expect(refused.status).toBe(409)
+    }
+    expect(
+      (
+        await t.call('POST', '/workspaces/ws_a/crm-actions/preview', {
+          connectionId: 'conn_b24',
+          action: { ...move, stageId: 'C1:NEW' },
+        })
+      ).status,
+    ).toBe(422)
+
+    const amo = { kind: 'change_stage', dealId: '77', pipelineId: '10', stageId: '101' }
+    const amoPreview = await t.call('POST', '/workspaces/ws_a/crm-actions/preview', {
+      connectionId: 'conn_amo',
+      action: amo,
+    })
+    expect(amoPreview.status).toBe(200)
+    const amoConfirm = await t.call(
+      'POST',
+      `/workspaces/ws_a/crm-actions/${amoPreview.body['proposalId']}/confirm`,
+      { exactPayloadHash: amoPreview.body['exactPayloadHash'], action: amo },
+    )
+    expect(amoConfirm.body).toMatchObject({ status: 'succeeded', verified: true })
+    const patches = t.amoCalls.filter((c) => c.method === 'PATCH')
+    expect(patches.map((c) => JSON.parse(c.body!))).toEqual([{ status_id: 101, pipeline_id: 10 }])
+  })
+
   it('Bitrix24: preview writes nothing, confirm sends exactly one update and reads it back', async () => {
     const t = await setup()
     const preview = await t.call('POST', '/workspaces/ws_a/crm-actions/preview', {
