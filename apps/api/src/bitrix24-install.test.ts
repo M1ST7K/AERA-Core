@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { attestBitrixInstall, parseBitrixInstallEvent, BitrixInstallError } from './bitrix24-install'
 
 const portal = 'b24-ncybzo.bitrix24.ru'
+const clientId = 'app.test-id'
 const installerAccessToken = 'installer-access-token-not-real'
 const installed = {
   event: 'ONAPPINSTALL',
@@ -54,7 +55,7 @@ describe('Bitrix24 REST-only installation attestation', () => {
       expect(() => parseBitrixInstallEvent(payload, portal)).toThrow(BitrixInstallError)
   })
 
-  it('probes only the official portal profile with installer token for first installation', async () => {
+  it('attests first install only through fixed OAuth server app.info with trusted identity', async () => {
     let called = 0
     const proof = {
       portal,
@@ -62,14 +63,14 @@ describe('Bitrix24 REST-only installation attestation', () => {
       applicationToken: installed.auth.application_token,
       installerAccessToken,
     }
-    await expect(attestBitrixInstall(proof, null, async request => {
+    await expect(attestBitrixInstall(proof, clientId, null, async request => {
       called += 1
-      expect(request.url).toBe('https://' + portal + '/rest/profile')
+      expect(request.url).toBe('https://oauth.bitrix24.tech/rest/app.info')
       expect(request.method).toBe('POST')
       expect(request.redirect).toBe('error')
       expect(await request.text()).toBe(new URLSearchParams({ auth: installerAccessToken }).toString())
       expect(request.headers.get('content-type')).toBe('application/x-www-form-urlencoded')
-      return Response.json({ result: { ID: '1', NAME: 'Test' } })
+      return Response.json({ result: { client_id: clientId, install: { member_id: proof.memberId } } })
     })).resolves.toBeUndefined()
     expect(called).toBe(1)
   })
@@ -81,12 +82,12 @@ describe('Bitrix24 REST-only installation attestation', () => {
       applicationToken: installed.auth.application_token,
       installerAccessToken,
     }
-    await expect(attestBitrixInstall(proof, null, async () => Response.json({
+    await expect(attestBitrixInstall(proof, clientId, null, async () => Response.json({
       error: 'INVALID_CREDENTIALS',
     }))).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
-    await expect(attestBitrixInstall(proof, null, async () => new Response('error', { status: 403 })))
+    await expect(attestBitrixInstall(proof, clientId, null, async () => new Response('error', { status: 403 })))
       .rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
-    await expect(attestBitrixInstall({ ...proof, portal: '169.254.169.254' }, null, async () => {
+    await expect(attestBitrixInstall({ ...proof, portal: '169.254.169.254' }, clientId, null, async () => {
       throw new Error('should not call transport')
     })).rejects.toMatchObject({ code: 'BITRIX_INSTALL_INVALID' })
   })
@@ -98,10 +99,19 @@ describe('Bitrix24 REST-only installation attestation', () => {
       applicationToken: installed.auth.application_token,
       installerAccessToken,
     }
-    await expect(attestBitrixInstall(proof, proof.applicationToken, async () => {
+    await expect(attestBitrixInstall(proof, clientId, proof.applicationToken, async () => {
       throw new Error('should not probe')
     })).resolves.toBeUndefined()
-    await expect(attestBitrixInstall(proof, 'different-application-token-long'))
-      .rejects.toMatchObject({ code: 'BITRIX_INSTALL_TOKEN_MISMATCH' })
+    await expect(attestBitrixInstall(proof, clientId, 'rotated-app-token-example', async () =>
+      Response.json({ result: { client_id: clientId, install: { member_id: proof.memberId } } }),
+    )).resolves.toBeUndefined()
+    await expect(attestBitrixInstall(proof, clientId, null, async () =>
+      Response.json({ result: { client_id: 'some-other-app', install: { member_id: proof.memberId } } }),
+    )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
+    await expect(attestBitrixInstall(proof, clientId, null, async () =>
+      Response.json({ result: { client_id: clientId, install: { member_id: 'another-tenant' } } }),
+    )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
+    await expect(attestBitrixInstall(proof, clientId, 'different-application-token-long', async () => Response.json({ error: 'UNVERIFIED' })))
+      .rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
   })
 })
