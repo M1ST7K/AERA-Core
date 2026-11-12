@@ -903,6 +903,30 @@ function detail(state: NativeRecordsState, object: NativeObject, id: string) {
         )
       : [],
     ...(object === 'pipeline' ? { stages: stagesOf(state, id) } : {}),
+    ...(object === 'deal' ? { linked: dealLinks(state, id) } : {}),
+  }
+}
+
+/** The deal card's client and company side panel: how to reach them, without a second request. */
+function dealLinks(state: NativeRecordsState, id: string) {
+  const row = state.deals.find((item) => item.id === id)
+  const company = row?.companyId
+    ? state.companies.find((item) => item.id === row.companyId && !item.deletedAt)
+    : undefined
+  const contact = row?.contactId
+    ? state.contacts.find((item) => item.id === row.contactId && !item.deletedAt)
+    : undefined
+  return {
+    company: company ? { id: company.id, name: company.name, domain: company.domain } : null,
+    contact: contact
+      ? {
+          id: contact.id,
+          name: contact.displayName,
+          email: contact.email,
+          phone: contact.phone,
+          companyId: contact.companyId,
+        }
+      : null,
   }
 }
 

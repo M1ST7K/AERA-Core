@@ -144,6 +144,49 @@ describe('native records', () => {
     )
   })
 
+  it('gives the deal card its client and company without a second request', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Card',
+        stages: [{ name: 'New', position: 0 }],
+      })
+    ).json()) as { id: string; stages: Array<{ id: string }> }
+    const company = (await (
+      await call('POST', '/records/companies', { name: 'Vector', domain: 'vector.ru' })
+    ).json()) as { id: string }
+    const contact = (await (
+      await call('POST', '/records/contacts', {
+        displayName: 'Oleg',
+        email: 'oleg@vector.ru',
+        phone: '+79990000001',
+        companyId: company.id,
+      })
+    ).json()) as { id: string }
+    const deal = (await (
+      await call('POST', '/records/deals', {
+        name: 'Annual',
+        pipelineId: pipeline.id,
+        stageId: pipeline.stages[0]?.id,
+        contactId: contact.id,
+      })
+    ).json()) as { id: string; linked: unknown }
+    expect(deal.linked).toEqual({
+      company: null,
+      contact: {
+        id: contact.id,
+        name: 'Oleg',
+        email: 'oleg@vector.ru',
+        phone: '+79990000001',
+        companyId: company.id,
+      },
+    })
+    const read = await call('GET', `/records/deals/${deal.id}`, undefined, {
+      authorization: auth().authorization,
+    })
+    const body = (await read.json()) as { linked: { contact: { name: string } | null } }
+    expect(body.linked.contact?.name).toBe('Oleg')
+  })
+
   it('rejects a member write, an unconfirmed AI change, a bad owner and another workspace', async () => {
     const at = new Date().toISOString()
     await ctx.auth.store.ensureUser({
