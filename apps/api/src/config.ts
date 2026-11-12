@@ -169,9 +169,9 @@ function oauthConfig(env: Env, production: boolean): OAuthRuntimeConfig | undefi
   if (Boolean(sandboxPortal) !== Boolean(sandboxWorkspaceId))
     throw new ConfigError('BITRIX24_TEST_PORTAL and BITRIX24_TEST_WORKSPACE_ID must be set together')
   if (sandboxPortal && (parseBitrixPortal(sandboxPortal) !== sandboxPortal ||
-      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sandboxWorkspaceId) ||
+      !/^(?:ws_)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sandboxWorkspaceId) ||
       !clients.bitrix24))
-    throw new ConfigError('Bitrix24 sandbox requires a configured client, valid portal and workspace UUID')
+    throw new ConfigError('Bitrix24 sandbox requires a configured client, valid portal and ws_-prefixed workspace UUID')
   if (Object.keys(clients).length === 0 && !woocommerce) return undefined
   const stateSecret = env['AERA_OAUTH_STATE_SECRET']?.trim() ?? ''
   if (stateSecret.length < 32)
