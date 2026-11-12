@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   isDestructive,
+  unpersistedReason,
   parseWorkflowDefinition,
   planWorkflow,
   type WorkflowAction,
@@ -109,6 +110,21 @@ describe('automation action schema', () => {
         ).steps
         expect(step?.effect === 'unsupported', action.type).toBe(!action.supported)
         if (!action.supported) expect(step?.reason, action.type).toBe(action.unsupportedReason)
+      }
+    }
+  })
+
+  it('subjects match the workflows where the runtime performs the step', () => {
+    for (const action of schema.actions) {
+      const parsed = parse(sample(action))
+      if (!parsed.ok) throw new Error(action.type)
+      const value = parsed.value.elseActions[0] as WorkflowAction
+      for (const subject of ['lead', 'deal'] as const) {
+        const withRecord =
+          'record' in value ? ({ ...value, record: subject } as WorkflowAction) : value
+        expect(unpersistedReason(withRecord, subject) === null, `${action.type}/${subject}`).toBe(
+          action.subjects.includes(subject),
+        )
       }
     }
   })

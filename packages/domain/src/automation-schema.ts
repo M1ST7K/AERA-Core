@@ -65,6 +65,11 @@ export type ActionSchema = {
   requires: ActionRequirement[]
   /** What a run does with the step: execute now, wait, queue a delivery or call out. */
   effect: 'execute' | 'wait' | 'queue_delivery' | 'call_webhook'
+  /**
+   * Workflows the step can run in: a lead workflow (form, manual) or a deal workflow (record
+   * triggers). Steps with a `record` field act on that record type only in its own workflow.
+   */
+  subjects: ReadonlyArray<'lead' | 'deal'>
 }
 
 export type TriggerSchema = {
@@ -100,7 +105,10 @@ const record: ActionField = {
   supportedValues: ['lead', 'deal'],
 }
 
-type StaticAction = Omit<ActionSchema, 'supported' | 'unsupportedReason' | 'maturity'> & {
+type StaticAction = Omit<
+  ActionSchema,
+  'supported' | 'unsupportedReason' | 'maturity' | 'subjects'
+> & {
   /** Fixed reason this release cannot perform the action, whatever the configuration. */
   unavailable?: string
 }
@@ -296,6 +304,18 @@ export const DEAL_TRIGGERS: readonly AutomationTrigger[] = [
  * The editor contract. `supported: false` actions can be saved for compatibility but every run
  * fails at that step with `unsupportedReason`.
  */
+const SUBJECTS: Partial<Record<WorkflowAction['type'], ReadonlyArray<'lead' | 'deal'>>> = {
+  update_lead_field: ['lead'],
+  tag_lead: ['lead'],
+  set_lead_stage: ['lead'],
+  assign_lead: ['lead'],
+  delete_lead: ['lead'],
+  update_deal: ['deal'],
+  change_deal_stage: ['deal'],
+  change_amount: ['deal'],
+  assign_round_robin: ['deal'],
+}
+
 export function automationSchema(capabilities: DeliveryCapabilities): AutomationSchema {
   return {
     version: ACTION_SCHEMA_VERSION,
@@ -306,6 +326,7 @@ export function automationSchema(capabilities: DeliveryCapabilities): Automation
           : (unavailable ?? null)
       return {
         ...action,
+        subjects: SUBJECTS[action.type] ?? ['lead', 'deal'],
         supported: reason === null,
         unsupportedReason: reason,
         maturity: reason === null ? 'production' : 'unavailable',
