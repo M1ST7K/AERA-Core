@@ -62,6 +62,39 @@ describe('Bitrix24 REST-only installation attestation', () => {
       expect(() => parseBitrixInstallEvent(payload, portal)).toThrow(BitrixInstallError)
   })
 
+  it('preserves existing grants when Bitrix sends an install or system event without tokens', async () => {
+    const noGrant = parseBitrixInstallEvent({
+      ...installed,
+      auth: { ...installed.auth,
+        access_token: undefined, refresh_token: undefined, expires_in: undefined, scope: undefined },
+    }, portal)
+    expect(noGrant.kind).toBe('installer')
+    expect(noGrant.accessToken).toBeNull()
+    expect(noGrant.refreshToken).toBeNull()
+    expect(noGrant.expiresIn).toBeNull()
+    expect(noGrant.scope).toEqual([])
+
+    const systemNoGrant = parseBitrixInstallEvent({
+      ...system,
+      data: { member_id: installed.auth.member_id,
+        client_endpoint: 'https://' + portal + '/rest/' },
+    }, portal)
+    expect(systemNoGrant.kind).toBe('system')
+    expect(systemNoGrant.accessToken).toBeNull()
+    expect(systemNoGrant.refreshToken).toBeNull()
+
+    expect(() => parseBitrixInstallEvent({
+      ...installed,
+      auth: { ...installed.auth, refresh_token: undefined },
+    }, portal)).toThrow(BitrixInstallError)
+    await expect(attestBitrixInstall({
+      portal,
+      memberId: noGrant.memberId,
+      applicationToken: noGrant.applicationToken,
+      installerAccessToken: noGrant.installerAccessToken,
+    }, clientId, noGrant.applicationToken)).resolves.toBeUndefined()
+  })
+
   it('parses real URL-encoded nested form without prototype pollution or duplicate-key overrides', () => {
     const form = new URLSearchParams({
       event: 'ONAPPUSERREADY',
