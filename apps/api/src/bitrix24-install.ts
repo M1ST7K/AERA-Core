@@ -118,7 +118,7 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
   let normalizedExpiry: number | null = null
   let scope: string[] = []
   if (hasAny) {
-    const expiresIn = typeof expiresRaw === 'string' && /^[1-9]\\d{1,5}$/.test(expiresRaw)
+    const expiresIn = typeof expiresRaw === 'string' && /^[1-9]\d{1,5}$/.test(expiresRaw)
       ? Number(expiresRaw)
       : expiresRaw
     if (
