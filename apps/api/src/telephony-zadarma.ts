@@ -10,6 +10,7 @@ import {
   parseZadarmaNotification,
   probeZadarmaCredentials,
   ZADARMA_PROVIDER_KEY,
+  isZadarmaBrand,
   ZadarmaError,
   zadarmaCredentials,
 } from './zadarma'
@@ -28,7 +29,7 @@ function secret(value: unknown, field: string): string {
 }
 
 /**
- * Zadarma as the workspace's PBX: the owner pastes the API key and secret, AERA checks them,
+ * Zadarma (or Novofon, its Russian brand) as the workspace's PBX: the owner pastes the API key and secret, AERA checks them,
  * shows the notification address to paste into Zadarma, then logs calls and feeds the pop-up.
  */
 export function registerZadarmaRoutes(
@@ -91,7 +92,15 @@ export function registerZadarmaRoutes(
     const raw = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
     if (!raw || Array.isArray(raw))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
-    const credentials = { key: secret(raw['key'], 'key'), secret: secret(raw['secret'], 'secret') }
+    const brand = raw['brand'] === undefined ? 'novofon' : raw['brand']
+    if (!isZadarmaBrand(brand))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { brand: 'INVALID' })
+    const credentials = {
+      key: secret(raw['key'], 'key'),
+      secret: secret(raw['secret'], 'secret'),
+      brand,
+    }
+    const name = brand === 'novofon' ? 'Новофон' : 'Zadarma'
     try {
       await probeZadarmaCredentials(credentials, fetcher)
     } catch (error) {
@@ -112,6 +121,8 @@ export function registerZadarmaRoutes(
       )
       const updated: Connection = {
         ...existing,
+        displayName: name,
+        accountDescriptor: name,
         health: { ...existing.health, status: 'healthy', errorCount: 0, lastApiSuccessAt: at },
       }
       await repo.saveConnection(updated)
@@ -134,8 +145,8 @@ export function registerZadarmaRoutes(
       position: 100 + connections.length,
       providerKey: ZADARMA_PROVIDER_KEY,
       providerVersion: '1.0.0',
-      displayName: 'Zadarma',
-      accountDescriptor: 'Zadarma',
+      displayName: name,
+      accountDescriptor: name,
       category: 'sales',
       capabilities: CAPABILITIES,
       health: { status: 'healthy', errorCount: 0, lastApiSuccessAt: at },

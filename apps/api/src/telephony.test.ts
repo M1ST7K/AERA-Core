@@ -27,9 +27,10 @@ let hooks: Hono<Env>
 let ownerId: string
 let zadarmaCalls: Array<{ url: string; authorization: string }>
 const zadarmaKeys = { key: 'zd-key', secret: 'zd-secret' }
+const novofonKeys = { ...zadarmaKeys, brand: 'novofon' }
 
 const fakeMango: typeof fetch = async (input, init) => {
-  if (String(input).startsWith('https://api.zadarma.com/')) {
+  if (/^https:\/\/api\.(zadarma|novofon)\.com\//.test(String(input))) {
     const url = new URL(String(input))
     const authorization = new Headers(init?.headers).get('authorization') ?? ''
     zadarmaCalls.push({ url: String(input), authorization })
@@ -249,7 +250,8 @@ describe('telephony', () => {
         body: JSON.stringify(body),
       })
     expect((await put({ key: 'zd-key', secret: 'wrong' })).status).toBe(422)
-    const connected = await put(zadarmaKeys)
+    expect((await put({ ...zadarmaKeys, brand: 'other' })).status).toBe(400)
+    const connected = await put(novofonKeys)
     expect(connected.status).toBe(201)
     const info = (await connected.json()) as Json
     expect(info.webhookUrl).toBe(
@@ -267,6 +269,8 @@ describe('telephony', () => {
     const dialed = await call('POST', '/telephony/call', { to: '8 (916) 555-12-34' })
     expect(dialed.status).toBe(202)
     const callback = new URL(zadarmaCalls.at(-1)?.url ?? '')
+    expect(callback.host).toBe('api.novofon.com')
+    expect(info.displayName).toBe('Новофон')
     expect(callback.pathname).toBe('/v1/request/callback/')
     expect(Object.fromEntries(callback.searchParams)).toEqual({ from: '101', to: '79165551234' })
 

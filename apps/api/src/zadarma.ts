@@ -9,8 +9,16 @@ import type { MangoCallState, MangoCallSummary } from './mango-office'
 
 export const ZADARMA_PROVIDER_KEY = 'zadarma'
 export const ZADARMA_API_BASE_URL = 'https://api.zadarma.com'
+/** Novofon is Zadarma's Russian brand: the same API and signatures on its own host. */
+export const ZADARMA_HOSTS = {
+  zadarma: ZADARMA_API_BASE_URL,
+  novofon: 'https://api.novofon.com',
+} as const
+export type ZadarmaBrand = keyof typeof ZADARMA_HOSTS
+export const isZadarmaBrand = (value: unknown): value is ZadarmaBrand =>
+  value === 'zadarma' || value === 'novofon'
 
-export type ZadarmaCredentials = { key: string; secret: string }
+export type ZadarmaCredentials = { key: string; secret: string; brand?: ZadarmaBrand }
 
 export class ZadarmaError extends Error {
   constructor(readonly code: string) {
@@ -22,7 +30,7 @@ export function zadarmaCredentials(value: ConnectorCredentials): ZadarmaCredenti
   const key = typeof value['key'] === 'string' ? value['key'].trim() : ''
   const secret = typeof value['secret'] === 'string' ? value['secret'].trim() : ''
   if (!key || !secret) throw new ZadarmaError('ZADARMA_CREDENTIALS_MISSING')
-  return { key, secret }
+  return { key, secret, brand: isZadarmaBrand(value['brand']) ? value['brand'] : 'zadarma' }
 }
 
 /** Zadarma's signature: base64 of the *hex* HMAC-SHA1 (PHP `hash_hmac` default output). */
@@ -62,7 +70,8 @@ async function zadarmaGet(
   const query = zadarmaQuery(params)
   let response: Response
   try {
-    response = await fetcher(`${ZADARMA_API_BASE_URL}${method}${query ? `?${query}` : ''}`, {
+    const host = ZADARMA_HOSTS[credentials.brand ?? 'zadarma']
+    response = await fetcher(`${host}${method}${query ? `?${query}` : ''}`, {
       method: 'GET',
       headers: { authorization: zadarmaAuthorization(credentials, method, params) },
       signal: AbortSignal.timeout(10_000),
