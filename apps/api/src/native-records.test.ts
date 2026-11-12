@@ -333,6 +333,122 @@ describe('native records', () => {
     expect(bad.status).toBe(400)
   })
 
+  it('applies one change to many records and reports the ones that refuse it', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Bulk',
+        stages: [
+          { name: 'New', position: 0 },
+          { name: 'Offer', position: 1, requiredFields: ['closeDate'] },
+        ],
+      })
+    ).json()) as { id: string; stages: Array<{ id: string }> }
+    const [open, offer] = pipeline.stages
+    const deal = async (name: string, closeDate?: string) =>
+      (await (
+        await call('POST', '/records/deals', {
+          name,
+          pipelineId: pipeline.id,
+          stageId: open?.id,
+          tags: ['old'],
+          ...(closeDate ? { closeDate } : {}),
+        })
+      ).json()) as { id: string }
+    const ready = await deal('Ready', '2026-12-01')
+    const missing = await deal('Missing')
+    const moved = await call('POST', '/records/deals/bulk', {
+      ids: [ready.id, missing.id, 'deal_absent'],
+      action: 'update',
+      patch: { stageId: offer?.id, addTags: ['vip'], removeTags: ['old'] },
+    })
+    expect(moved.status).toBe(200)
+    const result = (await moved.json()) as {
+      updated: Array<{ id: string; stageChanged: boolean }>
+      failed: Array<{ id: string; code: string; fields: Record<string, string> }>
+    }
+    expect(result.updated).toEqual([expect.objectContaining({ id: ready.id, stageChanged: true })])
+    expect(result.failed.map((item) => item.id)).toEqual([missing.id, 'deal_absent'])
+    expect(result.failed[0]?.fields.closeDate).toBe('REQUIRED_FOR_STAGE')
+    const after = (await (await call('GET', `/records/deals/${ready.id}`)).json()) as {
+      tags: string[]
+      stageId: string
+    }
+    expect(after).toMatchObject({ tags: ['vip'], stageId: offer?.id })
+    const untouched = (await (await call('GET', `/records/deals/${missing.id}`)).json()) as {
+      tags: string[]
+      stageId: string
+    }
+    expect(untouched).toMatchObject({ tags: ['old'], stageId: open?.id })
+    const removed = await call('POST', '/records/deals/bulk', { ids: [ready.id], action: 'delete' })
+    expect(((await removed.json()) as { updated: unknown[] }).updated).toHaveLength(1)
+    const list = (await (await call('GET', `/records/deals?pipelineId=${pipeline.id}`)).json()) as {
+      items: Array<{ id: string }>
+    }
+    expect(list.items.map((item) => item.id)).toEqual([missing.id])
+    const bad = await call('POST', '/records/contacts/bulk', {
+      ids: [ready.id],
+      action: 'update',
+      patch: { stageId: offer?.id },
+    })
+    expect(bad.status).toBe(400)
+  })
+
+  it('keeps products in a deal and makes their total the amount', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Lines',
+        stages: [{ name: 'New', position: 0 }],
+      })
+    ).json()) as { id: string; stages: Array<{ id: string }> }
+    const created = await call('POST', '/records/deals', {
+      name: 'Equipment',
+      pipelineId: pipeline.id,
+      stageId: pipeline.stages[0]?.id,
+      currency: 'RUB',
+      lineItems: [
+        { name: 'Сервер', quantity: 2, unitPriceMinor: 10000000, discountPercent: 10 },
+        { name: 'Настройка', quantity: 1, unitPriceMinor: 1500000, productId: 'cprod_setup' },
+      ],
+    })
+    expect(created.status).toBe(201)
+    const deal = (await created.json()) as {
+      id: string
+      version: number
+      amountMinor: number
+      amountSource: string
+      lineItems: Array<{ id: string; totalMinor: number; productId: string | null }>
+    }
+    expect(deal.amountMinor).toBe(19500000)
+    expect(deal.amountSource).toBe('line_items')
+    expect(deal.lineItems.map((line) => line.totalMinor)).toEqual([18000000, 1500000])
+    expect(deal.lineItems[1]?.productId).toBe('cprod_setup')
+    const manual = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: deal.version,
+      amountMinor: 1,
+      currency: 'RUB',
+    })
+    expect(manual.status).toBe(400)
+    expect(await manual.text()).toContain('FROM_LINE_ITEMS')
+    const [first] = deal.lineItems
+    const edited = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, {
+        version: deal.version,
+        lineItems: [{ id: first?.id, name: 'Сервер', quantity: 1, unitPriceMinor: 10000000 }],
+      })
+    ).json()) as { version: number; amountMinor: number; lineItems: Array<{ id: string }> }
+    expect(edited.amountMinor).toBe(10000000)
+    expect(edited.lineItems[0]?.id).toBe(first?.id)
+    const cleared = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, { version: edited.version, lineItems: [] })
+    ).json()) as { version: number; amountMinor: number; amountSource: string }
+    expect(cleared).toMatchObject({ amountMinor: 10000000, amountSource: 'manual' })
+    const bad = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: cleared.version,
+      lineItems: [{ name: '', quantity: 0, unitPriceMinor: -1 }],
+    })
+    expect(bad.status).toBe(400)
+  })
+
   it('stores the richer field types the CRM already knows', async () => {
     const define = async (key: string, type: string, extra: Record<string, unknown> = {}) =>
       (

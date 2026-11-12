@@ -4,6 +4,7 @@ import {
   listAll,
   NATIVE_ORIGINS,
   NativeRecordFailure,
+  nativeBulkAction,
   normalizePhone,
   workspaceRoleHasPermission,
   type NativeCommand,
@@ -435,6 +436,33 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
   for (const object of ['contact', 'company', 'deal'] as const) {
     const collection =
       object === 'contact' ? 'contacts' : object === 'company' ? 'companies' : 'deals'
+    app.post(`/workspaces/:workspaceId/records/${collection}/bulk`, async (c) => {
+      const body = await jsonObject(c)
+      const action = nativeBulkAction(body)
+      const response = await run(
+        c,
+        action === 'delete' ? 'records.delete' : 'records.write',
+        { type: 'bulk', object, body },
+        { idempotent: true, body },
+      )
+      // Deals moved to another stage start their workflows, as a single move does.
+      if (object === 'deal' && action === 'update' && response.status === 200) {
+        const result = (await response.clone().json()) as {
+          updated?: Array<{ id?: unknown; stageId?: unknown; stageChanged?: unknown }>
+        }
+        for (const item of result.updated ?? []) {
+          if (typeof item.id !== 'string') continue
+          const stageId = typeof item.stageId === 'string' ? item.stageId : null
+          await dealEvent(c, body, {
+            dealId: item.id,
+            triggers:
+              item.stageChanged === true ? ['record_updated', 'stage_changed'] : ['record_updated'],
+            stageId,
+          })
+        }
+      }
+      return response
+    })
     app.post(`/workspaces/:workspaceId/records/${collection}/:id/merge`, async (c) => {
       const body = await jsonObject(c)
       return run(
