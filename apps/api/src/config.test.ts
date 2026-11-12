@@ -137,7 +137,7 @@ describe('Bitrix24 unpublished-app sandbox config', () => {
   }
   const pair = {
     BITRIX24_TEST_PORTAL: 'acme.bitrix24.ru',
-    BITRIX24_TEST_WORKSPACE_ID: 'c367029b-12c0-4a5a-bab9-3117619945b5',
+    BITRIX24_TEST_WORKSPACE_ID: 'ws_c367029b-12c0-4a5a-bab9-3117619945b5',
   }
 
   it('loads only a complete, canonical portal and workspace allowlist', () => {
@@ -158,6 +158,11 @@ describe('Bitrix24 unpublished-app sandbox config', () => {
       .toThrow('requires a configured client')
     expect(() => loadApiConfig({ ...BASE, ...oauth, ...pair, BITRIX24_TEST_WORKSPACE_ID: 'admin' }))
       .toThrow('requires a configured client')
+    // Bare UUIDs cannot identify the ws_-prefixed IDs used in production PostgreSQL.
+    expect(() => loadApiConfig({ ...BASE, ...oauth, ...pair, BITRIX24_TEST_WORKSPACE_ID: pair.BITRIX24_TEST_WORKSPACE_ID.slice(3) }))
+      .toThrow('valid portal and ws_-prefixed workspace UUID')
+    expect(() => loadApiConfig({ ...BASE, ...oauth, ...pair, BITRIX24_TEST_WORKSPACE_ID: 'ws_123' }))
+      .toThrow('valid portal and ws_-prefixed workspace UUID')
     expect(() => loadApiConfig({ ...BASE, AERA_OAUTH_STATE_SECRET: 's'.repeat(40), ...pair }))
       .toThrow('requires a configured client')
   })
