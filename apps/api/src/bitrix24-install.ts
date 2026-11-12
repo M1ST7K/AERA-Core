@@ -1,0 +1,149 @@
+import { timingSafeEqual } from 'node:crypto'
+
+/**
+ * The REST-only Bitrix24 vendor install callback is NOT an OAuth browser callback.
+ * https://apidocs.bitrix24.ru/settings/app-installation/mass-market-apps/installation-callback.html
+ *
+ * Installation and system-user grants arrive separately. Never create a source or
+ * bind a workspace from event.auth.member_id alone. The API must persist verified
+ * provider grants in its encrypted store and require an owner-initiated claim.
+ */
+const PORTAL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.bitrix24\.(?:ru|by|kz|ua|com|de|es|eu|fr|it|pl|uk|in|jp|cn|vn|id|mx|co|com\.br|com\.tr)$/
+const MEMBER = /^[A-Za-z0-9_-]{8,128}$/
+const TOKEN = /^[\x21-\x7e]{8,8192}$/
+const APPLICATION_TOKEN = /^[\x21-\x7e]{8,512}$/
+
+export type BitrixInstallEvent = 'ONAPPINSTALL' | 'ONAPPUSERREADY'
+export type BitrixInstallGrant = Readonly<{
+  event: BitrixInstallEvent
+  portal: string
+  memberId: string
+  applicationToken: string
+  kind: 'installer' | 'system'
+  accessToken: string
+  refreshToken: string
+  expiresIn: number
+  scope: readonly string[]
+}>
+
+export class BitrixInstallError extends Error {
+  constructor(readonly code: 'BITRIX_INSTALL_INVALID' | 'BITRIX_INSTALL_UNVERIFIED' | 'BITRIX_INSTALL_TOKEN_MISMATCH') {
+    super(code)
+    this.name = 'BitrixInstallError'
+  }
+}
+
+function object(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null
+}
+function invalid(): never { throw new BitrixInstallError('BITRIX_INSTALL_INVALID') }
+
+function normalizeHost(v: unknown): string {
+  if (typeof v !== 'string' || !PORTAL.test(v) || v !== v.toLowerCase()) return invalid()
+  return v
+}
+
+/** Parsed only after HTTP request size limit and provider URL path allowlist. */
+export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): BitrixInstallGrant {
+  const value = object(raw)
+  const event = value?.['event']
+  const auth = object(value?.['auth'])
+  const data = object(value?.['data'])
+  if (event !== 'ONAPPINSTALL' && event !== 'ONAPPUSERREADY') return invalid()
+  const portal = normalizeHost(auth?.['domain'])
+  if (portal !== normalizeHost(expectedPortal)) return invalid()
+  const memberId = auth?.['member_id']
+  const applicationToken = auth?.['application_token']
+  const installerAccessToken = auth?.['access_token']
+  if (
+    typeof memberId !== 'string' || !MEMBER.test(memberId) ||
+    typeof applicationToken !== 'string' || !APPLICATION_TOKEN.test(applicationToken) ||
+    typeof installerAccessToken !== 'string' || !TOKEN.test(installerAccessToken)
+  ) return invalid()
+  // ONAPPUSERREADY: system-user tokens are in data; auth contains installer grant.
+  const source = event === 'ONAPPUSERREADY' ? data : auth
+  const accessToken = source?.['access_token']
+  const refreshToken = source?.['refresh_token']
+  const expiresIn = source?.['expires_in']
+  const scopes = source?.['scope']
+  if (
+    typeof accessToken !== 'string' || !TOKEN.test(accessToken) ||
+    typeof refreshToken !== 'string' || !TOKEN.test(refreshToken) ||
+    !Number.isSafeInteger(expiresIn) || (expiresIn as number) < 60 || (expiresIn as number) > 172800 ||
+    typeof scopes !== 'string' || scopes.length > 1024
+  ) return invalid()
+  const scope = scopes.split(',').map((x) => x.trim()).filter(Boolean)
+  if (!scope.length || !scope.every((s) => /^[a-z0-9_.-]{1,64}$/.test(s))) return invalid()
+  return {
+    event,
+    portal,
+    memberId,
+    applicationToken,
+    kind: event === 'ONAPPUSERREADY' ? 'system' : 'installer',
+    accessToken,
+    refreshToken,
+    expiresIn: expiresIn as number,
+    scope,
+  }
+}
+
+export type BitrixInstallProof = Readonly<{
+  portal: string
+  memberId: string
+  applicationToken: string
+  installerAccessToken: string
+}>
+
+export type BitrixInstallVerifier = (request: Request) => Promise<Response>
+
+function sameSecret(a: string, b: string): boolean {
+  const first = Buffer.from(a)
+  const second = Buffer.from(b)
+  return first.length === second.length && timingSafeEqual(first, second)
+}
+
+/**
+ * If an application token for this member_id exists, it MUST match. On first install
+ * do a live call to profile using the installer token (from auth), never the unproven
+ * ONAPPUSERREADY system-user credential. Trusted fixed cloud portal, no redirects.
+ *
+ * Token and proof must be written atomically by the caller. A successful profile
+ * check does not confer any AERA workspace ownership.
+ */
+export async function attestBitrixInstall(
+  input: BitrixInstallProof,
+  savedApplicationToken: string | null,
+  verifier: BitrixInstallVerifier = fetch,
+): Promise<void> {
+  const portal = normalizeHost(input.portal)
+  if (!MEMBER.test(input.memberId) ||
+      !APPLICATION_TOKEN.test(input.applicationToken) ||
+      !TOKEN.test(input.installerAccessToken))
+    return invalid()
+  if (savedApplicationToken !== null) {
+    if (!sameSecret(input.applicationToken, savedApplicationToken))
+      throw new BitrixInstallError('BITRIX_INSTALL_TOKEN_MISMATCH')
+    return
+  }
+  let verified = false
+  try {
+    const response = await verifier(new Request('https://' + portal + '/rest/profile', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: new URLSearchParams({ auth: input.installerAccessToken }).toString(),
+      signal: AbortSignal.timeout(10_000),
+      redirect: 'error',
+    }))
+    if (response.status === 200 && Number(response.headers.get('content-length') ?? '0') <= 32_768) {
+      const body: unknown = await response.json()
+      const result = object(object(body)?.['result'])
+      verified = result !== null && (
+        (typeof result['ID'] === 'string' && /^\d+$/.test(result['ID'])) ||
+        (typeof result['ID'] === 'number' && Number.isSafeInteger(result['ID']) && result['ID'] > 0)
+      )
+    }
+  } catch {
+    // No exception payload or provider token is ever logged.
+  }
+  if (!verified) throw new BitrixInstallError('BITRIX_INSTALL_UNVERIFIED')
+}
