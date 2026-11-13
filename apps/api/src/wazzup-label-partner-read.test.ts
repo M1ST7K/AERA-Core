@@ -14,13 +14,19 @@ const config = {
 }
 const customerChannel = '5a3a14e2-2ea3-4fdd-953e-caf12609fb01'
 const token = 'fixture-token'
-const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } })
+const json = (v: unknown) =>
+  new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } })
 
 function fakePartner(
   pages: readonly unknown[][],
   channels: unknown = { data: [{ channel_id: customerChannel }] },
 ) {
-  const requests: Array<{ url: string; headers: Headers; method: string; redirect: RequestRedirect }> = []
+  const requests: Array<{
+    url: string
+    headers: Headers
+    method: string
+    redirect: RequestRedirect
+  }> = []
   const transport: WazzupIdentityHttp = async (url, init) => {
     const uri = new URL(url)
     const headers = new Headers(init.headers)
@@ -31,15 +37,17 @@ function fakePartner(
       redirect: init.redirect ?? 'follow',
     })
     if (uri.pathname === '/v2/channels') {
-      if (headers.get('authorization') !== 'Bearer ' + token)
-        throw new Error('bad bearer')
+      if (headers.get('authorization') !== 'Bearer ' + token) throw new Error('bad bearer')
       return json(channels)
     }
-    if (uri.pathname !== '/v2/accounts' ||
-        headers.get('authorization') !==
-          'Basic ' + Buffer.from(config.partnerEmail + ':' + config.partnerPassword).toString('base64') ||
-        uri.searchParams.get('expand') !== 'channels' ||
-        uri.searchParams.get('limit') !== '50')
+    if (
+      uri.pathname !== '/v2/accounts' ||
+      headers.get('authorization') !==
+        'Basic ' +
+          Buffer.from(config.partnerEmail + ':' + config.partnerPassword).toString('base64') ||
+      uri.searchParams.get('expand') !== 'channels' ||
+      uri.searchParams.get('limit') !== '50'
+    )
       throw new Error('bad partner request')
     const offset = Number(uri.searchParams.get('offset') ?? 'NaN')
     return json({ data: pages[offset / 50] ?? [] })
@@ -76,11 +84,17 @@ describe('Wazzup Label account identity HTTP proof', () => {
     const cases = [
       fakePartner([[{ id: 12345678, channels: [] }]], { data: [] }),
       fakePartner([[{ id: 12345678, channels: [{ id: 'another-channel' }] }]]),
-      fakePartner([[{ id: 12345678, channels: [{ id: customerChannel }] }, { id: 87654321, channels: [{ id: customerChannel }] }]]),
+      fakePartner([
+        [
+          { id: 12345678, channels: [{ id: customerChannel }] },
+          { id: 87654321, channels: [{ id: customerChannel }] },
+        ],
+      ]),
     ]
     for (const { transport } of cases)
-      await expect(wazzupLabelIdentifyAccount(config, token, transport))
-        .rejects.toBeInstanceOf(WazzupIdentityHttpError)
+      await expect(wazzupLabelIdentifyAccount(config, token, transport)).rejects.toBeInstanceOf(
+        WazzupIdentityHttpError,
+      )
   })
 
   it('rejects responses that exceed the page count or byte budget', async () => {
@@ -88,22 +102,26 @@ describe('Wazzup Label account identity HTTP proof', () => {
       url.includes('/channels')
         ? json({ data: [{ channel_id: customerChannel }] })
         : json({ data: Array.from({ length: 51 }, (_, i) => ({ id: 10000000 + i, channels: [] })) })
-    await expect(wazzupLabelIdentifyAccount(config, token, tooMany))
-      .rejects.toThrow('WAZZUP_LABEL_IDENTITY_UNVERIFIED')
+    await expect(wazzupLabelIdentifyAccount(config, token, tooMany)).rejects.toThrow(
+      'WAZZUP_LABEL_IDENTITY_UNVERIFIED',
+    )
 
     const tooLarge: WazzupIdentityHttp = async () =>
       new Response('x'.repeat(270_000), { headers: { 'content-type': 'application/json' } })
-    await expect(wazzupLabelIdentifyAccount(config, token, tooLarge))
-      .rejects.toThrow('WAZZUP_LABEL_IDENTITY_UNVERIFIED')
+    await expect(wazzupLabelIdentifyAccount(config, token, tooLarge)).rejects.toThrow(
+      'WAZZUP_LABEL_IDENTITY_UNVERIFIED',
+    )
   })
 
   it('does not leak provider errors or credential fragments', async () => {
     const transport: WazzupIdentityHttp = async () => {
       throw new Error('fixture-secret leaked by upstream')
     }
-    await expect(wazzupLabelIdentifyAccount(config, token, transport))
-      .rejects.toThrow('WAZZUP_LABEL_IDENTITY_UNVERIFIED')
-    await expect(wazzupLabelIdentifyAccount(config, token, transport))
-      .rejects.not.toThrow('fixture-secret')
+    await expect(wazzupLabelIdentifyAccount(config, token, transport)).rejects.toThrow(
+      'WAZZUP_LABEL_IDENTITY_UNVERIFIED',
+    )
+    await expect(wazzupLabelIdentifyAccount(config, token, transport)).rejects.not.toThrow(
+      'fixture-secret',
+    )
   })
 })
