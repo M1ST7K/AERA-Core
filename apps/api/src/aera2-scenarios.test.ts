@@ -679,13 +679,105 @@ describe(
       expect(JSON.stringify(forecast.body)).toMatch(/limitation|quality|confidence|basis/i)
     })
 
-    it.fails(
-      'S15 Ask AERA proposes a CRM action, owner confirms, refusal changes nothing (GAP: no propose→confirm action contract for native CRM)',
-      async () => {
-        const caps = await call<{ actions?: unknown[] }>('GET', w('/ask-aera/capabilities'))
-        expect(caps.status).toBe(200)
-        expect(caps.body.actions?.length ?? 0).toBeGreaterThan(0)
-      },
-    )
+    it('S15 Ask AERA proposes a CRM action, owner confirms, refusal changes nothing', async () => {
+      const caps = await call<{ actions?: Array<{ type: string; confirmation: string }> }>(
+        'GET',
+        w('/ask-aera/capabilities'),
+      )
+      expect(caps.status).toBe(200)
+      expect(caps.body.actions?.map((action) => action.type)).toContain('move_deal')
+      expect(caps.body.actions?.every((action) => action.confirmation === 'required')).toBe(true)
+
+      const pipe = await pipeline('S15')
+      const [fresh, offer] = pipe.stages
+      const deal = await call<{ id: string; version: number }>('POST', w('/records/deals'), {
+        name: 'Ask сделка',
+        amountMinor: 100_000,
+        currency: 'RUB',
+        pipelineId: pipe.id,
+        stageId: fresh?.id,
+      })
+      const stageOf = async () =>
+        (
+          await call<{ stageId: string; amountMinor: number }>(
+            'GET',
+            w(`/records/deals/${deal.body.id}`),
+          )
+        ).body
+
+      type Proposal = {
+        id: string
+        status: string
+        summary: { fromStage: string; toStage: string }
+      }
+      // 1. Ask proposes; nothing changes yet.
+      const proposed = await call<Proposal>('POST', w('/ask-aera/crm-actions'), {
+        message: 'Перенеси сделку «Ask сделка» на этап КП',
+      })
+      expect(proposed.status).toBe(201)
+      expect(proposed.body).toMatchObject({
+        status: 'proposed',
+        summary: { fromStage: 'Новая', toStage: 'КП' },
+      })
+      expect((await stageOf()).stageId).toBe(fresh?.id)
+
+      // 2. Refusal: the deal stays where it was, and a refused proposal cannot be confirmed.
+      const refused = await call<Proposal>(
+        'POST',
+        w(`/ask-aera/crm-actions/${proposed.body.id}/reject`),
+        {},
+      )
+      expect(refused.body.status).toBe('rejected')
+      expect((await stageOf()).stageId).toBe(fresh?.id)
+      expect(
+        (await call('POST', w(`/ask-aera/crm-actions/${proposed.body.id}/confirm`), {})).status,
+      ).toBe(409)
+
+      // 3. A new proposal, confirmed: the change runs once, as Ask's change confirmed by the owner.
+      const again = await call<Proposal>('POST', w('/ask-aera/crm-actions'), {
+        message: 'Перенеси сделку «Ask сделка» на этап КП',
+      })
+      const confirmed = await call<Proposal>(
+        'POST',
+        w(`/ask-aera/crm-actions/${again.body.id}/confirm`),
+        {},
+      )
+      expect(confirmed.status).toBe(200)
+      expect(confirmed.body.status).toBe('confirmed')
+      expect((await stageOf()).stageId).toBe(offer?.id)
+      const repeat = await call<Proposal>(
+        'POST',
+        w(`/ask-aera/crm-actions/${again.body.id}/confirm`),
+        {},
+      )
+      expect(repeat.body.status).toBe('confirmed')
+      const audit = await call<{ items: Array<{ origin: string; correlationId: string | null }> }>(
+        'GET',
+        w(`/records/audit?object=deal&id=${deal.body.id}`),
+      )
+      expect(audit.body.items.filter((event) => event.correlationId === again.body.id)).toEqual([
+        expect.objectContaining({ origin: 'AI' }),
+      ])
+
+      // 4. A deal changed after the proposal: the stale proposal fails instead of overwriting.
+      const amount = await call<Proposal>('POST', w('/ask-aera/crm-actions'), {
+        message: 'Поставь сумму сделки «Ask сделка» 2 500',
+      })
+      const current = await call<{ version: number }>('GET', w(`/records/deals/${deal.body.id}`))
+      await call('PATCH', w(`/records/deals/${deal.body.id}`), {
+        version: current.body.version,
+        name: 'Ask сделка',
+        tags: ['изменена'],
+      })
+      const stale = await call('POST', w(`/ask-aera/crm-actions/${amount.body.id}/confirm`), {})
+      expect(stale.status).toBe(409)
+      expect((await stageOf()).amountMinor).toBe(100_000)
+
+      // 5. Questions are not actions.
+      expect(
+        (await call('POST', w('/ask-aera/crm-actions'), { message: 'Сколько сделок в работе?' }))
+          .status,
+      ).toBe(400)
+    })
   },
 )

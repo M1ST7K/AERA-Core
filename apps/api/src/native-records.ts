@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import {
   listAll,
@@ -28,6 +28,13 @@ import type {
 } from '@aera/db'
 import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
+import {
+  AskCrmActionError,
+  createAskCrmActions,
+  parseAskCrmIntent,
+  type AskCrmContext,
+  type AskCrmProposal,
+} from './ask-crm-actions'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import {
   decodeImportBase64,
@@ -793,6 +800,96 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
       )
     })
   }
+
+  // Ask AERA → own CRM: a proposal first, the person's confirmation second (see ask-crm-actions).
+  const askCrm = createAskCrmActions({
+    records: deps.records,
+    documents: (workspaceId) => deps.store.forWorkspace(workspaceId),
+    now,
+    newId: () => randomUUID(),
+  })
+  const askContext =
+    (c: Context<Env>, access: Awaited<ReturnType<typeof gate>>): AskCrmContext =>
+    (options) => ({
+      ...contextFor(c, access, { idempotent: false, body: null }),
+      ...options,
+    })
+  const askFailure = (error: unknown) => {
+    if (error instanceof AskCrmActionError)
+      return new HttpError(error.status, error.code, 'errors.validation')
+    if (error instanceof NativeRecordFailure) return httpFailure(error)
+    return error
+  }
+  const proposalDto = (proposal: AskCrmProposal) => ({
+    id: proposal.id,
+    type: proposal.type,
+    status: proposal.status,
+    summary: proposal.summary,
+    expiresAt: proposal.expiresAt,
+    failure: proposal.failure,
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera/crm-actions', async (c) => {
+    const access = await gate(c, 'records.write')
+    const body = await jsonObject(c)
+    const message = typeof body.message === 'string' ? body.message : ''
+    const intent = parseAskCrmIntent(message)
+    if (!intent) throw new HttpError(400, 'ACTION_NOT_UNDERSTOOD', 'errors.validation')
+    try {
+      const proposal = await askCrm.propose(
+        access.workspaceId,
+        access.actorId,
+        intent,
+        askContext(c, access),
+      )
+      return c.json(proposalDto(proposal), 201)
+    } catch (error) {
+      throw askFailure(error)
+    }
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera/crm-actions/:proposalId/confirm', async (c) => {
+    const access = await gate(c, 'records.write')
+    try {
+      const { proposal, result } = await askCrm.confirm(
+        access.workspaceId,
+        access.actorId,
+        c.req.param('proposalId'),
+        askContext(c, access),
+      )
+      if (
+        result &&
+        proposal.type !== 'create_deal' &&
+        proposal.summary.dealId &&
+        proposal.summary.toStage
+      ) {
+        const stageId = (result as { stageId?: unknown }).stageId
+        if (typeof stageId === 'string')
+          await dealEvent(c, null, {
+            dealId: proposal.summary.dealId,
+            triggers: ['stage_changed'],
+            stageId,
+            correlationId: proposal.id,
+          })
+      }
+      return c.json({ ...proposalDto(proposal), record: result })
+    } catch (error) {
+      throw askFailure(error)
+    }
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera/crm-actions/:proposalId/reject', async (c) => {
+    const access = await gate(c, 'records.write')
+    try {
+      return c.json(
+        proposalDto(
+          await askCrm.reject(access.workspaceId, access.actorId, c.req.param('proposalId')),
+        ),
+      )
+    } catch (error) {
+      throw askFailure(error)
+    }
+  })
 
   /** «Воронка продаж» over AERA's own deals: reached stages, conversion, win rate, loss reasons. */
   app.get('/workspaces/:workspaceId/records/funnel', async (c) => {
