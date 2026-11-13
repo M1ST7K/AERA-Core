@@ -22,12 +22,17 @@ describe('Bitrix24 OAuth tenant proof (real vendor response schema)', () => {
       scopes: ['crm', 'user'],
     })
     // Bitrix cloud documentation also mentions the older oauth.bitrix.info issuer.
-    expect(verifyBitrixOAuthTenant({
-      ...official,
-      domain: 'oauth.bitrix.info',
-      server_endpoint: 'https://oauth.bitrix.info/rest/',
-      status: 'T',
-    }, portal).portal).toBe(portal)
+    expect(
+      verifyBitrixOAuthTenant(
+        {
+          ...official,
+          domain: 'oauth.bitrix.info',
+          server_endpoint: 'https://oauth.bitrix.info/rest/',
+          status: 'T',
+        },
+        portal,
+      ).portal,
+    ).toBe(portal)
   })
 
   it('rejects a different portal, spoofed subdomain and attacker-controlled endpoint', () => {
@@ -41,10 +46,12 @@ describe('Bitrix24 OAuth tenant proof (real vendor response schema)', () => {
       `https://user:pass@${portal}/rest/`,
     ]
     for (const client_endpoint of endpoints)
-      expect(() => verifyBitrixOAuthTenant({ ...official, client_endpoint }, portal))
-        .toThrow('BITRIX_OAUTH_TENANT_UNVERIFIED')
-    expect(() => verifyBitrixOAuthTenant(official, 'other.bitrix24.ru'))
-      .toThrow('BITRIX_OAUTH_TENANT_UNVERIFIED')
+      expect(() => verifyBitrixOAuthTenant({ ...official, client_endpoint }, portal)).toThrow(
+        'BITRIX_OAUTH_TENANT_UNVERIFIED',
+      )
+    expect(() => verifyBitrixOAuthTenant(official, 'other.bitrix24.ru')).toThrow(
+      'BITRIX_OAUTH_TENANT_UNVERIFIED',
+    )
   })
 
   it('rejects missing account identity, untrusted issuer, inconsistent issuer and non CRM scope', () => {
@@ -61,20 +68,24 @@ describe('Bitrix24 OAuth tenant proof (real vendor response schema)', () => {
       { status: 'UNKNOWN' },
     ]
     for (const fields of bad)
-      expect(() => verifyBitrixOAuthTenant({ ...official, ...fields }, portal))
-        .toThrow('BITRIX_OAUTH_TENANT_UNVERIFIED')
-    expect(() => verifyBitrixOAuthTenant(null, portal))
-      .toThrow('BITRIX_OAUTH_TENANT_UNVERIFIED')
-    expect(() => verifyBitrixOAuthTenant({ error: 'invalid_grant' }, portal))
-      .toThrow('BITRIX_OAUTH_TENANT_UNVERIFIED')
+      expect(() => verifyBitrixOAuthTenant({ ...official, ...fields }, portal)).toThrow(
+        'BITRIX_OAUTH_TENANT_UNVERIFIED',
+      )
+    expect(() => verifyBitrixOAuthTenant(null, portal)).toThrow('BITRIX_OAUTH_TENANT_UNVERIFIED')
+    expect(() => verifyBitrixOAuthTenant({ error: 'invalid_grant' }, portal)).toThrow(
+      'BITRIX_OAUTH_TENANT_UNVERIFIED',
+    )
   })
 
   it('does not leak credentials or returned endpoint in error messages', () => {
     try {
-      verifyBitrixOAuthTenant({
-        ...official,
-        client_endpoint: 'https://evil.invalid/?refresh_token=secret',
-      }, portal)
+      verifyBitrixOAuthTenant(
+        {
+          ...official,
+          client_endpoint: 'https://evil.invalid/?refresh_token=secret',
+        },
+        portal,
+      )
       throw new Error('expected verification to fail')
     } catch (error) {
       const message = String(error)
