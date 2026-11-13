@@ -5,6 +5,7 @@ import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
 import { loadSuppressionMatcher } from './signal-suppression'
+import { nextStepDigest } from './followups'
 import {
   BUSINESS_SIGNALS,
   signalAlertKey,
@@ -12,6 +13,7 @@ import {
   composeDigest,
   composeSignalAlert,
   comparisonLabel,
+  escapeHtml,
   windowFor,
   type Lang,
 } from './telegram-text'
@@ -19,6 +21,10 @@ import {
 /** Daily digest and alert window: the last 7 days against the 7 days before. */
 const WINDOW_DAYS = 7
 const WORKSPACE_TAG = '#'
+const RESEND_DIGEST: Record<Lang, string> = {
+  ru: 'Досылка: утренняя сводка не дошла в 9:00 из-за связи с Telegram.',
+  en: 'Re-send: the 9:00 summary did not get through because Telegram was unreachable.',
+}
 
 export type TelegramDeliveryState = {
   lastAlertFingerprint: string | null
@@ -204,8 +210,13 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
           const lang = account.language
 
           const local = localDateHour(at, workspace.timezone)
+          // The summary goes out at 9:00. If Telegram was unreachable then, it is sent later the
+          // same day (until 21:00) with a re-send note; a newly linked account waits for 9:00.
+          const digestCatchUp = local.hour > 9 && local.hour < 21 && state.lastDigestDate !== null
           const digestDue =
-            account.digestEnabled && local.hour === 9 && state.lastDigestDate !== local.date
+            account.digestEnabled &&
+            (local.hour === 9 || digestCatchUp) &&
+            state.lastDigestDate !== local.date
           // The analysis is the expensive part of a sweep: run it only when something may be sent.
           if (!account.criticalAlertsEnabled && !digestDue) continue
           const window = windowFor(at, WINDOW_DAYS, workspace.entitlements.historyDays)
@@ -336,20 +347,25 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
           }
 
           if (digestDue) {
+            const salesRead = workspaceRoleHasPermission(membership.role, 'sales.read')
+            const digest = composeDigest(
+              analysis,
+              {
+                kpis: (await resolveUserKpis(repo, account.userId, analysis)).keys,
+                periodLabel: comparisonLabel(window.days, lang),
+                extraLines: salesRead
+                  ? [
+                      await dealCycleDigest(repo, at, lang),
+                      ...(await nextStepDigest(repo, account.userId, workspace.timezone, at, lang)),
+                    ]
+                  : [],
+              },
+              lang,
+            )
             await send(
               options.config,
               account.telegramUserId,
-              composeDigest(
-                analysis,
-                {
-                  kpis: (await resolveUserKpis(repo, account.userId, analysis)).keys,
-                  periodLabel: comparisonLabel(window.days, lang),
-                  extraLines: workspaceRoleHasPermission(membership.role, 'sales.read')
-                    ? [await dealCycleDigest(repo, at, lang)]
-                    : [],
-                },
-                lang,
-              ),
+              local.hour > 9 ? `<i>${escapeHtml(RESEND_DIGEST[lang])}</i>\n\n${digest}` : digest,
               lang,
             )
             await setState(account.telegramUserId, { lastDigestDate: local.date }, at.toISOString())

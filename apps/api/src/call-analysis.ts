@@ -142,6 +142,20 @@ const dto = (r: Row, d: boolean | 'analysis' = false) => ({
   updatedAt: iso(r.updated_at),
   completedAt: iso(r.completed_at),
 })
+export type AnalysedCallView = {
+  id: string
+  workspaceId: string
+  ownerUserId: string
+  dealId: string | null
+  completedAt: string
+  analysis: {
+    summary?: string
+    outcome?: string
+    nextStep?: { text?: string } | null
+    objections?: Array<{ text?: string }>
+    score?: { percent: number | null } | null
+  } | null
+}
 export type CallAnalysisStats = {
   from: string
   to: string
@@ -271,6 +285,21 @@ export class CallAnalysisStore {
           : sql`SELECT * FROM call_analysis_jobs WHERE workspace_id=${w} ORDER BY created_at DESC LIMIT 100`,
       ),
     )
+  }
+  /** Analysed calls completed since `since`, across workspaces, for follow-ups. */
+  async recentAnalysed(since: Date, limit = 500) {
+    return rows<Row>(
+      await this.db.execute(
+        sql`SELECT * FROM call_analysis_jobs WHERE state='succeeded' AND completed_at>=${iso(since)!} ORDER BY completed_at ASC LIMIT ${limit}`,
+      ),
+    ).map((r) => ({
+      id: r.id,
+      workspaceId: r.workspace_id,
+      ownerUserId: r.owner_user_id,
+      dealId: r.deal_id,
+      completedAt: iso(r.completed_at)!,
+      analysis: (r.analysis ?? null) as unknown as AnalysedCallView['analysis'],
+    }))
   }
   /** Counts for reports; no transcript text leaves the database. */
   async stats(w: string, from: Date, to: Date): Promise<CallAnalysisStats> {

@@ -135,6 +135,7 @@ export const AUDIT_ACTIONS = [
   'sales_plan_imported',
   'call_script_changed',
   'followup_created',
+  'followup_settings_changed',
   'bot_setup_applied',
   'portfolio_changed',
   'stage_interval_metric_changed',

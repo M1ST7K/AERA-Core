@@ -13,6 +13,7 @@ import { bootstrapDemoApi } from './bootstrap'
 import type { TelegramRuntimeConfig } from './telegram'
 import {
   createReportSweep,
+  RESEND_NOTE,
   type ReportDeps,
   type TelegramReportSender,
   type TelegramSendResult,
@@ -345,13 +346,31 @@ describe('report subscriptions: delivery', () => {
     expect(outbox).toHaveLength(0)
   })
 
-  it('never resends a delivery whose outcome is unknown', async () => {
+  it('re-sends once, marked, after a dropped Telegram connection, then stops', async () => {
     const view = await createView()
     const sub = await subscribe(DEMO_USER_ID, daily(view.id))
     replies = [{ ok: false, kind: 'unknown' }]
     at('2026-10-26T06:01:00.000Z')
-    expect(await ctx.reports.sweep()).toMatchObject({ failed: 1 })
+    expect(await ctx.reports.sweep()).toMatchObject({ sent: 0, failed: 0 })
     at('2026-10-26T07:00:00.000Z')
+    expect(await ctx.reports.sweep()).toMatchObject({ sent: 1 })
+    expect(outbox.at(-1)?.text).toContain(RESEND_NOTE)
+    const [delivery] = await ctx.reports.store.listDeliveries(DEMO_WORKSPACE_ID, sub.id, 10)
+    expect(delivery).toMatchObject({ status: 'sent' })
+  })
+
+  it('gives up after a second unknown outcome', async () => {
+    const view = await createView()
+    const sub = await subscribe(DEMO_USER_ID, daily(view.id))
+    replies = [
+      { ok: false, kind: 'unknown' },
+      { ok: false, kind: 'unknown' },
+    ]
+    at('2026-10-26T06:01:00.000Z')
+    await ctx.reports.sweep()
+    at('2026-10-26T07:00:00.000Z')
+    expect(await ctx.reports.sweep()).toMatchObject({ failed: 1 })
+    at('2026-10-26T08:00:00.000Z')
     expect(await ctx.reports.sweep()).toMatchObject({ sent: 0 })
     const [delivery] = await ctx.reports.store.listDeliveries(DEMO_WORKSPACE_ID, sub.id, 10)
     expect(delivery).toMatchObject({ status: 'failed', errorCode: 'DELIVERY_OUTCOME_UNKNOWN' })
