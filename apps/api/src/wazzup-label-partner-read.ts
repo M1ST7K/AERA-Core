@@ -62,7 +62,12 @@ async function jsonPage(
     await reader.cancel().catch(() => undefined)
     reader.releaseLock()
   }
-  return JSON.parse(Buffer.concat(chunks.map((value) => Buffer.from(value)), bytes).toString('utf8')) as unknown
+  return JSON.parse(
+    Buffer.concat(
+      chunks.map((value) => Buffer.from(value)),
+      bytes,
+    ).toString('utf8'),
+  ) as unknown
 }
 
 function dataArray(body: unknown): unknown[] {
@@ -82,14 +87,17 @@ export async function wazzupLabelIdentifyAccount(
   customerAccessToken: string,
   transport: WazzupIdentityHttp = fetch,
 ): Promise<string> {
-  if (!TOKEN.test(customerAccessToken) ||
-      !EMAIL.test(config.partnerEmail) ||
-      !config.partnerPassword ||
-      config.partnerPassword.length > 512 ||
-      /[\r\n\0]/.test(config.partnerPassword))
+  if (
+    !TOKEN.test(customerAccessToken) ||
+    !EMAIL.test(config.partnerEmail) ||
+    !config.partnerPassword ||
+    config.partnerPassword.length > 512 ||
+    /[\r\n\0]/.test(config.partnerPassword)
+  )
     throw new WazzupIdentityHttpError()
 
-  const basic = 'Basic ' + Buffer.from(config.partnerEmail + ':' + config.partnerPassword).toString('base64')
+  const basic =
+    'Basic ' + Buffer.from(config.partnerEmail + ':' + config.partnerPassword).toString('base64')
   try {
     const customerChannels = await jsonPage(
       WAZZUP_LABEL_CHANNELS_URL,
