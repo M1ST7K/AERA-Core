@@ -1212,6 +1212,10 @@ function valueCell(value: NativePropertyValue): string {
  * The whole CRM table of one object for a CSV/XLSX file: every live record (not deleted, not
  * merged away), linked names, and one column per custom field. Unknown stays an empty cell.
  */
+/** Stage names that mean the deal is over: checked lost first («Неуспешно» is not a win). */
+const IMPORT_LOST_STAGE = /не\s*реализ|неусп|отказ|проигр|провал|\blost\b|закрыт[а-я]*\s+(и\s+)?не/i
+const IMPORT_WON_STAGE = /успе|выигр|\bwon\b|реализовано/i
+
 export function nativeExportTable(
   state: NativeRecordsState,
   object: NativeRelated,
@@ -2123,22 +2127,30 @@ function importCommand(
   // A workspace without a pipeline gets one, with the file's stages in the order they appear
   // (amoCRM and Битрикс24 exports carry stage names), plus won and lost at the end.
   if (object === 'deal' && !state.pipelines.some((row) => !row.deletedAt)) {
-    const names = [...new Set(rows.map((row) => row.stage?.trim() ?? '').filter(Boolean))]
-    const open = names.length ? names.slice(0, 30) : ['Новая', 'В работе']
+    const names = [...new Set(rows.map((row) => row.stage?.trim() ?? '').filter(Boolean))].slice(
+      0,
+      30,
+    )
+    // «Успешно реализовано» / «Закрыто и не реализовано» in an amoCRM file are outcomes, not steps:
+    // they become the won and lost stages, so the funnel can count a win rate.
+    const kindOf = (name: string): NativeStageKind =>
+      IMPORT_LOST_STAGE.test(name) ? 'lost' : IMPORT_WON_STAGE.test(name) ? 'won' : 'open'
+    const open = names.filter((name) => kindOf(name) === 'open')
+    const won = names.filter((name) => kindOf(name) === 'won')
+    const lost = names.filter((name) => kindOf(name) === 'lost')
+    if (!names.length) open.push('Новая', 'В работе')
+    if (!won.length) won.push('Успешно')
+    if (!lost.length) lost.push('Закрыто и не реализовано')
     createObject(
       state,
       'pipeline',
       {
         name: 'Продажи',
         stages: [
-          ...open.map((name, position) => ({ name, position })),
-          ...(open.some((name) => /успе|выигр|won/i.test(name))
-            ? []
-            : [{ name: 'Успешно', position: open.length, kind: 'won' }]),
-          ...(open.some((name) => /не реал|отказ|проигр|lost/i.test(name))
-            ? []
-            : [{ name: 'Закрыто и не реализовано', position: open.length + 1, kind: 'lost' }]),
-        ],
+          ...open.map((name) => ({ name, kind: 'open' })),
+          ...won.map((name) => ({ name, kind: 'won' })),
+          ...lost.map((name) => ({ name, kind: 'lost' })),
+        ].map((stage, position) => ({ ...stage, position })),
       },
       ctx,
     )
