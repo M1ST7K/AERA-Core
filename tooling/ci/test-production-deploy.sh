@@ -99,7 +99,7 @@ chmod +x "$BIN/node"
 set +e
 locked="$(
   PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_FLOCK_BLOCKED=1 \
-    AERA_DEPLOY_LOCK_FILE="$LOCK" AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
+    AERA_DEPLOY_LOCK_FILE="$LOCK" AERA_DEPLOY_WAIT_SECONDS=1 bash "$DEPLOY" 2>&1
 )"
 locked_code=$?
 set -e
@@ -113,7 +113,7 @@ run_deploy() {
     MOCK_DOCKER_LOG="$LOG" \
     AERA_DEPLOY_LOCK_FILE="$LOCK" \
     AERA_DEPLOY_WAIT_SECONDS=1 \
-    "$DEPLOY"
+    bash "$DEPLOY"
 }
 : >"$LOG"
 happy="$(run_deploy 2>&1)" || {
@@ -130,7 +130,7 @@ set +e
 mismatch="$(
   PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" AERA_DEPLOY_LOCK_FILE="$LOCK" \
     AERA_BUILD_SHA=ffffffffffffffffffffffffffffffffffffffff \
-    AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
+    AERA_DEPLOY_WAIT_SECONDS=1 bash "$DEPLOY" 2>&1
 )"
 mismatch_code=$?
 set -e
@@ -143,7 +143,7 @@ set -e
 set +e
 unhealthy="$(
   PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_WORKER_HEALTH=starting \
-    AERA_DEPLOY_LOCK_FILE="$LOCK" AERA_DEPLOY_WAIT_SECONDS=1 "$DEPLOY" 2>&1
+    AERA_DEPLOY_LOCK_FILE="$LOCK" AERA_DEPLOY_WAIT_SECONDS=1 bash "$DEPLOY" 2>&1
 )"
 unhealthy_code=$?
 set -e
@@ -166,7 +166,7 @@ write_runtime_env() {
 run_runtime_deploy() {
   PATH="$BIN:$PATH" MOCK_DOCKER_LOG="$LOG" MOCK_ENV_CAPTURE="$CAPTURE" \
     AERA_DEPLOY_LOCK_FILE="$LOCK" AERA_DEPLOY_WAIT_SECONDS=1 \
-    AERA_RUNTIME_ENV_FILE="$RUNTIME_ENV" "$DEPLOY"
+    AERA_RUNTIME_ENV_FILE="$RUNTIME_ENV" bash "$DEPLOY"
 }
 
 write_runtime_env 'YANDEX_METRICA_CLIENT_ID=ym-id' 'YANDEX_METRICA_CLIENT_SECRET=ym-secret' \
