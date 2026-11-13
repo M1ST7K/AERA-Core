@@ -98,7 +98,7 @@ beforeAll(async () => {
   } else pg = await createPgliteDb()
   api = await bootstrapProductionApi(CONFIG, {
     scrypt: FAST,
-    database: pg as Parameters<typeof bootstrapProductionApi>[1]['database'],
+    database: pg as NonNullable<Parameters<typeof bootstrapProductionApi>[1]>['database'],
   })
   const session = await register('owner@g0.example')
   owner = session.accessToken
@@ -152,30 +152,27 @@ describe(
       expect(read.body.companyId ?? read.body.company?.id).toBe(company.body.id)
     })
 
-    it.fails(
-      'S02 deal with amount, currency, owner and source (GAP: native deal has no source field)',
-      async () => {
-        const pipe = await pipeline('S02')
-        const deal = await call<{
-          id: string
-          amountMinor: number
-          currency: string
-          ownerId: string
-          source?: string | null
-        }>('POST', w('/records/deals'), {
-          name: 'Поставка',
-          amountMinor: 1_500_000,
-          currency: 'rub',
-          ownerId,
-          source: 'сайт',
-          pipelineId: pipe.id,
-          stageId: pipe.stages[0]?.id,
-        })
-        expect(deal.status).toBe(201)
-        expect(deal.body).toMatchObject({ amountMinor: 1_500_000, currency: 'RUB', ownerId })
-        expect(deal.body.source).toBe('сайт')
-      },
-    )
+    it('S02 deal with amount, currency, owner and source', async () => {
+      const pipe = await pipeline('S02')
+      const deal = await call<{
+        id: string
+        amountMinor: number
+        currency: string
+        ownerId: string
+        source?: string | null
+      }>('POST', w('/records/deals'), {
+        name: 'Поставка',
+        amountMinor: 1_500_000,
+        currency: 'rub',
+        ownerId,
+        source: 'сайт',
+        pipelineId: pipe.id,
+        stageId: pipe.stages[0]?.id,
+      })
+      expect(deal.status).toBe(201)
+      expect(deal.body).toMatchObject({ amountMinor: 1_500_000, currency: 'RUB', ownerId })
+      expect(deal.body.source).toBe('сайт')
+    })
 
     it('S03 custom pipeline, stage move, trustworthy stage history', async () => {
       const pipe = await pipeline('S03')
@@ -230,20 +227,17 @@ describe(
       expect(good.status).toBe(201)
     })
 
-    it.fails(
-      'S04b search by a custom field value (GAP: q does not look into custom fields)',
-      async () => {
-        const good = await call<{ id: string }>('POST', w('/records/companies'), {
-          name: 'Поиск по ИНН',
-          properties: [{ key: 'inn', value: '7709876543' }],
-        })
-        const found = await call<{ items: Array<{ id: string }> }>(
-          'GET',
-          w('/records/companies?q=7709876543'),
-        )
-        expect(found.body.items.map((i) => i.id)).toContain(good.body.id)
-      },
-    )
+    it('S04b search by a custom field value', async () => {
+      const good = await call<{ id: string }>('POST', w('/records/companies'), {
+        name: 'Поиск по ИНН',
+        properties: [{ key: 'inn', value: '7709876543' }],
+      })
+      const found = await call<{ items: Array<{ id: string }> }>(
+        'GET',
+        w('/records/companies?q=7709876543'),
+      )
+      expect(found.body.items.map((i) => i.id)).toContain(good.body.id)
+    })
 
     it('S05 teammate access and a closed door to another workspace', async () => {
       const stranger = await register('stranger@g0.example')
@@ -352,56 +346,104 @@ describe(
       },
     )
 
-    it.fails(
-      'S10 CSV import of 1 000 rows lands in the CRM at once, no duplicates on re-run (GAP: 50 rows now, then 50 a minute)',
-      async () => {
-        const header = 'Имя,Email,Телефон\n'
-        const rows = Array.from(
-          { length: 1000 },
-          (_, i) => `Клиент ${i},client${i}@import.example,+7900${String(i).padStart(7, '0')}`,
-        ).join('\n')
-        const contentBase64 = Buffer.from(header + rows, 'utf8').toString('base64')
-        const body = {
-          format: 'csv',
-          mode: 'entity',
-          entityType: 'contact',
-          fileName: 'amo.csv',
-          contentBase64,
-          mapping: { displayName: 'Имя', email: 'Email', phone: 'Телефон' },
-        }
-        const started = Date.now()
-        const first = await call<{ job: { status: string; created?: number; counts?: unknown } }>(
-          'POST',
-          w('/imports'),
-          body,
-        )
-        const firstMs = Date.now() - started
-        expect(first.status).toBe(201)
-        const again = await call<{ job: unknown }>('POST', w('/imports'), body)
-        expect(again.status).toBe(201)
-        const list = await call<{ items: unknown[]; page: { nextCursor: string | null } }>(
+    it('S10 CSV import of 1 000 rows lands in the CRM at once; dry run first; no duplicates on re-run', async () => {
+      const header = 'Имя;Email;Телефон;Компания\n'
+      const rows = Array.from(
+        { length: 1000 },
+        (_, i) =>
+          `Клиент ${i};client${i}@import.example;+7900${String(i).padStart(7, '0')};Фирма ${i % 10}`,
+      ).join('\n')
+      // amoCRM exports CSV in Windows-1251 with «;» — the importer must read it as is.
+      const cp1251 = Buffer.from(
+        Array.from(header + rows).map((ch) => {
+          const code = ch.charCodeAt(0)
+          if (code < 128) return code
+          if (code >= 0x410 && code <= 0x44f) return code - 0x410 + 0xc0
+          if (code === 0x401) return 0xa8
+          if (code === 0x451) return 0xb8
+          return 0x3f
+        }),
+      )
+      const body = {
+        format: 'csv',
+        contentBase64: cp1251.toString('base64'),
+        mapping: { displayName: 'Имя', email: 'Email', phone: 'Телефон', company: 'Компания' },
+      }
+      const dry = await call<{ created: { contact: number; company: number }; dryRun: boolean }>(
+        'POST',
+        w('/records/contacts/import'),
+        { ...body, dryRun: true },
+      )
+      expect(dry.status).toBe(200)
+      expect(dry.body.created).toMatchObject({ contact: 1000, company: 10 })
+      const empty = await call<{ items: unknown[] }>('GET', w('/records/contacts?q=import.example'))
+      expect(empty.body.items).toHaveLength(0)
+      const started = Date.now()
+      const first = await call<{ created: { contact: number }; skipped: number; failed: number }>(
+        'POST',
+        w('/records/contacts/import'),
+        body,
+      )
+      const firstMs = Date.now() - started
+      expect(first.status).toBe(201)
+      expect(first.body).toMatchObject({ created: { contact: 1000 }, skipped: 0, failed: 0 })
+      const again = await call<{ created: { contact: number }; skipped: number }>(
+        'POST',
+        w('/records/contacts/import'),
+        body,
+      )
+      expect(again.body).toMatchObject({ created: { contact: 0 }, skipped: 1000 })
+      let total = 0
+      let cursor: string | null = ''
+      let sample: { displayName: string; phone: string | null; companyId: string | null } | null =
+        null
+      while (cursor !== null) {
+        const page: Res<{
+          items: Array<{ displayName: string; phone: string | null; companyId: string | null }>
+          page: { nextCursor: string | null }
+        }> = await call(
           'GET',
-          w('/records/contacts?q=import.example&limit=200'),
+          w(
+            `/records/contacts?q=import.example&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+          ),
         )
-        expect(list.status).toBe(200)
-        // Re-running the same file must not double the rows.
-        let total = list.body.items.length
-        let cursor = list.body.page.nextCursor
-        while (cursor) {
-          const next = await call<{ items: unknown[]; page: { nextCursor: string | null } }>(
-            'GET',
-            w(`/records/contacts?q=import.example&limit=200&cursor=${encodeURIComponent(cursor)}`),
-          )
-          total += next.body.items.length
-          cursor = next.body.page.nextCursor
-        }
-        console.info(
-          `[G0] S10 import 1000 rows: ${firstMs} ms; native contacts after 2 runs: ${total}`,
-        )
-        expect(total).toBe(1000)
-      },
-      180_000,
-    )
+        total += page.body.items.length
+        sample ??= page.body.items[0] ?? null
+        cursor = page.body.page.nextCursor
+      }
+      console.info(`[G0] S10 import 1000 rows: ${firstMs} ms; contacts after 2 runs: ${total}`)
+      expect(total).toBe(1000)
+      expect(sample?.displayName).toMatch(/^Клиент /)
+      expect(sample?.phone).toBeTruthy()
+      expect(sample?.companyId).toBeTruthy()
+
+      const deals = await call<{ created: { deal: number }; failed: number }>(
+        'POST',
+        w('/records/deals/import'),
+        {
+          format: 'csv',
+          contentBase64: Buffer.from(
+            'Сделка,Бюджет,Этап,Источник,Компания\nПоставка,"12 500,50",КП,Авито,Фирма 1\n',
+          ).toString('base64'),
+          mapping: {
+            name: 'Сделка',
+            amount: 'Бюджет',
+            stage: 'Этап',
+            source: 'Источник',
+            company: 'Компания',
+          },
+        },
+      )
+      expect(deals.body).toMatchObject({ created: { deal: 1 }, failed: 0 })
+      const imported = await call<{
+        items: Array<{ amountMinor: number; source: string; companyName: string }>
+      }>('GET', w('/records/deals?source=Авито'))
+      expect(imported.body.items[0]).toMatchObject({
+        amountMinor: 1_250_050,
+        source: 'Авито',
+        companyName: 'Фирма 1',
+      })
+    }, 180_000)
 
     it('S11 delete and restore without loss', async () => {
       const contact = await call<{ id: string; version: number }>('POST', w('/records/contacts'), {
@@ -429,26 +471,35 @@ describe(
       expect(back.body.email).toBe('restore@g0.example')
     })
 
-    it.fails(
-      'S11b export of the own CRM (GAP: /exports covers the old work store, not CRM records)',
-      async () => {
-        await call('POST', w('/records/contacts'), {
-          displayName: 'Экспорт',
-          email: 'export@g0.example',
-        })
-        const exp = await call<{ id?: string; job?: { id: string } }>('POST', w('/exports'), {
-          entityType: 'contact',
-          format: 'csv',
-        })
-        expect(exp.status).toBe(201)
-        const jobId = exp.body.job?.id ?? exp.body.id
-        const file = await api.app.request(`/v1${w(`/exports/${jobId}/file`)}`, {
-          headers: { authorization: `Bearer ${owner}` },
-        })
-        const csv = await file.text()
-        expect(csv).toContain('export@g0.example')
-      },
-    )
+    it('S11b export of the own CRM with custom fields (CSV and XLSX)', async () => {
+      await call('POST', w('/records/contacts'), {
+        displayName: 'Экспорт',
+        email: 'export@g0.example',
+      })
+      const file = await api.app.request(`/v1${w('/records/contacts/export?format=csv')}`, {
+        headers: { authorization: `Bearer ${owner}` },
+      })
+      expect(file.status).toBe(200)
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+      const csv = new TextDecoder().decode(bytes)
+      expect(csv).toContain('export@g0.example')
+      expect(csv).toContain('Имя')
+      const companies = await api.app.request(`/v1${w('/records/companies/export?format=csv')}`, {
+        headers: { authorization: `Bearer ${owner}` },
+      })
+      expect(await companies.text()).toContain('ИНН')
+      const xlsx = await api.app.request(`/v1${w('/records/deals/export?format=xlsx')}`, {
+        headers: { authorization: `Bearer ${owner}` },
+      })
+      expect(xlsx.status).toBe(200)
+      expect(xlsx.headers.get('content-type')).toContain('spreadsheet')
+      const stranger = await register('export-stranger@g0.example')
+      const denied = await api.app.request(`/v1${w('/records/contacts/export?format=csv')}`, {
+        headers: { authorization: `Bearer ${stranger.accessToken}` },
+      })
+      expect(denied.status).toBe(404)
+    })
 
     // PGlite has one connection; the workflow lock holds it while the deal is read (see G0 report).
     it.skipIf(!DATABASE_URL)(

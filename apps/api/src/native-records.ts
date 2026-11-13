@@ -2,6 +2,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import {
   listAll,
+  NATIVE_IMPORT_ROW_LIMIT,
+  NATIVE_IMPORT_FIELDS,
   NATIVE_ORIGINS,
   NativeRecordFailure,
   nativeBulkAction,
@@ -27,6 +29,14 @@ import type {
 import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
 import { bearer, HttpError, jsonObject, type Env } from './http'
+import {
+  decodeImportBase64,
+  encodeTable,
+  isLegacyXls,
+  mapRows,
+  parseCsv,
+  parseXlsx,
+} from './work-bytes'
 import type { TeamTenantStore } from './team'
 
 const IDEMPOTENCY = /^[A-Za-z0-9_-]{8,200}$/
@@ -584,6 +594,81 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     })
   }
 
+  /**
+   * «Выгрузить»: the whole CRM table as CSV (Excel-friendly, with BOM) or XLSX, with linked names
+   * and custom fields. Registered before `/:id` so `export` is never read as a record id.
+   */
+  for (const [collection, object] of [
+    ['contacts', 'contact'],
+    ['companies', 'company'],
+    ['deals', 'deal'],
+  ] as const) {
+    app.get(`/workspaces/:workspaceId/records/${collection}/export`, async (c) => {
+      const format = c.req.query('format') ?? 'csv'
+      if (format !== 'csv' && format !== 'xlsx')
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          format: 'UNSUPPORTED',
+        })
+      const access = await gate(c, 'records.read')
+      if (!workspaceRoleHasPermission(access.role, 'exports.create'))
+        throw new HttpError(
+          403,
+          'PERMISSION_DENIED',
+          'errors.forbidden',
+          undefined,
+          'exports.create',
+        )
+      const result = await deps.records.run(
+        access.workspaceId,
+        { type: 'export', object },
+        contextFor(c, access, { idempotent: false, body: null }),
+      )
+      const table = result.body as { columns: string[]; rows: string[][] }
+      const file = encodeTable(format, table.columns, table.rows)
+      const bytes =
+        format === 'csv' ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), file.bytes]) : file.bytes
+      const day = now().toISOString().slice(0, 10)
+      return c.body(new Uint8Array(bytes), 200, {
+        'content-type': file.contentType,
+        'content-disposition': `attachment; filename="aera-${collection}-${day}.${file.extension}"`,
+        'cache-control': 'no-store',
+        'x-aera-rows': String(table.rows.length),
+      })
+    })
+  }
+
+  /**
+   * «Импорт из файла» into the own CRM in one request: CSV (UTF-8 or Windows-1251, as amoCRM and
+   * Битрикс24 export it) or XLSX, mapped column by column. `dryRun: true` shows what would happen
+   * and changes nothing. Duplicates are skipped, so the same file can be uploaded again safely.
+   */
+  for (const [collection, object] of [
+    ['contacts', 'contact'],
+    ['companies', 'company'],
+    ['deals', 'deal'],
+  ] as const) {
+    app.post(`/workspaces/:workspaceId/records/${collection}/import`, async (c) => {
+      const body = await jsonObject(c)
+      const dryRun = body.dryRun === true
+      const access = await gate(c, 'records.write')
+      if (!workspaceRoleHasPermission(access.role, 'imports.create'))
+        throw new HttpError(
+          403,
+          'PERMISSION_DENIED',
+          'errors.forbidden',
+          undefined,
+          'imports.create',
+        )
+      const rows = importRows(object, body)
+      return run(
+        c,
+        'records.write',
+        { type: 'import', object, rows, dryRun },
+        { idempotent: !dryRun, body },
+      )
+    })
+  }
+
   for (const [collection, object] of Object.entries(OBJECTS) as Array<
     [keyof typeof OBJECTS, NativeObject]
   >) {
@@ -876,6 +961,7 @@ function listQuery(c: Context<Env>): NativeListQuery {
     companyId: c.req.query('companyId') ?? null,
     contactId: c.req.query('contactId') ?? null,
     tag: c.req.query('tag') ?? null,
+    source: c.req.query('source') ?? null,
     archived: archived === 'true' ? true : archived === 'false' ? false : null,
     deleted: c.req.query('deleted') === 'true',
     viewId: c.req.query('viewId') ?? null,
@@ -911,3 +997,56 @@ async function optionalBody(c: Context<Env>) {
 }
 
 export type { NativeRelated }
+
+/** The file's rows mapped to import fields; a readable 400 for anything the importer cannot use. */
+function importRows(
+  object: 'contact' | 'company' | 'deal',
+  body: Record<string, unknown>,
+): Array<Record<string, string>> {
+  const invalid = (field: string, code = 'INVALID') =>
+    new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [field]: code })
+  const format = body.format
+  if (format !== 'csv' && format !== 'xlsx') throw invalid('format', 'UNSUPPORTED')
+  let bytes: Buffer
+  try {
+    bytes = decodeImportBase64(body.contentBase64)
+  } catch {
+    throw invalid('contentBase64')
+  }
+  if (isLegacyXls(bytes)) throw invalid('format', 'XLS_UNSUPPORTED')
+  const mapping: Record<string, string> = {}
+  const allowed = new Set<string>(NATIVE_IMPORT_FIELDS[object])
+  if (!body.mapping || typeof body.mapping !== 'object' || Array.isArray(body.mapping))
+    throw invalid('mapping')
+  for (const [field, header] of Object.entries(body.mapping as Record<string, unknown>)) {
+    if (typeof header !== 'string' || !header.trim()) continue
+    if (!allowed.has(field) && !/^prop:[a-z][a-z0-9_]{0,63}$/.test(field))
+      throw invalid(`mapping.${field}`, 'UNKNOWN_FIELD')
+    mapping[field] = header
+  }
+  const key = object === 'contact' ? null : 'name'
+  if (key && !mapping[key]) throw invalid(`mapping.${key}`, 'REQUIRED')
+  if (object === 'contact' && !mapping.displayName && !mapping.email && !mapping.phone)
+    throw invalid('mapping.displayName', 'REQUIRED')
+  let table
+  try {
+    table = format === 'xlsx' ? parseXlsx(bytes) : parseCsv(decodeText(bytes))
+  } catch (error) {
+    throw invalid('contentBase64', error instanceof Error ? error.message : 'FILE_UNREADABLE')
+  }
+  for (const header of Object.values(mapping))
+    if (!table.headers.includes(header)) throw invalid('mapping', 'HEADER_NOT_FOUND')
+  const rows = mapRows(table, mapping)
+  if (rows.length === 0) throw invalid('contentBase64', 'EMPTY')
+  if (rows.length > NATIVE_IMPORT_ROW_LIMIT) throw invalid('contentBase64', 'TOO_MANY_ROWS')
+  return rows
+}
+
+/** UTF-8 when the file is valid UTF-8, otherwise Windows-1251 (amoCRM and 1С exports). */
+function decodeText(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1251').decode(bytes)
+  }
+}
