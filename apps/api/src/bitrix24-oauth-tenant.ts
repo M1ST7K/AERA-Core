@@ -8,7 +8,8 @@
  */
 const MEMBER_ID = /^[A-Za-z0-9_-]{8,128}$/
 const OAUTH_ISSUERS = new Set(['oauth.bitrix24.tech', 'oauth.bitrix.info'])
-const OAUTH_STATUS = new Set(['F', 'D', 'T', 'P', 'L', 'S'])
+// Only status values documented by Bitrix24: local, free and subscription apps.
+const OAUTH_STATUS = new Set(['L', 'F', 'S'])
 
 function invalid(): never {
   // No tokens, provider payloads, account identifiers or URLs in errors.
