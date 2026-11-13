@@ -14,12 +14,14 @@ const accountId = '00000000-0000-4000-8000-000000000003'
 const installBody = {
   appUid: config.appUid,
   cause: 'Install',
-  access: [{
-    resource: 'https://api.moysklad.ru/api/remap/1.2',
-    scope: ['custom'],
-    permissions: { supply: { view: 'ALL' }, viewDashboard: true },
-    access_token: 'test-not-real-customer-token',
-  }],
+  access: [
+    {
+      resource: 'https://api.moysklad.ru/api/remap/1.2',
+      scope: ['custom'],
+      permissions: { supply: { view: 'ALL' }, viewDashboard: true },
+      access_token: 'test-not-real-customer-token',
+    },
+  ],
 }
 
 const lifecycle = (method: string, body: unknown, appId = config.appId, tenant = accountId) =>
@@ -28,20 +30,22 @@ const lifecycle = (method: string, body: unknown, appId = config.appId, tenant =
 describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => {
   it('validates app and account identity before processing a signed event', () => {
     const event = lifecycle('PUT', installBody)
-    expect(lifecycle('PUT', installBody).accessTokens)
-      .toEqual(['test-not-real-customer-token'])
+    expect(lifecycle('PUT', installBody).accessTokens).toEqual(['test-not-real-customer-token'])
     expect(event).toMatchObject({
       appId: config.appId,
       accountId,
       action: 'install',
       accessTokens: ['test-not-real-customer-token'],
     })
-    expect(() => lifecycle('PUT', installBody, '00000000-0000-4000-8000-000000000001'))
-      .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
-    expect(() => lifecycle('PUT', installBody, config.appId, 'invalid'))
-      .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
-    expect(() => lifecycle('PUT', { ...installBody, appUid: 'another.app' }))
-      .toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
+    expect(() => lifecycle('PUT', installBody, '00000000-0000-4000-8000-000000000001')).toThrow(
+      'MOYSKLAD_VENDOR_LIFECYCLE_INVALID',
+    )
+    expect(() => lifecycle('PUT', installBody, config.appId, 'invalid')).toThrow(
+      'MOYSKLAD_VENDOR_LIFECYCLE_INVALID',
+    )
+    expect(() => lifecycle('PUT', { ...installBody, appUid: 'another.app' })).toThrow(
+      'MOYSKLAD_VENDOR_LIFECYCLE_INVALID',
+    )
     const { appUid: _omitted, ...withoutUid } = installBody
     expect(lifecycle('PUT', withoutUid).action).toBe('install')
   })
@@ -51,10 +55,12 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
       'https://api.moysklad.ru/api/remap/1.2',
       'https://online.moysklad.ru/api/remap/1.2',
     ]) {
-      expect(lifecycle('PUT', {
-        ...installBody,
-        access: [{ ...installBody.access[0], resource }],
-      }).action).toBe('install')
+      expect(
+        lifecycle('PUT', {
+          ...installBody,
+          access: [{ ...installBody.access[0], resource }],
+        }).action,
+      ).toBe('install')
     }
     for (const resource of [
       'https://api.moysklad.ru.evil.invalid/api/remap/1.2',
@@ -62,10 +68,12 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
       'https://online.moysklad.ru/api/remap/1.3',
       'https://online.moysklad.ru/api/remap/1.2?token=bad',
     ]) {
-      expect(() => lifecycle('PUT', {
-        ...installBody,
-        access: [{ ...installBody.access[0], resource }],
-      })).toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
+      expect(() =>
+        lifecycle('PUT', {
+          ...installBody,
+          access: [{ ...installBody.access[0], resource }],
+        }),
+      ).toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
     }
   })
 
@@ -74,13 +82,58 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
       ['PUT', { appUid: config.appUid, cause: 'Install', access: [] }],
       ['PUT', { ...installBody, access: [installBody.access[0], installBody.access[0]] }],
       ['PUT', { ...installBody, access: Array.from({ length: 17 }, () => installBody.access[0]) }],
-      ['PUT', { ...installBody, access: [{ ...installBody.access[0], access_token: 'secret\nunsafe' }] }],
+      [
+        'PUT',
+        { ...installBody, access: [{ ...installBody.access[0], access_token: 'secret\nunsafe' }] },
+      ],
       ['PUT', { ...installBody, access: [{ ...installBody.access[0], scope: ['admin'] }] }],
-      ['PUT', { ...installBody, access: [{ ...installBody.access[0], permissions: { supply: { view: 'ALL', update: 'ALL' } } }] }],
-      ['PUT', { ...installBody, access: [{ ...installBody.access[0], resource: 'https://attacker.invalid' }] }],
-      ['PUT', { ...installBody, access: [{ ...installBody.access[0], permissions: { supply: { view: 'ALL', unknownPrivilege: 'ALL' } } }] }],
-      ['PUT', { ...installBody, access: [{ ...installBody.access[0], permissions: { supply: { view: 'ALL', futureWrite: true } } }] }],
-      ['PUT', { ...installBody, access: [{ ...installBody.access[0], permissions: { constructor: { view: 'ALL' } } }] }],
+      [
+        'PUT',
+        {
+          ...installBody,
+          access: [
+            { ...installBody.access[0], permissions: { supply: { view: 'ALL', update: 'ALL' } } },
+          ],
+        },
+      ],
+      [
+        'PUT',
+        {
+          ...installBody,
+          access: [{ ...installBody.access[0], resource: 'https://attacker.invalid' }],
+        },
+      ],
+      [
+        'PUT',
+        {
+          ...installBody,
+          access: [
+            {
+              ...installBody.access[0],
+              permissions: { supply: { view: 'ALL', unknownPrivilege: 'ALL' } },
+            },
+          ],
+        },
+      ],
+      [
+        'PUT',
+        {
+          ...installBody,
+          access: [
+            {
+              ...installBody.access[0],
+              permissions: { supply: { view: 'ALL', futureWrite: true } },
+            },
+          ],
+        },
+      ],
+      [
+        'PUT',
+        {
+          ...installBody,
+          access: [{ ...installBody.access[0], permissions: { constructor: { view: 'ALL' } } }],
+        },
+      ],
       ['PUT', { ...installBody, cause: 'TariffChanged' }],
       ['PUT', { ...installBody, cause: 'Uninstall' }],
       ['POST', installBody],
@@ -103,7 +156,8 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
     expect(moyskladInstallationVendorStatus(unclaimed)).toBe('SettingsRequired')
     const claimed = { ...unclaimed, phase: 'ACTIVE' as const, workspaceId: 'ws_authorized_fixture' }
     expect(nextMoyskladInstallation(claimed, install)).toMatchObject({
-      workspaceId: null, phase: 'PENDING_OWNER_CLAIM',
+      workspaceId: null,
+      phase: 'PENDING_OWNER_CLAIM',
     })
   })
 
@@ -116,18 +170,24 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
     expect(moyskladInstallationVendorStatus(suspended)).toBe('Suspended')
     const resume = lifecycle('PUT', { ...installBody, cause: 'Resume' })
     expect(nextMoyskladInstallation(suspended, resume)).toMatchObject({
-      phase: 'PENDING_OWNER_CLAIM', workspaceId: null,
+      phase: 'PENDING_OWNER_CLAIM',
+      workspaceId: null,
     })
-    const removed = nextMoyskladInstallation(active,
-      lifecycle('DELETE', { appUid: config.appUid, cause: 'Uninstall' }))
+    const removed = nextMoyskladInstallation(
+      active,
+      lifecycle('DELETE', { appUid: config.appUid, cause: 'Uninstall' }),
+    )
     expect(removed).toMatchObject({ phase: 'UNINSTALLED', workspaceId: null })
     expect(moyskladInstallationVendorStatus(removed)).toBe('Uninstalled')
     expect(nextMoyskladInstallation(removed, lifecycle('PUT', installBody))).toMatchObject({
-      phase: 'PENDING_OWNER_CLAIM', workspaceId: null,
+      phase: 'PENDING_OWNER_CLAIM',
+      workspaceId: null,
     })
-    expect(() => nextMoyskladInstallation(
-      { ...install, accountId: '00000000-0000-4000-8000-000000000004' },
-      lifecycle('PUT', installBody),
-    )).toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
+    expect(() =>
+      nextMoyskladInstallation(
+        { ...install, accountId: '00000000-0000-4000-8000-000000000004' },
+        lifecycle('PUT', installBody),
+      ),
+    ).toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
   })
 })
