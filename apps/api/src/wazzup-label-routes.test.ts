@@ -1,0 +1,188 @@
+import { describe, expect, it, vi } from 'vitest'
+import { Hono } from 'hono'
+import type { AuthService } from '@aera/auth'
+import type { IntegrationRuntime } from '@aera/integration-runtime'
+import { registerWazzupLabelRoutes } from './wazzup-label-routes'
+import type { Env } from './http'
+import { WAZZUP_LABEL_REDIRECT } from './wazzup-label-oauth'
+
+const WORKSPACE = 'ws_00000000-0000-4000-8000-000000000005'
+const OTHER_WORKSPACE = 'ws_00000000-0000-4000-8000-000000000006'
+const USER = 'usr_00000000-0000-4000-8000-000000000005'
+const INTRUDER = 'usr_00000000-0000-4000-8000-000000000006'
+const NOW = new Date('2026-11-13T17:00:00.000Z')
+const cfg = {
+  clientId: '00000000-0000-4000-8000-000000000001',
+  redirectUri: WAZZUP_LABEL_REDIRECT,
+  partnerEmail: 'example@partner.invalid',
+  partnerPassword: 'fixture-no-real-credential',
+}
+const token = 'fixture-wazzup-customer-access'
+const fixture = {
+  id: 'contact-123',
+  name: 'Private Contact Name',
+  responsibleUserId: 'sales-1',
+  contactData: [{ chatType: 'whatsapp', chatId: '79990001122' }],
+  uri: '/api/v2/contacts/contact-123',
+}
+
+function setup() {
+  const connections = new Map<string, any>()
+  const docs = new Map<string, any>()
+  const vault = new Map<string, any>()
+  const consumed = new Set<string>()
+  const actor = { id: USER, role: 'owner' as 'owner' | 'member' }
+  const workspace = { id: WORKSPACE }
+  const repo = {
+    workspaceId: WORKSPACE,
+    getWorkspace: async () => ({ status: 'active' }),
+    listConnections: async () => [...connections.values()],
+    consumeOAuthState: async ({ nonceHash }: { nonceHash: string }) => {
+      if (consumed.has(nonceHash)) return false
+      consumed.add(nonceHash)
+      return true
+    },
+    withCredentialLock: async (_key: string, fn: () => Promise<unknown>) => fn(),
+    putWorkspaceDocument: async (doc: any) => {
+      if (doc.workspaceId !== WORKSPACE) throw new Error('tenant mismatch')
+      docs.set(doc.collection + ':' + doc.id, doc)
+    },
+    getWorkspaceDocument: async (collection: string, id: string) =>
+      docs.get(collection + ':' + id),
+    deleteWorkspaceDocument: async (collection: string, id: string) =>
+      docs.delete(collection + ':' + id),
+    createConnectionBundle: async ({ connection, credential }: any) => {
+      if (connection.workspaceId !== WORKSPACE) throw new Error('tenant mismatch')
+      connections.set(connection.id, connection)
+      vault.set(connection.id, credential)
+      return connection
+    },
+    deleteCredential: async (id: string) => { vault.delete(id) },
+    saveConnection: async (connection: any) => { connections.set(connection.id, connection) },
+    appendAudit: async () => undefined,
+  }
+  const runtime = {
+    store: {
+      listMemberships: async (userId: string) => userId === actor.id
+        ? [{ workspaceId: workspace.id, role: actor.role, status: 'active' }]
+        : [],
+      forWorkspace: async (workspaceId: string) => {
+        if (workspaceId !== WORKSPACE) throw new Error('other workspace')
+        return repo
+      },
+    },
+    vault: {
+      seal: (_ref: unknown, credentials: any) => ({ encrypted: 'fixture-envelope', credentials }),
+    },
+  } as unknown as IntegrationRuntime
+  const auth = {
+    resolveAccess: async (access: string) => ({
+      userId: access === 'intruder-token' ? INTRUDER : USER,
+    }),
+  } as unknown as AuthService
+  const exchange = vi.fn(async () => ({
+    accessToken: token,
+    refreshToken: 'fixture-rotating-refresh',
+    expiresAt: '2026-11-13T18:00:00.000Z',
+  }))
+  const contacts = vi.fn(async () => [fixture])
+  const app = new Hono<Env>().basePath('/v1')
+  registerWazzupLabelRoutes(app, {
+    auth, runtime, config: cfg,
+    stateSecret: 'server-only-signed-state-secret-long-enough-xyz',
+    credentialsKeyBase64: Buffer.alloc(32, 11).toString('base64'),
+    now: () => NOW, exchange, contacts,
+  })
+  async function start(authorization = 'Bearer owner-token', workspaceId = WORKSPACE) {
+    const response = await app.request(`/v1/workspaces/${workspaceId}/sources/wazzup-label/start`, {
+      method: 'POST', headers: { authorization },
+    })
+    return response
+  }
+  async function complete(code: string, state: string, nonce: string, authorization = 'Bearer owner-token', workspaceId = WORKSPACE) {
+    return app.request(`/v1/workspaces/${workspaceId}/sources/wazzup-label/complete`, {
+      method: 'POST',
+      headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ code, state, nonce }),
+    })
+  }
+  return { start, complete, app, contacts, exchange, docs, vault, connections, actor }
+}
+
+describe('Wazzup Label HTTP owner OAuth through actual workspace repository contract', () => {
+  it('consumes encrypted consent once, imports contacts encrypted, never claims working WhatsApp channel', async () => {
+    const t = setup()
+    const start = await t.start()
+    expect(start.status).toBe(200)
+    const body = await start.json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(body.authorizeUrl).searchParams.get('state')!
+    const complete = await t.complete('single-use-provider-code', state, body.nonce)
+    expect(complete.status).toBe(201)
+    const result = await complete.json() as any
+    expect(result).toMatchObject({
+      workspaceId: WORKSPACE, contactsImported: 1, status: 'pending_channel',
+    })
+    expect(t.connections.size).toBe(1)
+    expect([...t.connections.values()][0].health.status).toBe('degraded')
+    expect(JSON.stringify([...t.docs.values()])).not.toContain('Private Contact Name')
+    expect(JSON.stringify([...t.docs.values()])).not.toContain('79990001122')
+    expect((await (await t.app.request(`/v1/workspaces/${WORKSPACE}/sources/wazzup-label/status`, { headers: { authorization: 'Bearer owner-token' } })).json())).toMatchObject({
+      connected: false, phase: 'pending_channel', contactsImported: 1,
+    })
+    expect(t.exchange).toHaveBeenCalledTimes(1)
+    expect(t.contacts).toHaveBeenCalledWith(token)
+    expect((await t.complete('again', state, body.nonce)).status).toBe(400)
+  })
+
+  it('rejects wrong actor/tenant and nonowner before exchanging a customer code', async () => {
+    const t = setup()
+    const start = await (await t.start()).json() as any
+    const state = new URL(start.authorizeUrl).searchParams.get('state')!
+    expect((await t.complete('code', state, start.nonce, 'Bearer intruder-token')).status)
+      .toBe(404)
+    expect((await t.complete('code', state, start.nonce, 'Bearer owner-token', OTHER_WORKSPACE)).status)
+      .toBe(404)
+    t.actor.role = 'member'
+    expect((await t.complete('code', state, start.nonce)).status).toBe(403)
+    t.actor.role = 'owner'
+    expect(t.exchange).not.toHaveBeenCalled()
+    expect((await t.complete('code', state, start.nonce)).status).toBe(201)
+  })
+
+  it('does not create a connection if the provider read fails', async () => {
+    const t = setup()
+    t.contacts.mockRejectedValueOnce(new Error('provider failed'))
+    const start = await (await t.start()).json() as any
+    const state = new URL(start.authorizeUrl).searchParams.get('state')!
+    const response = await t.complete('single-code', state, start.nonce)
+    expect(response.status).toBeGreaterThanOrEqual(400)
+    expect(t.connections.size).toBe(0)
+    expect(t.vault.size).toBe(0)
+  })
+
+  it('owner can retrieve encrypted contacts and locally revoke all access', async () => {
+    const t = setup()
+    const start = await (await t.start()).json() as any
+    const state = new URL(start.authorizeUrl).searchParams.get('state')!
+    expect((await t.complete('single-code', state, start.nonce)).status).toBe(201)
+    const url = `/v1/workspaces/${WORKSPACE}/sources/wazzup-label`
+    const contacts = await t.app.request(url + '/contacts', {
+      headers: { authorization: 'Bearer owner-token' },
+    })
+    expect(contacts.status).toBe(200)
+    expect((await contacts.json() as any).items[0].name).toBe('Private Contact Name')
+    const removed = await t.app.request(url + '/disconnect', {
+      method: 'POST', headers: { authorization: 'Bearer owner-token' },
+    })
+    expect(removed.status).toBe(200)
+    expect(t.vault.size).toBe(0)
+    expect([...t.connections.values()][0].health.status).toBe('disconnected')
+    const after = await t.app.request(url + '/contacts', {
+      headers: { authorization: 'Bearer owner-token' },
+    })
+    expect(after.status).toBe(404)
+    expect((await t.app.request(url + '/status', {
+      headers: { authorization: 'Bearer owner-token' },
+    })).status).toBe(200)
+  })
+})
