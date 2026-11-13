@@ -1,7 +1,12 @@
 import type { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { VendorAtomicTransaction } from '@aera/db'
-import { isExpectedMoyskladAppId, MoyskladVendorAuthError, verifyMoyskladVendorJwt, type MoyskladVendorConfig } from './moysklad-vendor-auth'
+import {
+  isExpectedMoyskladAppId,
+  MoyskladVendorAuthError,
+  verifyMoyskladVendorJwt,
+  type MoyskladVendorConfig,
+} from './moysklad-vendor-auth'
 import {
   moyskladInstallationVendorStatus,
   nextMoyskladInstallation,
@@ -40,16 +45,21 @@ export function registerMoyskladVendorIngress(
     now?: () => Date
   },
 ) {
-  app.use('/vendor/moysklad/*', bodyLimit({
-    maxSize: MAX_BODY_BYTES,
-    onError: () => error(413, 'VENDOR_BODY_TOO_LARGE'),
-  }))
+  app.use(
+    '/vendor/moysklad/*',
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: () => error(413, 'VENDOR_BODY_TOO_LARGE'),
+    }),
+  )
 
   app.on(['PUT', 'DELETE'], '/vendor/moysklad/apps/:appId/:accountId', async (c) => {
     const appId = c.req.param('appId')
     const accountId = c.req.param('accountId')
-    if (!isExpectedMoyskladAppId(appId, deps.config) ||
-        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(accountId))
+    if (
+      !isExpectedMoyskladAppId(appId, deps.config) ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(accountId)
+    )
       return error(404, 'VENDOR_ROUTE_UNKNOWN')
 
     const authorization = c.req.header('authorization')
@@ -73,16 +83,26 @@ export function registerMoyskladVendorIngress(
     }
 
     let payload: unknown
-    try { payload = JSON.parse(raw) } catch { return error(400, 'VENDOR_BODY_INVALID') }
+    try {
+      payload = JSON.parse(raw)
+    } catch {
+      return error(400, 'VENDOR_BODY_INVALID')
+    }
 
     try {
       const status = await deps.store.atomic(async (tx) => {
         // JTI and request-ID are consumed in the SAME committed DB transaction
         // as the installation status and sealed token.
         await verifyMoyskladVendorJwt(authorization, deps.config, tx, deps.now?.() ?? new Date())
-        if (reqId && !await tx.consumeUniqueRequestId(reqId))
+        if (reqId && !(await tx.consumeUniqueRequestId(reqId)))
           throw new MoyskladVendorAuthError('VENDOR_JWT_REPLAY')
-        const event = parseMoyskladVendorLifecycle(c.req.method, appId, accountId, payload, deps.config)
+        const event = parseMoyskladVendorLifecycle(
+          c.req.method,
+          appId,
+          accountId,
+          payload,
+          deps.config,
+        )
         const previous = await tx.get(event.appId, event.accountId)
         const state = nextMoyskladInstallation(previous, event)
         await tx.write(state, event.accessTokens)
@@ -96,8 +116,10 @@ export function registerMoyskladVendorIngress(
       })
     } catch (e) {
       if (e instanceof MoyskladVendorAuthError)
-        return error(e.code === 'VENDOR_JWT_REPLAY' ? 409 : 401,
-          e.code === 'VENDOR_JWT_REPLAY' ? 'VENDOR_REPLAY' : 'VENDOR_AUTH_INVALID')
+        return error(
+          e.code === 'VENDOR_JWT_REPLAY' ? 409 : 401,
+          e.code === 'VENDOR_JWT_REPLAY' ? 'VENDOR_REPLAY' : 'VENDOR_AUTH_INVALID',
+        )
       if (e instanceof Error && e.message === 'MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
         return error(422, 'VENDOR_LIFECYCLE_INVALID')
       // Never echo provider body, bearer token or DB exception to the caller.
