@@ -510,6 +510,9 @@ export type SyncedRecordDto = {
   label: string | null
   pipeline: string | null
   stage: string | null
+  /** The source's own pipeline and stage ids, for moving the deal there; null when unknown. */
+  pipelineId: string | null
+  stageId: string | null
   state: string | null
   expectedValue: { amountMinor: number; currency: string } | null
   /**
@@ -1090,6 +1093,7 @@ export type AiUsageDto = {
 export type CrmActionIntentDto =
   | { kind: 'create_task'; dealId: string; text: string; dueAt: string; responsibleUserId: string }
   | { kind: 'change_assignee'; dealId: string; responsibleUserId: string }
+  | { kind: 'change_stage'; dealId: string; pipelineId: string; stageId: string }
 export type CrmActionPreviewDto = {
   proposalId: string
   /** Sent back unchanged with the confirmation, together with the same action. */

@@ -74,6 +74,8 @@ export function syncedRecordDto(
     pipeline: stage?.pipelineName ?? null,
     // Raw native status codes are not user-facing; only a named funnel stage is shown.
     stage: stage?.stageName ?? null,
+    pipelineId: stage?.pipelineId ?? null,
+    stageId: stage?.stageId ?? null,
     state: record.state ?? null,
     expectedValue: value ? { amountMinor: value.amountMinor, currency: value.currency } : null,
     counterparty: counterparty

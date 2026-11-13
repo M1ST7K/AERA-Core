@@ -1,7 +1,7 @@
 import type { StoredConnectorCredential } from '@aera/ingestion'
 import { and, desc, eq, lt, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
-import { inboxChannels, inboxConversations, inboxMessages } from './inbox-schema'
+import { inboxBotSettings, inboxChannels, inboxConversations, inboxMessages } from './inbox-schema'
 import type { AeraDatabase } from './store'
 
 /** Opaque transport key; the API layer owns the provider adapters. */
@@ -117,6 +117,12 @@ export interface InboxStore {
   deleteChannel(workspaceId: string, channelId: string): Promise<boolean>
   /** Finds the chat by (channel, external channel, external chat) or inserts `candidate`. */
   upsertConversation(candidate: InboxConversation): Promise<InboxConversation>
+  /** The chat of one external participant (a site visitor), without creating it. */
+  findConversation(
+    channelId: string,
+    externalChannelId: string,
+    externalChatId: string,
+  ): Promise<InboxConversation | null>
   getConversation(workspaceId: string, id: string): Promise<InboxConversation | null>
   listConversations(
     workspaceId: string,
@@ -138,6 +144,9 @@ export interface InboxStore {
     query: { limit: number; before?: string },
   ): Promise<InboxMessage[]>
   countUnread(workspaceId: string): Promise<number>
+  /** The chat bot's settings document, or null when never saved. */
+  getBotSettings(workspaceId: string): Promise<Record<string, unknown> | null>
+  saveBotSettings(workspaceId: string, settings: Record<string, unknown>, at: string): Promise<void>
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
@@ -191,6 +200,16 @@ export class MemoryInboxStore implements InboxStore {
     if (existing) return clone(existing)
     this.conversations.set(candidate.id, clone(candidate))
     return clone(candidate)
+  }
+
+  async findConversation(channelId: string, externalChannelId: string, externalChatId: string) {
+    const found = [...this.conversations.values()].find(
+      (item) =>
+        item.channelId === channelId &&
+        item.externalChannelId === externalChannelId &&
+        item.externalChatId === externalChatId,
+    )
+    return found ? clone(found) : null
   }
 
   async getConversation(workspaceId: string, id: string): Promise<InboxConversation | null> {
@@ -274,6 +293,15 @@ export class MemoryInboxStore implements InboxStore {
     return [...this.conversations.values()]
       .filter((item) => item.workspaceId === workspaceId && item.status === 'open')
       .reduce((sum, item) => sum + item.unreadCount, 0)
+  }
+
+  private readonly bots = new Map<string, Record<string, unknown>>()
+  async getBotSettings(workspaceId: string) {
+    const value = this.bots.get(workspaceId)
+    return value ? structuredClone(value) : null
+  }
+  async saveBotSettings(workspaceId: string, settings: Record<string, unknown>) {
+    this.bots.set(workspaceId, structuredClone(settings))
   }
 }
 
@@ -373,6 +401,21 @@ export class DrizzleInboxStore implements InboxStore {
       .limit(1)
     if (!row) throw new Error('INBOX_CONVERSATION_UPSERT_FAILED')
     return conversationFromRow(row)
+  }
+
+  async findConversation(channelId: string, externalChannelId: string, externalChatId: string) {
+    const [row] = await this.db
+      .select()
+      .from(inboxConversations)
+      .where(
+        and(
+          eq(inboxConversations.channelId, channelId),
+          eq(inboxConversations.externalChannelId, externalChannelId),
+          eq(inboxConversations.externalChatId, externalChatId),
+        ),
+      )
+      .limit(1)
+    return row ? conversationFromRow(row) : null
   }
 
   async getConversation(workspaceId: string, id: string): Promise<InboxConversation | null> {
@@ -477,5 +520,24 @@ export class DrizzleInboxStore implements InboxStore {
         and(eq(inboxConversations.workspaceId, workspaceId), eq(inboxConversations.status, 'open')),
       )
     return Number(row?.total ?? 0)
+  }
+
+  async getBotSettings(workspaceId: string) {
+    const [row] = await this.db
+      .select()
+      .from(inboxBotSettings)
+      .where(eq(inboxBotSettings.workspaceId, workspaceId))
+      .limit(1)
+    return row ? row.settings : null
+  }
+
+  async saveBotSettings(workspaceId: string, settings: Record<string, unknown>, at: string) {
+    await this.db
+      .insert(inboxBotSettings)
+      .values({ workspaceId, settings, updatedAt: at })
+      .onConflictDoUpdate({
+        target: inboxBotSettings.workspaceId,
+        set: { settings, updatedAt: at },
+      })
   }
 }

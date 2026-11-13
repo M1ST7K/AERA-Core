@@ -62,6 +62,50 @@ export type CrmActionDeps = Pick<SourceRouteDeps, 'access' | 'now'> & {
 const ID = /^\d{1,20}$/
 const PROPOSAL = /^[0-9a-f-]{36}$/
 const HASH = /^[a-f0-9]{64}$/
+const PIPELINE = /^(default|\d{1,20})$/
+const STAGE = /^[A-Za-z0-9_]{1,64}$/
+
+export type CrmPipelineDto = {
+  id: string
+  name: string
+  stages: Array<{ id: string; name: string; state: string | null }>
+}
+
+/** The source's pipelines and stages as the last sync stored them; nothing is read live. */
+export function crmPipelinesOf(connection: Connection): CrmPipelineDto[] {
+  const raw = connection.config?.['pipelineCatalog']
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((item): CrmPipelineDto[] => {
+    const pipeline = item as Record<string, unknown> | null
+    const id = pipeline?.['id']
+    if (typeof id !== 'string' || !PIPELINE.test(id) || !Array.isArray(pipeline?.['stages']))
+      return []
+    const stages = (pipeline['stages'] as unknown[])
+      .flatMap((value) => {
+        const stage = value as Record<string, unknown> | null
+        const stageId = stage?.['id']
+        if (typeof stageId !== 'string' || !STAGE.test(stageId)) return []
+        const order = typeof stage?.['order'] === 'number' ? stage['order'] : 0
+        return [
+          {
+            id: stageId,
+            name: typeof stage?.['name'] === 'string' ? stage['name'].slice(0, 120) : stageId,
+            state: typeof stage?.['state'] === 'string' ? stage['state'] : null,
+            order,
+          },
+        ]
+      })
+      .sort((a, b) => a.order - b.order)
+      .map(({ order: _order, ...stage }) => stage)
+    return [
+      {
+        id,
+        name: typeof pipeline['name'] === 'string' ? pipeline['name'].slice(0, 120) : id,
+        stages,
+      },
+    ]
+  })
+}
 const MAX_TEXT = 256
 const MAX_DUE_MS = 366 * 86_400_000
 const JOURNAL_ACTIONS: ReadonlySet<AuditAction> = new Set([
@@ -87,6 +131,13 @@ export function parseCrmActionIntent(raw: unknown, now: Date): CrmActionIntent {
     return value
   }
   const dealId = id('dealId')
+  if (kind === 'change_stage') {
+    const pipelineId = body['pipelineId']
+    const stageId = body['stageId']
+    if (typeof pipelineId !== 'string' || !PIPELINE.test(pipelineId)) invalid('action.pipelineId')
+    if (typeof stageId !== 'string' || !STAGE.test(stageId)) invalid('action.stageId')
+    return { kind, dealId, pipelineId, stageId }
+  }
   const responsibleUserId = id('responsibleUserId')
   if (kind === 'change_assignee') return { kind, dealId, responsibleUserId }
   const text = body['text']
@@ -126,6 +177,7 @@ function adapterFor(
   gateway: CrmGateway,
   intent: CrmActionIntent,
   acks: ProviderAck[],
+  pipelines: readonly CrmPipelineDto[] = [],
 ): ExternalWritePreviewAdapter & {
   send: (input: {
     write: Readonly<TrustedExternalWrite>
@@ -135,6 +187,24 @@ function adapterFor(
     async resolve(selector: Readonly<ExternalWriteSelector>) {
       const deal = await gateway.deal(intent.dealId)
       if (!deal) throw new Error('CRM_DEAL_NOT_FOUND')
+      if (intent.kind === 'change_stage') {
+        // Only a stage the source listed, in the deal's own pipeline, and not the current one.
+        const pipeline = pipelines.find((item) => item.id === intent.pipelineId)
+        if (!pipeline?.stages.some((stage) => stage.id === intent.stageId))
+          throw new Error('CRM_STAGE_UNKNOWN')
+        if (deal.pipelineId !== intent.pipelineId) throw new Error('CRM_STAGE_OTHER_PIPELINE')
+        if (deal.stageId === intent.stageId) throw new Error('CRM_STAGE_UNCHANGED')
+        return {
+          write: {
+            ...selector,
+            expectedVersion: deal.version,
+            request: gateway.request(intent),
+          },
+          changes: [{ field: 'deal.stage', before: deal.stageId, after: intent.stageId }],
+          consequence: 'crm_actions.consequence.change_stage',
+          irreversible: false,
+        }
+      }
       const user = await gateway.user(intent.responsibleUserId)
       if (user === 'not_found' || user === 'inactive') throw new Error('CRM_USER_UNAVAILABLE')
       const write: TrustedExternalWrite = {
@@ -265,6 +335,17 @@ export function registerCrmActionRoutes(app: Hono<Env>, deps: CrmActionDeps): vo
     })
   })
 
+  /** The source's pipelines and stages, for a board grouped by the CRM's own stages. */
+  app.get(`${base}/pipelines`, async (c) => {
+    const { repo } = await deps.access(c, 'crm.read')
+    const connectionId = c.req.query('connectionId') ?? ''
+    if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(connectionId)) invalid('connectionId')
+    const connection = await repo.getConnection(connectionId)
+    if (!connection) throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    c.header('Cache-Control', 'no-store, private')
+    return c.json({ items: crmPipelinesOf(connection) })
+  })
+
   /** Active CRM users for the responsible-person picker; read live, nothing is stored. */
   app.get(`${base}/users`, async (c) => {
     enabled()
@@ -285,7 +366,7 @@ export function registerCrmActionRoutes(app: Hono<Env>, deps: CrmActionDeps): vo
     const review = await prepareReviewedExternalWrite({
       store,
       selector: selectorOf(repo, actorId, connection, intent),
-      adapter: adapterFor(gateway, intent, []),
+      adapter: adapterFor(gateway, intent, [], crmPipelinesOf(connection)),
       now: deps.now,
     })
     if (!review) throw new HttpError(409, 'CRM_ACTION_NOT_ALLOWED', 'errors.crmActionNotAllowed')
@@ -344,7 +425,7 @@ export function registerCrmActionRoutes(app: Hono<Env>, deps: CrmActionDeps): vo
       throw new HttpError(409, 'CRM_ACTION_NOT_CONFIRMABLE', 'errors.crmActionNotConfirmable')
 
     const acks: ProviderAck[] = []
-    const adapter = adapterFor(gateway, intent, acks)
+    const adapter = adapterFor(gateway, intent, acks, crmPipelinesOf(connection))
     const selector = selectorOf(repo, actorId, connection, intent)
     let outcome: 'blocked' | 'succeeded' | 'failed' | 'unknown'
     try {

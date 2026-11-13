@@ -41,6 +41,7 @@ const SETTING_FOR: Record<NotificationKind, keyof NotificationSettings> = {
   signal: 'signals',
   data_problem: 'dataProblems',
   trial: 'trial',
+  task_reminder: 'taskReminders',
 }
 
 export type NotifyInput = {
@@ -501,7 +502,7 @@ export function registerNotificationRoutes(
     const userId = await user(c)
     const body = await jsonObject(c)
     const patch: Partial<NotificationSettings> = {}
-    for (const key of ['digest', 'signals', 'dataProblems', 'trial'] as const) {
+    for (const key of ['digest', 'signals', 'dataProblems', 'trial', 'taskReminders'] as const) {
       if (body[key] === undefined) continue
       if (typeof body[key] !== 'boolean')
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })

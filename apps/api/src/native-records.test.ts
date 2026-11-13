@@ -144,6 +144,72 @@ describe('native records', () => {
     )
   })
 
+  it('lists the calls of a deal: logged on it or with its client phone', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Calls',
+        stages: [{ name: 'New', position: 0 }],
+      })
+    ).json()) as { id: string; stages: Array<{ id: string }> }
+    const company = (await (
+      await call('POST', '/records/companies', { name: 'Callers Inc' })
+    ).json()) as {
+      id: string
+    }
+    const contact = (await (
+      await call('POST', '/records/contacts', {
+        displayName: 'Caller',
+        phone: '+7 (999) 123-45-67',
+        companyId: company.id,
+      })
+    ).json()) as { id: string }
+    const deal = (await (
+      await call('POST', '/records/deals', {
+        name: 'Phone deal',
+        pipelineId: pipeline.id,
+        stageId: pipeline.stages[0]?.id,
+        contactId: contact.id,
+      })
+    ).json()) as { id: string }
+    const log = (extra: Record<string, unknown>) =>
+      call('POST', '/sales-operations', {
+        action: 'log_call',
+        origin: 'user',
+        confirm: true,
+        direction: 'inbound',
+        outcome: 'answered',
+        durationSeconds: 65,
+        occurredAt: new Date().toISOString(),
+        ...extra,
+      })
+    expect(
+      (await log({ phone: '89991234567', subjectType: 'telephony_call', subjectId: 'ext_1' }))
+        .status,
+    ).toBeLessThan(300)
+    expect(
+      (await log({ subjectType: 'deal', subjectId: deal.id, direction: 'outbound' })).status,
+    ).toBeLessThan(300)
+    expect(
+      (await log({ phone: '+7 900 000-00-00', subjectType: 'telephony_call', subjectId: 'ext_2' }))
+        .status,
+    ).toBeLessThan(300)
+    const listed = (await (await call('GET', `/records/deals/${deal.id}/calls`)).json()) as {
+      items: Array<{ direction: string; durationSeconds: number }>
+    }
+    expect(listed.items.map((item) => item.direction).sort()).toEqual(['inbound', 'outbound'])
+    expect((await call('GET', '/records/deals/deal_missing/calls')).status).toBe(404)
+    // A contact sees calls with its own phone; a company those with its people's phones.
+    for (const path of [
+      `/records/contacts/${contact.id}/calls`,
+      `/records/companies/${company.id}/calls`,
+    ]) {
+      const rows = (await (await call('GET', path)).json()) as {
+        items: Array<{ direction: string }>
+      }
+      expect(rows.items.map((item) => item.direction)).toEqual(['inbound'])
+    }
+  })
+
   it('keeps a stage kind and a lost reason only while the deal is lost', async () => {
     const pipeline = (await (
       await call('POST', '/records/pipelines', {
@@ -191,6 +257,196 @@ describe('native records', () => {
       kind: 'nonsense',
     })
     expect(renamed.status).toBe(400)
+  })
+
+  it('asks for the fields a stage requires when a deal arrives there', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Gate',
+        stages: [
+          { name: 'New', position: 0 },
+          { name: 'Offer', position: 1, requiredFields: ['amount', 'closeDate'] },
+          { name: 'Lost', position: 2, kind: 'lost' },
+        ],
+      })
+    ).json()) as {
+      id: string
+      stages: Array<{ id: string; version: number; requiredFields: string[] }>
+    }
+    const [open, offer, lost] = pipeline.stages
+    expect(offer?.requiredFields).toEqual(['amount', 'closeDate'])
+    const blockedCreate = await call('POST', '/records/deals', {
+      name: 'Too early',
+      pipelineId: pipeline.id,
+      stageId: offer?.id,
+    })
+    expect(blockedCreate.status).toBe(400)
+    expect(await blockedCreate.text()).toContain('REQUIRED_FOR_STAGE')
+    const deal = (await (
+      await call('POST', '/records/deals', {
+        name: 'Gate deal',
+        pipelineId: pipeline.id,
+        stageId: open?.id,
+      })
+    ).json()) as { id: string; version: number }
+    const blocked = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: deal.version,
+      stageId: offer?.id,
+      amountMinor: 500000,
+      currency: 'RUB',
+    })
+    expect(blocked.status).toBe(400)
+    const body = await blocked.text()
+    expect(body).toContain('closeDate')
+    expect(body).not.toContain('"amount"')
+    const moved = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: deal.version,
+      stageId: offer?.id,
+      amountMinor: 500000,
+      currency: 'RUB',
+      closeDate: '2026-12-01',
+    })
+    expect(moved.status).toBe(200)
+    const lostRule = (await (
+      await call('PATCH', `/records/pipelines/${pipeline.id}/stages/${lost?.id}`, {
+        version: lost?.version,
+        requiredFields: ['lostReason'],
+      })
+    ).json()) as { requiredFields: string[] }
+    expect(lostRule.requiredFields).toEqual(['lostReason'])
+    const moving = (await moved.json()) as { version: number }
+    const noReason = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: moving.version,
+      stageId: lost?.id,
+    })
+    expect(noReason.status).toBe(400)
+    const withReason = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: moving.version,
+      stageId: lost?.id,
+      lostReason: 'Price',
+    })
+    expect(withReason.status).toBe(200)
+    const bad = await call('PATCH', `/records/pipelines/${pipeline.id}/stages/${open?.id}`, {
+      version: open?.version,
+      requiredFields: ['Not a key!'],
+    })
+    expect(bad.status).toBe(400)
+  })
+
+  it('applies one change to many records and reports the ones that refuse it', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Bulk',
+        stages: [
+          { name: 'New', position: 0 },
+          { name: 'Offer', position: 1, requiredFields: ['closeDate'] },
+        ],
+      })
+    ).json()) as { id: string; stages: Array<{ id: string }> }
+    const [open, offer] = pipeline.stages
+    const deal = async (name: string, closeDate?: string) =>
+      (await (
+        await call('POST', '/records/deals', {
+          name,
+          pipelineId: pipeline.id,
+          stageId: open?.id,
+          tags: ['old'],
+          ...(closeDate ? { closeDate } : {}),
+        })
+      ).json()) as { id: string }
+    const ready = await deal('Ready', '2026-12-01')
+    const missing = await deal('Missing')
+    const moved = await call('POST', '/records/deals/bulk', {
+      ids: [ready.id, missing.id, 'deal_absent'],
+      action: 'update',
+      patch: { stageId: offer?.id, addTags: ['vip'], removeTags: ['old'] },
+    })
+    expect(moved.status).toBe(200)
+    const result = (await moved.json()) as {
+      updated: Array<{ id: string; stageChanged: boolean }>
+      failed: Array<{ id: string; code: string; fields: Record<string, string> }>
+    }
+    expect(result.updated).toEqual([expect.objectContaining({ id: ready.id, stageChanged: true })])
+    expect(result.failed.map((item) => item.id)).toEqual([missing.id, 'deal_absent'])
+    expect(result.failed[0]?.fields.closeDate).toBe('REQUIRED_FOR_STAGE')
+    const after = (await (await call('GET', `/records/deals/${ready.id}`)).json()) as {
+      tags: string[]
+      stageId: string
+    }
+    expect(after).toMatchObject({ tags: ['vip'], stageId: offer?.id })
+    const untouched = (await (await call('GET', `/records/deals/${missing.id}`)).json()) as {
+      tags: string[]
+      stageId: string
+    }
+    expect(untouched).toMatchObject({ tags: ['old'], stageId: open?.id })
+    const removed = await call('POST', '/records/deals/bulk', { ids: [ready.id], action: 'delete' })
+    expect(((await removed.json()) as { updated: unknown[] }).updated).toHaveLength(1)
+    const list = (await (await call('GET', `/records/deals?pipelineId=${pipeline.id}`)).json()) as {
+      items: Array<{ id: string }>
+    }
+    expect(list.items.map((item) => item.id)).toEqual([missing.id])
+    const bad = await call('POST', '/records/contacts/bulk', {
+      ids: [ready.id],
+      action: 'update',
+      patch: { stageId: offer?.id },
+    })
+    expect(bad.status).toBe(400)
+  })
+
+  it('keeps products in a deal and makes their total the amount', async () => {
+    const pipeline = (await (
+      await call('POST', '/records/pipelines', {
+        name: 'Lines',
+        stages: [{ name: 'New', position: 0 }],
+      })
+    ).json()) as { id: string; stages: Array<{ id: string }> }
+    const created = await call('POST', '/records/deals', {
+      name: 'Equipment',
+      pipelineId: pipeline.id,
+      stageId: pipeline.stages[0]?.id,
+      currency: 'RUB',
+      lineItems: [
+        { name: 'Сервер', quantity: 2, unitPriceMinor: 10000000, discountPercent: 10 },
+        { name: 'Настройка', quantity: 1, unitPriceMinor: 1500000, productId: 'cprod_setup' },
+      ],
+    })
+    expect(created.status).toBe(201)
+    const deal = (await created.json()) as {
+      id: string
+      version: number
+      amountMinor: number
+      amountSource: string
+      lineItems: Array<{ id: string; totalMinor: number; productId: string | null }>
+    }
+    expect(deal.amountMinor).toBe(19500000)
+    expect(deal.amountSource).toBe('line_items')
+    expect(deal.lineItems.map((line) => line.totalMinor)).toEqual([18000000, 1500000])
+    expect(deal.lineItems[1]?.productId).toBe('cprod_setup')
+    const manual = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: deal.version,
+      amountMinor: 1,
+      currency: 'RUB',
+    })
+    expect(manual.status).toBe(400)
+    expect(await manual.text()).toContain('FROM_LINE_ITEMS')
+    const [first] = deal.lineItems
+    const edited = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, {
+        version: deal.version,
+        lineItems: [{ id: first?.id, name: 'Сервер', quantity: 1, unitPriceMinor: 10000000 }],
+      })
+    ).json()) as { version: number; amountMinor: number; lineItems: Array<{ id: string }> }
+    expect(edited.amountMinor).toBe(10000000)
+    expect(edited.lineItems[0]?.id).toBe(first?.id)
+    const cleared = (await (
+      await call('PATCH', `/records/deals/${deal.id}`, { version: edited.version, lineItems: [] })
+    ).json()) as { version: number; amountMinor: number; amountSource: string }
+    expect(cleared).toMatchObject({ amountMinor: 10000000, amountSource: 'manual' })
+    const bad = await call('PATCH', `/records/deals/${deal.id}`, {
+      version: cleared.version,
+      lineItems: [{ name: '', quantity: 0, unitPriceMinor: -1 }],
+    })
+    expect(bad.status).toBe(400)
   })
 
   it('stores the richer field types the CRM already knows', async () => {

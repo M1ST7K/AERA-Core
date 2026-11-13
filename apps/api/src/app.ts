@@ -103,6 +103,7 @@ import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
 import { registerCrmActionRoutes } from './crm-actions'
+import { registerCrmImportRoutes } from './crm-import'
 import { registerMoyskladArchiveRoutes } from './moysklad-archive'
 import type { CallRecordingQueue } from './call-analysis'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
@@ -461,7 +462,11 @@ export function createApp(options: ApiOptions) {
     cors({ origin: '*', allowMethods: ['POST'], allowHeaders: ['content-type'], maxAge: 86_400 }),
   )
   app.use('*', async (c, next) => {
-    if (c.req.path.startsWith('/v1/tracking/') || c.req.path.startsWith('/v1/public/forms/'))
+    if (
+      c.req.path.startsWith('/v1/tracking/') ||
+      c.req.path.startsWith('/v1/public/forms/') ||
+      c.req.path.startsWith('/v1/public/chat/')
+    )
       return next()
     return cors({
       origin: (origin) => (options.corsOrigins.includes(origin) ? origin : null),
@@ -1274,6 +1279,17 @@ export function createApp(options: ApiOptions) {
   registerCrmActionRoutes(app, {
     runtime: options.runtime,
     store: options.crmActions,
+    restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    now,
+    access,
+    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    ...(options.amoTransport ? { amoTransport: options.amoTransport } : {}),
+    ...(oauthClients ? { oauthClients } : {}),
+  })
+
+  registerCrmImportRoutes(app, {
+    runtime: options.runtime,
+    records: options.nativeRecords,
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
     now,
     access,

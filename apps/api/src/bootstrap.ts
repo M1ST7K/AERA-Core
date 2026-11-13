@@ -67,6 +67,7 @@ import {
   MemoryReportSubscriptionStore,
   TeamDrizzleTenantStore,
   AutomationService,
+  type DealAutomationEvent,
   MemoryAutomationRepository,
   MemoryNotificationStore,
   MemoryTelegramStore,
@@ -121,6 +122,7 @@ import {
 } from './call-followup'
 import { clientRiskTelegramAlerts, registerClientRiskRoutes } from './client-risk'
 import { startClientRiskScheduler } from './client-risk-scheduler'
+import { startTaskReminderScheduler } from './task-reminders'
 import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
@@ -128,9 +130,11 @@ import { registerInboxRoutes } from './inbox'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
 import { registerSalesPlanRoutes } from './sales-plans'
 import { registerCalendarRoutes } from './calendar'
+import type { DavRequester } from './caldav'
 import { registerCalendarSyncRoutes, startCalendarSyncScheduler } from './calendar-sync'
 import { createIcsFetcher, type IcsFetcher } from './ics-fetch'
 import { registerSequenceRoutes, startSequenceScheduler } from './sequences'
+import { LiveHub, registerLiveRoutes } from './live-events'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import { registerSellerProfileRoutes } from './commerce-seller'
 import type { MailTransport } from './mail-transport'
@@ -192,7 +196,11 @@ import {
   type ProfileDirectory,
   type TeamTenantStore,
 } from './team'
-import { registerNativeRecordRoutes } from './native-records'
+import {
+  crmContactFinder,
+  nativeDealAutomation,
+  registerNativeRecordRoutes,
+} from './native-records'
 import { registerSyncedRecordRoutes } from './synced-records'
 import { TeamMemoryTenantStore } from './team-memory-store'
 import { consoleInviteTransport, type InviteTransport } from './invite-email'
@@ -210,6 +218,8 @@ export type BootstrapOptions = {
   }
   /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
   mailTransport?: MailTransport
+  /** Public API origin for open-tracking pixels in letters (tests). */
+  mailPublicBaseUrl?: string
   /** Telephony: test fetch for MANGO OFFICE call control. */
   telephonyFetch?: typeof fetch
   /** Replaces the Bot API call for report deliveries (tests). */
@@ -246,6 +256,7 @@ export type BootstrapOptions = {
   bookingNotify?: BookingNotifier
   /** Reads outside iCal calendars (tests pass a stub; default is the pinned HTTPS fetcher). */
   fetchIcs?: IcsFetcher
+  davRequester?: DavRequester
 }
 
 export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
@@ -365,7 +376,16 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     },
   })
   registerSyncedRecordRoutes(app, { auth, store })
-  registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
+  // Deal workflows: the automation service is built further down, so the routes ask for it late.
+  let dealEvents: ((workspaceId: string, event: DealAutomationEvent) => Promise<unknown>) | null =
+    null
+  registerNativeRecordRoutes(app, {
+    auth,
+    store,
+    records: nativeRecords,
+    now,
+    dealEvents: () => dealEvents,
+  })
   const crmService = registerCrmRoutes(app, {
     auth,
     store,
@@ -374,7 +394,10 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     policies: recordAccess,
     now,
   })
+  const liveHub = new LiveHub()
+  registerLiveRoutes(app, { auth, store, hub: liveHub })
   registerInboxRoutes(app, {
+    live: liveHub,
     auth,
     store,
     inbox: new MemoryInboxStore(),
@@ -400,6 +423,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     calendar: demoCalendar,
     vault,
     fetchIcs: options.fetchIcs ?? createIcsFetcher(),
+    ...(options.davRequester ? { dav: options.davRequester } : {}),
     now,
   })
   registerCalendarRoutes(app, {
@@ -422,6 +446,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     crm: crmService,
     now,
     ...(options.mailTransport ? { transport: options.mailTransport } : {}),
+    ...(options.mailPublicBaseUrl ? { publicBaseUrl: options.mailPublicBaseUrl } : {}),
   })
   const demoSequences = registerSequenceRoutes(app, {
     auth,
@@ -434,7 +459,9 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     send: demoMail.send,
     now,
   })
-  const liveCalls = new LiveCallRegistry()
+  const liveCalls = new LiveCallRegistry(Date.now, (workspaceId) =>
+    liveHub.publish(workspaceId, { type: 'call' }),
+  )
   registerTelephonyRoutes(app, {
     auth,
     store,
@@ -478,15 +505,23 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     auth,
     store: runtime.store,
     now,
-    service: new AutomationService(
-      new MemoryAutomationRepository({
-        work: async (workspaceId) => (await runtime.store.forWorkspace(workspaceId)).work(),
-      }),
-      now,
-      () => `auto_${randomUUID()}`,
-      () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
-      options.webhookTransport ?? createHttpsWebhookTransport(),
-      { isActiveMember: activeMember(runtime.store) },
+    service: ((service: AutomationService) => {
+      dealEvents = (workspaceId, event) => service.dispatchDealEvent(workspaceId, event)
+      return service
+    })(
+      new AutomationService(
+        new MemoryAutomationRepository({
+          work: async (workspaceId) => (await runtime.store.forWorkspace(workspaceId)).work(),
+        }),
+        now,
+        () => `auto_${randomUUID()}`,
+        () => randomUUID().replace(/-/g, '') + randomUUID().replace(/-/g, ''),
+        options.webhookTransport ?? createHttpsWebhookTransport(),
+        {
+          isActiveMember: activeMember(runtime.store),
+          deals: nativeDealAutomation(nativeRecords, store, now),
+        },
+      ),
     ),
     ...(options.billingReader && options.onboardingReader
       ? {
@@ -821,7 +856,17 @@ export async function bootstrapProductionApi(
       }
     : undefined
   registerSyncedRecordRoutes(app, { auth, store })
-  registerNativeRecordRoutes(app, { auth, store, records: nativeRecords, now })
+  // Deal workflows: the automation service is built further down, so the routes ask for it late.
+  let dealEvents: ((workspaceId: string, event: DealAutomationEvent) => Promise<unknown>) | null =
+    null
+  registerNativeRecordRoutes(app, {
+    auth,
+    store,
+    records: nativeRecords,
+    now,
+    dealEvents: () => dealEvents,
+    unsorted: { mail: new DrizzleMailStore(pg.db), findContact: crmContactFinder(pg.db) },
+  })
   registerTeamRoutes(app, {
     auth,
     store,
@@ -845,7 +890,10 @@ export async function bootstrapProductionApi(
     policies: recordAccess,
     now,
   })
+  const liveHub = new LiveHub()
+  registerLiveRoutes(app, { auth, store, hub: liveHub })
   registerInboxRoutes(app, {
+    live: liveHub,
     auth,
     store,
     inbox: new DrizzleInboxStore(pg.db),
@@ -909,6 +957,7 @@ export async function bootstrapProductionApi(
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
     crm: crmService,
     now,
+    ...(options.inboxPublicBaseUrl ? { publicBaseUrl: options.inboxPublicBaseUrl } : {}),
   })
   const stopMailSync = startMailSyncScheduler(prodMail.syncAll)
   const prodSequences = registerSequenceRoutes(app, {
@@ -923,7 +972,9 @@ export async function bootstrapProductionApi(
     now,
   })
   const stopSequences = startSequenceScheduler(prodSequences.runDue)
-  const liveCalls = new LiveCallRegistry()
+  const liveCalls = new LiveCallRegistry(Date.now, (workspaceId) =>
+    liveHub.publish(workspaceId, { type: 'call' }),
+  )
   registerTelephonyRoutes(app, {
     auth,
     store,
@@ -982,8 +1033,10 @@ export async function bootstrapProductionApi(
     {
       isActiveMember: activeMember(runtime.store),
       emailDelivery: Boolean(salesMail && config.email),
+      deals: nativeDealAutomation(nativeRecords, store, now),
     },
   )
+  dealEvents = (workspaceId, event) => automationService.dispatchDealEvent(workspaceId, event)
   registerAutomationRoutes(app, {
     auth,
     store: runtime.store,
@@ -1124,6 +1177,13 @@ export async function bootstrapProductionApi(
     isFrozen,
     now,
   })
+  const stopTaskReminders = startTaskReminderScheduler({
+    db: pg.db,
+    tenantStore: runtime.store,
+    center: notifications,
+    isFrozen,
+    now,
+  })
   registerPaymentReminderRoutes(app, {
     auth,
     store: runtime.store,
@@ -1253,6 +1313,7 @@ export async function bootstrapProductionApi(
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()
       stopClientRisk()
+      stopTaskReminders()
       stopMailSync()
       stopSequences()
       stopCalendarSync()

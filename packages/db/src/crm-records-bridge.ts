@@ -839,7 +839,8 @@ async function projectDeal(
     stageId: row.stageId,
     amountMinor: row.amountMinor,
     currency: row.currency ?? 'RUB',
-    amountSource: existing?.objectType === 'deal' ? existing.amountSource : 'manual',
+    amountSource:
+      row.amountSource ?? (existing?.objectType === 'deal' ? existing.amountSource : 'manual'),
     expectedCloseDate: row.closeDate,
     stageChangedAt:
       existing?.objectType === 'deal' && existing.stageId === row.stageId

@@ -93,12 +93,20 @@ export type WorkflowAction =
   | { id: string; type: 'change_owner'; record: RecordTarget; ownerId: string }
   | { id: string; type: 'change_amount'; amountMinor: number; currency: string }
   | { id: string; type: 'complete_task'; taskId: string }
+  /** Gives the deal to the next of these members in turn, the way Kommo and Bitrix24 spread leads. */
+  | { id: string; type: 'assign_round_robin'; memberIds: string[] }
 
 export type WorkflowBranch = { id: string; conditions: Condition[]; actions: WorkflowAction[] }
 
 export type WorkflowDefinition = {
   version: 1
-  trigger: { type: AutomationTrigger; formId?: string; everyMinutes?: number }
+  trigger: {
+    type: AutomationTrigger
+    formId?: string
+    everyMinutes?: number
+    /** `stage_changed` only: run when a deal enters this stage; any stage when absent. */
+    stageId?: string
+  }
   window?: TimeWindow
   conditions: Condition[]
   branches: WorkflowBranch[]
@@ -469,6 +477,23 @@ function parseAction(
     }
     return { id, type, amountMinor, currency }
   }
+  if (type === 'assign_round_robin') {
+    const raw = value['memberIds']
+    const memberIds = Array.isArray(raw)
+      ? raw.filter((item): item is string => typeof item === 'string' && ID.test(item))
+      : []
+    if (
+      !Array.isArray(raw) ||
+      memberIds.length === 0 ||
+      memberIds.length !== raw.length ||
+      memberIds.length > 50 ||
+      new Set(memberIds).size !== memberIds.length
+    ) {
+      fields[`${prefix}.memberIds`] = 'INVALID'
+      return null
+    }
+    return { id, type, memberIds }
+  }
   if (type === 'complete_task') {
     const taskId = text(value['taskId'], 80)
     if (!taskId) {
@@ -508,7 +533,18 @@ export function parseWorkflowDefinition(input: unknown): ParseOk<WorkflowDefinit
     fields['trigger.type'] = 'INVALID'
   let formId: string | undefined
   let everyMinutes: number | undefined
+  let stageId: string | undefined
   if (trigger) {
+    if (
+      trigger['stageId'] !== undefined &&
+      trigger['stageId'] !== null &&
+      trigger['stageId'] !== ''
+    ) {
+      const parsed = text(trigger['stageId'], 80)
+      if (!parsed || !ID.test(parsed) || triggerType !== 'stage_changed')
+        fields['trigger.stageId'] = 'INVALID'
+      else stageId = parsed
+    }
     if (trigger['formId'] !== undefined) {
       const parsed = text(trigger['formId'], 80)
       if (!parsed) fields['trigger.formId'] = 'INVALID'
@@ -564,6 +600,7 @@ export function parseWorkflowDefinition(input: unknown): ParseOk<WorkflowDefinit
         type: triggerType as AutomationTrigger,
         ...(formId ? { formId } : {}),
         ...(everyMinutes !== undefined ? { everyMinutes } : {}),
+        ...(stageId ? { stageId } : {}),
       },
       ...(window ? { window } : {}),
       conditions,
@@ -841,7 +878,46 @@ export function isDestructive(action: WorkflowAction): boolean {
   return action.type === 'delete_lead' || action.type === 'change_amount'
 }
 
-export function unpersistedReason(action: WorkflowAction): string | null {
+/** Subject field that tells a deal run from a lead run; lead subjects never carry it. */
+export const SUBJECT_RECORD_TYPE = 'recordType'
+
+/**
+ * Why an action cannot change stored data for this subject, or null when it can. A deal run
+ * changes the deal itself; a lead run can only change the lead.
+ */
+export function unpersistedReason(
+  action: WorkflowAction,
+  subjectType: 'lead' | 'deal' = 'lead',
+): string | null {
+  if (subjectType === 'deal') {
+    if (
+      action.type === 'update_deal' ||
+      action.type === 'change_deal_stage' ||
+      action.type === 'change_amount' ||
+      action.type === 'assign_round_robin'
+    )
+      return null
+    if (
+      (action.type === 'edit_record_field' ||
+        action.type === 'edit_tags' ||
+        action.type === 'change_owner') &&
+      action.record === 'deal'
+    )
+      return null
+    if (
+      action.type === 'update_lead_field' ||
+      action.type === 'tag_lead' ||
+      action.type === 'set_lead_stage' ||
+      action.type === 'assign_lead' ||
+      action.type === 'delete_lead' ||
+      action.type === 'edit_record_field' ||
+      action.type === 'edit_tags' ||
+      action.type === 'change_owner'
+    )
+      return 'RECORD_NOT_PERSISTED'
+    return null
+  }
+  if (action.type === 'assign_round_robin') return 'RECORD_NOT_PERSISTED'
   if (
     action.type === 'update_deal' ||
     action.type === 'change_deal_stage' ||
@@ -882,7 +958,10 @@ function effectFor(
   subject: Subject,
   capabilities: DeliveryCapabilities,
 ): { effect: PlannedEffect; reason: string | null } {
-  const unsupported = unpersistedReason(action)
+  const unsupported = unpersistedReason(
+    action,
+    subject[SUBJECT_RECORD_TYPE] === 'deal' ? 'deal' : 'lead',
+  )
   if (unsupported) return { effect: 'unsupported', reason: unsupported }
   if (isDestructive(action) && !confirm) return { effect: 'blocked', reason: 'CONFIRM_REQUIRED' }
   if (action.type === 'delay') return { effect: 'wait', reason: null }

@@ -22,11 +22,12 @@ import type { TrustedExternalWrite } from './external-write-executor'
  * reads the current record, builds the exact allowlisted wire request, sends it once and reads
  * the result back. It never decides that an action is approved; the executor does.
  *
- * Only two actions exist, both reversible by the customer in their CRM: a task on a deal for a
- * responsible user, and a change of the deal's responsible user. No deletes, no bulk, no sends.
+ * Only three actions exist, all reversible by the customer in their CRM: a task on a deal for a
+ * responsible user, a change of the deal's responsible user, and a move of the deal to another
+ * stage of its own pipeline. No deletes, no bulk, no sends.
  */
 
-export const CRM_ACTION_KINDS = ['create_task', 'change_assignee'] as const
+export const CRM_ACTION_KINDS = ['create_task', 'change_assignee', 'change_stage'] as const
 export type CrmActionKind = (typeof CRM_ACTION_KINDS)[number]
 
 export type CrmActionIntent =
@@ -40,8 +41,18 @@ export type CrmActionIntent =
       responsibleUserId: string
     }
   | { kind: 'change_assignee'; dealId: string; responsibleUserId: string }
+  /** Ids as the synced deal carries them: Bitrix24's first pipeline is `default`, stage ids
+   * without the `C<n>:` prefix. Moves stay inside the deal's own pipeline. */
+  | { kind: 'change_stage'; dealId: string; pipelineId: string; stageId: string }
 
-export type DealSnapshot = { id: string; responsibleUserId: string | null; version: string }
+export type DealSnapshot = {
+  id: string
+  responsibleUserId: string | null
+  /** The deal's pipeline and stage in synced-record ids; null when the provider did not say. */
+  pipelineId: string | null
+  stageId: string | null
+  version: string
+}
 export type UserCheck = 'active' | 'inactive' | 'not_found' | 'unverifiable'
 /** A CRM employee as the provider names them; shown to the person choosing, never stored. */
 export type CrmUser = { id: string; name: string | null }
@@ -167,10 +178,15 @@ const BITRIX_PATHS = new Set([
   '/scope.json',
 ])
 
-function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | null {
+/** One allowlisted Bitrix24 REST call through the stored source and its credentials. */
+export function bitrixCaller(
+  connection: Connection,
+  deps: GatewayDeps,
+  allowed: ReadonlySet<string> = BITRIX_PATHS,
+) {
   const stored = connection.config ?? {}
-  async function call(path: string, query: Record<string, string>, body?: unknown) {
-    if (!BITRIX_PATHS.has(path)) throw new Error('Bitrix24 method is not allowlisted')
+  return async function call(path: string, query: Record<string, string>, body?: unknown) {
+    if (!allowed.has(path)) throw new Error('Bitrix24 method is not allowlisted')
     const parsed = parseRestConfig({
       ...stored,
       resources: [
@@ -203,6 +219,10 @@ function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | 
       { key: deps.oauthKey, store: deps.credentialStore },
     )
   }
+}
+
+function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | null {
+  const call = bitrixCaller(connection, deps)
   const result = (body: unknown) => record(body)?.['result']
 
   return {
@@ -213,7 +233,21 @@ function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | 
         const dealId = safeId(deal?.['ID'])
         const version = deal?.['DATE_MODIFY']
         if (!deal || dealId !== id || typeof version !== 'string' || !version) return null
-        return { id, responsibleUserId: safeId(deal['ASSIGNED_BY_ID']), version }
+        const category = safeId(deal['CATEGORY_ID'])
+        const pipelineId = category === null ? null : category === '0' ? 'default' : category
+        const rawStage = typeof deal['STAGE_ID'] === 'string' ? deal['STAGE_ID'] : null
+        const prefix = pipelineId && pipelineId !== 'default' ? `C${pipelineId}:` : null
+        const stageId =
+          rawStage && prefix && rawStage.startsWith(prefix)
+            ? rawStage.slice(prefix.length)
+            : rawStage
+        return {
+          id,
+          responsibleUserId: safeId(deal['ASSIGNED_BY_ID']),
+          pipelineId,
+          stageId,
+          version,
+        }
       } catch (error) {
         if (
           isConnectorError(error) &&
@@ -258,6 +292,20 @@ function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | 
       }
     },
     request(intent) {
+      if (intent.kind === 'change_stage')
+        return {
+          method: 'POST',
+          path: '/crm.deal.update.json',
+          body: {
+            id: Number(intent.dealId),
+            fields: {
+              STAGE_ID:
+                intent.pipelineId === 'default'
+                  ? intent.stageId
+                  : `C${intent.pipelineId}:${intent.stageId}`,
+            },
+          },
+        }
       if (intent.kind === 'change_assignee')
         return {
           method: 'POST',
@@ -312,6 +360,10 @@ function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | 
     },
     async readback(intent, ack) {
       try {
+        if (intent.kind === 'change_stage') {
+          const deal = await this.deal(intent.dealId)
+          return deal?.pipelineId === intent.pipelineId && deal.stageId === intent.stageId
+        }
         if (intent.kind === 'change_assignee')
           return (await this.deal(intent.dealId))?.responsibleUserId === intent.responsibleUserId
         if (!ack.createdId) return null
@@ -334,11 +386,15 @@ function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | 
 // amoCRM / Kommo: API v4 on the account's own host. Deals are `leads`.
 // amocrm.ru/developers/content/crm_platform/leads-api, tasks-api, users-api.
 
-function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | null {
+/** A lazily built amoCRM client for the stored connection, or null when its config is broken. */
+export function amoClientOf(
+  connection: Connection,
+  deps: GatewayDeps,
+): (() => Promise<AmoClient>) | null {
   const config = parseAmoConfig(connection.config ?? {})
   if (!config.ok) return null
   let client: AmoClient | null = null
-  const amo = async () => {
+  return async () => {
     client ??= amoClientFor(
       {
         credentials: await deps.credentials(),
@@ -353,6 +409,11 @@ function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | nul
     )
     return client
   }
+}
+
+function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | null {
+  const amo = amoClientOf(connection, deps)
+  if (!amo) return null
   const embeddedFirstId = (body: unknown, key: string) => {
     const list = record(record(body)?.['_embedded'])?.[key]
     return Array.isArray(list) ? safeId(record(list[0])?.['id']) : null
@@ -368,6 +429,8 @@ function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | nul
         return {
           id,
           responsibleUserId: safeId(lead['responsible_user_id']),
+          pipelineId: safeId(lead['pipeline_id']),
+          stageId: safeId(lead['status_id']),
           version: String(updated),
         }
       } catch (error) {
@@ -412,6 +475,12 @@ function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | nul
       }
     },
     request(intent) {
+      if (intent.kind === 'change_stage')
+        return {
+          method: 'PATCH',
+          path: `/api/v4/leads/${intent.dealId}`,
+          body: { status_id: Number(intent.stageId), pipeline_id: Number(intent.pipelineId) },
+        }
       if (intent.kind === 'change_assignee')
         return {
           method: 'PATCH',
@@ -462,6 +531,10 @@ function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | nul
     },
     async readback(intent, ack) {
       try {
+        if (intent.kind === 'change_stage') {
+          const deal = await this.deal(intent.dealId)
+          return deal?.pipelineId === intent.pipelineId && deal.stageId === intent.stageId
+        }
         if (intent.kind === 'change_assignee')
           return (await this.deal(intent.dealId))?.responsibleUserId === intent.responsibleUserId
         if (!ack.createdId) return null

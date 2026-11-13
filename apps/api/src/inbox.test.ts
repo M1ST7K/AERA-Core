@@ -166,6 +166,82 @@ describe('shared inbox', () => {
     ).toHaveLength(1)
   })
 
+  it('site chat: a visitor writes from the client site, the manager answers, the visitor reads it', async () => {
+    const created = await call('POST', '/inbox/channels', { provider: 'site_chat' })
+    expect(created.status).toBe(201)
+    const channel = created.body.channel as Json
+    expect(channel.widgetUrl).toBe(
+      `https://api.example.test/v1/public/chat/${channel.id}/widget.js`,
+    )
+    const script = await ctx.app.request(`/v1/public/chat/${channel.id}/widget.js`)
+    expect(script.headers.get('content-type')).toContain('javascript')
+    const js = await script.text()
+    expect(js).toContain(`https://api.example.test/v1/public/chat/${channel.id}`)
+    expect(() => new Function(js)).not.toThrow()
+
+    const visitor = 'v_abcdefghijklmnopqrstuv'
+    const post = (body: Json) =>
+      ctx.app.request(`/v1/public/chat/${channel.id}/messages`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://shop.example' },
+        body: JSON.stringify(body),
+      })
+    const first = await post({
+      visitor,
+      text: 'Есть ли доставка в Тверь?',
+      name: 'Иван Соколов',
+      phone: '+7 999 111-22-33',
+      page: 'https://shop.example/catalog/oslo',
+    })
+    expect(first.status).toBe(201)
+    expect(first.headers.get('access-control-allow-origin')).toBe('*')
+    expect((await post({ visitor: 'short', text: 'x' })).status).toBe(400)
+    expect((await post({ visitor, text: '' })).status).toBe(400)
+
+    const list = await call('GET', '/inbox/conversations')
+    const conversation = (list.body.conversations as Json[])[0]!
+    expect(conversation).toMatchObject({
+      provider: 'site_chat',
+      title: 'Иван Соколов',
+      transport: 'site',
+    })
+    expect(conversation.contactId).toMatch(/\S/)
+    const thread = await call('GET', `/inbox/conversations/${conversation.id}`)
+    expect(thread.body.messages[0].attachments).toEqual([
+      { kind: 'page', name: 'shop.example/catalog/oslo', url: 'https://shop.example/catalog/oslo' },
+    ])
+
+    const reply = await call('POST', `/inbox/conversations/${conversation.id}/messages`, {
+      text: 'Да, доставим за 2 дня.',
+    })
+    expect(reply.body.message.status).toBe('sent')
+    const read = await ctx.app.request(`/v1/public/chat/${channel.id}/messages?visitor=${visitor}`)
+    const seen = (await read.json()) as Json
+    // The test clock stands still, so both messages share one time; order is checked by the store.
+    expect(seen.messages.map((m: Json) => [m.direction, m.body])).toEqual(
+      expect.arrayContaining([
+        ['in', 'Есть ли доставка в Тверь?'],
+        ['out', 'Да, доставим за 2 дня.'],
+      ]),
+    )
+    expect(seen.messages).toHaveLength(2)
+    expect(JSON.stringify(seen)).not.toContain('authorUserId')
+    // Another visitor sees nothing of this chat.
+    const other = await ctx.app.request(
+      `/v1/public/chat/${channel.id}/messages?visitor=v_zzzzzzzzzzzzzzzzzzzzzz`,
+    )
+    expect(((await other.json()) as Json).messages).toEqual([])
+    // A bot channel id is not a site chat.
+    const bot = await connect()
+    expect(
+      (await ctx.app.request(`/v1/public/chat/${bot.id}/messages?visitor=${visitor}`)).status,
+    ).toBe(404)
+    // Flooding from one visitor is cut off.
+    let last = 0
+    for (let i = 0; i < 21; i += 1) last = (await post({ visitor, text: `спам ${i}` })).status
+    expect(last).toBe(429)
+  })
+
   it('keeps a failed send visible and does not mark it as delivered', async () => {
     const channel = await connect()
     await deliver(channel.id, telegramUpdate(1, 'Привет'))
@@ -323,5 +399,131 @@ describe('inbox provider payloads', () => {
         'hi',
       ),
     ).toEqual({ state: 'unknown', error: 'NETWORK_OUTCOME_UNKNOWN' })
+  })
+})
+
+describe('inbox chat bot', () => {
+  const fresh = Date.parse('2026-11-11T11:59:30.000Z') / 1000
+  const from = (id: number) => ({
+    chat: { id, type: 'private' },
+    from: { id, is_bot: false, first_name: 'Гость' },
+  })
+
+  it('greets, answers by keyword, keeps quiet while a manager writes, and covers off-hours', async () => {
+    const channel = await connect()
+    let sequence = 0
+    const send = fake.send.bind(fake)
+    fake.send = async (token, to, text) => {
+      await send(token, to, text)
+      return { state: 'sent', externalMessageId: `out-${(sequence += 1)}` }
+    }
+    // Off by default: nothing is sent.
+    expect((await call('GET', '/inbox/bot')).body.bot.enabled).toBe(false)
+    await deliver(channel.id, telegramUpdate(1, 'Привет', { date: fresh }))
+    expect(fake.sent).toEqual([])
+
+    const bad = await call('PUT', '/inbox/bot', {
+      enabled: true,
+      greeting: { enabled: true, text: '' },
+    })
+    expect(bad.status).toBe(400)
+    expect(bad.body.error.fields.greeting).toBe('REQUIRED')
+
+    const settings = {
+      enabled: true,
+      name: 'Помощник',
+      greeting: { enabled: true, text: 'Здравствуйте! Менеджер скоро ответит.' },
+      offHours: {
+        enabled: true,
+        text: 'Сейчас мы не на связи, ответим утром.',
+        timezone: 'Europe/Moscow',
+        days: [1, 2, 3, 4, 5],
+        start: '09:00',
+        end: '18:00',
+      },
+      rules: [
+        { keywords: ['доставк'], reply: 'Доставка по Москве бесплатно от 3000 ₽.' },
+        { keywords: ['цена', 'стоит'], reply: 'Цены в каталоге: example.ru/price' },
+      ],
+    }
+    const saved = await call('PUT', '/inbox/bot', settings)
+    expect(saved.status).toBe(200)
+
+    // A new chat on Wednesday 15:00 Moscow: greeting plus the keyword answer.
+    await deliver(channel.id, telegramUpdate(2, 'А ДОСТАВКА есть?', { date: fresh, ...from(7001) }))
+    expect(fake.sent.map((item) => item.text)).toEqual([
+      'Здравствуйте! Менеджер скоро ответит.',
+      'Доставка по Москве бесплатно от 3000 ₽.',
+    ])
+    const list = await call('GET', '/inbox/conversations')
+    const chat = (list.body.conversations as Json[]).find((item) => item.title === 'Гость')!
+    // The bot answering does not mark the chat as read.
+    expect(chat.unreadCount).toBe(1)
+    const messages = await call('GET', `/inbox/conversations/${chat.id}`)
+    expect(
+      (messages.body.messages as Json[]).filter((m) => m.authorName === 'Помощник'),
+    ).toHaveLength(2)
+
+    // The same question again: no repeat, no second greeting.
+    fake.sent = []
+    await deliver(channel.id, telegramUpdate(3, 'доставка?', { date: fresh, ...from(7001) }))
+    expect(fake.sent).toEqual([])
+
+    // A manager joins: the bot steps aside.
+    await call('POST', `/inbox/conversations/${chat.id}/messages`, { text: 'Добрый день, я Мария' })
+    fake.sent = []
+    await deliver(channel.id, telegramUpdate(4, 'Сколько стоит?', { date: fresh, ...from(7001) }))
+    expect(fake.sent).toEqual([])
+
+    // History from long ago is never answered.
+    await deliver(channel.id, telegramUpdate(5, 'цена', from(7002)))
+    expect(fake.sent).toEqual([])
+
+    // Off-hours: only weekends are working days now.
+    await call('PUT', '/inbox/bot', {
+      ...settings,
+      offHours: { ...settings.offHours, days: [6, 7] },
+    })
+    await deliver(channel.id, telegramUpdate(6, 'Здравствуйте', { date: fresh, ...from(7003) }))
+    expect(fake.sent.map((item) => item.text)).toEqual(['Сейчас мы не на связи, ответим утром.'])
+  })
+})
+
+describe('live updates', () => {
+  it('streams «a chat changed» to members and refuses strangers', async () => {
+    const stranger = await ctx.app.request(`${W}/live`, {
+      headers: { authorization: 'Bearer nope' },
+    })
+    expect(stranger.status).toBe(401)
+    const channel = await connect()
+    const controller = new AbortController()
+    const response = await ctx.app.request(`${W}/live`, {
+      headers: { authorization: `Bearer ${owner}` },
+      signal: controller.signal,
+    })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    const until = async (needle: string) => {
+      while (!text.includes(needle)) {
+        const { value, done } = await reader.read()
+        if (done) break
+        text += decoder.decode(value)
+      }
+      return text.includes(needle)
+    }
+    expect(await until('event: ready')).toBe(true)
+    await deliver(channel.id, telegramUpdate(1, 'Привет'))
+    expect(await until('event: inbox')).toBe(true)
+    const conversation = (
+      (await call('GET', '/inbox/conversations')).body.conversations as Json[]
+    )[0]!
+    expect(text).toContain(`"conversationId":"${conversation.id}"`)
+    // Only what changed, never the message itself.
+    expect(text).not.toContain('Привет')
+    controller.abort()
+    await reader.cancel().catch(() => undefined)
   })
 })

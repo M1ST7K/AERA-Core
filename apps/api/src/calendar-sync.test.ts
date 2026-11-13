@@ -244,3 +244,235 @@ describe('calendar sync routes', () => {
     expect((await call('GET', '/calendar/sync')).body.sources).toEqual([])
   })
 })
+
+describe('two-way CalDAV sync', () => {
+  // A tiny CalDAV server: one principal, one home, two calendars (one read-only for tasks).
+  const BASE = 'https://caldav.icloud.com'
+  const SHARD = 'https://p42-caldav.icloud.com'
+  const CAL = `${SHARD}/123/calendars/work/`
+  let items: Map<string, { etag: string; data: string }>
+  let seen: string[]
+  let etagSeq = 0
+  const ms = (status: string, inner: string) =>
+    `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">${inner}</d:multistatus>`.replace(
+      'STATUS',
+      status,
+    )
+  const response = (href: string, props: string) =>
+    `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${props}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`
+  const dav: import('./caldav').DavRequester = async ({ method, url, headers, body }) => {
+    seen.push(`${method} ${url}`)
+    if (
+      headers['authorization'] !==
+      `Basic ${Buffer.from('me@icloud.com:app-pass').toString('base64')}`
+    )
+      return { status: 401, headers: {}, body: '' }
+    if (url === `${BASE}/`) return { status: 301, headers: { location: `${SHARD}/` }, body: '' }
+    if (method === 'PROPFIND' && url === `${SHARD}/`)
+      return {
+        status: 207,
+        headers: {},
+        body: ms(
+          '',
+          response(
+            '/',
+            '<d:current-user-principal><d:href>/123/principal/</d:href></d:current-user-principal><d:resourcetype><d:collection/></d:resourcetype>',
+          ),
+        ),
+      }
+    if (method === 'PROPFIND' && url === `${SHARD}/123/principal/`)
+      return {
+        status: 207,
+        headers: {},
+        body: ms(
+          '',
+          response(
+            '/123/principal/',
+            '<cal:calendar-home-set><d:href>/123/calendars/</d:href></cal:calendar-home-set>',
+          ),
+        ),
+      }
+    if (method === 'PROPFIND' && url === `${SHARD}/123/calendars/`)
+      return {
+        status: 207,
+        headers: {},
+        body: ms(
+          '',
+          response('/123/calendars/', '<d:resourcetype><d:collection/></d:resourcetype>') +
+            response(
+              '/123/calendars/work/',
+              '<d:displayname>Работа &amp; встречи</d:displayname><d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><cal:supported-calendar-component-set><cal:comp name="VEVENT"/></cal:supported-calendar-component-set>',
+            ) +
+            response(
+              '/123/calendars/tasks/',
+              '<d:displayname>Задачи</d:displayname><d:resourcetype><d:collection/><cal:calendar/></d:resourcetype><cal:supported-calendar-component-set><cal:comp name="VTODO"/></cal:supported-calendar-component-set>',
+            ),
+        ),
+      }
+    if (method === 'REPORT' && url === CAL) {
+      expect(body).toContain('time-range')
+      return {
+        status: 207,
+        headers: {},
+        body: ms(
+          '',
+          [...items]
+            .map(([href, item]) =>
+              response(
+                href,
+                `<d:getetag>${item.etag}</d:getetag><cal:calendar-data><![CDATA[${item.data}]]></cal:calendar-data>`,
+              ),
+            )
+            .join(''),
+        ),
+      }
+    }
+    if (method === 'PUT' && url.startsWith(CAL)) {
+      const etag = `"e${(etagSeq += 1)}"`
+      items.set(new URL(url).pathname, { etag, data: body ?? '' })
+      return { status: 201, headers: { etag }, body: '' }
+    }
+    if (method === 'DELETE' && url.startsWith(CAL)) {
+      items.delete(new URL(url).pathname)
+      return { status: 204, headers: {}, body: '' }
+    }
+    return { status: 404, headers: {}, body: '' }
+  }
+
+  let ctx: Awaited<ReturnType<typeof bootstrapDemoApi>>
+  let owner: string
+  const call = async (method: string, path: string, body?: unknown) => {
+    const response = await ctx.app.request(`${W}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${owner}`, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    return { status: response.status, body: (await response.json()) as Json }
+  }
+
+  beforeEach(async () => {
+    seen = []
+    items = new Map([
+      [
+        '/123/calendars/work/own.ics',
+        {
+          etag: '"own1"',
+          data: ics(
+            vevent(
+              'UID:own-1',
+              'DTSTART:20261112T070000Z',
+              'DTEND:20261112T080000Z',
+              'SUMMARY:Стоматолог',
+            ),
+          ),
+        },
+      ],
+    ])
+    ctx = await bootstrapDemoApi({ now: () => NOW, davRequester: dav })
+    const session = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
+    owner = ((await session.json()) as AuthSessionDto).accessToken
+  })
+
+  it('finds the calendar, writes AERA meetings in, reads busy time and follows moves', async () => {
+    const wrong = await call('POST', '/calendar/sync/caldav', {
+      provider: 'apple',
+      username: 'me@icloud.com',
+      password: 'nope',
+    })
+    expect(wrong.status).toBe(422)
+    expect(wrong.body.error.code).toBe('CALENDAR_CALDAV_AUTH')
+
+    const meeting = await call('POST', '/calendar/events', {
+      title: 'Демо, Иван',
+      startsAt: '2026-11-13T08:00:00.000Z',
+      endsAt: '2026-11-13T09:00:00.000Z',
+    })
+    expect(meeting.status).toBe(201)
+    const eventId = (meeting.body.event?.id ?? meeting.body.id) as string
+
+    const added = await call('POST', '/calendar/sync/caldav', {
+      provider: 'apple',
+      username: 'me@icloud.com',
+      password: 'app-pass',
+    })
+    expect(added.status).toBe(201)
+    expect(added.body.source).toMatchObject({
+      provider: 'apple',
+      kind: 'caldav',
+      label: 'Apple Календарь · Работа & встречи',
+      status: 'active',
+      blockCount: 1,
+    })
+    expect(JSON.stringify(added.body)).not.toContain('app-pass')
+    // The read-only tasks list was not offered; the meeting is now in iCloud.
+    const written = items.get(`/123/calendars/work/${eventId}.ics`)
+    expect(written?.data).toContain(`UID:${eventId}@aera-platform.ru`)
+    expect(written?.data).toContain('DTSTART:20261113T080000Z')
+
+    const day = await call(
+      'GET',
+      '/calendar?from=2026-11-12T00:00:00.000Z&to=2026-11-14T00:00:00.000Z',
+    )
+    // Only the dentist is busy time; the AERA meeting is not doubled as busy.
+    expect(day.body.busy).toHaveLength(1)
+    expect(day.body.busy[0].startsAt).toBe('2026-11-12T07:00:00.000Z')
+
+    // Unchanged: nothing is written again.
+    const puts = seen.filter((line) => line.startsWith('PUT')).length
+    const id = added.body.source.id as string
+    await call('POST', `/calendar/sync/sources/${id}/refresh`)
+    expect(seen.filter((line) => line.startsWith('PUT')).length).toBe(puts)
+
+    // Moved on the iPhone: AERA follows.
+    items.set(`/123/calendars/work/${eventId}.ics`, {
+      etag: '"moved"',
+      data: written!.data
+        .replace('DTSTART:20261113T080000Z', 'DTSTART:20261113T100000Z')
+        .replace('DTEND:20261113T090000Z', 'DTEND:20261113T110000Z'),
+    })
+    await call('POST', `/calendar/sync/sources/${id}/refresh`)
+    const after = await call(
+      'GET',
+      '/calendar?from=2026-11-13T00:00:00.000Z&to=2026-11-14T00:00:00.000Z',
+    )
+    const moved = (after.body.events as Json[]).find((item) => item['id'] === eventId)!
+    expect(moved['startsAt']).toBe('2026-11-13T10:00:00.000Z')
+    expect(seen.filter((line) => line.startsWith('PUT')).length).toBe(puts)
+
+    // Cancelled in AERA: removed from iCloud.
+    expect(
+      (await call('PATCH', `/calendar/events/${eventId}`, { status: 'cancelled' })).status,
+    ).toBe(200)
+    await call('POST', `/calendar/sync/sources/${id}/refresh`)
+    expect(items.has(`/123/calendars/work/${eventId}.ics`)).toBe(false)
+    expect(items.has('/123/calendars/work/own.ics')).toBe(true)
+  })
+
+  it('asks which calendar when there are several', async () => {
+    const original = dav
+    const several: import('./caldav').DavRequester = async (input) => {
+      const result = await original(input)
+      if (input.method === 'PROPFIND' && input.url === `${SHARD}/123/calendars/`)
+        return {
+          ...result,
+          body: result.body.replace(
+            '</d:multistatus>',
+            `${response('/123/calendars/home/', '<d:displayname>Дом</d:displayname><d:resourcetype><cal:calendar/></d:resourcetype>')}</d:multistatus>`,
+          ),
+        }
+      return result
+    }
+    ctx = await bootstrapDemoApi({ now: () => NOW, davRequester: several })
+    const session = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
+    owner = ((await session.json()) as AuthSessionDto).accessToken
+    const body = { provider: 'apple', username: 'me@icloud.com', password: 'app-pass' }
+    const ask = await call('POST', '/calendar/sync/caldav', body)
+    expect(ask.status).toBe(200)
+    expect((ask.body.calendars as Json[]).map((item) => item['name'])).toEqual([
+      'Работа & встречи',
+      'Дом',
+    ])
+    const chosen = await call('POST', '/calendar/sync/caldav', { ...body, calendarUrl: CAL })
+    expect(chosen.status).toBe(201)
+  })
+})

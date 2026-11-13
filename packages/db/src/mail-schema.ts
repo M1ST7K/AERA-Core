@@ -5,6 +5,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -33,6 +34,8 @@ export const mailAccounts = pgTable(
     smtpPort: integer('smtp_port').notNull(),
     credential: jsonb('credential').$type<StoredConnectorCredential>().notNull(),
     status: text('status').notNull().default('active'),
+    /** Letters from people who are not clients yet go to «Неразобранное». Off: personal mail. */
+    collectUnsorted: boolean('collect_unsorted').notNull().default(false),
     lastError: text('last_error'),
     lastSyncAt: tstz('last_sync_at'),
     cursors: jsonb('cursors')
@@ -77,10 +80,50 @@ export const mailMessages = pgTable(
     error: text('error'),
     sentAt: tstz('sent_at').notNull(),
     createdAt: tstz('created_at').notNull(),
+    /** Random token in the open-tracking pixel of a sent letter; null when not tracked. */
+    trackToken: text('track_token'),
+    openedAt: tstz('opened_at'),
+    openCount: integer('open_count').notNull().default(0),
   },
   (t) => [
     uniqueIndex('mail_messages_message_uq').on(t.accountId, t.messageId),
+    uniqueIndex('mail_messages_track_uq').on(t.trackToken),
     index('mail_messages_contact_idx').on(t.workspaceId, t.contactId, t.sentAt),
     index('mail_messages_deal_idx').on(t.workspaceId, t.dealId, t.sentAt),
   ],
+)
+
+/**
+ * «Неразобранное»: a caller or sender a person chose to ignore (`phone:<digits>` or
+ * `email:<address>`). Their calls and letters no longer show up as new clients.
+ */
+export const unsortedDismissals = pgTable(
+  'unsorted_dismissals',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    dismissedBy: text('dismissed_by').notNull(),
+    dismissedAt: tstz('dismissed_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.workspaceId, t.key] })],
+)
+
+/** Letter templates of a workspace, with `{{first_name}}`-style merge fields. */
+export const mailTemplates = pgTable(
+  'mail_templates',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    subject: text('subject').notNull().default(''),
+    body: text('body').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [index('mail_templates_ws_idx').on(t.workspaceId, t.name)],
 )

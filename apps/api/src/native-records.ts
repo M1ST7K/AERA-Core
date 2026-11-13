@@ -1,8 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import {
+  listAll,
   NATIVE_ORIGINS,
   NativeRecordFailure,
+  nativeBulkAction,
+  normalizePhone,
   workspaceRoleHasPermission,
   type NativeCommand,
   type NativeCommandContext,
@@ -13,7 +16,15 @@ import {
   type NativeRelated,
   type WorkspaceRole,
 } from '@aera/domain'
-import type { NativeRecordsStore } from '@aera/db'
+import type {
+  DealAutomationEvent,
+  DealAutomationPort,
+  DealAutomationSnapshot,
+  AeraDatabase,
+  MailStore,
+  NativeRecordsStore,
+} from '@aera/db'
+import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
 import { bearer, HttpError, jsonObject, type Env } from './http'
 import type { TeamTenantStore } from './team'
@@ -32,6 +43,143 @@ export type NativeRecordRoutesDeps = {
   store: TeamTenantStore
   records: NativeRecordsStore
   now?: () => Date
+  /** Starts deal workflows after a person or an integration changes a deal. */
+  dealEvents?: () => ((workspaceId: string, event: DealAutomationEvent) => Promise<unknown>) | null
+  /** «Неразобранное»: letters and calls from people who are not clients yet. */
+  unsorted?: {
+    mail: MailStore
+    /** The client with this phone or e-mail, if one exists. */
+    findContact: (
+      workspaceId: string,
+      match: { phoneKey?: string; email?: string },
+    ) => Promise<string | null>
+  }
+}
+
+/** Finds a live CRM client by e-mail or by the last ten digits of the phone, however it is typed. */
+export function crmContactFinder(
+  db: AeraDatabase,
+): NonNullable<NativeRecordRoutesDeps['unsorted']>['findContact'] {
+  return async (workspaceId, match) => {
+    const where = match.email
+      ? sql`lower(email) = ${match.email.toLowerCase()}`
+      : sql`right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 10) = ${(match.phoneKey ?? '').slice(-10)}`
+    const result = (await db.execute(sql`
+      SELECT id FROM crm_contacts
+      WHERE workspace_id = ${workspaceId} AND deleted_at IS NULL AND ${where}
+      ORDER BY updated_at DESC LIMIT 1`)) as unknown
+    const rows = Array.isArray(result) ? result : ((result as { rows?: unknown[] }).rows ?? [])
+    const id = (rows[0] as { id?: unknown } | undefined)?.id
+    return typeof id === 'string' ? id : null
+  }
+}
+
+const UNSORTED_DAYS = 30
+const UNSORTED_GROUPS = 100
+const UNSORTED_KEY = /^(phone:\d{10,15}|email:[^\s@]{1,64}@[^\s@]{1,190})$/
+
+/** Actor on deal changes a workflow makes; it is not a member, so it can never own a record. */
+export const NATIVE_AUTOMATION_ACTOR = 'system:automation'
+
+/**
+ * The CRM's own deals as workflows see them. Reads and changes go through the same reducer as
+ * people's edits, so a workflow cannot do what a person could not, and every change is audited.
+ */
+export function nativeDealAutomation(
+  records: NativeRecordsStore,
+  store: TeamTenantStore,
+  now: () => Date = () => new Date(),
+): DealAutomationPort {
+  const context = async (workspaceId: string, route: string): Promise<NativeCommandContext> => {
+    const repo = await store.forWorkspace(workspaceId)
+    const members = (await repo.listTeamMemberships())
+      .filter((item) => item.status === 'active')
+      .map((item) => item.userId)
+    return {
+      now: now().toISOString(),
+      actorId: NATIVE_AUTOMATION_ACTOR,
+      origin: 'workflow',
+      confirmed: false,
+      correlationId: null,
+      idempotencyKey: null,
+      route,
+      bodyHash: '',
+      activeMemberIds: members,
+      allocateId: (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`,
+    }
+  }
+  const get = async (workspaceId: string, dealId: string) => {
+    try {
+      const result = await records.run(
+        workspaceId,
+        { type: 'get', object: 'deal', id: dealId },
+        await context(workspaceId, 'automation read deal'),
+      )
+      const body = result.body as Record<string, unknown>
+      return body.deletedAt ? null : body
+    } catch (error) {
+      if (error instanceof NativeRecordFailure) return null
+      throw error
+    }
+  }
+  return {
+    async read(workspaceId, dealId): Promise<DealAutomationSnapshot | null> {
+      const body = await get(workspaceId, dealId)
+      if (!body) return null
+      const linked = (body.linked ?? {}) as {
+        contact?: { name?: string; email?: string | null; phone?: string | null } | null
+        company?: { name?: string } | null
+      }
+      const text = (value: unknown) => (typeof value === 'string' ? value : null)
+      const contactEmail = text(linked.contact?.email)
+      const subject: Record<string, string | number | boolean | null | string[]> = {}
+      // Custom fields first, so a field named like a built-in one cannot hide the real value.
+      for (const value of (body.properties as Array<{ key: string; value: unknown }>) ?? []) {
+        const raw = value.value
+        if (
+          typeof raw === 'string' ||
+          typeof raw === 'number' ||
+          typeof raw === 'boolean' ||
+          raw === null
+        )
+          subject[value.key] = raw
+        else if (Array.isArray(raw)) subject[value.key] = raw.map(String)
+      }
+      Object.assign(subject, {
+        recordType: 'deal',
+        name: text(body.name),
+        pipelineId: text(body.pipelineId),
+        stageId: text(body.stageId),
+        ownerId: text(body.ownerId),
+        amountMinor: typeof body.amountMinor === 'number' ? body.amountMinor : null,
+        currency: text(body.currency),
+        closeDate: text(body.closeDate),
+        lostReason: text(body.lostReason),
+        tags: Array.isArray(body.tags) ? body.tags.map(String) : [],
+        contactName: text(linked.contact?.name),
+        contactPhone: text(linked.contact?.phone),
+        companyName: text(linked.company?.name),
+        email: contactEmail,
+      })
+      return { subject, ownerId: text(body.ownerId), contactEmail }
+    },
+    async patch(workspaceId, dealId, patch) {
+      const body = await get(workspaceId, dealId)
+      if (!body) return 'not_found'
+      try {
+        await records.run(
+          workspaceId,
+          { type: 'update', object: 'deal', id: dealId, body: { ...patch, version: body.version } },
+          await context(workspaceId, 'automation update deal'),
+        )
+        return 'ok'
+      } catch (error) {
+        if (error instanceof NativeRecordFailure)
+          return error.kind === 'not_found' ? 'not_found' : 'invalid'
+        throw error
+      }
+    },
+  }
 }
 
 export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRoutesDeps) {
@@ -78,8 +226,23 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     if (options.idempotent && (!key || !IDEMPOTENCY.test(key))) {
       throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'errors.validation')
     }
+    const ctx = contextFor(c, access, options)
+    try {
+      return answer(c, await deps.records.run(access.workspaceId, command, ctx))
+    } catch (error) {
+      if (error instanceof NativeRecordFailure) throw httpFailure(error)
+      throw error
+    }
+  }
+
+  const contextFor = (
+    c: Context<Env>,
+    access: Awaited<ReturnType<typeof gate>>,
+    options: { idempotent: boolean; body: Record<string, unknown> | null },
+  ): NativeCommandContext => {
+    const key = c.req.header('idempotency-key')
     const origin = originOf(c, options.body)
-    const ctx: NativeCommandContext = {
+    return {
       now: now().toISOString(),
       actorId: access.actorId,
       origin,
@@ -93,12 +256,332 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
       activeMemberIds: access.members,
       allocateId: (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`,
     }
+  }
+
+  /** The deal's stage before a change, or undefined when it cannot be read. */
+  const dealStage = async (c: Context<Env>, id: string) => {
+    if (!deps.dealEvents?.()) return undefined
     try {
-      return answer(c, await deps.records.run(access.workspaceId, command, ctx))
-    } catch (error) {
-      if (error instanceof NativeRecordFailure) throw httpFailure(error)
-      throw error
+      const access = await gate(c, 'records.read')
+      const result = await deps.records.run(
+        access.workspaceId,
+        { type: 'get', object: 'deal', id },
+        contextFor(c, access, { idempotent: false, body: null }),
+      )
+      const stageId = (result.body as { stageId?: unknown }).stageId
+      return typeof stageId === 'string' ? stageId : null
+    } catch {
+      return undefined
     }
+  }
+
+  /**
+   * Starts deal workflows after the change is saved. A failure here never undoes or fails the
+   * change itself; changes a workflow made do not start workflows again.
+   */
+  const dealEvent = async (
+    c: Context<Env>,
+    body: Record<string, unknown> | null,
+    event: DealAutomationEvent,
+  ) => {
+    const dispatch = deps.dealEvents?.()
+    if (!dispatch || originOf(c, body) === 'workflow') return
+    try {
+      await dispatch(c.req.param('workspaceId') ?? '', event)
+    } catch (error) {
+      console.error('deal workflow dispatch failed', error instanceof Error ? error.message : error)
+    }
+  }
+
+  /**
+   * Calls for one record's feed, the way amoCRM and Pipedrive show them, over the last year:
+   * calls logged against the record itself plus calls with the phone that belongs to it. A deal
+   * uses its client's phone, a contact its own, a company the phones of its people.
+   */
+  const CALL_OWNERS = { deals: 'deal', contacts: 'contact', companies: 'company' } as const
+  for (const [collection, object] of Object.entries(CALL_OWNERS)) {
+    app.get(`/workspaces/:workspaceId/records/${collection}/:id/calls`, async (c) => {
+      const access = await gate(c, 'records.read')
+      if (!workspaceRoleHasPermission(access.role, 'sales.read')) return c.json({ items: [] })
+      const id = c.req.param('id')
+      const ctx = contextFor(c, access, { idempotent: false, body: null })
+      const read = async (command: NativeCommand) => {
+        try {
+          return (await deps.records.run(access.workspaceId, command, ctx)).body as Record<
+            string,
+            unknown
+          >
+        } catch (error) {
+          if (error instanceof NativeRecordFailure) throw httpFailure(error)
+          throw error
+        }
+      }
+      const detail = await read({ type: 'get', object, id })
+      const phones: unknown[] = []
+      if (object === 'deal') {
+        const linked = detail.linked as { contact?: { phone?: unknown } | null } | undefined
+        phones.push(linked?.contact?.phone)
+      } else if (object === 'contact') {
+        phones.push(detail.phone)
+      } else {
+        const people = await read({
+          type: 'list',
+          object: 'contact',
+          query: {
+            limit: 100,
+            cursor: null,
+            sort: null,
+            q: '',
+            ownerId: null,
+            pipelineId: null,
+            stageId: null,
+            companyId: id,
+            contactId: null,
+            tag: null,
+            archived: null,
+            deleted: false,
+            viewId: null,
+          },
+        })
+        for (const row of (people.items as Array<{ phone?: unknown }> | undefined) ?? [])
+          phones.push(row.phone)
+      }
+      const phoneKeys = new Set(
+        phones.map((phone) => normalizePhone(phone ?? null)).filter((key) => key !== null),
+      )
+      const since = new Date(now().getTime() - 365 * 86_400_000).toISOString()
+      const repo = await deps.store.forWorkspace(access.workspaceId)
+      const documents = await repo.runSales((writer) =>
+        listAll(writer, {
+          kind: 'call',
+          status: null,
+          ownerId: null,
+          subjectType: null,
+          subjectId: null,
+          q: null,
+          periodStart: since,
+          periodEnd: null,
+          cursor: null,
+          limit: 50,
+        }),
+      )
+      const items = documents
+        .flatMap((doc) => (doc.kind === 'call' ? [doc] : []))
+        .filter(
+          (doc) =>
+            (doc.subjectType === object && doc.subjectId === id) ||
+            (doc.phoneKey !== null && phoneKeys.has(doc.phoneKey)),
+        )
+        .sort((a, b) => (b.occurredAt ?? '').localeCompare(a.occurredAt ?? ''))
+        .slice(0, 50)
+        .map((doc) => ({
+          id: doc.id,
+          direction: doc.direction,
+          outcome: doc.outcome,
+          durationSeconds: doc.durationSeconds,
+          occurredAt: doc.occurredAt,
+          ownerId: doc.ownerId,
+          source: doc.source,
+        }))
+      return c.json({ items })
+    })
+  }
+
+  /**
+   * «Неразобранное», like Kommo's: calls and letters from people who are not clients yet, one
+   * row per phone or address. Taking one makes the client (and, if asked, a deal) and links the
+   * letters; ignoring one hides the caller or sender for good and forgets their letters.
+   */
+  if (deps.unsorted) {
+    const unsorted = deps.unsorted
+    app.get('/workspaces/:workspaceId/unsorted', async (c) => {
+      const access = await gate(c, 'records.read')
+      const since = new Date(now().getTime() - UNSORTED_DAYS * 86_400_000).toISOString()
+      const dismissed = await unsorted.mail.listDismissed(access.workspaceId)
+      type Row = {
+        key: string
+        kind: 'email' | 'call'
+        email: string | null
+        phone: string | null
+        name: string | null
+        count: number
+        missed: number
+        lastAt: string
+        subject: string | null
+        preview: string | null
+      }
+      const rows = new Map<string, Row>()
+      for (const message of await unsorted.mail.listUnsorted(access.workspaceId, since, 500)) {
+        const email = message.fromAddress.toLowerCase()
+        const key = `email:${email}`
+        if (dismissed.has(key)) continue
+        const row = rows.get(key)
+        if (row) {
+          row.count += 1
+          row.name ??= message.fromName
+          continue
+        }
+        if (rows.size >= UNSORTED_GROUPS) continue
+        rows.set(key, {
+          key,
+          kind: 'email',
+          email,
+          phone: null,
+          name: message.fromName,
+          count: 1,
+          missed: 0,
+          lastAt: message.sentAt,
+          subject: message.subject || null,
+          preview: message.body.replace(/\s+/g, ' ').trim().slice(0, 240) || null,
+        })
+      }
+      if (workspaceRoleHasPermission(access.role, 'sales.read')) {
+        const repo = await deps.store.forWorkspace(access.workspaceId)
+        const documents = await repo.runSales((writer) =>
+          listAll(writer, {
+            kind: 'call',
+            status: null,
+            ownerId: null,
+            subjectType: null,
+            subjectId: null,
+            q: null,
+            periodStart: since,
+            periodEnd: null,
+            cursor: null,
+            limit: 50,
+          }),
+        )
+        const calls = documents
+          .flatMap((doc) => (doc.kind === 'call' ? [doc] : []))
+          .filter(
+            (doc) =>
+              doc.direction === 'inbound' &&
+              doc.phoneKey &&
+              !['deal', 'contact', 'company'].includes(doc.subjectType ?? ''),
+          )
+          .sort((a, b) => (b.occurredAt ?? '').localeCompare(a.occurredAt ?? ''))
+        for (const call of calls) {
+          const key = `phone:${call.phoneKey}`
+          if (dismissed.has(key)) continue
+          const missed = call.outcome === 'missed' ? 1 : 0
+          const row = rows.get(key)
+          if (row) {
+            row.count += 1
+            row.missed += missed
+            continue
+          }
+          if (rows.size >= UNSORTED_GROUPS * 2) continue
+          rows.set(key, {
+            key,
+            kind: 'call',
+            email: null,
+            phone: `+${call.phoneKey}`,
+            name: null,
+            count: 1,
+            missed,
+            lastAt: call.occurredAt ?? since,
+            subject: null,
+            preview: null,
+          })
+        }
+      }
+      // Someone may have become a client since: their letters are linked, the row goes away.
+      const items: Row[] = []
+      for (const row of rows.values()) {
+        const contactId = await unsorted.findContact(
+          access.workspaceId,
+          row.kind === 'email' ? { email: row.email! } : { phoneKey: row.phone!.slice(1) },
+        )
+        if (!contactId) {
+          items.push(row)
+          continue
+        }
+        if (row.kind === 'email')
+          await unsorted.mail.assignSender(access.workspaceId, row.email!, {
+            contactId,
+            dealId: null,
+          })
+      }
+      items.sort((a, b) => b.lastAt.localeCompare(a.lastAt))
+      c.header('Cache-Control', 'no-store, private')
+      return c.json({ items })
+    })
+
+    const keyOf = (body: Record<string, unknown>) => {
+      const key = body['key']
+      if (typeof key !== 'string' || !UNSORTED_KEY.test(key))
+        throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { key: 'INVALID' })
+      return key
+    }
+
+    app.post('/workspaces/:workspaceId/unsorted/accept', async (c) => {
+      const body = await jsonObject(c)
+      const key = keyOf(body)
+      const access = await gate(c, 'records.write')
+      const ctx = contextFor(c, access, { idempotent: false, body })
+      const create = async (object: 'contact' | 'deal', input: Record<string, unknown>) => {
+        try {
+          const result = await deps.records.run(
+            access.workspaceId,
+            { type: 'create', object, body: input },
+            ctx,
+          )
+          return String((result.body as { id?: unknown }).id ?? '')
+        } catch (error) {
+          if (error instanceof NativeRecordFailure) throw httpFailure(error)
+          throw error
+        }
+      }
+      const [kind, value] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]
+      const existing = await unsorted.findContact(
+        access.workspaceId,
+        kind === 'email' ? { email: value } : { phoneKey: value },
+      )
+      const rawName = typeof body['name'] === 'string' ? body['name'].trim().slice(0, 200) : ''
+      const contactId =
+        existing ??
+        (await create('contact', {
+          displayName: rawName || (kind === 'email' ? value : `+${value}`),
+          ...(kind === 'email' ? { email: value } : { phone: `+${value}` }),
+        }))
+      const deal =
+        body['deal'] && typeof body['deal'] === 'object' && !Array.isArray(body['deal'])
+          ? (body['deal'] as Record<string, unknown>)
+          : null
+      const dealId = deal
+        ? await create('deal', {
+            name:
+              typeof deal['name'] === 'string' && deal['name'].trim()
+                ? deal['name'].trim().slice(0, 200)
+                : `Обращение: ${rawName || (kind === 'email' ? value : `+${value}`)}`.slice(0, 200),
+            pipelineId: deal['pipelineId'],
+            stageId: deal['stageId'],
+            contactId,
+          })
+        : null
+      if (dealId)
+        await dealEvent(c, body, {
+          dealId,
+          triggers: ['record_created'],
+          stageId: typeof deal?.['stageId'] === 'string' ? deal['stageId'] : null,
+        })
+      const linked =
+        kind === 'email'
+          ? await unsorted.mail.assignSender(access.workspaceId, value, { contactId, dealId })
+          : 0
+      return c.json({ contactId, dealId, linkedLetters: linked, existing: existing !== null })
+    })
+
+    app.post('/workspaces/:workspaceId/unsorted/dismiss', async (c) => {
+      const body = await jsonObject(c)
+      const key = keyOf(body)
+      const access = await gate(c, 'records.write')
+      await unsorted.mail.dismiss(access.workspaceId, key, access.actorId, now().toISOString())
+      const forgotten = key.startsWith('email:')
+        ? await unsorted.mail.deleteUnsorted(access.workspaceId, key.slice('email:'.length))
+        : 0
+      return c.json({ dismissed: true, forgottenLetters: forgotten })
+    })
   }
 
   for (const [collection, object] of Object.entries(OBJECTS) as Array<
@@ -114,7 +597,22 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     )
     app.post(`/workspaces/:workspaceId/records/${collection}`, async (c) => {
       const body = await jsonObject(c)
-      return run(c, 'records.write', { type: 'create', object, body }, { idempotent: true, body })
+      const response = await run(
+        c,
+        'records.write',
+        { type: 'create', object, body },
+        { idempotent: true, body },
+      )
+      if (object === 'deal' && response.status === 201) {
+        const created = (await response.clone().json()) as { id?: unknown; stageId?: unknown }
+        if (typeof created.id === 'string')
+          await dealEvent(c, body, {
+            dealId: created.id,
+            triggers: ['record_created'],
+            stageId: typeof created.stageId === 'string' ? created.stageId : null,
+          })
+      }
+      return response
     })
     app.get(`/workspaces/:workspaceId/records/${collection}/:id`, async (c) =>
       run(
@@ -126,12 +624,24 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     )
     app.patch(`/workspaces/:workspaceId/records/${collection}/:id`, async (c) => {
       const body = await jsonObject(c)
-      return run(
+      const id = c.req.param('id')
+      const before = object === 'deal' ? await dealStage(c, id) : undefined
+      const response = await run(
         c,
         'records.write',
-        { type: 'update', object, id: c.req.param('id'), body },
+        { type: 'update', object, id, body },
         { idempotent: false, body },
       )
+      if (object === 'deal' && response.status === 200 && before !== undefined) {
+        const updated = (await response.clone().json()) as { stageId?: unknown }
+        const stageId = typeof updated.stageId === 'string' ? updated.stageId : null
+        await dealEvent(c, body, {
+          dealId: id,
+          triggers: stageId !== before ? ['record_updated', 'stage_changed'] : ['record_updated'],
+          stageId,
+        })
+      }
+      return response
     })
     app.delete(`/workspaces/:workspaceId/records/${collection}/:id`, async (c) =>
       run(
@@ -157,6 +667,33 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
   for (const object of ['contact', 'company', 'deal'] as const) {
     const collection =
       object === 'contact' ? 'contacts' : object === 'company' ? 'companies' : 'deals'
+    app.post(`/workspaces/:workspaceId/records/${collection}/bulk`, async (c) => {
+      const body = await jsonObject(c)
+      const action = nativeBulkAction(body)
+      const response = await run(
+        c,
+        action === 'delete' ? 'records.delete' : 'records.write',
+        { type: 'bulk', object, body },
+        { idempotent: true, body },
+      )
+      // Deals moved to another stage start their workflows, as a single move does.
+      if (object === 'deal' && action === 'update' && response.status === 200) {
+        const result = (await response.clone().json()) as {
+          updated?: Array<{ id?: unknown; stageId?: unknown; stageChanged?: unknown }>
+        }
+        for (const item of result.updated ?? []) {
+          if (typeof item.id !== 'string') continue
+          const stageId = typeof item.stageId === 'string' ? item.stageId : null
+          await dealEvent(c, body, {
+            dealId: item.id,
+            triggers:
+              item.stageChanged === true ? ['record_updated', 'stage_changed'] : ['record_updated'],
+            stageId,
+          })
+        }
+      }
+      return response
+    })
     app.post(`/workspaces/:workspaceId/records/${collection}/:id/merge`, async (c) => {
       const body = await jsonObject(c)
       return run(

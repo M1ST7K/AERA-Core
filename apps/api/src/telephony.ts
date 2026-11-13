@@ -22,11 +22,18 @@ import {
   type MangoUser,
 } from './mango-office'
 import { RateLimiter } from './rate-limit'
+import {
+  startZadarmaCallback,
+  ZADARMA_PROVIDER_KEY,
+  ZadarmaError,
+  zadarmaCredentials,
+  type ZadarmaCredentials,
+} from './zadarma'
 import type { ProfileDirectory, TeamTenantStore } from './team'
 
 /**
  * Telephony for managers (amoCRM/Pipedrive-style): click-to-call from a contact or deal through
- * the workspace's MANGO OFFICE, and a pop-up with the client card while a call rings.
+ * the workspace's MANGO OFFICE or Zadarma, and a pop-up with the client card while a call rings.
  */
 
 const LIVE_TTL_MS = 2 * 60 * 60 * 1000
@@ -37,7 +44,11 @@ export type LiveCall = MangoCallState & { workspaceId: string; updatedAt: number
 export class LiveCallRegistry {
   private readonly calls = new Map<string, Map<string, LiveCall>>()
 
-  constructor(private readonly clock: () => number = Date.now) {}
+  constructor(
+    private readonly clock: () => number = Date.now,
+    /** Told after each accepted change, e.g. to push a live update to the cabinet. */
+    private readonly onChange?: (workspaceId: string) => void,
+  ) {}
 
   record(workspaceId: string, event: MangoCallState): void {
     const now = this.clock()
@@ -50,6 +61,7 @@ export class LiveCallRegistry {
     // Ended calls stay as tombstones until the TTL so a late «Connected» cannot revive them.
     calls.set(event.callId, { ...event, workspaceId, updatedAt: now })
     this.calls.set(workspaceId, calls)
+    this.onChange?.(workspaceId)
   }
 
   forExtension(workspaceId: string, extension: string): LiveCall[] {
@@ -136,6 +148,34 @@ export function registerTelephonyRoutes(app: Hono<Env>, deps: TelephonyDeps) {
     }
   }
 
+  /** Zadarma, the second PBX, when MANGO is not connected. */
+  const zadarma = async (workspaceId: string): Promise<ZadarmaCredentials | null> => {
+    const repo = await deps.runtime.store.forWorkspace(workspaceId)
+    const connection = (await repo.listConnections()).find(
+      (item) => item.providerKey === ZADARMA_PROVIDER_KEY && item.health.status !== 'disconnected',
+    )
+    if (!connection) return null
+    try {
+      return zadarmaCredentials(
+        await deps.runtime.vault.get(repo, { workspaceId, connectionId: connection.id }),
+      )
+    } catch {
+      return null
+    }
+  }
+
+  type Pbx =
+    | { kind: 'mango'; credentials: MangoOfficeCredentials }
+    | { kind: 'zadarma'; credentials: ZadarmaCredentials }
+
+  /** The workspace's PBX: MANGO OFFICE first, then Zadarma. */
+  const pbx = async (workspaceId: string): Promise<Pbx | null> => {
+    const fromMango = await mango(workspaceId)
+    if (fromMango) return { kind: 'mango', credentials: fromMango }
+    const fromZadarma = await zadarma(workspaceId)
+    return fromZadarma ? { kind: 'zadarma', credentials: fromZadarma } : null
+  }
+
   const mangoUsers = async (workspaceId: string, credentials: MangoOfficeCredentials) => {
     const cached = usersCache.get(workspaceId)
     if (cached && Date.now() - cached.at < 10 * 60_000) return cached.users
@@ -148,10 +188,13 @@ export function registerTelephonyRoutes(app: Hono<Env>, deps: TelephonyDeps) {
   const extensionOf = async (
     workspaceId: string,
     userId: string,
-    credentials: MangoOfficeCredentials,
+    line: Pbx,
   ): Promise<string | null> => {
     const saved = (await deps.extensions.list(workspaceId)).find((item) => item.userId === userId)
     if (saved) return saved.extension
+    // Zadarma's API has no employee e-mails, so its extensions are set by hand.
+    if (line.kind !== 'mango') return null
+    const credentials = line.credentials
     const email = (await deps.profiles.getUser(userId))?.email.toLowerCase()
     if (!email) return null
     try {
@@ -202,25 +245,27 @@ export function registerTelephonyRoutes(app: Hono<Env>, deps: TelephonyDeps) {
   /** What the cabinet needs to show a «Позвонить» button. */
   app.get(`${base}/me`, async (c) => {
     const { workspaceId, userId } = await access(c, 'crm.read')
-    const credentials = await mango(workspaceId)
-    if (!credentials) return c.json({ connected: false, extension: null })
+    const line = await pbx(workspaceId)
+    if (!line) return c.json({ connected: false, extension: null })
     return c.json({
       connected: true,
-      extension: await extensionOf(workspaceId, userId, credentials),
+      provider: line.kind,
+      extension: await extensionOf(workspaceId, userId, line),
     })
   })
 
   app.get(`${base}/extensions`, async (c) => {
     const { workspaceId, userId, manager } = await access(c, 'crm.read')
-    const credentials = await mango(workspaceId)
-    if (!credentials) return c.json({ connected: false, employees: [], members: [] })
+    const line = await pbx(workspaceId)
+    if (!line) return c.json({ connected: false, employees: [], members: [] })
     let employees: MangoUser[] = []
     let employeesError: string | null = null
-    try {
-      employees = await mangoUsers(workspaceId, credentials)
-    } catch (error) {
-      employeesError = error instanceof MangoOfficeError ? error.code : 'MANGO_USERS_FAILED'
-    }
+    if (line.kind === 'mango')
+      try {
+        employees = await mangoUsers(workspaceId, line.credentials)
+      } catch (error) {
+        employeesError = error instanceof MangoOfficeError ? error.code : 'MANGO_USERS_FAILED'
+      }
     const saved = new Map(
       (await deps.extensions.list(workspaceId)).map((item) => [item.userId, item.extension]),
     )
@@ -245,6 +290,7 @@ export function registerTelephonyRoutes(app: Hono<Env>, deps: TelephonyDeps) {
     ).filter((item): item is NonNullable<typeof item> => item !== null)
     return c.json({
       connected: true,
+      provider: line.kind,
       employees: manager ? employees.map((u) => ({ name: u.name, extension: u.extension })) : [],
       employeesError,
       members,
@@ -277,13 +323,22 @@ export function registerTelephonyRoutes(app: Hono<Env>, deps: TelephonyDeps) {
     const toNumber = typeof body['to'] === 'string' ? dialableNumber(body['to']) : null
     if (!toNumber)
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { to: 'INVALID' })
-    const credentials = await mango(workspaceId)
-    if (!credentials) throw new HttpError(409, 'TELEPHONY_NOT_CONNECTED', 'errors.conflict')
-    const extension = await extensionOf(workspaceId, userId, credentials)
+    const line = await pbx(workspaceId)
+    if (!line) throw new HttpError(409, 'TELEPHONY_NOT_CONNECTED', 'errors.conflict')
+    const extension = await extensionOf(workspaceId, userId, line)
     if (!extension) throw new HttpError(409, 'TELEPHONY_EXTENSION_REQUIRED', 'errors.conflict')
     const commandId = `aera_${randomUUID()}`
+    if (line.kind === 'zadarma') {
+      try {
+        await startZadarmaCallback(line.credentials, { extension, toNumber }, fetcher)
+      } catch (error) {
+        const code = error instanceof ZadarmaError ? error.code : 'ZADARMA_CALL_FAILED'
+        throw new HttpError(502, code, 'errors.serviceUnavailable')
+      }
+      return c.json({ ok: true, commandId, extension }, 202)
+    }
     try {
-      await startMangoCallback(credentials, { commandId, extension, toNumber }, fetcher)
+      await startMangoCallback(line.credentials, { commandId, extension, toNumber }, fetcher)
     } catch (error) {
       const code = error instanceof MangoOfficeError ? error.code : 'MANGO_CALL_FAILED'
       throw new HttpError(
@@ -298,9 +353,9 @@ export function registerTelephonyRoutes(app: Hono<Env>, deps: TelephonyDeps) {
   /** Calls on the current user's extension right now, with the matching client and open deal. */
   app.get(`${base}/live`, async (c) => {
     const { workspaceId, userId } = await access(c, 'crm.read')
-    const credentials = await mango(workspaceId)
-    if (!credentials) return c.json({ calls: [] })
-    const extension = await extensionOf(workspaceId, userId, credentials)
+    const line = await pbx(workspaceId)
+    if (!line) return c.json({ calls: [] })
+    const extension = await extensionOf(workspaceId, userId, line)
     if (!extension) return c.json({ calls: [] })
     const calls = await Promise.all(
       deps.live

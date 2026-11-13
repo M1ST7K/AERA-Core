@@ -28,6 +28,7 @@ export type NotificationSettings = {
   signals: boolean
   dataProblems: boolean
   trial: boolean
+  taskReminders: boolean
   /** Copy notices to the linked MAX chat. */
   channelMax: boolean
   /** Copy notices to the account email. */
@@ -38,6 +39,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   signals: true,
   dataProblems: true,
   trial: true,
+  taskReminders: true,
   channelMax: true,
   channelEmail: false,
 }
@@ -193,6 +195,7 @@ export class DrizzleNotificationStore implements NotificationStore {
           signals: row.signals,
           dataProblems: row.dataProblems,
           trial: row.trial,
+          taskReminders: row.taskReminders,
           channelMax: row.channelMax,
           channelEmail: row.channelEmail,
         }

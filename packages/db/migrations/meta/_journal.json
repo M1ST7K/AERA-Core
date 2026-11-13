@@ -687,6 +687,41 @@
       "when": 1794312020000,
       "tag": "0097_deal_lost_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1794312021000,
+      "tag": "0098_task_reminders",
+      "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1794312022000,
+      "tag": "0099_unsorted_dismissals",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1794312023000,
+      "tag": "0100_mail_templates_tracking",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1794398423000,
+      "tag": "0101_calendar_caldav",
+      "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1794398523000,
+      "tag": "0102_inbox_bot",
+      "breakpoints": true
     }
   ]
 }

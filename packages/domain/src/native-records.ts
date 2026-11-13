@@ -107,12 +107,84 @@ export type NativeDeal = {
   closeDate: string | null
   /** Why the deal was lost; kept only while it sits on a lost stage. */
   lostReason?: string | null
+  /** Products or services in the deal. While there are any, the amount is their total. */
+  lineItems?: NativeLineItem[]
+  amountSource?: 'manual' | 'line_items'
   tags: string[]
   archived: boolean
   deletedAt: string | null
   mergedIntoId: string | null
   createdAt: string
   updatedAt: string
+}
+
+export type NativeLineItem = {
+  id: string
+  /** A catalog product the line came from, if any; the name and price stay as they were sold. */
+  productId: string | null
+  name: string
+  quantity: number
+  unitPriceMinor: number
+  /** Whole percent off this line, 0–100. */
+  discountPercent: number
+}
+
+const LINE_ITEMS_LIMIT = 100
+
+/** The line's total in minor units, rounded half up after the discount. */
+export function nativeLineTotal(
+  line: Pick<NativeLineItem, 'quantity' | 'unitPriceMinor' | 'discountPercent'>,
+) {
+  return Math.round((line.quantity * line.unitPriceMinor * (100 - line.discountPercent)) / 100)
+}
+
+function lineItemsOf(
+  value: unknown,
+  existing: readonly NativeLineItem[],
+  ctx: NativeCommandContext,
+  fields: Record<string, string>,
+): NativeLineItem[] | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return []
+  if (!Array.isArray(value) || value.length > LINE_ITEMS_LIMIT) {
+    fields.lineItems = 'INVALID'
+    return undefined
+  }
+  const items: NativeLineItem[] = []
+  value.forEach((raw, index) => {
+    const item =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : null
+    const name = typeof item?.name === 'string' ? item.name.trim() : ''
+    const quantity = item?.quantity
+    const price = item?.unitPriceMinor
+    const discount = item?.discountPercent ?? 0
+    const productId =
+      typeof item?.productId === 'string' && ID.test(item.productId) ? item.productId : null
+    if (!item || !name || name.length > 200)
+      fields[`lineItems.${index}.name`] = name ? 'TOO_LONG' : 'REQUIRED'
+    if (!Number.isInteger(quantity) || Number(quantity) < 1 || Number(quantity) > 1_000_000)
+      fields[`lineItems.${index}.quantity`] = 'INVALID'
+    if (!Number.isInteger(price) || Number(price) < 0 || Number(price) > MAX_MINOR)
+      fields[`lineItems.${index}.unitPriceMinor`] = 'INVALID_AMOUNT'
+    if (!Number.isInteger(discount) || Number(discount) < 0 || Number(discount) > 100)
+      fields[`lineItems.${index}.discountPercent`] = 'INVALID'
+    const kept =
+      typeof item?.id === 'string' ? existing.find((line) => line.id === item.id) : undefined
+    items.push({
+      id: kept?.id ?? allocate(ctx, 'li'),
+      productId,
+      name,
+      quantity: Number(quantity),
+      unitPriceMinor: Number(price),
+      discountPercent: Number(discount),
+    })
+  })
+  const total = items.reduce((sum, line) => sum + nativeLineTotal(line), 0)
+  if (!Object.keys(fields).some((key) => key.startsWith('lineItems')) && total > MAX_MINOR)
+    fields.lineItems = 'TOTAL_TOO_LARGE'
+  return items
 }
 
 export type NativePipeline = {
@@ -133,12 +205,83 @@ export type NativeStage = {
   position: number
   /** Where a deal lands: still in work, won or lost. Absent on older rows means open. */
   kind?: NativeStageKind
+  /** Deal fields that must be filled before a deal can be on this stage. */
+  requiredFields?: string[]
   createdAt: string
   updatedAt: string
 }
 
 export const NATIVE_STAGE_KINDS = ['open', 'won', 'lost'] as const
 export type NativeStageKind = (typeof NATIVE_STAGE_KINDS)[number]
+
+/** Built-in deal fields a stage can require; anything else must be a deal property key. */
+export const STAGE_REQUIRED_BUILTINS = [
+  'amount',
+  'closeDate',
+  'contactId',
+  'companyId',
+  'ownerId',
+  'lostReason',
+] as const
+
+function requiredFieldsOf(value: unknown, fields: Record<string, string>): string[] | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return []
+  if (!Array.isArray(value) || value.length > 20) {
+    fields.requiredFields = 'INVALID'
+    return undefined
+  }
+  const keys = [...new Set(value.map((item) => (typeof item === 'string' ? item.trim() : '')))]
+  if (
+    keys.some(
+      (key) => !(STAGE_REQUIRED_BUILTINS as readonly string[]).includes(key) && !KEY.test(key),
+    )
+  ) {
+    fields.requiredFields = 'INVALID'
+    return undefined
+  }
+  return keys
+}
+
+/** Fields the deal's stage requires that the deal leaves empty, as field errors. */
+function missingForStage(
+  state: NativeRecordsState,
+  deal: Pick<
+    NativeDeal,
+    'stageId' | 'amountMinor' | 'closeDate' | 'contactId' | 'companyId' | 'ownerId' | 'lostReason'
+  >,
+  values: readonly Pick<
+    NativePropertyValue,
+    'key' | 'valueText' | 'valueNumber' | 'valueBoolean' | 'amountMinor'
+  >[],
+  fields: Record<string, string>,
+) {
+  const stage = state.stages.find((row) => row.id === deal.stageId)
+  for (const key of stage?.requiredFields ?? []) {
+    let filled: boolean
+    if (key === 'amount') filled = deal.amountMinor !== null && deal.amountMinor !== undefined
+    else if (key === 'closeDate') filled = Boolean(deal.closeDate)
+    else if (key === 'contactId') filled = Boolean(deal.contactId)
+    else if (key === 'companyId') filled = Boolean(deal.companyId)
+    else if (key === 'ownerId') filled = Boolean(deal.ownerId)
+    else if (key === 'lostReason') filled = stage?.kind !== 'lost' || Boolean(deal.lostReason)
+    else {
+      const definition = state.properties.find(
+        (row) => row.key === key && row.appliesTo === 'deal' && !row.archived,
+      )
+      if (!definition) continue
+      filled = values.some(
+        (value) =>
+          value.key === key &&
+          (value.valueText !== null ||
+            value.valueNumber !== null ||
+            value.valueBoolean !== null ||
+            value.amountMinor !== null),
+      )
+    }
+    if (!filled && !fields[key]) fields[key] = 'REQUIRED_FOR_STAGE'
+  }
+}
 
 function stageKindOf(value: unknown, fields: Record<string, string>): NativeStageKind | undefined {
   if (value === undefined || value === null) return undefined
@@ -392,6 +535,7 @@ export type NativeCommand =
       body?: Record<string, unknown>
     }
   | { type: 'audit'; object: NativeObject; id: string; query: NativeListQuery }
+  | { type: 'bulk'; object: NativeRelated; body: Record<string, unknown> }
 
 function dispatch(
   state: NativeRecordsState,
@@ -427,6 +571,7 @@ function dispatch(
   if (command.type === 'merge')
     return mergeObjects(state, command.object, command.targetId, command.body, ctx)
   if (command.type === 'views') return viewCommand(state, command, ctx)
+  if (command.type === 'bulk') return bulkCommand(state, command.object, command.body, ctx)
   return listAudit(state, command.object, command.id, command.query)
 }
 
@@ -553,6 +698,25 @@ function moneyOf(body: Record<string, unknown>, fields: Record<string, string>) 
     amountMinor: fields.amountMinor ? null : Number(minor),
     currency: fields.currency ? null : code,
   }
+}
+
+function currencyOf(value: unknown, fields: Record<string, string>) {
+  const code = typeof value === 'string' ? value.trim().toUpperCase() : ''
+  if (!CURRENCY.test(code)) fields.currency = 'INVALID_CURRENCY'
+  return fields.currency ? null : code
+}
+
+/** A deal with lines: the amount is their total, in the currency sent or the deal's own. */
+function lineMoney(
+  body: Record<string, unknown>,
+  current: string | null,
+  lines: readonly NativeLineItem[],
+  fields: Record<string, string>,
+) {
+  if (body.amountMinor !== undefined && body.amountMinor !== null)
+    fields.amountMinor = 'FROM_LINE_ITEMS'
+  const currency = currencyOf(body.currency ?? current ?? 'RUB', fields)
+  return { amountMinor: lines.reduce((sum, line) => sum + nativeLineTotal(line), 0), currency }
 }
 
 function dateOf(value: unknown, fields: Record<string, string>, key: string) {
@@ -859,6 +1023,7 @@ function dealSummary(row: NativeDeal) {
     contactId: row.contactId,
     closeDate: row.closeDate,
     lostReason: row.lostReason ?? null,
+    amountSource: row.amountSource ?? 'manual',
     tags: row.tags,
     archived: row.archived,
     deletedAt: row.deletedAt,
@@ -906,6 +1071,7 @@ function stagesOf(state: NativeRecordsState, pipelineId: string) {
       position: stage.position,
       version: stage.version,
       kind: stage.kind ?? 'open',
+      requiredFields: stage.requiredFields ?? [],
     }))
 }
 
@@ -931,11 +1097,32 @@ function detail(state: NativeRecordsState, object: NativeObject, id: string) {
         )
       : [],
     ...(object === 'pipeline' ? { stages: stagesOf(state, id) } : {}),
-    ...(object === 'deal' ? { linked: dealLinks(state, id) } : {}),
+    ...(object === 'deal'
+      ? {
+          linked: dealLinks(state, id),
+          lineItems: (state.deals.find((row) => row.id === id)?.lineItems ?? []).map((line) => ({
+            ...line,
+            totalMinor: nativeLineTotal(line),
+          })),
+        }
+      : {}),
+    ...(object === 'contact' ? { linked: contactLinks(state, id) } : {}),
   }
 }
 
 /** The deal card's client and company side panel: how to reach them, without a second request. */
+/** A contact card shows the person's company, the way a deal card shows its client. */
+function contactLinks(state: NativeRecordsState, id: string) {
+  const row = state.contacts.find((item) => item.id === id)
+  const company = row?.companyId
+    ? state.companies.find((item) => item.id === row.companyId && !item.deletedAt)
+    : undefined
+  return {
+    company: company ? { id: company.id, name: company.name, domain: company.domain } : null,
+    contact: null,
+  }
+}
+
 function dealLinks(state: NativeRecordsState, id: string) {
   const row = state.deals.find((item) => item.id === id)
   const company = row?.companyId
@@ -1072,7 +1259,9 @@ function createObject(
   if (object === 'deal') {
     const fields: Record<string, string> = {}
     const name = nameOf(body, 'name', fields)
-    const money = moneyOf(body, fields)
+    const lineItems = lineItemsOf(body.lineItems, [], ctx, fields) ?? []
+    const money =
+      lineItems.length > 0 ? lineMoney(body, null, lineItems, fields) : moneyOf(body, fields)
     const ownerId = optionalId(body, 'ownerId', fields)
     const pipelineId = optionalId(body, 'pipelineId', fields)
     const stageId = optionalId(body, 'stageId', fields)
@@ -1090,6 +1279,21 @@ function createObject(
       fields.contactId = 'INVALID_ID'
     const tags = tagsOf(body, fields)
     const values = readValues(state, 'deal', body, fields, true, [])
+    if (stage)
+      missingForStage(
+        state,
+        {
+          stageId: stage.id,
+          amountMinor: money.amountMinor,
+          closeDate,
+          contactId,
+          companyId,
+          ownerId,
+          lostReason: null,
+        },
+        values,
+        fields,
+      )
     throwFields(fields)
     const row: NativeDeal = {
       id: allocate(ctx, 'deal'),
@@ -1103,6 +1307,7 @@ function createObject(
       companyId,
       contactId,
       closeDate,
+      ...(lineItems.length > 0 ? { lineItems, amountSource: 'line_items' as const } : {}),
       tags,
       archived: false,
       deletedAt: null,
@@ -1150,9 +1355,15 @@ function createPipeline(
   }
   state.pipelines.push(row)
   stageNames.forEach((stage, index) => {
-    const item = stage as { name: string; position?: unknown; kind?: unknown }
+    const item = stage as {
+      name: string
+      position?: unknown
+      kind?: unknown
+      requiredFields?: unknown
+    }
     const position = Number.isInteger(item.position) ? Number(item.position) : index
     const kind = stageKindOf(item.kind, {})
+    const requiredFields = requiredFieldsOf(item.requiredFields, {})
     state.stages.push({
       id: allocate(ctx, 'stg'),
       pipelineId: row.id,
@@ -1160,6 +1371,7 @@ function createPipeline(
       name: item.name.trim(),
       position,
       ...(kind ? { kind } : {}),
+      ...(requiredFields?.length ? { requiredFields } : {}),
       createdAt: now,
       updatedAt: now,
     })
@@ -1505,11 +1717,35 @@ function updateDeal(
   if (fields.version) fail('conflict', 'VERSION_CONFLICT')
   const before = dealSummary(row)
   if (body.name !== undefined) row.name = nameOf(body, 'name', fields)
-  if (body.amountMinor !== undefined || body.currency !== undefined) {
-    const money = moneyOf(body, fields)
-    if (!fields.amountMinor && !fields.currency) {
+  const lineItems = lineItemsOf(body.lineItems, row.lineItems ?? [], ctx, fields)
+  if (lineItems !== undefined && lineItems.length > 0) {
+    const money = lineMoney(body, row.currency, lineItems, fields)
+    if (!fields.amountMinor && !fields.currency && !fields.lineItems) {
+      row.lineItems = lineItems
+      row.amountSource = 'line_items'
       row.amountMinor = money.amountMinor
       row.currency = money.currency
+    }
+  } else {
+    if (lineItems !== undefined) {
+      // Removing every line keeps the last total as a manual amount the user can then change.
+      row.lineItems = []
+      row.amountSource = 'manual'
+    }
+    if (body.amountMinor !== undefined || body.currency !== undefined) {
+      if (row.amountSource === 'line_items' && body.amountMinor !== undefined)
+        fields.amountMinor = 'FROM_LINE_ITEMS'
+      const money =
+        row.amountSource === 'line_items'
+          ? {
+              amountMinor: row.amountMinor,
+              currency: currencyOf(body.currency ?? row.currency, fields),
+            }
+          : moneyOf(body, fields)
+      if (!fields.amountMinor && !fields.currency) {
+        row.amountMinor = money.amountMinor
+        row.currency = money.currency
+      }
     }
   }
   if (body.ownerId !== undefined) {
@@ -1554,6 +1790,9 @@ function updateDeal(
     (value) => value.recordObject === 'deal' && value.recordId === id,
   )
   const values = readValues(state, 'deal', body, fields, false, existing)
+  // A stage's required fields are checked when a deal arrives there, not on every edit.
+  if (before.stageId !== row.stageId || before.pipelineId !== row.pipelineId)
+    missingForStage(state, row, body.properties !== undefined ? values : existing, fields)
   throwFields(fields)
   if (body.properties !== undefined)
     state.values = state.values
@@ -1631,6 +1870,108 @@ function softRows(state: NativeRecordsState, object: NativeObject): SoftRow[] {
   return []
 }
 
+export const NATIVE_BULK_ACTIONS = ['update', 'delete', 'restore'] as const
+export type NativeBulkAction = (typeof NATIVE_BULK_ACTIONS)[number]
+const BULK_LIMIT = 200
+
+/** Which bulk action a body asks for; the API checks the matching permission before running it. */
+export function nativeBulkAction(body: Record<string, unknown>): NativeBulkAction | null {
+  return (NATIVE_BULK_ACTIONS as readonly unknown[]).includes(body.action)
+    ? (body.action as NativeBulkAction)
+    : null
+}
+
+/**
+ * One change applied to many records, like a list's bulk actions in HubSpot or Pipedrive. Each
+ * record is saved on its own: a record that refuses the change (a stage's required fields, a
+ * deleted row) is reported and the rest still go through.
+ */
+function bulkCommand(
+  state: NativeRecordsState,
+  object: NativeRelated,
+  body: Record<string, unknown>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const fields: Record<string, string> = {}
+  const action = nativeBulkAction(body)
+  if (!action) fields.action = 'INVALID'
+  const ids = Array.isArray(body.ids)
+    ? [...new Set(body.ids.filter((id): id is string => typeof id === 'string' && ID.test(id)))]
+    : []
+  if (ids.length === 0 || ids.length > BULK_LIMIT || ids.length !== (body.ids as unknown[]).length)
+    fields.ids = ids.length > BULK_LIMIT ? 'TOO_MANY' : 'INVALID'
+  const patch =
+    body.patch && typeof body.patch === 'object' && !Array.isArray(body.patch)
+      ? (body.patch as Record<string, unknown>)
+      : {}
+  const addTags = tagsOf({ tags: patch.addTags }, fields)
+  const removeTags = tagsOf({ tags: patch.removeTags }, fields)
+  if (action === 'update') {
+    const allowed = new Set([
+      'ownerId',
+      'addTags',
+      'removeTags',
+      ...(object === 'deal' ? ['stageId', 'pipelineId'] : []),
+    ])
+    const keys = Object.keys(patch)
+    if (keys.length === 0 || keys.some((key) => !allowed.has(key))) fields.patch = 'INVALID'
+  }
+  throwFields(fields)
+  const rows = softRows(state, object)
+  const updated: Array<{ id: string; version: number; stageId?: string; stageChanged?: boolean }> =
+    []
+  const failed: Array<{ id: string; code: string; fields: Record<string, string> }> = []
+  for (const id of ids) {
+    const row = rows.find((item) => item.id === id) as
+      (NativeContact | NativeCompany | NativeDeal) | undefined
+    if (!row) {
+      failed.push({ id, code: 'RECORD_NOT_FOUND', fields: {} })
+      continue
+    }
+    // Validation runs while the row is changed, so a refused record gets its old values back.
+    const snapshot = clone(row)
+    const valuesBefore = state.values
+    const auditBefore = state.audit.length
+    try {
+      if (action === 'delete') deleteObject(state, object, id, ctx)
+      else if (action === 'restore') restoreObject(state, object, id, ctx)
+      else {
+        const change: Record<string, unknown> = { version: row.version }
+        if (patch.ownerId !== undefined) change.ownerId = patch.ownerId
+        if (addTags.length > 0 || removeTags.length > 0) {
+          const current = 'tags' in row && Array.isArray(row.tags) ? row.tags : []
+          change.tags = [...new Set([...current, ...addTags])]
+            .filter((tag) => !removeTags.includes(tag))
+            .slice(0, 20)
+        }
+        if (object === 'deal') {
+          if (patch.pipelineId !== undefined) change.pipelineId = patch.pipelineId
+          if (patch.stageId !== undefined) change.stageId = patch.stageId
+        }
+        updateObject(state, object, id, change, ctx)
+      }
+      const deal = object === 'deal' ? (row as NativeDeal) : null
+      updated.push({
+        id,
+        version: row.version,
+        ...(deal
+          ? {
+              stageId: deal.stageId,
+              stageChanged: deal.stageId !== (snapshot as NativeDeal).stageId,
+            }
+          : {}),
+      })
+    } catch (error) {
+      if (!(error instanceof NativeRecordFailure)) throw error
+      Object.assign(row, snapshot)
+      state.values = valuesBefore
+      state.audit.length = auditBefore
+      failed.push({ id, code: error.code, fields: error.fields })
+    }
+  }
+  return { kind: 'entity', status: 200, body: { object, action, updated, failed } }
+}
+
 function deleteObject(
   state: NativeRecordsState,
   object: NativeObject,
@@ -1693,6 +2034,7 @@ function stageCommand(
         ? Number(body.position)
         : state.stages.filter((stage) => stage.pipelineId === pipeline.id).length
     const kind = stageKindOf(body.kind, fields)
+    const requiredFields = requiredFieldsOf(body.requiredFields, fields)
     throwFields(fields)
     const row: NativeStage = {
       id: allocate(ctx, 'stg'),
@@ -1701,6 +2043,7 @@ function stageCommand(
       name,
       position,
       ...(kind ? { kind } : {}),
+      ...(requiredFields?.length ? { requiredFields } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -1720,6 +2063,7 @@ function stageCommand(
         position: row.position,
         version: row.version,
         kind: row.kind ?? 'open',
+        requiredFields: row.requiredFields ?? [],
         pipelineId: pipeline.id,
       },
     }
@@ -1747,7 +2091,10 @@ function stageCommand(
     else row.position = Number(body.position)
   }
   const kind = stageKindOf(body.kind, fields)
+  const requiredFields = requiredFieldsOf(body.requiredFields, fields)
   throwFields(fields)
+  // Deals already on the stage keep their place; the rule applies to the next move.
+  if (requiredFields !== undefined) row.requiredFields = requiredFields
   if (kind && kind !== (row.kind ?? 'open')) {
     row.kind = kind
     // Deals already on the stage become closed or reopened with it, so they are saved again.
@@ -1765,6 +2112,7 @@ function stageCommand(
     name: row.name,
     position: row.position,
     kind: row.kind ?? 'open',
+    requiredFields: row.requiredFields ?? [],
   })
   return {
     kind: 'entity',
@@ -1775,6 +2123,7 @@ function stageCommand(
       position: row.position,
       version: row.version,
       kind: row.kind ?? 'open',
+      requiredFields: row.requiredFields ?? [],
       pipelineId: pipeline.id,
     },
   }

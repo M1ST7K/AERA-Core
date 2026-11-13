@@ -1,9 +1,14 @@
 import type { StoredConnectorCredential } from '@aera/ingestion'
 import { and, asc, eq, gt, inArray, lt } from 'drizzle-orm'
 import type { AeraDatabase } from './index'
-import { calendarBusyBlocks, calendarBusySources, calendarFeeds } from './calendar-schema'
+import {
+  calendarBusyBlocks,
+  calendarBusySources,
+  calendarFeeds,
+  calendarPushItems,
+} from './calendar-schema'
 
-export const CALENDAR_BUSY_PROVIDERS = ['google', 'outlook', 'apple', 'other'] as const
+export const CALENDAR_BUSY_PROVIDERS = ['google', 'outlook', 'apple', 'yandex', 'other'] as const
 export type CalendarBusyProvider = (typeof CALENDAR_BUSY_PROVIDERS)[number]
 
 export type CalendarFeed = {
@@ -19,6 +24,8 @@ export type CalendarBusySource = {
   workspaceId: string
   ownerUserId: string
   provider: CalendarBusyProvider
+  /** ics: read-only secret link; caldav: two-way (AERA meetings written in, busy time read out). */
+  kind: 'ics' | 'caldav'
   label: string
   credential: StoredConnectorCredential
   status: 'active' | 'error'
@@ -29,6 +36,18 @@ export type CalendarBusySource = {
 }
 
 export type CalendarBusyBlock = { startsAt: string; endsAt: string }
+
+/** One AERA meeting as written into an outside calendar. */
+export type CalendarPushItem = {
+  sourceId: string
+  workspaceId: string
+  eventId: string
+  href: string
+  etag: string | null
+  /** Hash of what was written, so an unchanged meeting is not written again. */
+  fingerprint: string
+  updatedAt: string
+}
 
 export interface CalendarSyncStore {
   getFeed(workspaceId: string, ownerUserId: string): Promise<CalendarFeed | null>
@@ -50,6 +69,9 @@ export interface CalendarSyncStore {
     from: string,
     to: string,
   ): Promise<Array<CalendarBusyBlock & { ownerUserId: string; sourceId: string }>>
+  listPushItems(sourceId: string): Promise<CalendarPushItem[]>
+  savePushItem(item: CalendarPushItem): Promise<void>
+  deletePushItem(sourceId: string, eventId: string): Promise<void>
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
@@ -58,6 +80,7 @@ export class MemoryCalendarSyncStore implements CalendarSyncStore {
   private readonly feeds = new Map<string, CalendarFeed>()
   private readonly sources = new Map<string, CalendarBusySource>()
   private readonly blocks = new Map<string, Array<CalendarBusyBlock>>()
+  private readonly pushed = new Map<string, Map<string, CalendarPushItem>>()
 
   async getFeed(workspaceId: string, ownerUserId: string) {
     const feed = this.feeds.get(`${workspaceId}\u0000${ownerUserId}`)
@@ -96,6 +119,7 @@ export class MemoryCalendarSyncStore implements CalendarSyncStore {
     if (this.sources.get(id)?.workspaceId !== workspaceId) return
     this.sources.delete(id)
     this.blocks.delete(id)
+    this.pushed.delete(id)
   }
   async replaceBlocks(source: CalendarBusySource, blocks: readonly CalendarBusyBlock[]) {
     this.blocks.set(source.id, blocks.map(clone))
@@ -119,6 +143,18 @@ export class MemoryCalendarSyncStore implements CalendarSyncStore {
     }
     return out.sort((a, b) => a.startsAt.localeCompare(b.startsAt))
   }
+  async listPushItems(sourceId: string) {
+    return [...(this.pushed.get(sourceId)?.values() ?? [])].map(clone)
+  }
+  async savePushItem(item: CalendarPushItem) {
+    if (!this.sources.has(item.sourceId)) return
+    const items = this.pushed.get(item.sourceId) ?? new Map<string, CalendarPushItem>()
+    items.set(item.eventId, clone(item))
+    this.pushed.set(item.sourceId, items)
+  }
+  async deletePushItem(sourceId: string, eventId: string) {
+    this.pushed.get(sourceId)?.delete(eventId)
+  }
 }
 
 const iso = (value: string) => new Date(value).toISOString()
@@ -128,6 +164,7 @@ const sourceRow = (row: typeof calendarBusySources.$inferSelect): CalendarBusySo
   provider: (CALENDAR_BUSY_PROVIDERS as readonly string[]).includes(row.provider)
     ? (row.provider as CalendarBusyProvider)
     : 'other',
+  kind: row.kind === 'caldav' ? 'caldav' : 'ics',
   status: row.status === 'error' ? 'error' : 'active',
   lastSyncAt: row.lastSyncAt ? iso(row.lastSyncAt) : null,
   createdAt: iso(row.createdAt),
@@ -271,5 +308,31 @@ export class DrizzleCalendarSyncStore implements CalendarSyncStore {
       ownerUserId: row.ownerUserId,
       sourceId: row.sourceId,
     }))
+  }
+
+  async listPushItems(sourceId: string) {
+    const rows = await this.db
+      .select()
+      .from(calendarPushItems)
+      .where(eq(calendarPushItems.sourceId, sourceId))
+      .limit(5000)
+    return rows.map((row) => ({ ...row, updatedAt: iso(row.updatedAt) }))
+  }
+
+  async savePushItem(item: CalendarPushItem) {
+    const { sourceId: _source, eventId: _event, ...rest } = item
+    await this.db
+      .insert(calendarPushItems)
+      .values(item)
+      .onConflictDoUpdate({
+        target: [calendarPushItems.sourceId, calendarPushItems.eventId],
+        set: rest,
+      })
+  }
+
+  async deletePushItem(sourceId: string, eventId: string) {
+    await this.db
+      .delete(calendarPushItems)
+      .where(and(eq(calendarPushItems.sourceId, sourceId), eq(calendarPushItems.eventId, eventId)))
   }
 }

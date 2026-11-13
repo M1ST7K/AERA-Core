@@ -14,6 +14,7 @@ const account: MailAccount = {
   imapPort: 993,
   smtpHost: 'smtp.example.ru',
   smtpPort: 465,
+  collectUnsorted: false,
   credential: {
     workspaceId: 'ws_mail',
     connectionId: 'mla_1',
@@ -67,6 +68,40 @@ async function contract(store: MailStore) {
   expect((await store.listMessages('ws_mail', { dealId: 'dl_1', limit: 10 }))[0]?.sentAt).toBe(at)
   expect((await store.listMessages('ws_mail', { contactId: 'ct_1', limit: 10 })).length).toBe(1)
   expect((await store.listMessages('ws_mail', { limit: 10 })).length).toBe(0)
+  const token = 'tok_0123456789abcdefghij'
+  expect(
+    await store.insertMessage({
+      ...message,
+      id: 'mlm_out',
+      messageId: '<out@shop.ru>',
+      direction: 'out',
+      trackToken: token,
+    }),
+  ).toBe(true)
+  expect(await store.markOpened(token, '2026-11-12T10:00:00.000Z')).toBe(true)
+  expect(await store.markOpened(token, '2026-11-12T11:00:00.000Z')).toBe(true)
+  expect(await store.markOpened('tok_unknown_000000000000', at)).toBe(false)
+  const out = (await store.listMessages('ws_mail', { dealId: 'dl_1', limit: 10 })).find(
+    (item) => item.id === 'mlm_out',
+  )
+  expect(out).toMatchObject({ openedAt: '2026-11-12T10:00:00.000Z', openCount: 2 })
+  const template = {
+    id: 'mlt_1',
+    workspaceId: 'ws_mail',
+    name: 'КП',
+    subject: 'КП',
+    body: 'Здравствуйте, {{first_name}}',
+    createdBy: 'usr_1',
+    createdAt: at,
+    updatedAt: at,
+  }
+  await store.saveTemplate(template)
+  await store.saveTemplate({ ...template, name: 'КП 2' })
+  await store.saveTemplate({ ...template, workspaceId: 'ws_other', name: 'чужой' })
+  expect((await store.listTemplates('ws_mail')).map((item) => item.name)).toEqual(['КП 2'])
+  expect(await store.deleteTemplate('ws_other', 'mlt_1')).toBe(false)
+  expect(await store.deleteTemplate('ws_mail', 'mlt_1')).toBe(true)
+  expect(await store.listTemplates('ws_mail')).toEqual([])
   expect(await store.deleteAccount('ws_mail', 'mla_1')).toBe(true)
   expect((await store.listMessages('ws_mail', { dealId: 'dl_1', limit: 10 })).length).toBe(0)
 }

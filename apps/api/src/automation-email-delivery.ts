@@ -226,20 +226,22 @@ async function deliverOne(
     )
     return
   }
-  if (run.subjectType !== 'lead') {
+  // A deal run fixed its recipient (the deal's client) when the email was queued.
+  const queuedTo = run.subjectType === 'deal' ? queuedRecipient(row.payload) : null
+  if (run.subjectType !== 'lead' && !queuedTo) {
     await failDelivery(
       repo,
       row,
       run,
       step,
       'AUTOMATION_EMAIL_RECIPIENT_MISSING',
-      'workflow subject is not a lead',
+      'workflow subject has no recipient',
       at,
     )
     return
   }
-  const lead = await repo.getLead(row.workspaceId, run.subjectId)
-  const to = lead?.email?.trim() ?? ''
+  const lead = queuedTo ? null : await repo.getLead(row.workspaceId, run.subjectId)
+  const to = queuedTo ?? lead?.email?.trim() ?? ''
   if (!to) {
     await failDelivery(
       repo,
@@ -357,5 +359,16 @@ export function startAutomationEmailScheduler(options: AutomationEmailDeliveryOp
   return () => {
     clearTimeout(first)
     clearInterval(timer)
+  }
+}
+
+function queuedRecipient(payload: string): string | null {
+  try {
+    const value: unknown = JSON.parse(payload)
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+    const to = (value as Record<string, unknown>)['to']
+    return typeof to === 'string' && to.trim() ? to.trim() : null
+  } catch {
+    return null
   }
 }

@@ -200,22 +200,25 @@ export async function logMangoCall(
   connectionId: string,
   call: MangoCallSummary,
   at: Date,
+  /** The PBX the call came from; MANGO unless a second PBX (Zadarma) logs through here. */
+  source: { prefix: string; actor: string } = {
+    prefix: 'mango',
+    actor: 'integration:mango-office',
+  },
 ): Promise<'logged' | 'duplicate'> {
-  const key = `mango_call_${createHash('sha256').update(`${connectionId}|${call.entryId}`).digest('hex').slice(0, 40)}`
+  const key = `${source.prefix}_call_${createHash('sha256').update(`${connectionId}|${call.entryId}`).digest('hex').slice(0, 40)}`
   const now = at.toISOString()
   return repo.runSales(async (writer, audit) => {
     if (await writer.get(`idem_${key}`)) return 'duplicate'
     // The call belongs to whoever owns telephony in AERA; MANGO extensions are not AERA users.
     const telephony = await writer.get('telephony')
     const owner =
-      telephony?.kind === 'telephony_config' && telephony.ownerId
-        ? telephony.ownerId
-        : 'integration:mango-office'
+      telephony?.kind === 'telephony_config' && telephony.ownerId ? telephony.ownerId : source.actor
     await applyProviderEvent(
       {
         writer,
         audit,
-        actorId: 'integration:mango-office',
+        actorId: source.actor,
         now,
         origin: 'integration',
         permissions: workspacePermissionsForRole('owner'),
@@ -223,7 +226,7 @@ export async function logMangoCall(
       {
         type: 'call',
         subjectType: 'telephony_call',
-        subjectId: `mango:${key.slice('mango_call_'.length)}`,
+        subjectId: `${source.prefix}:${key.slice(`${source.prefix}_call_`.length)}`,
         ownerUserId: owner,
         direction: call.direction,
         outcome: call.outcome,

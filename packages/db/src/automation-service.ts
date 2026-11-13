@@ -4,6 +4,7 @@ import type {
   Attribution,
   AutomationOrigin,
   FormField,
+  AutomationTrigger,
   Subject,
   WorkflowAction,
   WorkflowDefinition,
@@ -121,9 +122,40 @@ export type UnattendedResume = {
   audits: AutomationAudit[]
 }
 
+/** A deal as a workflow sees it: fields for conditions plus what the actions need. */
+export type DealAutomationSnapshot = {
+  subject: Subject
+  ownerId: string | null
+  contactEmail: string | null
+}
+
+/**
+ * The CRM's own deals, reached from workflows. `patch` applies a change as the automation actor;
+ * it answers `invalid` for a change the deal refuses (unknown stage, inactive owner, bad value).
+ */
+export type DealAutomationPort = {
+  read(workspaceId: string, dealId: string): Promise<DealAutomationSnapshot | null>
+  patch(
+    workspaceId: string,
+    dealId: string,
+    patch: Record<string, unknown>,
+  ): Promise<'ok' | 'not_found' | 'invalid'>
+}
+
+/** Deal events a workflow can start on. */
+export type DealAutomationEvent = {
+  dealId: string
+  /** Every trigger this change fires: a new deal is `record_created`, a move also `stage_changed`. */
+  triggers: AutomationTrigger[]
+  stageId: string | null
+  correlationId?: string
+}
+
 export type AutomationServiceOptions = {
   /** Task owners must be active members; anyone else leaves the task unassigned. */
   isActiveMember?: (workspaceId: string, userId: string) => Promise<boolean>
+  /** Deal workflows (created, changed, stage changed) run only when Core wires its deals in. */
+  deals?: DealAutomationPort
   /** An email transport delivers the automation outbox. Without it `send_email` fails honestly. */
   emailDelivery?: boolean
 }
@@ -575,7 +607,7 @@ export class AutomationService {
       reason: null,
       at,
     })
-    const run = await this.startRun(workspaceId, workflow, enrollment, lead, input, at)
+    const run = await this.startRun(workspaceId, workflow, enrollment, subjectOf(lead), input, at)
     return {
       workspaceId,
       status: 201,
@@ -599,13 +631,13 @@ export class AutomationService {
     workspaceId: string,
     workflow: WorkflowRow,
     enrollment: EnrollmentRow,
-    lead: LeadRow,
+    subject: Subject,
     input: { origin: AutomationOrigin; confirm: boolean; correlationId?: string },
     at: string,
   ) {
     const plan = planWorkflow(
       workflow.definition,
-      subjectOf(lead),
+      subject,
       new Date(at),
       input.confirm,
       this.delivery(),
@@ -615,8 +647,8 @@ export class AutomationService {
       workspaceId,
       workflowId: workflow.id,
       enrollmentId: enrollment.id,
-      subjectType: 'lead',
-      subjectId: lead.id,
+      subjectType: enrollment.subjectType,
+      subjectId: enrollment.subjectId,
       status: 'waiting',
       failureReason: plan.matched ? null : 'CONDITIONS_NOT_MET',
       origin: input.origin,
@@ -690,7 +722,7 @@ export class AutomationService {
   ): Promise<{ run: RunRow; stop: boolean }> {
     const started = { ...step, startedAt: at }
     if (!action) return this.fail(run, started, 'ACTION_NOT_FOUND', at)
-    const unsupported = unpersistedReason(action)
+    const unsupported = unpersistedReason(action, run.subjectType === 'deal' ? 'deal' : 'lead')
     if (unsupported) return this.fail(run, started, unsupported, at)
     if (isDestructive(action) && !run.confirm)
       return this.fail(run, started, 'CONFIRM_REQUIRED', at)
@@ -705,21 +737,28 @@ export class AutomationService {
       await this.repo.updateStep({ ...started, status: 'succeeded', finishedAt: at })
       return { run, stop: false }
     }
+    // A deal run reads the deal once per step, so a delayed step sees the deal as it is now.
+    const deal =
+      run.subjectType === 'deal'
+        ? ((await this.options.deals?.read(run.workspaceId, run.subjectId)) ?? null)
+        : null
+    if (run.subjectType === 'deal' && !deal) return this.fail(run, started, 'DEAL_NOT_FOUND', at)
     if (action.type === 'send_email') {
       const lead =
         run.subjectType === 'lead' ? await this.repo.getLead(run.workspaceId, run.subjectId) : null
-      const blocker = emailBlocker(this.delivery(), lead?.email ?? null)
+      const recipient = deal ? deal.contactEmail : (lead?.email ?? null)
+      const blocker = emailBlocker(this.delivery(), recipient)
       if (blocker) return this.fail(run, started, blocker, at)
+      await this.queueEmail(run, started, action, at, deal ? recipient : null)
+      return { run, stop: false }
     }
     if (action.type === 'send_message')
       return this.fail(run, started, MESSAGE_CHANNEL_UNAVAILABLE, at)
-    if (action.type === 'send_email') {
-      await this.queueEmail(run, started, action, at)
-      return { run, stop: false }
-    }
-    if (action.type === 'webhook') return this.deliverWebhook(run, started, action, at)
+    if (action.type === 'webhook')
+      return this.deliverWebhook(run, started, action, at, deal?.subject ?? null)
     if (action.type === 'create_task' || action.type === 'complete_task')
-      return this.applyWorkTask(run, started, action, at)
+      return this.applyWorkTask(run, started, action, at, deal)
+    if (deal) return this.applyDeal(run, started, action, at, deal)
     const lead = await this.repo.getLead(run.workspaceId, run.subjectId)
     if (!lead) return this.fail(run, started, 'LEAD_NOT_FOUND', at)
     const next = await this.mutateLead(lead, action, at)
@@ -734,11 +773,160 @@ export class AutomationService {
    * Tasks live only in the Work subsystem. The Work idempotency key is derived from run and
    * action, so a scheduler, enroll or API retry replays the original task instead of adding one.
    */
+  /** Changes the deal itself: stage, owner (fixed or in turn), tags, a field or the amount. */
+  private async applyDeal(
+    run: RunRow,
+    step: StepRow,
+    action: WorkflowAction,
+    at: string,
+    deal: DealAutomationSnapshot,
+  ): Promise<{ run: RunRow; stop: boolean }> {
+    const port = this.options.deals
+    if (!port) return this.fail(run, step, 'RECORD_NOT_PERSISTED', at)
+    let patch: Record<string, unknown> | null = null
+    if (action.type === 'change_deal_stage') patch = { stageId: action.stage }
+    else if (action.type === 'change_owner' && action.record === 'deal')
+      patch = { ownerId: action.ownerId }
+    else if (action.type === 'assign_round_robin') {
+      // The n-th run of this workflow goes to the n-th member, so turns survive restarts.
+      const earlier = await this.repo.listRuns(
+        run.workspaceId,
+        { workflowId: run.workflowId },
+        { limit: 1, offset: 0, direction: 'asc' },
+      )
+      const turn = Math.max(0, earlier.total - 1) % action.memberIds.length
+      patch = { ownerId: action.memberIds[turn] }
+    } else if (action.type === 'edit_tags' && action.record === 'deal') {
+      const tags = Array.isArray(deal.subject['tags']) ? (deal.subject['tags'] as string[]) : []
+      patch = { tags: tags.includes(action.tag) ? tags : [...tags, action.tag].slice(0, 20) }
+    } else if (action.type === 'change_amount')
+      patch = { amountMinor: action.amountMinor, currency: action.currency }
+    else if (
+      action.type === 'update_deal' ||
+      (action.type === 'edit_record_field' && action.record === 'deal')
+    ) {
+      const field = action.field
+      if (field === 'name' || field === 'closeDate' || field === 'lostReason')
+        patch = { [field]: action.value || null }
+      else patch = { properties: [{ key: field, value: action.value }] }
+    }
+    if (!patch) return this.fail(run, step, 'RECORD_NOT_PERSISTED', at)
+    const outcome = await port.patch(run.workspaceId, run.subjectId, patch)
+    if (outcome === 'not_found') return this.fail(run, step, 'DEAL_NOT_FOUND', at)
+    if (outcome === 'invalid') return this.fail(run, step, 'DEAL_CHANGE_REFUSED', at)
+    await this.repo.updateStep({
+      ...step,
+      status: 'succeeded',
+      outputRef: `deal:${run.subjectId}`,
+      finishedAt: at,
+    })
+    return { run, stop: false }
+  }
+
+  /**
+   * Starts the workflows a deal change fires. Runs started by a workflow do not fire others, so
+   * two workflows cannot move a deal back and forth forever. A finished run makes way for the
+   * next event; a run still waiting (a delay) is left alone instead of stacking a second one.
+   */
+  async dispatchDealEvent(
+    workspaceId: string,
+    event: DealAutomationEvent,
+  ): Promise<{ started: number }> {
+    const port = this.options.deals
+    if (!port || event.triggers.length === 0) return { started: 0 }
+    return this.repo.lock(workspaceId, async () => {
+      const settings = await this.repo.readSettings(workspaceId)
+      if (!settings?.enabled) return { started: 0 }
+      const listed = await this.repo.listWorkflows(workspaceId, {
+        limit: 500,
+        offset: 0,
+        direction: 'asc',
+        sort: 'createdAt',
+      })
+      const workflows = listed.items.filter((workflow) => {
+        const trigger = workflow.definition.trigger
+        if (!workflow.enabled || !event.triggers.includes(trigger.type)) return false
+        return (
+          trigger.type !== 'stage_changed' || !trigger.stageId || trigger.stageId === event.stageId
+        )
+      })
+      if (workflows.length === 0) return { started: 0 }
+      const snapshot = await port.read(workspaceId, event.dealId)
+      if (!snapshot) return { started: 0 }
+      let started = 0
+      for (const workflow of workflows) {
+        const at = this.at()
+        const active = await this.repo.getActiveEnrollment(
+          workspaceId,
+          workflow.id,
+          'deal',
+          event.dealId,
+        )
+        if (active) {
+          const waiting = await this.repo.listWaitingRuns(workspaceId, { enrollmentId: active.id })
+          if (waiting.length > 0) continue
+          await this.repo.updateEnrollment({
+            ...active,
+            state: 'unenrolled',
+            endedAt: at,
+            updatedAt: at,
+          })
+          await this.repo.insertEnrollmentEvent({
+            id: this.ids(),
+            workspaceId,
+            enrollmentId: active.id,
+            kind: 'unenrolled',
+            actorId: AUTOMATION_ACTOR,
+            reason: 'NEXT_EVENT',
+            at,
+          })
+        }
+        const enrollment: EnrollmentRow = {
+          id: this.ids(),
+          workspaceId,
+          workflowId: workflow.id,
+          subjectType: 'deal',
+          subjectId: event.dealId,
+          state: 'enrolled',
+          origin: 'workflow',
+          createdAt: at,
+          updatedAt: at,
+          endedAt: null,
+        }
+        if ((await this.repo.insertEnrollment(enrollment)) === 'duplicate') continue
+        await this.repo.insertEnrollmentEvent({
+          id: this.ids(),
+          workspaceId,
+          enrollmentId: enrollment.id,
+          kind: 'enrolled',
+          actorId: AUTOMATION_ACTOR,
+          reason: event.triggers.join(','),
+          at,
+        })
+        await this.startRun(
+          workspaceId,
+          workflow,
+          enrollment,
+          snapshot.subject,
+          {
+            origin: 'workflow',
+            confirm: false,
+            ...(event.correlationId ? { correlationId: event.correlationId } : {}),
+          },
+          at,
+        )
+        started += 1
+      }
+      return { started }
+    })
+  }
+
   private async applyWorkTask(
     run: RunRow,
     step: StepRow,
     action: Extract<WorkflowAction, { type: 'create_task' | 'complete_task' }>,
     at: string,
+    deal: DealAutomationSnapshot | null = null,
   ): Promise<{ run: RunRow; stop: boolean }> {
     const provenance: WorkflowProvenance = {
       workflowId: run.workflowId,
@@ -753,14 +941,20 @@ export class AutomationService {
     let taskId: string
     try {
       if (action.type === 'create_task') {
-        const lead = await this.repo.getLead(run.workspaceId, run.subjectId)
-        const requested = action.assigneeId ?? lead?.assigneeId ?? null
+        const lead = deal ? null : await this.repo.getLead(run.workspaceId, run.subjectId)
+        const requested = action.assigneeId ?? (deal ? deal.ownerId : lead?.assigneeId) ?? null
         const ownerId =
           requested && (await this.isActiveMember(run.workspaceId, requested)) ? requested : null
         const outcome = await work.commit({ key, hash: key }, (engine) => ({
           status: 201,
           body: engine.createTask(
-            { title: action.title, type: 'todo', ownerId },
+            {
+              title: action.title,
+              type: 'todo',
+              ownerId,
+              // A deal's task sits on the deal card and on the board, like one a manager adds.
+              ...(deal ? { associations: [{ entityType: 'deal', entityId: run.subjectId }] } : {}),
+            },
             AUTOMATION_ACTOR,
             provenance,
           ),
@@ -832,8 +1026,14 @@ export class AutomationService {
     step: StepRow,
     action: Extract<WorkflowAction, { type: 'send_email' }>,
     at: string,
+    /** A deal run fixes its recipient (the deal's client) when the email is queued. */
+    to: string | null = null,
   ) {
-    const payload = JSON.stringify({ subject: action.subject, delivered: false })
+    const payload = JSON.stringify({
+      subject: action.subject,
+      delivered: false,
+      ...(to ? { to } : {}),
+    })
     const id = this.ids()
     await this.repo.insertOutbox({
       id,
@@ -864,6 +1064,7 @@ export class AutomationService {
     step: StepRow,
     action: Extract<WorkflowAction, { type: 'webhook' }>,
     at: string,
+    record: Subject | null = null,
   ): Promise<{ run: RunRow; stop: boolean }> {
     const secrets = await this.repo.listSecrets(run.workflowId)
     const secret = secrets.find((item) => item.actionId === action.id)?.secret
@@ -875,6 +1076,8 @@ export class AutomationService {
       subjectType: run.subjectType,
       subjectId: run.subjectId,
       actionId: action.id,
+      // A deal run sends the deal as it is now, so the receiver needs no second call.
+      ...(record ? { record } : {}),
     })
     const signature = createHmac('sha256', secret).update(payload).digest('hex')
     let attempt = {
