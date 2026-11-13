@@ -257,6 +257,99 @@ export function registerWazzupLabelRoutes(
     }
   })
 
+
+  app.get('/workspaces/:workspaceId/sources/wazzup-label/messages', async (c) => {
+    const { repo } = await manage(c)
+    const connection = await live(repo)
+    if (!connection)
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    const limit = Number(c.req.query('limit') ?? 50)
+    const offset = Number(c.req.query('offset') ?? 0)
+    try {
+      const page = await messages.list(repo, connection.id, limit, offset)
+      c.header('Cache-Control', 'no-store, private')
+      return c.json(page)
+    } catch {
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
+    }
+  })
+
+  // Wazzup sends provider events to this exact public callback with a 256-bit
+  // per-connection Bearer secret we registered in the official /v2/webhooks.
+  // Never accept a browser session or an account ID in place of that secret.
+  app.use('/webhooks/wazzup-label/*', bodyLimit({
+    maxSize: 64 * 1024,
+    onError: () => new Response('INVALID_BODY', { status: 413 }),
+  }))
+  app.post('/webhooks/wazzup-label/:workspaceId/:connectionId', async (c) => {
+    const workspaceId = c.req.param('workspaceId')
+    const connectionId = c.req.param('connectionId')
+    let repo: Awaited<ReturnType<typeof deps.runtime.store.forWorkspace>>
+    try {
+      repo = await deps.runtime.store.forWorkspace(workspaceId)
+    } catch {
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    }
+    return repo.withCredentialLock('wazzup-label-connection', async () => {
+      const connection = await repo.getConnection(connectionId)
+      if (!connection || connection.providerKey !== PROVIDER_KEY ||
+          connection.health.status === 'disconnected')
+        throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+      let webhookSecret: string
+      try {
+        const credentials = await deps.runtime.vault.get(repo, {
+          workspaceId, connectionId,
+        })
+        if (typeof credentials['webhookSecret'] !== 'string')
+          throw new Error('Invalid webhook credential')
+        webhookSecret = credentials['webhookSecret']
+      } catch {
+        throw new HttpError(401, 'WEBHOOK_UNAUTHORIZED', 'errors.unauthorized')
+      }
+      const supplied = c.req.header('authorization') ?? ''
+      const expected = 'Bearer ' + webhookSecret
+      const left = Buffer.from(supplied)
+      const right = Buffer.from(expected)
+      if (left.length !== right.length || !timingSafeEqual(left, right))
+        throw new HttpError(401, 'WEBHOOK_UNAUTHORIZED', 'errors.unauthorized')
+      let body: Record<string, unknown>
+      try {
+        const contentType = c.req.header('content-type') ?? ''
+        if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType))
+          throw new Error('Invalid webhook format')
+        body = await jsonObject(c)
+      } catch {
+        throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
+      }
+      const event = body['event']
+      // The provider may deliver status/dump events along with inbound messages.
+      // They are acknowledged but NEVER count as proof of a working WhatsApp channel.
+      if (event === 'message.status_update' || event === 'messages_dump.status_update')
+        return c.json({ ok: true })
+      if (event !== 'message.add')
+        throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
+      let verified: ReturnType<typeof parseWazzupLabelMessageAdd>
+      try {
+        verified = parseWazzupLabelMessageAdd(body, now())
+      } catch {
+        throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
+      }
+      const stored = await messages.append(repo, connectionId, verified, now())
+      if (stored.imported > 0 && verified.some((m) => m.direction === 'inbound')) {
+        await repo.saveConnection({
+          ...connection,
+          health: {
+            ...connection.health,
+            status: 'healthy',
+            lastWebhookAt: now().toISOString(),
+            errorCount: 0,
+          },
+        })
+      }
+      return c.json({ ok: true })
+    })
+  })
+
   app.post('/workspaces/:workspaceId/sources/wazzup-label/disconnect', async (c) => {
     const { repo, workspaceId, userId } = await manage(c)
     return repo.withCredentialLock('wazzup-label-connection', async () => {
