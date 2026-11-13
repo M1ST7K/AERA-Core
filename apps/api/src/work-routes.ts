@@ -23,7 +23,14 @@ import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HttpError, type Env } from './http'
-import { decodeImportBase64, encodeTable, isLegacyXls, mapRows, parseCsv, parseXlsx } from './work-bytes'
+import {
+  decodeImportBase64,
+  encodeTable,
+  isLegacyXls,
+  mapRows,
+  parseCsv,
+  parseXlsx,
+} from './work-bytes'
 
 type NativeRecords = {
   run(
@@ -114,6 +121,9 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
     const { userId, repo, role } = await guard(c, 'tasks.write')
     const raw = await c.req.text()
     const body = fromUser(objectBody(raw))
+    // A task created without an owner belongs to its author (amoCRM, HubSpot): an unowned task
+    // never reaches «Мой календарь» or the reminder. An explicit null still leaves it unassigned.
+    if (!('ownerId' in body)) body.ownerId = userId
     if (
       body.ownerId &&
       body.ownerId !== userId &&
@@ -321,8 +331,10 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
         )
       } catch (error) {
         // A committed outbox survives provider/DB outages: never turn this into false success.
-        console.error('[work-import] native projection deferred',
-          error instanceof Error ? error.name : 'unknown')
+        console.error(
+          '[work-import] native projection deferred',
+          error instanceof Error ? error.name : 'unknown',
+        )
       }
     }
     const job = await repo.work().read((engine) => engine.getImport(outcome.body.job.id))
@@ -571,7 +583,12 @@ function stringMap(value: unknown) {
   return next
 }
 
-function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: string, nativeProjection: boolean) {
+function runImport(
+  engine: WorkEngine,
+  body: Record<string, unknown>,
+  actorId: string,
+  nativeProjection: boolean,
+) {
   const format = typeof body.format === 'string' ? body.format : ''
   if (format !== 'csv' && format !== 'xlsx' && format !== 'xls')
     throw new WorkError('VALIDATION_FAILED', 'format')
@@ -609,9 +626,13 @@ function runImport(engine: WorkEngine, body: Record<string, unknown>, actorId: s
   try {
     table = format === 'xlsx' ? parseXlsx(bytes) : parseCsv(new TextDecoder().decode(bytes))
   } catch (error) {
-    const code = error instanceof Error &&
-      /^(CSV_UNREADABLE|IMPORT_ROW_LIMIT|IMPORT_COLUMN_LIMIT|XLSX_COLUMN_LIMIT|XLSX_SHARED_STRINGS_LIMIT|HEADER_MISSING|HEADER_DUPLICATE)$/.test(error.message)
-      ? error.message : 'FILE_UNREADABLE'
+    const code =
+      error instanceof Error &&
+      /^(CSV_UNREADABLE|IMPORT_ROW_LIMIT|IMPORT_COLUMN_LIMIT|XLSX_COLUMN_LIMIT|XLSX_SHARED_STRINGS_LIMIT|HEADER_MISSING|HEADER_DUPLICATE)$/.test(
+        error.message,
+      )
+        ? error.message
+        : 'FILE_UNREADABLE'
     return engine.failedImport({
       format,
       fileName,
@@ -688,8 +709,12 @@ function nativeImportContext(
     idempotencyKey: 'native-import-' + workId,
     bodyHash: hash,
     allocateId: (prefix) =>
-      prefix + '_' + createHash('sha256')
-        .update([workspaceId, workId, prefix].join('\0')).digest('hex').slice(0, 24),
+      prefix +
+      '_' +
+      createHash('sha256')
+        .update([workspaceId, workId, prefix].join('\0'))
+        .digest('hex')
+        .slice(0, 24),
   }
 }
 
@@ -706,13 +731,15 @@ export async function projectPendingNativeImports(
   limit = 50,
   actorAllowed?: (actorId: string) => Promise<boolean>,
 ): Promise<number> {
-  const pending = await repo.work().read((engine) => engine.pendingNativeImportProjections(limit, jobId))
+  const pending = await repo
+    .work()
+    .read((engine) => engine.pendingNativeImportProjections(limit, jobId))
   if (pending.length === 0) return 0
   // Authorization precedes *all* native commands, including default-pipeline creation.
   // A revoked actor's outbox remains pending; it must not create an empty CRM pipeline.
   const actionable: typeof pending = []
   for (const item of pending) {
-    if (!actorAllowed || await actorAllowed(item.actorId)) actionable.push(item)
+    if (!actorAllowed || (await actorAllowed(item.actorId))) actionable.push(item)
   }
   if (actionable.length === 0) return 0
   const pipeline = actionable.some((item) => item.record.entityType === 'deal')
@@ -730,8 +757,8 @@ export async function projectPendingNativeImports(
         command,
         nativeImportContext(workspaceId, record.id, actorId, command, now),
       )
-      const nativeId = result.kind === 'entity' || result.kind === 'replay'
-        ? idOf(result.body) : null
+      const nativeId =
+        result.kind === 'entity' || result.kind === 'replay' ? idOf(result.body) : null
       if (!nativeId) throw new Error('NATIVE_PROJECTION_RESULT_INVALID')
       await repo.work().commit(null, (engine) => ({
         status: 200,
@@ -772,10 +799,18 @@ export async function reconcilePendingNativeImports(
     try {
       const repo = await store.forWorkspace(workspaceId)
       const workspace = await repo.getWorkspace()
-      if ((workspace.status ?? 'active') !== 'active' ||
-          (canProcess && !(await canProcess(workspaceId)))) continue
+      if (
+        (workspace.status ?? 'active') !== 'active' ||
+        (canProcess && !(await canProcess(workspaceId)))
+      )
+        continue
       total += await projectPendingNativeImports(
-        records, workspaceId, repo, now, undefined, 50,
+        records,
+        workspaceId,
+        repo,
+        now,
+        undefined,
+        50,
         async (actorId) => {
           // Outbox execution is detached from the original HTTP session. Fail closed
           // when no current identity assertion is supplied, or when disabled/unverified.
@@ -791,8 +826,10 @@ export async function reconcilePendingNativeImports(
       )
     } catch (error) {
       // One broken tenant must not block recovery for every other tenant.
-      console.error('[work-import] native projection sweep deferred',
-        error instanceof Error ? error.name : 'unknown')
+      console.error(
+        '[work-import] native projection sweep deferred',
+        error instanceof Error ? error.name : 'unknown',
+      )
     }
   }
   return total
@@ -833,7 +870,8 @@ async function defaultPipeline(
   // Multiple API workers may race to create the initial pipeline. Share a stable
   // workspace-scoped native idempotency key, including after a crash/retry.
   const defaultCommand: Extract<NativeCommand, { type: 'create' }> = {
-    type: 'create', object: 'pipeline',
+    type: 'create',
+    object: 'pipeline',
     body: { name: 'Основная', stages: [{ name: 'Новые' }] },
   }
   const created = await records.run(
@@ -841,12 +879,12 @@ async function defaultPipeline(
     defaultCommand,
     nativeImportContext(workspaceId, 'default-pipeline', actorId, defaultCommand, now),
   )
-  const id = created.kind === 'entity' || created.kind === 'replay'
-    ? idOf(created.body) : null
+  const id = created.kind === 'entity' || created.kind === 'replay' ? idOf(created.body) : null
   if (!id) throw new NativeRecordFailure('validation', 'PIPELINE_REQUIRED', {})
   const stages =
     (created.kind === 'entity' || created.kind === 'replay') &&
-    created.body && typeof created.body === 'object'
+    created.body &&
+    typeof created.body === 'object'
       ? (created.body as { stages?: unknown }).stages
       : null
   return { id, stageId: Array.isArray(stages) ? idOf(stages[0]) : null }
