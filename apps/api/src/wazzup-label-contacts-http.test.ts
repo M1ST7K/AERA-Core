@@ -1,8 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import {
-  WAZZUP_LABEL_CONTACTS_URL,
-  wazzupLabelReadOnlyProbe,
-} from './wazzup-label-first-read'
+import { WAZZUP_LABEL_CONTACTS_URL, wazzupLabelReadOnlyProbe } from './wazzup-label-first-read'
 import { wazzupLabelContactsHttp } from './wazzup-label-contacts-http'
 
 const AUTH = 'Bearer fixture-customer-oauth-access'
@@ -18,16 +15,17 @@ const json = (body: unknown, status = 200) =>
 
 describe('Wazzup Label fixed-host contacts-only transport', () => {
   it('only GETs the documented customer Bearer endpoint with redirects disabled', async () => {
-    const fetcher = vi.fn<typeof fetch>(async () => json({
-      data: [{ id: 'fixture-contact', name: 'SECRET-PII-NAME' }],
-    }))
+    const fetcher = vi.fn<typeof fetch>(async () =>
+      json({
+        data: [{ id: 'fixture-contact', name: 'SECRET-PII-NAME' }],
+      }),
+    )
     const transport = wazzupLabelContactsHttp(fetcher)
-    expect(await wazzupLabelReadOnlyProbe('fixture-customer-oauth-access', transport))
-      .toEqual({
-        contactsSampled: 1,
-        accountIdentityVerified: false,
-        initialSyncVerified: false,
-      })
+    expect(await wazzupLabelReadOnlyProbe('fixture-customer-oauth-access', transport)).toEqual({
+      contactsSampled: 1,
+      accountIdentityVerified: false,
+      initialSyncVerified: false,
+    })
     expect(fetcher).toHaveBeenCalledTimes(1)
     const [url, init] = fetcher.mock.calls[0]!
     expect(url).toBe('https://tech.wazzup24.com/v2/contacts?offset=0&limit=1')
@@ -63,8 +61,9 @@ describe('Wazzup Label fixed-host contacts-only transport', () => {
       { ...request, headers: { ...request.headers, 'x-leak': 'yes' } },
     ]
     for (const input of bad) {
-      await expect(client(input as typeof request))
-        .rejects.toThrow('WAZZUP_LABEL_CONTACT_READ_FAILED')
+      await expect(client(input as typeof request)).rejects.toThrow(
+        'WAZZUP_LABEL_CONTACT_READ_FAILED',
+      )
     }
     expect(fetcher).not.toHaveBeenCalled()
   })
@@ -72,7 +71,8 @@ describe('Wazzup Label fixed-host contacts-only transport', () => {
   it('passes through only 401/403 status and never provider error bodies', async () => {
     for (const status of [401, 403, 429, 500]) {
       const response = await wazzupLabelContactsHttp(async () =>
-        json({ access_token: 'PROVIDER-SECRET-MUST-NOT-LEAK' }, status))(request)
+        json({ access_token: 'PROVIDER-SECRET-MUST-NOT-LEAK' }, status),
+      )(request)
       expect(response).toEqual({ status, body: null })
       expect(JSON.stringify(response)).not.toContain('PROVIDER-SECRET')
     }
@@ -89,14 +89,17 @@ describe('Wazzup Label fixed-host contacts-only transport', () => {
       new Response(null, { status: 200, headers: { 'content-type': 'application/json' } }),
     ]
     for (const response of cases) {
-      await expect(wazzupLabelContactsHttp(async () => response)(request))
-        .rejects.toThrow('WAZZUP_LABEL_CONTACT_READ_FAILED')
+      await expect(wazzupLabelContactsHttp(async () => response)(request)).rejects.toThrow(
+        'WAZZUP_LABEL_CONTACT_READ_FAILED',
+      )
     }
   })
 
   it('does not forward fetch exceptions, even if they contain a customer token', async () => {
-    await expect(wazzupLabelContactsHttp(async () => {
-      throw new Error('sensitive: fixture-customer-oauth-access')
-    })(request)).rejects.toThrow('WAZZUP_LABEL_CONTACT_READ_FAILED')
+    await expect(
+      wazzupLabelContactsHttp(async () => {
+        throw new Error('sensitive: fixture-customer-oauth-access')
+      })(request),
+    ).rejects.toThrow('WAZZUP_LABEL_CONTACT_READ_FAILED')
   })
 })
