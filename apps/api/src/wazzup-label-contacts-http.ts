@@ -1,7 +1,4 @@
-import {
-  WAZZUP_LABEL_CONTACTS_URL,
-  type WazzupReadTransport,
-} from './wazzup-label-first-read'
+import { WAZZUP_LABEL_CONTACTS_URL, type WazzupReadTransport } from './wazzup-label-first-read'
 
 /**
  * Fetches only one page of OAuth-customer contacts from Wazzup Label.
@@ -24,8 +21,7 @@ async function boundedJson(response: Response): Promise<unknown> {
   const contentType = response.headers.get('content-type') ?? ''
   if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) return transportError()
   const claimedSize = response.headers.get('content-length')
-  if (claimedSize !== null &&
-      (!/^\d+$/.test(claimedSize) || Number(claimedSize) > MAX_BYTES))
+  if (claimedSize !== null && (!/^\d+$/.test(claimedSize) || Number(claimedSize) > MAX_BYTES))
     return transportError()
   if (!response.body) return transportError()
   const reader = response.body.getReader()
@@ -47,16 +43,15 @@ async function boundedJson(response: Response): Promise<unknown> {
 }
 
 /** Construct with a private fetcher only in tests; no provider URL is configurable. */
-export function wazzupLabelContactsHttp(
-  fetcher: typeof fetch = fetch,
-): WazzupReadTransport {
+export function wazzupLabelContactsHttp(fetcher: typeof fetch = fetch): WazzupReadTransport {
   return async (request) => {
     if (
       request.url !== WAZZUP_LABEL_CONTACTS_URL ||
       !SAFE_AUTH.test(request.headers.authorization ?? '') ||
       request.headers.accept !== 'application/json' ||
       Object.keys(request.headers).some((key) => !['authorization', 'accept'].includes(key))
-    ) return transportError()
+    )
+      return transportError()
 
     try {
       const response = await fetcher(WAZZUP_LABEL_CONTACTS_URL, {
