@@ -183,6 +183,7 @@ const READ_ONLY = (command: NativeCommand) =>
   command.type === 'get' ||
   command.type === 'audit' ||
   command.type === 'export' ||
+  command.type === 'funnel' ||
   (command.type === 'import' && command.dryRun) ||
   command.type === 'duplicates' ||
   (command.type === 'associate' && command.op === 'list') ||

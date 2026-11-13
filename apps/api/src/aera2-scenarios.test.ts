@@ -603,39 +603,75 @@ describe(
       60_000,
     )
 
-    it.fails(
-      'S13 funnel conversion over AERA own CRM deals (GAP: /analytics/crm-funnel reads only synced CRM sources)',
-      async () => {
-        const pipe = await pipeline('S13')
-        const [fresh, offer, won] = pipe.stages
-        for (let i = 0; i < 3; i += 1) {
-          const deal = await call<{ id: string; version: number }>('POST', w('/records/deals'), {
-            name: `Воронка ${i}`,
-            amountMinor: 100_000,
-            currency: 'RUB',
-            pipelineId: pipe.id,
-            stageId: fresh?.id,
-          })
-          const moved = await call<{ version: number }>(
-            'PATCH',
-            w(`/records/deals/${deal.body.id}`),
-            { version: deal.body.version, stageId: offer?.id },
-          )
-          if (i === 0)
-            await call('PATCH', w(`/records/deals/${deal.body.id}`), {
-              version: moved.body.version,
-              stageId: won?.id,
-            })
-        }
-        const funnel = await call<{ stages?: unknown[]; status?: string }>(
-          'GET',
-          w('/analytics/crm-funnel'),
+    it('S13 funnel conversion over AERA own CRM deals', async () => {
+      const pipe = await pipeline('S13')
+      const [fresh, offer, won, lostStage] = pipe.stages
+      // 4 deals: all reach «КП», one wins, one is lost there with a reason, two stay open.
+      for (let i = 0; i < 4; i += 1) {
+        const deal = await call<{ id: string; version: number }>('POST', w('/records/deals'), {
+          name: `Воронка ${i}`,
+          amountMinor: 100_000,
+          currency: 'RUB',
+          pipelineId: pipe.id,
+          stageId: fresh?.id,
+        })
+        const moved = await call<{ version: number }>(
+          'PATCH',
+          w(`/records/deals/${deal.body.id}`),
+          {
+            version: deal.body.version,
+            stageId: offer?.id,
+          },
         )
-        expect(funnel.status).toBe(200)
-        expect(JSON.stringify(funnel.body)).toContain('Воронка')
-        expect(funnel.body.stages?.length ?? 0).toBeGreaterThan(0)
-      },
-    )
+        if (i === 0)
+          await call('PATCH', w(`/records/deals/${deal.body.id}`), {
+            version: moved.body.version,
+            stageId: won?.id,
+          })
+        if (i === 1)
+          await call('PATCH', w(`/records/deals/${deal.body.id}`), {
+            version: moved.body.version,
+            stageId: lostStage?.id,
+            lostReason: 'Дорого',
+          })
+      }
+      // A deal that skipped «Новая» still counts as having reached it.
+      await call('POST', w('/records/deals'), {
+        name: 'Воронка сразу КП',
+        amountMinor: 50_000,
+        currency: 'RUB',
+        pipelineId: pipe.id,
+        stageId: offer?.id,
+      })
+      type Funnel = {
+        pipelines: Array<{
+          name: string
+          entered: number
+          winRate: number | null
+          won: { count: number; amounts: Array<{ amountMinor: number }> }
+          lost: { count: number; reasons: Array<{ reason: string; count: number }> }
+          stages: Array<{
+            name: string
+            reached: number | null
+            conversionFromPrevious: number | null
+            current: { count: number }
+          }>
+        }>
+      }
+      const funnel = await call<Funnel>('GET', w(`/records/funnel?pipelineId=${pipe.id}`))
+      expect(funnel.status).toBe(200)
+      const [s13] = funnel.body.pipelines
+      expect(s13).toMatchObject({ name: 'S13', entered: 5, winRate: 0.5 })
+      expect(s13?.won).toMatchObject({ count: 1, amounts: [{ amountMinor: 100_000 }] })
+      expect(s13?.lost).toMatchObject({ count: 1, reasons: [{ reason: 'Дорого', count: 1 }] })
+      expect(s13?.stages.map((stage) => [stage.name, stage.reached, stage.current.count])).toEqual([
+        ['Новая', 5, 0],
+        ['КП', 5, 3],
+        ['Успех', null, 1],
+        ['Провал', null, 1],
+      ])
+      expect(s13?.stages[1]?.conversionFromPrevious).toBe(1)
+    })
 
     it('S14 forecast over own CRM deals with stated limitations', async () => {
       const forecast = await call<Record<string, unknown>>('GET', w('/crm/deal-forecast'))

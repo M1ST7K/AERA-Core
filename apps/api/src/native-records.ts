@@ -794,6 +794,39 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     })
   }
 
+  /** «Воронка продаж» over AERA's own deals: reached stages, conversion, win rate, loss reasons. */
+  app.get('/workspaces/:workspaceId/records/funnel', async (c) => {
+    const bound = (name: 'from' | 'to') => {
+      const raw = c.req.query(name)?.trim()
+      if (!raw) return null
+      const parsed = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+        ? new Date(`${raw}T00:00:00.000Z`)
+        : new Date(raw)
+      if (Number.isNaN(parsed.getTime()))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [name]: 'INVALID' })
+      return parsed.toISOString()
+    }
+    const text = (name: string, max: number) => {
+      const raw = c.req.query(name)?.trim()
+      return raw ? raw.slice(0, max) : null
+    }
+    return run(
+      c,
+      'records.read',
+      {
+        type: 'funnel',
+        query: {
+          pipelineId: text('pipelineId', 120),
+          from: bound('from'),
+          to: bound('to'),
+          ownerId: text('ownerId', 120),
+          source: text('source', 120),
+        },
+      },
+      { idempotent: false, body: null },
+    )
+  })
+
   app.get('/workspaces/:workspaceId/records/duplicates', async (c) => {
     const object = c.req.query('object')
     if (object !== 'contact' && object !== 'company' && object !== 'deal') {

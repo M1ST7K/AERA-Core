@@ -543,6 +543,7 @@ export type NativeCommand =
   | { type: 'audit'; object: NativeObject; id: string; query: NativeListQuery }
   | { type: 'bulk'; object: NativeRelated; body: Record<string, unknown> }
   | { type: 'export'; object: NativeRelated }
+  | { type: 'funnel'; query: NativeFunnelQuery }
   | {
       type: 'import'
       object: NativeRelated
@@ -562,6 +563,7 @@ function dispatch(
     command.type !== 'audit' &&
     command.type !== 'duplicates' &&
     command.type !== 'export' &&
+    command.type !== 'funnel' &&
     !(command.type === 'import' && command.dryRun) &&
     !(command.type === 'views' && (command.op === 'list' || command.op === 'get')) &&
     !(command.type === 'associate' && command.op === 'list')
@@ -591,6 +593,8 @@ function dispatch(
   if (command.type === 'export')
     return { kind: 'entity', status: 200, body: nativeExportTable(state, command.object) }
   if (command.type === 'import') return importCommand(state, command, ctx)
+  if (command.type === 'funnel')
+    return { kind: 'entity', status: 200, body: nativeFunnel(state, command.query) }
   return listAudit(state, command.object, command.id, command.query)
 }
 
@@ -3033,4 +3037,186 @@ function listAudit(
 /** Deal amounts are never revenue. This helper exists so a caller cannot accidentally add them. */
 export function dealAmountIsRevenue(): false {
   return false
+}
+
+export type NativeFunnelQuery = {
+  /** One pipeline, or every live pipeline when null. */
+  pipelineId: string | null
+  /** Deals created in [from, to); null = no bound. ISO timestamps. */
+  from: string | null
+  to: string | null
+  ownerId: string | null
+  source: string | null
+}
+
+type MoneyByCurrency = Array<{ currency: string; amountMinor: number }>
+
+export type NativeFunnelStage = {
+  stageId: string
+  name: string
+  kind: NativeStageKind
+  /** Deals sitting on this stage now. */
+  current: { count: number; amounts: MoneyByCurrency }
+  /** Deals that got to this stage or further (open stages only; won/lost are outcomes). */
+  reached: number | null
+  /** reached / reached on the previous open stage; null when the previous one had none. */
+  conversionFromPrevious: number | null
+  /** reached / deals that entered the pipeline; null when none entered. */
+  conversionFromStart: number | null
+}
+
+export type NativeFunnelPipeline = {
+  pipelineId: string
+  name: string
+  entered: number
+  stages: NativeFunnelStage[]
+  won: { count: number; amounts: MoneyByCurrency }
+  lost: {
+    count: number
+    amounts: MoneyByCurrency
+    reasons: Array<{ reason: string; count: number }>
+  }
+  open: { count: number; amounts: MoneyByCurrency }
+  /** won / (won + lost); null while nothing is closed. */
+  winRate: number | null
+}
+
+const ratio = (part: number, whole: number) =>
+  whole > 0 ? Math.round((part / whole) * 10_000) / 10_000 : null
+
+function addMoney(target: Map<string, number>, deal: NativeDeal) {
+  if (deal.amountMinor === null || !deal.currency) return
+  target.set(deal.currency, (target.get(deal.currency) ?? 0) + deal.amountMinor)
+}
+
+function money(map: Map<string, number>): MoneyByCurrency {
+  return [...map]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([currency, amountMinor]) => ({ currency, amountMinor }))
+}
+
+/**
+ * The sales funnel of AERA's own CRM. A deal has reached every open stage it was ever on (from the
+ * deal history) and every open stage before the furthest of them: deals often skip a step. A won
+ * deal has passed all open stages. Amounts are deal values, never payments.
+ */
+export function nativeFunnel(
+  state: NativeRecordsState,
+  query: NativeFunnelQuery,
+): { pipelines: NativeFunnelPipeline[] } {
+  const seen = new Map<string, Set<string>>()
+  for (const event of state.audit) {
+    if (event.object !== 'deal') continue
+    const set = seen.get(event.objectId) ?? new Set<string>()
+    for (const side of [event.before, event.after]) {
+      const stageId = (side as { stageId?: unknown } | null)?.stageId
+      if (typeof stageId === 'string') set.add(stageId)
+    }
+    seen.set(event.objectId, set)
+  }
+  const source = query.source?.trim().toLowerCase() || null
+  const deals = state.deals.filter(
+    (deal) =>
+      !deal.deletedAt &&
+      !deal.mergedIntoId &&
+      (!query.from || deal.createdAt >= query.from) &&
+      (!query.to || deal.createdAt < query.to) &&
+      (!query.ownerId || deal.ownerId === query.ownerId) &&
+      (!source || (deal.source ?? '').trim().toLowerCase() === source),
+  )
+  const pipelines = state.pipelines.filter(
+    (pipeline) =>
+      !pipeline.deletedAt &&
+      (query.pipelineId ? pipeline.id === query.pipelineId : !pipeline.archived),
+  )
+  return {
+    pipelines: pipelines.map((pipeline) => {
+      const stages = state.stages
+        .filter((stage) => stage.pipelineId === pipeline.id)
+        .sort((a, b) => a.position - b.position)
+      const kindOf = new Map(stages.map((stage) => [stage.id, stage.kind ?? 'open']))
+      const openStages = stages.filter((stage) => (stage.kind ?? 'open') === 'open')
+      const openIndex = new Map(openStages.map((stage, index) => [stage.id, index]))
+      const inPipeline = deals.filter((deal) => deal.pipelineId === pipeline.id)
+      const reached = openStages.map(() => 0)
+      const current = new Map(
+        stages.map((stage) => [stage.id, { count: 0, money: new Map<string, number>() }]),
+      )
+      const won = { count: 0, money: new Map<string, number>() }
+      const lost = {
+        count: 0,
+        money: new Map<string, number>(),
+        reasons: new Map<string, number>(),
+      }
+      const open = { count: 0, money: new Map<string, number>() }
+      for (const deal of inPipeline) {
+        const kind = kindOf.get(deal.stageId) ?? 'open'
+        const slot = current.get(deal.stageId)
+        if (slot) {
+          slot.count += 1
+          addMoney(slot.money, deal)
+        }
+        if (kind === 'won') {
+          won.count += 1
+          addMoney(won.money, deal)
+        } else if (kind === 'lost') {
+          lost.count += 1
+          addMoney(lost.money, deal)
+          const reason = deal.lostReason?.trim()
+          if (reason) lost.reasons.set(reason, (lost.reasons.get(reason) ?? 0) + 1)
+        } else {
+          open.count += 1
+          addMoney(open.money, deal)
+        }
+        let furthest = -1
+        if (kind === 'won') furthest = openStages.length - 1
+        for (const stageId of [deal.stageId, ...(seen.get(deal.id) ?? [])]) {
+          const index = openIndex.get(stageId)
+          if (index !== undefined && index > furthest) furthest = index
+        }
+        // A deal lost or won without any recorded open stage still entered at the first one.
+        if (furthest < 0) furthest = 0
+        for (let index = 0; index <= furthest && index < reached.length; index += 1)
+          reached[index] = (reached[index] ?? 0) + 1
+      }
+      const entered = inPipeline.length
+      return {
+        pipelineId: pipeline.id,
+        name: pipeline.name,
+        entered,
+        stages: stages.map((stage) => {
+          const kind = stage.kind ?? 'open'
+          const index = openIndex.get(stage.id)
+          const here = current.get(stage.id)!
+          const reach = index === undefined ? null : reached[index]!
+          const previous = index === undefined || index === 0 ? null : reached[index - 1]!
+          return {
+            stageId: stage.id,
+            name: stage.name,
+            kind,
+            current: { count: here.count, amounts: money(here.money) },
+            reached: reach,
+            conversionFromPrevious:
+              reach === null
+                ? null
+                : index === 0
+                  ? ratio(reach, entered)
+                  : ratio(reach, previous ?? 0),
+            conversionFromStart: reach === null ? null : ratio(reach, entered),
+          }
+        }),
+        won: { count: won.count, amounts: money(won.money) },
+        lost: {
+          count: lost.count,
+          amounts: money(lost.money),
+          reasons: [...lost.reasons]
+            .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+            .slice(0, 10)
+            .map(([reason, count]) => ({ reason, count })),
+        },
+        open: { count: open.count, amounts: money(open.money) },
+        winRate: ratio(won.count, won.count + lost.count),
+      }
+    }),
+  }
 }
