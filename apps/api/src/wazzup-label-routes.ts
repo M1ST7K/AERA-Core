@@ -15,6 +15,7 @@ import {
   verifyWazzupLabelGrant,
   consumeWazzupLabelGrant,
   wazzupLabelGrantPkceVerifier,
+  WazzupLabelStateError,
 } from './wazzup-label-state'
 import { exchangeWazzupLabelTokens } from './wazzup-label-token-http'
 import {
@@ -116,11 +117,22 @@ export function registerWazzupLabelRoutes(
         typeof token !== 'string' || token.length > MAX_STATE ||
         typeof nonce !== 'string' || !NONCE.test(nonce))
       throw new HttpError(400, 'WAZZUP_LABEL_STATE_INVALID', 'errors.oauthStateInvalid')
-    const state = verifyWazzupLabelGrant(token, deps.stateSecret, userId, nonce, now())
+    let state: ReturnType<typeof verifyWazzupLabelGrant>
+    try {
+      state = verifyWazzupLabelGrant(token, deps.stateSecret, userId, nonce, now())
+    } catch {
+      throw new HttpError(400, 'WAZZUP_LABEL_STATE_INVALID', 'errors.oauthStateInvalid')
+    }
     if (state.w !== workspaceId)
       throw new HttpError(400, 'WAZZUP_LABEL_STATE_INVALID', 'errors.oauthStateInvalid')
     // Atomic DB replay before token exchange, not a signed-state-only check.
-    await consumeWazzupLabelGrant(state, repo, now())
+    try {
+      await consumeWazzupLabelGrant(state, repo, now())
+    } catch (error) {
+      if (error instanceof WazzupLabelStateError)
+        throw new HttpError(400, 'WAZZUP_LABEL_STATE_INVALID', 'errors.oauthStateInvalid')
+      throw error
+    }
     if (await live(repo))
       throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
     const serverPkce = wazzupLabelGrantPkceVerifier(token, deps.stateSecret)
