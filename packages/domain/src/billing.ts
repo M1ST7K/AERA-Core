@@ -615,6 +615,30 @@ export interface AiRequestMeter {
   consume(
     workspaceId: string,
     at: Date,
-    options?: { key?: string },
+    options?: AiConsumeOptions,
   ): Promise<{ allowed: boolean; usage: AiRequestUsage }>
+}
+
+export interface AiConsumeOptions {
+  /** Taken once per key: a repeat (a retried job) is allowed without spending again. */
+  key?: string
+  /** Credits this work costs (default 1). A long call costs more than a short question. */
+  units?: number
+  /**
+   * Work already done (a call turned out longer than its estimate): the credits are taken even
+   * past the limit, so the allowance shows the real spend and the next request is refused.
+   */
+  force?: boolean
+}
+
+/** One AI credit per started minute of a call recording. */
+export const CALL_CREDIT_MINUTE_MS = 60_000
+
+/**
+ * Credits a call analysis costs: one per started minute of audio, at least one. Unknown length is
+ * charged one credit now; the rest is taken once the provider reports the real length.
+ */
+export function callCredits(durationMs: number | null | undefined): number {
+  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) return 1
+  return Math.max(1, Math.ceil(durationMs / CALL_CREDIT_MINUTE_MS))
 }

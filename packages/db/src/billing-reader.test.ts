@@ -173,6 +173,29 @@ describe('DrizzleAiRequestMeter', () => {
     expect(await db.select().from(aiUsageEvents)).toHaveLength(2)
   })
 
+  it('takes several credits at once for long work, and refuses when they do not fit', async () => {
+    const call = await meter.consume('ws_meter', at, { key: 'call:long', units: 12 })
+    expect(call).toMatchObject({ allowed: true, usage: { used: 12, remaining: 3 } })
+    const [event] = await db.select().from(aiUsageEvents)
+    expect(event).toMatchObject({ units: 12 })
+    // 4 more do not fit into the 3 left: nothing is taken.
+    expect((await meter.consume('ws_meter', at, { key: 'call:next', units: 4 })).allowed).toBe(
+      false,
+    )
+    expect((await meter.getUsage('ws_meter', at)).used).toBe(12)
+    expect((await meter.consume('ws_meter', at, { units: 3 })).allowed).toBe(true)
+    expect((await meter.getUsage('ws_meter', at)).used).toBe(15)
+  })
+
+  it('takes forced credits past the limit (work already done) once per key', async () => {
+    await meter.consume('ws_meter', at, { units: 14 })
+    const rest = await meter.consume('ws_meter', at, { key: 'call:a:rest', units: 5, force: true })
+    expect(rest.allowed).toBe(true)
+    await meter.consume('ws_meter', at, { key: 'call:a:rest', units: 5, force: true })
+    expect((await meter.getUsage('ws_meter', at)).used).toBe(19)
+    expect((await meter.consume('ws_meter', at)).allowed).toBe(false)
+  })
+
   it('does not deny a keyed request that a concurrent call took as the last one', async () => {
     for (let i = 0; i < 14; i += 1) await meter.consume('ws_meter', at)
     const raced = await Promise.all([

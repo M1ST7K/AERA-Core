@@ -461,6 +461,8 @@ export const aiUsageEvents = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: 'cascade' }),
     bucket: aiAllowanceBucket('bucket').notNull(),
+    /** Credits taken by this event: 1 for a question, one per started minute for a call. */
+    units: integer('units').notNull().default(1),
     at: tstz('at').notNull(),
   },
   (table) => [index('ai_usage_events_workspace_time_idx').on(table.workspaceId, table.at)],

@@ -9,6 +9,7 @@ import {
   OPERATOR_UNLIMITED,
   PLAN_CODES,
   PLAN_TERMS,
+  type AiConsumeOptions,
   type AiRequestMeter,
   type AiRequestUsage,
   type BillingPeriod,
@@ -246,12 +247,16 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
   async consume(
     workspaceId: string,
     at: Date,
-    options: { key?: string } = {},
+    options: AiConsumeOptions = {},
   ): Promise<{ allowed: boolean; usage: AiRequestUsage }> {
     const terms = await this.terms(workspaceId, at)
+    const units = Math.max(1, Math.floor(options.units ?? 1))
+    const force = options.force === true
     const keyedId = options.key ? `ai_usage:${workspaceId}:${options.key}` : null
     if (keyedId && (await this.taken(keyedId)))
       return { allowed: true, usage: await this.getUsage(workspaceId, at) }
+    if (!force && units > terms.limit)
+      return { allowed: false, usage: await this.getUsage(workspaceId, at) }
     try {
       // Nothing outside `tx` is read inside it: a single-connection database would wait forever.
       const result = await this.db.transaction(async (tx) => {
@@ -261,17 +266,19 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
             workspaceId,
             periodStart: terms.periodStart,
             periodEnd: terms.periodEnd,
-            used: 1,
+            used: units,
             updatedAt: at.toISOString(),
           })
           .onConflictDoUpdate({
             target: [aiRequestUsage.workspaceId, aiRequestUsage.periodStart],
-            set: { used: sql`${aiRequestUsage.used} + 1`, updatedAt: at.toISOString() },
-            setWhere: sql`${aiRequestUsage.used} < ${terms.limit}`,
+            set: { used: sql`${aiRequestUsage.used} + ${units}`, updatedAt: at.toISOString() },
+            ...(force
+              ? {}
+              : { setWhere: sql`${aiRequestUsage.used} + ${units} <= ${terms.limit}` }),
           })
           .returning({ used: aiRequestUsage.used })
         const consumed = rows[0]
-        if (!consumed || consumed.used > terms.limit) return null
+        if (!consumed || (!force && consumed.used > terms.limit)) return null
         const usage = this.usageFrom(terms, consumed.used)
         const event = await tx
           .insert(aiUsageEvents)
@@ -279,6 +286,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
             id: keyedId ?? `ai_usage:${workspaceId}:${terms.periodStart}:${consumed.used}`,
             workspaceId,
             bucket: usage.bucket ?? 'FREE_ALLOWANCE',
+            units,
             at: at.toISOString(),
           })
           .onConflictDoNothing({ target: aiUsageEvents.id })
