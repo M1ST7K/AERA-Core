@@ -28,7 +28,7 @@ describe('Bitrix24 OAuth tenant proof (real vendor response schema)', () => {
           ...official,
           domain: 'oauth.bitrix.info',
           server_endpoint: 'https://oauth.bitrix.info/rest/',
-          status: 'T',
+          status: 'S',
         },
         portal,
       ).portal,
@@ -66,6 +66,7 @@ describe('Bitrix24 OAuth tenant proof (real vendor response schema)', () => {
       { scope: 'crm,admin!' },
       { scope: '' },
       { status: 'UNKNOWN' },
+      { status: 'T' },
     ]
     for (const fields of bad)
       expect(() => verifyBitrixOAuthTenant({ ...official, ...fields }, portal)).toThrow(
