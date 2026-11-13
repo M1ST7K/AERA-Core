@@ -50,7 +50,7 @@ function obj(value: unknown): Readonly<Record<string, unknown>> | null {
 
 function bounded(value: unknown, maximum: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= maximum &&
-    !/[\u0000-\u001f\u007f]/.test(value)
+    // eslint-disable-next-line no-control-regex -- reject injected control characters\n    !/[\u0000-\u001f\u007f]/.test(value)
 }
 
 function parseContact(input: unknown): WazzupContact {
