@@ -102,6 +102,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerDirectAgencyRoutes } from './yandex-direct-agency'
 import { registerCrmActionRoutes } from './crm-actions'
 import { registerCrmImportRoutes } from './crm-import'
 import { registerMoyskladArchiveRoutes } from './moysklad-archive'
@@ -1260,6 +1261,15 @@ export function createApp(options: ApiOptions) {
     access,
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     // Reconnecting a catalog source probes the provider through the same seam as creating it.
+    ...(options.restTransport ? { restTransport: options.restTransport } : {}),
+    ...oauthDeps,
+  })
+  registerDirectAgencyRoutes(app, {
+    runtime: options.runtime,
+    restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
+    now,
+    access,
+    ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
   })
