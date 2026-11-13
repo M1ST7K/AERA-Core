@@ -11,8 +11,7 @@
  *
  * https://wazzup24.com/help/api/contacts/
  */
-export const WAZZUP_LABEL_CONTACTS_URL =
-  'https://tech.wazzup24.com/v2/contacts?offset=0&limit=1'
+export const WAZZUP_LABEL_CONTACTS_URL = 'https://tech.wazzup24.com/v2/contacts?offset=0&limit=1'
 
 type ReadRequest = Readonly<{
   url: typeof WAZZUP_LABEL_CONTACTS_URL
@@ -34,10 +33,7 @@ export type WazzupReadProbe = Readonly<{
 const SAFE_BEARER = /^[\x21-\x7e]{1,4096}$/
 
 type ProbeError =
-  | 'WAZZUP_AUTH_REJECTED'
-  | 'WAZZUP_SCOPE_DENIED'
-  | 'WAZZUP_READ_FAILED'
-  | 'WAZZUP_RESPONSE_INVALID'
+  'WAZZUP_AUTH_REJECTED' | 'WAZZUP_SCOPE_DENIED' | 'WAZZUP_READ_FAILED' | 'WAZZUP_RESPONSE_INVALID'
 
 function fail(code: ProbeError): never {
   // Never forward vendor body/PII/tokens to public errors.
@@ -76,10 +72,15 @@ export async function wazzupLabelReadOnlyProbe(
     data.length > 1 ||
     data.some((item) => {
       const contact = record(item)
-      return !contact || typeof contact['id'] !== 'string' ||
-        contact['id'].length === 0 || contact['id'].length > 256
+      return (
+        !contact ||
+        typeof contact['id'] !== 'string' ||
+        contact['id'].length === 0 ||
+        contact['id'].length > 256
+      )
     })
-  ) return fail('WAZZUP_RESPONSE_INVALID')
+  )
+    return fail('WAZZUP_RESPONSE_INVALID')
 
   return {
     contactsSampled: data.length,
