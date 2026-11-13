@@ -389,6 +389,15 @@ export function validateCanonicalTimelineQuery(query: CanonicalTimelineQuery): v
   }
 }
 
+export type WorkspaceDocument = {
+  workspaceId: string
+  collection: string
+  id: string
+  doc: Record<string, unknown>
+  createdAt: string
+  updatedAt: string
+}
+
 export interface WorkspaceRepository extends PlatformRepository {
   readonly workspaceId: string
   getWorkspace(): Promise<Workspace>
@@ -529,6 +538,16 @@ export interface WorkspaceRepository extends PlatformRepository {
   getSavedChart(id: string): Promise<SavedChart | undefined>
   insertSavedChart(chart: SavedChart): Promise<void>
   deleteSavedChart(id: string): Promise<boolean>
+
+  /**
+   * Small workspace documents for product features (signal suppressions, imported plans, call
+   * scripts, follow-ups, onboarding dialog state). The API validates each collection's shape;
+   * the store only keeps JSON by (collection, id). Never holds secrets.
+   */
+  listWorkspaceDocuments(collection: string): Promise<WorkspaceDocument[]>
+  getWorkspaceDocument(collection: string, id: string): Promise<WorkspaceDocument | undefined>
+  putWorkspaceDocument(document: WorkspaceDocument): Promise<void>
+  deleteWorkspaceDocument(collection: string, id: string): Promise<boolean>
 
   /**
    * Smart Connect attempt (ТЗ §10.1). Creation is idempotent per actor and key: a repeated create
@@ -692,6 +711,7 @@ type WorkspaceData = {
   analyticsViews: Map<string, AnalyticsView>
   analyticsAnnotations: Map<string, AnalyticsAnnotation>
   savedCharts: Map<string, SavedChart>
+  workspaceDocuments: Map<string, WorkspaceDocument>
   staleDealPolicy?: StoredStaleDealPolicy
   mailSlaPolicy?: StoredMailSlaPolicy
   dealCyclePolicy?: StoredDealCyclePolicy
@@ -876,6 +896,7 @@ export class MemoryTenantStore implements TenantStore {
       analyticsViews: new Map(),
       analyticsAnnotations: new Map(),
       savedCharts: new Map(),
+      workspaceDocuments: new Map(),
       connectAttempts: new Map(),
       connectionPauses: new Map(),
       lifecycle: emptyLifecycleMemory(),
@@ -1505,6 +1526,26 @@ export class MemoryTenantStore implements TenantStore {
         d.savedCharts.set(chart.id, clone(chart))
       },
       deleteSavedChart: async (id) => d.savedCharts.delete(id),
+      listWorkspaceDocuments: async (collection) =>
+        [...d.workspaceDocuments.values()]
+          .filter((doc) => doc.collection === collection)
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+          .map(clone),
+      getWorkspaceDocument: async (collection, id) => {
+        const doc = d.workspaceDocuments.get(`${collection}\u0000${id}`)
+        return doc ? clone(doc) : undefined
+      },
+      putWorkspaceDocument: async (doc) => {
+        if (doc.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
+        const key = `${doc.collection}\u0000${doc.id}`
+        const existing = d.workspaceDocuments.get(key)
+        d.workspaceDocuments.set(
+          key,
+          clone({ ...doc, createdAt: existing?.createdAt ?? doc.createdAt }),
+        )
+      },
+      deleteWorkspaceDocument: async (collection, id) =>
+        d.workspaceDocuments.delete(`${collection}\u0000${id}`),
       createConnectAttempt: async (attempt) => {
         if (attempt.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
         const existing = [...d.connectAttempts.values()].find(

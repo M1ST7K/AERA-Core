@@ -114,6 +114,17 @@ function toAnalyticsView(row: typeof s.analyticsViews.$inferSelect): AnalyticsVi
   }
 }
 
+function toWorkspaceDocument(row: typeof s.workspaceDocuments.$inferSelect) {
+  return {
+    workspaceId: row.workspaceId,
+    collection: row.collection,
+    id: row.id,
+    doc: row.doc as Record<string, unknown>,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  }
+}
+
 function toSavedChart(row: typeof s.savedCharts.$inferSelect): SavedChart {
   const parsed = parseSavedChartSpec(row.spec, () => true)
   if ('error' in parsed) throw new Error(`Saved chart ${row.id} has an invalid spec`)
@@ -1762,6 +1773,55 @@ export class DrizzleTenantStore implements TenantStore {
           .delete(s.savedCharts)
           .where(and(W(s.savedCharts), eq(s.savedCharts.id, id)))
           .returning({ id: s.savedCharts.id })
+        return deleted.length > 0
+      },
+      async listWorkspaceDocuments(collection) {
+        const rows = await db
+          .select()
+          .from(s.workspaceDocuments)
+          .where(and(W(s.workspaceDocuments), eq(s.workspaceDocuments.collection, collection)))
+          .orderBy(asc(s.workspaceDocuments.createdAt), asc(s.workspaceDocuments.id))
+        return rows.map(toWorkspaceDocument)
+      },
+      async getWorkspaceDocument(collection, id) {
+        const [row] = await db
+          .select()
+          .from(s.workspaceDocuments)
+          .where(
+            and(
+              W(s.workspaceDocuments),
+              eq(s.workspaceDocuments.collection, collection),
+              eq(s.workspaceDocuments.id, id),
+            ),
+          )
+          .limit(1)
+        return row ? toWorkspaceDocument(row) : undefined
+      },
+      async putWorkspaceDocument(doc) {
+        rejectCrossWorkspace(workspaceId, doc.workspaceId)
+        await db
+          .insert(s.workspaceDocuments)
+          .values({ ...doc, workspaceId })
+          .onConflictDoUpdate({
+            target: [
+              s.workspaceDocuments.workspaceId,
+              s.workspaceDocuments.collection,
+              s.workspaceDocuments.id,
+            ],
+            set: { doc: doc.doc, updatedAt: doc.updatedAt },
+          })
+      },
+      async deleteWorkspaceDocument(collection, id) {
+        const deleted = await db
+          .delete(s.workspaceDocuments)
+          .where(
+            and(
+              W(s.workspaceDocuments),
+              eq(s.workspaceDocuments.collection, collection),
+              eq(s.workspaceDocuments.id, id),
+            ),
+          )
+          .returning({ id: s.workspaceDocuments.id })
         return deleted.length > 0
       },
       async createConnectAttempt(attempt) {
