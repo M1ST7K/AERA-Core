@@ -137,6 +137,7 @@ import { registerSequenceRoutes, startSequenceScheduler } from './sequences'
 import { LiveHub, registerLiveRoutes } from './live-events'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import { registerSellerProfileRoutes } from './commerce-seller'
+import { quoteNoticeText, registerQuoteSignRoutes, type QuoteSignNotice } from './quote-sign'
 import type { MailTransport } from './mail-transport'
 import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
@@ -475,7 +476,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.telephonyFetch ? { fetcher: options.telephonyFetch } : {}),
   })
-  registerSellerProfileRoutes(app, { auth, store, sellers: new MemorySellerProfileStore(), now })
+  const demoSellers = new MemorySellerProfileStore()
+  registerSellerProfileRoutes(app, { auth, store, sellers: demoSellers, now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
@@ -494,15 +496,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
-  registerNotificationRoutes(app, {
-    auth,
-    center: new NotificationCenter(
-      new MemoryNotificationStore(),
-      options.credentialsKeyBase64,
-      now,
-    ),
+  const demoNotifications = new NotificationCenter(
+    new MemoryNotificationStore(),
+    options.credentialsKeyBase64,
     now,
-  })
+  )
+  registerNotificationRoutes(app, { auth, center: demoNotifications, now })
   registerAutomationRoutes(app, {
     auth,
     store: runtime.store,
@@ -574,6 +573,15 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     commerce: commerceBook,
     now,
     crm: commerceCrm(crm, nativeRecords, now),
+  })
+  registerQuoteSignRoutes(app, {
+    auth,
+    store,
+    commerce: commerceBook,
+    sellers: demoSellers,
+    crm: commerceCrm(crm, nativeRecords, now),
+    notify: quoteNotifier(demoNotifications),
+    now,
   })
   const clientRiskDeps = {
     commerce: commerceBook,
@@ -991,10 +999,11 @@ export async function bootstrapProductionApi(
     crm: crmService,
     now,
   })
+  const sellerProfiles = new DrizzleSellerProfileStore(pg.db)
   registerSellerProfileRoutes(app, {
     auth,
     store,
-    sellers: new DrizzleSellerProfileStore(pg.db),
+    sellers: sellerProfiles,
     now,
   })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
@@ -1167,6 +1176,15 @@ export async function bootstrapProductionApi(
     commerce: commerceBook,
     now,
     crm: commerceCrm(crm, nativeRecords, now),
+  })
+  registerQuoteSignRoutes(app, {
+    auth,
+    store: runtime.store,
+    commerce: commerceBook,
+    sellers: sellerProfiles,
+    crm: commerceCrm(crm, nativeRecords, now),
+    notify: quoteNotifier(notifications),
+    now,
   })
   const clientRiskDeps = {
     commerce: commerceBook,
@@ -1363,5 +1381,22 @@ function commerceCrm(
         currency: input.currency,
       })
     },
+  }
+}
+
+/** Tells the quote owner that the client opened, signed or declined a quote sent by link. */
+function quoteNotifier(center: NotificationCenter) {
+  return async (notice: QuoteSignNotice) => {
+    const text = quoteNoticeText(notice)
+    await center.notify({
+      userId: notice.userId,
+      workspaceId: notice.workspaceId,
+      kind: 'signal',
+      title: text.title,
+      body: text.body,
+      link: notice.dealId ? `/records/deals/${notice.dealId}` : '/money',
+      dedupKey: `quote:${notice.quoteId}:${notice.kind}`,
+      urgent: notice.kind !== 'opened',
+    })
   }
 }
