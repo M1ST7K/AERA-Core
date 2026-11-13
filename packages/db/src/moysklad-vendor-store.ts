@@ -43,7 +43,9 @@ export class MoyskladVendorTokenCipher {
     cipher.setAAD(this.aad(appId, accountId))
     const body = Buffer.concat([cipher.update(token, 'utf8'), cipher.final()])
     return [
-      'v1', nonce.toString('base64url'), cipher.getAuthTag().toString('base64url'),
+      'v1',
+      nonce.toString('base64url'),
+      cipher.getAuthTag().toString('base64url'),
       body.toString('base64url'),
     ].join('.')
   }
@@ -58,8 +60,10 @@ export class MoyskladVendorTokenCipher {
     const decipher = createDecipheriv('aes-256-gcm', this.key, nonce)
     decipher.setAAD(this.aad(appId, accountId))
     decipher.setAuthTag(tag)
-    return Buffer.concat([decipher.update(Buffer.from(parts[3]!, 'base64url')), decipher.final()])
-      .toString('utf8')
+    return Buffer.concat([
+      decipher.update(Buffer.from(parts[3]!, 'base64url')),
+      decipher.final(),
+    ]).toString('utf8')
   }
 }
 
@@ -80,7 +84,8 @@ export class DrizzleMoyskladVendorStore {
         consumeUniqueJti: async (jti, validUntilSeconds) => {
           if (!Number.isSafeInteger(validUntilSeconds)) return false
           const expiresAt = new Date(validUntilSeconds * 1000).toISOString()
-          const rows = await tx.insert(moyskladVendorJti)
+          const rows = await tx
+            .insert(moyskladVendorJti)
             .values({ jti, expiresAt })
             .onConflictDoNothing()
             .returning({ jti: moyskladVendorJti.jti })
@@ -88,7 +93,8 @@ export class DrizzleMoyskladVendorStore {
         },
         consumeUniqueRequestId: async (requestId) => {
           const expiresAt = new Date(Date.now() + 24 * 60 * 60_000).toISOString()
-          const rows = await tx.insert(moyskladVendorRequests)
+          const rows = await tx
+            .insert(moyskladVendorRequests)
             .values({ requestId, expiresAt })
             .onConflictDoNothing()
             .returning({ requestId: moyskladVendorRequests.requestId })
@@ -99,12 +105,17 @@ export class DrizzleMoyskladVendorStore {
           // exists yet, where SELECT FOR UPDATE would otherwise lock nothing.
           const key = `aera:moysklad:vendor:${appId}:${accountId}`
           await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`)
-          const [row] = await tx.select().from(moyskladVendorInstallations)
-            .where(and(
-              eq(moyskladVendorInstallations.appId, appId),
-              eq(moyskladVendorInstallations.accountId, accountId),
-            ))
-            .limit(1).for('update')
+          const [row] = await tx
+            .select()
+            .from(moyskladVendorInstallations)
+            .where(
+              and(
+                eq(moyskladVendorInstallations.appId, appId),
+                eq(moyskladVendorInstallations.accountId, accountId),
+              ),
+            )
+            .limit(1)
+            .for('update')
           if (!row) return null
           return {
             appId: row.appId,
@@ -114,21 +125,30 @@ export class DrizzleMoyskladVendorStore {
           }
         },
         write: async (state, tokens) => {
-          const [prior] = await tx.select({
-            tokenCiphertext: moyskladVendorInstallations.tokenCiphertext,
-            connectionId: moyskladVendorInstallations.connectionId,
-          }).from(moyskladVendorInstallations).where(and(
-            eq(moyskladVendorInstallations.appId, state.appId),
-            eq(moyskladVendorInstallations.accountId, state.accountId),
-          )).limit(1).for('update')
+          const [prior] = await tx
+            .select({
+              tokenCiphertext: moyskladVendorInstallations.tokenCiphertext,
+              connectionId: moyskladVendorInstallations.connectionId,
+            })
+            .from(moyskladVendorInstallations)
+            .where(
+              and(
+                eq(moyskladVendorInstallations.appId, state.appId),
+                eq(moyskladVendorInstallations.accountId, state.accountId),
+              ),
+            )
+            .limit(1)
+            .for('update')
 
           const token = tokens?.[0]
           const active = state.phase === 'ACTIVE'
           const pending = state.phase === 'PENDING_OWNER_CLAIM'
-          const tokenCiphertext = active || pending
-            ? token ? this.cipher.seal(state.appId, state.accountId, token)
-              : prior?.tokenCiphertext ?? null
-            : null
+          const tokenCiphertext =
+            active || pending
+              ? token
+                ? this.cipher.seal(state.appId, state.accountId, token)
+                : (prior?.tokenCiphertext ?? null)
+              : null
           if ((active || pending) && !tokenCiphertext)
             throw new Error('Vendor pending credential missing')
           if (active && (!state.workspaceId || !prior?.connectionId))
@@ -143,12 +163,11 @@ export class DrizzleMoyskladVendorStore {
             tokenCiphertext,
             updatedAt: new Date().toISOString(),
           }
-          await tx.insert(moyskladVendorInstallations).values(row)
+          await tx
+            .insert(moyskladVendorInstallations)
+            .values(row)
             .onConflictDoUpdate({
-              target: [
-                moyskladVendorInstallations.appId,
-                moyskladVendorInstallations.accountId,
-              ],
+              target: [moyskladVendorInstallations.appId, moyskladVendorInstallations.accountId],
               set: {
                 phase: row.phase,
                 workspaceId: row.workspaceId,
