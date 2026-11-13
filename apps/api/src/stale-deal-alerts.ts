@@ -8,6 +8,7 @@ import {
 } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { loadStaleDeals } from './stale-deals'
+import { loadSuppressionMatcher, staleDealEvent } from './signal-suppression'
 import type { ExtraAlert } from './telegram-notifications'
 import { escapeHtml, type Lang } from './telegram-text'
 
@@ -99,7 +100,12 @@ export async function staleDealDelivery(input: {
   const stored = await input.repo.getStaleDealPolicy()
   // Opt-in: with no saved policy nobody is a recipient.
   if (!stored || !stored.policy.recipients.includes(input.userId)) return none
-  const { deals } = await loadStaleDeals(input.repo, input.at)
+  const scan = await loadStaleDeals(input.repo, input.at)
+  // Closed or excluded events and exclusion rules never reach Telegram/MAX again.
+  const suppression = await loadSuppressionMatcher(input.repo, input.at)
+  const deals = scan.deals.filter(
+    (deal) => !suppression.isSuppressed(staleDealEvent(deal, staleDealAlertKey(deal))),
+  )
   return {
     keys: deals.map(staleDealAlertKey),
     deals,

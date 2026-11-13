@@ -21,7 +21,8 @@ export interface ClientRiskEpisodeStore {
   finishSweep(workspaceId: string, seen: readonly ClientRef[], at: string): Promise<void>
 }
 
-const stateKey = (workspaceId: string, ref: ClientRef) => `${workspaceId}\u0000${ref.type}\u0000${ref.id}`
+const stateKey = (workspaceId: string, ref: ClientRef) =>
+  `${workspaceId}\u0000${ref.type}\u0000${ref.id}`
 
 export class MemoryClientRiskEpisodeStore implements ClientRiskEpisodeStore {
   private readonly rows = new Map<
@@ -103,10 +104,7 @@ export class DrizzleClientRiskEpisodeStore implements ClientRiskEpisodeStore {
       if (current.active) return { episode: current.episode, active: true, entered: false }
 
       const episode = current.episode + 1
-      await tx
-        .update(clientRiskEpisodes)
-        .set({ episode, active: true, updatedAt: at })
-        .where(where)
+      await tx.update(clientRiskEpisodes).set({ episode, active: true, updatedAt: at }).where(where)
       return { episode, active: true, entered: true }
     })
   }
@@ -120,10 +118,7 @@ export class DrizzleClientRiskEpisodeStore implements ClientRiskEpisodeStore {
       })
       .from(clientRiskEpisodes)
       .where(
-        and(
-          eq(clientRiskEpisodes.workspaceId, workspaceId),
-          eq(clientRiskEpisodes.active, true),
-        ),
+        and(eq(clientRiskEpisodes.workspaceId, workspaceId), eq(clientRiskEpisodes.active, true)),
       )
     for (const row of active) {
       if (present.has(`${row.clientType}\u0000${row.clientId}`)) continue

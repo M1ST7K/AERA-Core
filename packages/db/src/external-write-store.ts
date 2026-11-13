@@ -4,7 +4,7 @@ import { connections, externalWriteProposals } from './schema'
 import type { AeraDatabase } from './store'
 
 export type ExternalWriteProposalStatus =
-  | 'prepared' | 'approved' | 'claimed' | 'rejected' | 'unknown' | 'succeeded' | 'failed'
+  'prepared' | 'approved' | 'claimed' | 'rejected' | 'unknown' | 'succeeded' | 'failed'
 export type PreparedExternalWrite = {
   id: string
   workspaceId: string
@@ -62,11 +62,12 @@ export function newExternalWriteProposal(
     !Number.isFinite(Date.parse(action.expiresAt)) ||
     Date.parse(action.expiresAt) <= Date.parse(action.presentedAt) ||
     Date.parse(action.expiresAt) - Date.parse(action.presentedAt) > 10 * 60_000
-  ) throw new Error('Untrusted external write preview')
+  )
+    throw new Error('Untrusted external write preview')
   return { ...action, id: randomUUID() }
 }
 
-const normalized = (value: string | null) => value === null ? null : new Date(value).toISOString()
+const normalized = (value: string | null) => (value === null ? null : new Date(value).toISOString())
 function fromRow(row: typeof externalWriteProposals.$inferSelect): ExternalWriteProposal {
   return {
     id: row.id,
@@ -93,18 +94,30 @@ export class DrizzleExternalWriteApprovalStore {
 
   async prepare(proposal: PreparedExternalWrite): Promise<void> {
     // A client-provided connection/provider association must never cross tenant or provider.
-    const [connection] = await this.db.select({
-      id: connections.id, providerKey: connections.providerKey,
-      config: connections.config, status: connections.status,
-    }).from(connections).where(and(
-      eq(connections.id, proposal.connectionId),
-      eq(connections.workspaceId, proposal.workspaceId),
-    )).limit(1)
-    const configuredProvider = connection?.providerKey === 'rest-api'
-      ? (connection.config as { template?: unknown }).template
-      : connection?.providerKey
-    if (!connection || connection.status === 'disconnected' ||
-        configuredProvider !== proposal.providerKey)
+    const [connection] = await this.db
+      .select({
+        id: connections.id,
+        providerKey: connections.providerKey,
+        config: connections.config,
+        status: connections.status,
+      })
+      .from(connections)
+      .where(
+        and(
+          eq(connections.id, proposal.connectionId),
+          eq(connections.workspaceId, proposal.workspaceId),
+        ),
+      )
+      .limit(1)
+    const configuredProvider =
+      connection?.providerKey === 'rest-api'
+        ? (connection.config as { template?: unknown }).template
+        : connection?.providerKey
+    if (
+      !connection ||
+      connection.status === 'disconnected' ||
+      configuredProvider !== proposal.providerKey
+    )
       throw new Error('EXTERNAL_WRITE_CONNECTION_MISMATCH')
     // No upsert: the proposal id and immutable contents are never replaced.
     await this.db.insert(externalWriteProposals).values({
@@ -117,13 +130,21 @@ export class DrizzleExternalWriteApprovalStore {
   }
 
   async get(
-    workspaceId: string, proposalId: string, actorId: string,
+    workspaceId: string,
+    proposalId: string,
+    actorId: string,
   ): Promise<ExternalWriteProposal | null> {
-    const [row] = await this.db.select().from(externalWriteProposals).where(and(
-      eq(externalWriteProposals.workspaceId, workspaceId),
-      eq(externalWriteProposals.id, proposalId),
-      eq(externalWriteProposals.actorId, actorId),
-    )).limit(1)
+    const [row] = await this.db
+      .select()
+      .from(externalWriteProposals)
+      .where(
+        and(
+          eq(externalWriteProposals.workspaceId, workspaceId),
+          eq(externalWriteProposals.id, proposalId),
+          eq(externalWriteProposals.actorId, actorId),
+        ),
+      )
+      .limit(1)
     return row ? fromRow(row) : null
   }
 
@@ -138,20 +159,28 @@ export class DrizzleExternalWriteApprovalStore {
     workspaceActive: boolean
     canWriteWorkspace: boolean
   }): Promise<boolean> {
-    if (!input.sessionActive || !input.workspaceActive || !input.canWriteWorkspace ||
-        !Number.isFinite(Date.parse(input.confirmedAt))) return false
-    const rows = await this.db.update(externalWriteProposals)
+    if (
+      !input.sessionActive ||
+      !input.workspaceActive ||
+      !input.canWriteWorkspace ||
+      !Number.isFinite(Date.parse(input.confirmedAt))
+    )
+      return false
+    const rows = await this.db
+      .update(externalWriteProposals)
       .set({ status: 'approved', confirmedAt: input.confirmedAt })
-      .where(and(
-        eq(externalWriteProposals.id, input.proposalId),
-        eq(externalWriteProposals.workspaceId, input.workspaceId),
-        eq(externalWriteProposals.actorId, input.actorId),
-        eq(externalWriteProposals.exactPayloadHash, input.exactPayloadHash),
-        eq(externalWriteProposals.status, 'prepared'),
-        isNull(externalWriteProposals.confirmedAt),
-        lt(externalWriteProposals.presentedAt, input.confirmedAt),
-        gt(externalWriteProposals.expiresAt, input.confirmedAt),
-      ))
+      .where(
+        and(
+          eq(externalWriteProposals.id, input.proposalId),
+          eq(externalWriteProposals.workspaceId, input.workspaceId),
+          eq(externalWriteProposals.actorId, input.actorId),
+          eq(externalWriteProposals.exactPayloadHash, input.exactPayloadHash),
+          eq(externalWriteProposals.status, 'prepared'),
+          isNull(externalWriteProposals.confirmedAt),
+          lt(externalWriteProposals.presentedAt, input.confirmedAt),
+          gt(externalWriteProposals.expiresAt, input.confirmedAt),
+        ),
+      )
       .returning({ id: externalWriteProposals.id })
     return rows.length === 1
   }
@@ -163,43 +192,60 @@ export class DrizzleExternalWriteApprovalStore {
    * An unknown provider outcome is never auto-retryable.
    */
   async claim(input: ExternalWriteClaim): Promise<boolean> {
-    if (!input.canWriteWorkspace || !input.providerHasWritePermission ||
-        !input.providerVersionMatches || !input.sessionActive || !input.workspaceActive ||
-        !Number.isFinite(Date.parse(input.now))) return false
+    if (
+      !input.canWriteWorkspace ||
+      !input.providerHasWritePermission ||
+      !input.providerVersionMatches ||
+      !input.sessionActive ||
+      !input.workspaceActive ||
+      !Number.isFinite(Date.parse(input.now))
+    )
+      return false
     // A connection may have been reconfigured or suspended AFTER preview.
     // Never let an old approval for provider A authorize a request via provider B.
     // The executor must additionally re-verify the live account, scope and version.
-    const [connection] = await this.db.select({
-      id: connections.id, providerKey: connections.providerKey,
-      config: connections.config,
-    }).from(connections).where(and(
-      eq(connections.id, input.connectionId),
-      eq(connections.workspaceId, input.workspaceId),
-      eq(connections.status, 'healthy'),
-    )).limit(1)
-    const configuredProvider = connection?.providerKey === 'rest-api'
-      ? (connection.config as { template?: unknown }).template
-      : connection?.providerKey
+    const [connection] = await this.db
+      .select({
+        id: connections.id,
+        providerKey: connections.providerKey,
+        config: connections.config,
+      })
+      .from(connections)
+      .where(
+        and(
+          eq(connections.id, input.connectionId),
+          eq(connections.workspaceId, input.workspaceId),
+          eq(connections.status, 'healthy'),
+        ),
+      )
+      .limit(1)
+    const configuredProvider =
+      connection?.providerKey === 'rest-api'
+        ? (connection.config as { template?: unknown }).template
+        : connection?.providerKey
     if (!connection || configuredProvider !== input.providerKey) return false
-    const rows = await this.db.update(externalWriteProposals)
+    const rows = await this.db
+      .update(externalWriteProposals)
       .set({ status: 'claimed', consumedAt: input.now })
-      .where(and(
-        eq(externalWriteProposals.id, input.proposalId),
-        eq(externalWriteProposals.workspaceId, input.workspaceId),
-        eq(externalWriteProposals.actorId, input.actorId),
-        eq(externalWriteProposals.connectionId, input.connectionId),
-        eq(externalWriteProposals.providerKey, input.providerKey),
-        eq(externalWriteProposals.operation, input.operation),
-        eq(externalWriteProposals.targetId, input.targetId),
-        eq(externalWriteProposals.exactPayloadHash, input.exactPayloadHash),
-        input.expectedVersion === null
-          ? isNull(externalWriteProposals.expectedVersion)
-          : eq(externalWriteProposals.expectedVersion, input.expectedVersion),
-        eq(externalWriteProposals.status, 'approved'),
-        isNull(externalWriteProposals.consumedAt),
-        lt(externalWriteProposals.confirmedAt, input.now),
-        gt(externalWriteProposals.expiresAt, input.now),
-      ))
+      .where(
+        and(
+          eq(externalWriteProposals.id, input.proposalId),
+          eq(externalWriteProposals.workspaceId, input.workspaceId),
+          eq(externalWriteProposals.actorId, input.actorId),
+          eq(externalWriteProposals.connectionId, input.connectionId),
+          eq(externalWriteProposals.providerKey, input.providerKey),
+          eq(externalWriteProposals.operation, input.operation),
+          eq(externalWriteProposals.targetId, input.targetId),
+          eq(externalWriteProposals.exactPayloadHash, input.exactPayloadHash),
+          input.expectedVersion === null
+            ? isNull(externalWriteProposals.expectedVersion)
+            : eq(externalWriteProposals.expectedVersion, input.expectedVersion),
+          eq(externalWriteProposals.status, 'approved'),
+          isNull(externalWriteProposals.consumedAt),
+          lt(externalWriteProposals.confirmedAt, input.now),
+          gt(externalWriteProposals.expiresAt, input.now),
+        ),
+      )
       .returning({ id: externalWriteProposals.id })
     return rows.length === 1
   }
@@ -210,16 +256,19 @@ export class DrizzleExternalWriteApprovalStore {
     proposalId: string
     actorId: string
   }): Promise<boolean> {
-    const rows = await this.db.update(externalWriteProposals)
+    const rows = await this.db
+      .update(externalWriteProposals)
       .set({ status: 'rejected' })
-      .where(and(
-        eq(externalWriteProposals.id, input.proposalId),
-        eq(externalWriteProposals.workspaceId, input.workspaceId),
-        eq(externalWriteProposals.actorId, input.actorId),
-        isNull(externalWriteProposals.consumedAt),
-        // Only an unconsumed pending/approved proposal is revocable.
-        inArray(externalWriteProposals.status, ['prepared', 'approved']),
-      ))
+      .where(
+        and(
+          eq(externalWriteProposals.id, input.proposalId),
+          eq(externalWriteProposals.workspaceId, input.workspaceId),
+          eq(externalWriteProposals.actorId, input.actorId),
+          isNull(externalWriteProposals.consumedAt),
+          // Only an unconsumed pending/approved proposal is revocable.
+          inArray(externalWriteProposals.status, ['prepared', 'approved']),
+        ),
+      )
       .returning({ id: externalWriteProposals.id })
     return rows.length === 1
   }
@@ -232,13 +281,16 @@ export class DrizzleExternalWriteApprovalStore {
     at: string
   }): Promise<boolean> {
     if (!Number.isFinite(Date.parse(input.at))) return false
-    const rows = await this.db.update(externalWriteProposals)
+    const rows = await this.db
+      .update(externalWriteProposals)
       .set({ status: input.status, outcomeAt: input.at })
-      .where(and(
-        eq(externalWriteProposals.id, input.proposalId),
-        eq(externalWriteProposals.workspaceId, input.workspaceId),
-        eq(externalWriteProposals.status, 'claimed'),
-      ))
+      .where(
+        and(
+          eq(externalWriteProposals.id, input.proposalId),
+          eq(externalWriteProposals.workspaceId, input.workspaceId),
+          eq(externalWriteProposals.status, 'claimed'),
+        ),
+      )
       .returning({ id: externalWriteProposals.id })
     return rows.length === 1
   }

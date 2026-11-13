@@ -103,6 +103,7 @@ import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
 import { registerDirectAgencyRoutes } from './yandex-direct-agency'
+import { registerSignalSuppressionRoutes } from './signal-suppression'
 import { registerCrmActionRoutes } from './crm-actions'
 import { registerCrmImportRoutes } from './crm-import'
 import { registerMoyskladArchiveRoutes } from './moysklad-archive'
@@ -1264,6 +1265,7 @@ export function createApp(options: ApiOptions) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
   })
+  registerSignalSuppressionRoutes(app, { access, now })
   registerDirectAgencyRoutes(app, {
     runtime: options.runtime,
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,

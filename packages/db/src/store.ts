@@ -54,7 +54,22 @@ import {
   type WorkspaceRepository,
   type SealedAirtableSelection,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, max, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  max,
+  or,
+  sql,
+} from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import { inheritRegistrationTrial } from './grant-registration-trial'
 import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
@@ -369,7 +384,9 @@ function pgErrorCode(error: unknown): string | undefined {
 export class DrizzleTenantStore implements TenantStore {
   constructor(private readonly db: AeraDatabase) {}
 
-  private static selectionRow(row: typeof s.airtablePendingSelections.$inferSelect): SealedAirtableSelection {
+  private static selectionRow(
+    row: typeof s.airtablePendingSelections.$inferSelect,
+  ): SealedAirtableSelection {
     return {
       selectionHash: row.selectionHash,
       workspaceId: row.workspaceId,
@@ -389,29 +406,40 @@ export class DrizzleTenantStore implements TenantStore {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('airtable-selection-capacity'))`)
       // An expiring consent may still have a legitimate in-flight batch. Never
       // delete its ciphertext while the fenced reservation remains live.
-      await tx.delete(s.airtablePendingSelections)
-        .where(and(
-          lte(s.airtablePendingSelections.expiresAt, now.toISOString()),
-          or(
-            isNull(s.airtablePendingSelections.reservationKey),
-            lte(s.airtablePendingSelections.reservedUntil, now.toISOString()),
+      await tx
+        .delete(s.airtablePendingSelections)
+        .where(
+          and(
+            lte(s.airtablePendingSelections.expiresAt, now.toISOString()),
+            or(
+              isNull(s.airtablePendingSelections.reservationKey),
+              lte(s.airtablePendingSelections.reservedUntil, now.toISOString()),
+            ),
           ),
-        ))
+        )
       const [total] = await tx.select({ total: count() }).from(s.airtablePendingSelections)
       if ((total?.total ?? 0) >= 128) return false
-      const inserted = await tx.insert(s.airtablePendingSelections).values(row)
-        .onConflictDoNothing().returning({ selectionHash: s.airtablePendingSelections.selectionHash })
+      const inserted = await tx
+        .insert(s.airtablePendingSelections)
+        .values(row)
+        .onConflictDoNothing()
+        .returning({ selectionHash: s.airtablePendingSelections.selectionHash })
       return inserted.length === 1
     })
   }
 
   async getAirtableSelection(selectionHash: string, userId: string, now: Date) {
-    const [row] = await this.db.select().from(s.airtablePendingSelections)
-      .where(and(
-        eq(s.airtablePendingSelections.selectionHash, selectionHash),
-        eq(s.airtablePendingSelections.userId, userId),
-        gt(s.airtablePendingSelections.expiresAt, now.toISOString()),
-      )).limit(1)
+    const [row] = await this.db
+      .select()
+      .from(s.airtablePendingSelections)
+      .where(
+        and(
+          eq(s.airtablePendingSelections.selectionHash, selectionHash),
+          eq(s.airtablePendingSelections.userId, userId),
+          gt(s.airtablePendingSelections.expiresAt, now.toISOString()),
+        ),
+      )
+      .limit(1)
     return row ? DrizzleTenantStore.selectionRow(row) : null
   }
 
@@ -423,18 +451,24 @@ export class DrizzleTenantStore implements TenantStore {
     now: Date,
   ) {
     const b = s.airtablePendingSelections
-    const rows = await this.db.update(b).set({
-      sealed,
-      version: sql`${b.version} + 1`,
-      reservationKey: null,
-      reservedUntil: null,
-    }).where(and(
-      eq(b.selectionHash, selectionHash),
-      eq(b.userId, userId),
-      eq(b.version, expectedVersion),
-      gt(b.expiresAt, now.toISOString()),
-      or(isNull(b.reservationKey), lte(b.reservedUntil, now.toISOString())),
-    )).returning({ selectionHash: b.selectionHash })
+    const rows = await this.db
+      .update(b)
+      .set({
+        sealed,
+        version: sql`${b.version} + 1`,
+        reservationKey: null,
+        reservedUntil: null,
+      })
+      .where(
+        and(
+          eq(b.selectionHash, selectionHash),
+          eq(b.userId, userId),
+          eq(b.version, expectedVersion),
+          gt(b.expiresAt, now.toISOString()),
+          or(isNull(b.reservationKey), lte(b.reservedUntil, now.toISOString())),
+        ),
+      )
+      .returning({ selectionHash: b.selectionHash })
     return rows.length === 1
   }
 
@@ -446,15 +480,21 @@ export class DrizzleTenantStore implements TenantStore {
     now: Date,
   ) {
     const b = s.airtablePendingSelections
-    const [row] = await this.db.update(b).set({
-      reservationKey,
-      reservedUntil: reservedUntil.toISOString(),
-    }).where(and(
-      eq(b.selectionHash, selectionHash),
-      eq(b.userId, userId),
-      gt(b.expiresAt, now.toISOString()),
-      or(isNull(b.reservationKey), lte(b.reservedUntil, now.toISOString())),
-    )).returning()
+    const [row] = await this.db
+      .update(b)
+      .set({
+        reservationKey,
+        reservedUntil: reservedUntil.toISOString(),
+      })
+      .where(
+        and(
+          eq(b.selectionHash, selectionHash),
+          eq(b.userId, userId),
+          gt(b.expiresAt, now.toISOString()),
+          or(isNull(b.reservationKey), lte(b.reservedUntil, now.toISOString())),
+        ),
+      )
+      .returning()
     return row ? DrizzleTenantStore.selectionRow(row) : null
   }
 
@@ -466,14 +506,20 @@ export class DrizzleTenantStore implements TenantStore {
     now: Date,
   ) {
     const b = s.airtablePendingSelections
-    const rows = await this.db.update(b).set({
-      reservedUntil: sql`greatest(${b.reservedUntil}, ${reservedUntil.toISOString()}::timestamptz)`,
-    }).where(and(
-      eq(b.selectionHash, selectionHash),
-      eq(b.userId, userId),
-      eq(b.reservationKey, reservationKey),
-      gt(b.reservedUntil, now.toISOString()),
-    )).returning({ selectionHash: b.selectionHash })
+    const rows = await this.db
+      .update(b)
+      .set({
+        reservedUntil: sql`greatest(${b.reservedUntil}, ${reservedUntil.toISOString()}::timestamptz)`,
+      })
+      .where(
+        and(
+          eq(b.selectionHash, selectionHash),
+          eq(b.userId, userId),
+          eq(b.reservationKey, reservationKey),
+          gt(b.reservedUntil, now.toISOString()),
+        ),
+      )
+      .returning({ selectionHash: b.selectionHash })
     return rows.length === 1
   }
 
@@ -491,16 +537,25 @@ export class DrizzleTenantStore implements TenantStore {
       eq(b.reservationKey, reservationKey),
     )
     if (consume) {
-      const rows = await this.db.delete(b).where(scope).returning({ selectionHash: b.selectionHash })
+      const rows = await this.db
+        .delete(b)
+        .where(scope)
+        .returning({ selectionHash: b.selectionHash })
       return rows.length === 1
     }
-    const rows = await this.db.update(b).set({
-      reservationKey: null,
-      reservedUntil: null,
-      ...(progressExpiresAt && Number.isFinite(progressExpiresAt.getTime())
-        ? { expiresAt: sql`greatest(${b.expiresAt}, ${progressExpiresAt.toISOString()}::timestamptz)` }
-        : {}),
-    }).where(scope).returning({ selectionHash: b.selectionHash })
+    const rows = await this.db
+      .update(b)
+      .set({
+        reservationKey: null,
+        reservedUntil: null,
+        ...(progressExpiresAt && Number.isFinite(progressExpiresAt.getTime())
+          ? {
+              expiresAt: sql`greatest(${b.expiresAt}, ${progressExpiresAt.toISOString()}::timestamptz)`,
+            }
+          : {}),
+      })
+      .where(scope)
+      .returning({ selectionHash: b.selectionHash })
     return rows.length === 1
   }
 

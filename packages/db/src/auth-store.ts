@@ -203,11 +203,13 @@ export class DrizzleAuthStore implements AuthStore {
       const [challenge] = await tx
         .select({ userId: emailVerificationState.userId })
         .from(emailVerificationState)
-        .where(and(
-          eq(emailVerificationState.tokenHash, tokenHash),
-          gt(emailVerificationState.expiresAt, at),
-          isNull(emailVerificationState.verifiedAt),
-        ))
+        .where(
+          and(
+            eq(emailVerificationState.tokenHash, tokenHash),
+            gt(emailVerificationState.expiresAt, at),
+            isNull(emailVerificationState.verifiedAt),
+          ),
+        )
         .limit(1)
       if (!challenge) return undefined
       const [user] = await tx
@@ -219,12 +221,14 @@ export class DrizzleAuthStore implements AuthStore {
       const rows = await tx
         .update(emailVerificationState)
         .set({ verifiedAt: at, tokenHash: null, challengeCreatedAt: null, expiresAt: null })
-        .where(and(
-          eq(emailVerificationState.userId, challenge.userId),
-          eq(emailVerificationState.tokenHash, tokenHash),
-          gt(emailVerificationState.expiresAt, at),
-          isNull(emailVerificationState.verifiedAt),
-        ))
+        .where(
+          and(
+            eq(emailVerificationState.userId, challenge.userId),
+            eq(emailVerificationState.tokenHash, tokenHash),
+            gt(emailVerificationState.expiresAt, at),
+            isNull(emailVerificationState.verifiedAt),
+          ),
+        )
         .returning({ userId: emailVerificationState.userId })
       if (rows.length !== 1) return undefined
       await tx

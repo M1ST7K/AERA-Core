@@ -68,7 +68,6 @@ describe('MAX store', () => {
   })
 })
 
-
 describe('MAX durable receipt contract', () => {
   it('prevents duplicate processing and allows retry after a crash lease or a safe release', async () => {
     const store = new MemoryMaxStore()
@@ -94,7 +93,9 @@ describe('MAX PostgreSQL-compatible receipt persistence', () => {
       expect(await first.claimInboundMessage('7001', 'msg-1', at)).toBe(true)
       expect(await another.claimInboundMessage('7001', 'msg-1', at)).toBe(false)
       await first.completeInboundMessage('7001', 'msg-1', at)
-      expect(await another.claimInboundMessage('7001', 'msg-1', '2026-11-06T11:00:00.000Z')).toBe(false)
+      expect(await another.claimInboundMessage('7001', 'msg-1', '2026-11-06T11:00:00.000Z')).toBe(
+        false,
+      )
       expect(await another.claimInboundMessage('7001', 'msg-2', at)).toBe(true)
       await first.releaseInboundMessage('7001', 'msg-2')
       expect(await another.claimInboundMessage('7001', 'msg-2', at)).toBe(true)

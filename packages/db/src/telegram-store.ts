@@ -156,10 +156,9 @@ export class DrizzleTelegramStore implements TelegramStore {
       this.getAccount(input.telegramUserId),
       this.getAccountByUserId(input.userId),
     ])
-    return byTelegram?.userId === input.userId &&
-      byUser?.telegramUserId === input.telegramUserId
-      ? 'existing' as const
-      : 'conflict' as const
+    return byTelegram?.userId === input.userId && byUser?.telegramUserId === input.telegramUserId
+      ? ('existing' as const)
+      : ('conflict' as const)
   }
 
   async listAccounts() {
@@ -270,10 +269,9 @@ export class MemoryTelegramStore implements TelegramStore {
     const existing = this.accounts.get(input.telegramUserId)
     const sameUser = [...this.accounts.values()].find((row) => row.userId === input.userId)
     if (existing || sameUser) {
-      return existing?.userId === input.userId &&
-        sameUser?.telegramUserId === input.telegramUserId
-        ? 'existing' as const
-        : 'conflict' as const
+      return existing?.userId === input.userId && sameUser?.telegramUserId === input.telegramUserId
+        ? ('existing' as const)
+        : ('conflict' as const)
     }
     // All checks and the write run synchronously before the first await, matching
     // the uniqueness behavior of the production store.

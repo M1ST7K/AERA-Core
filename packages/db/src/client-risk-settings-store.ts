@@ -37,15 +37,14 @@ export class DrizzleClientRiskSettingsStore implements ClientRiskSettingsStore {
 
   async set(workspaceId: string, rules: Partial<ClientRiskRules> | null) {
     if (rules === null) {
-      await this.db.delete(clientRiskSettings).where(eq(clientRiskSettings.workspaceId, workspaceId))
+      await this.db
+        .delete(clientRiskSettings)
+        .where(eq(clientRiskSettings.workspaceId, workspaceId))
       return
     }
-    await this.db
-      .insert(clientRiskSettings)
-      .values({ workspaceId, rules })
-      .onConflictDoUpdate({
-        target: clientRiskSettings.workspaceId,
-        set: { rules },
-      })
+    await this.db.insert(clientRiskSettings).values({ workspaceId, rules }).onConflictDoUpdate({
+      target: clientRiskSettings.workspaceId,
+      set: { rules },
+    })
   }
 }

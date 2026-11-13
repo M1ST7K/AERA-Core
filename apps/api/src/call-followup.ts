@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type { CrmStore, MaxStore } from '@aera/db'
+import { loadSuppressionMatcher } from './signal-suppression'
 import {
   CALL_FOLLOWUP_LIMITS,
   CALL_LOSS_LIMITS,
@@ -653,7 +654,10 @@ export function callFollowupTelegramAlerts(crm: CrmStore, now: () => Date = () =
   }): Promise<ReadonlyArray<ExtraAlert>> => {
     if (!workspaceRoleHasPermission(input.role, 'sales.read')) return []
     const at = now()
-    const items = await loadCallsWithoutDeal(input.repo, crm, at)
+    const suppression = await loadSuppressionMatcher(input.repo, at)
+    const items = (await loadCallsWithoutDeal(input.repo, crm, at)).filter(
+      (item) => !suppression.isKeySuppressed(callAlertKey(item.phoneKey)),
+    )
     if (items.length === 0) return []
     const loss = await loadCallLoss(input.repo, items, at).catch(() => null)
     const keyed = items.map((item) => ({ key: callAlertKey(item.phoneKey), item }))
@@ -815,7 +819,10 @@ export function startMaxCallFollowupScheduler(
           const repo = await options.tenantStore.forWorkspace(account.workspaceId)
           const workspace = await repo.getWorkspace()
           if ((workspace.status ?? 'active') !== 'active') continue
-          const items = await loadCallsWithoutDeal(repo, options.crm, at)
+          const suppression = await loadSuppressionMatcher(repo, at)
+          const items = (await loadCallsWithoutDeal(repo, options.crm, at)).filter(
+            (item) => !suppression.isKeySuppressed(callAlertKey(item.phoneKey)),
+          )
           const current = items.map((item) => callAlertKey(item.phoneKey))
           const known = new Set(account.lastAlertFingerprint?.split('|').filter(Boolean) ?? [])
           const freshKeys = new Set(current.filter((key) => !known.has(key)))

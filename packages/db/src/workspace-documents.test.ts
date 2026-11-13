@@ -53,9 +53,7 @@ describe('workspace documents store parity (migration 0103)', () => {
       })
       expect(await a.listWorkspaceDocuments('call_script')).toEqual([])
       expect(await b.listWorkspaceDocuments('signal_suppression')).toEqual([])
-      await expect(
-        b.putWorkspaceDocument({ ...got!, workspaceId: 'ws_doc_a' }),
-      ).rejects.toThrow()
+      await expect(b.putWorkspaceDocument({ ...got!, workspaceId: 'ws_doc_a' })).rejects.toThrow()
       expect(await a.deleteWorkspaceDocument('signal_suppression', 's1')).toBe(true)
       expect(await a.deleteWorkspaceDocument('signal_suppression', 's1')).toBe(false)
     }

@@ -1,4 +1,12 @@
-import { boolean, index, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import {
+  boolean,
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core'
 import { users, workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -63,7 +71,9 @@ export const maxInboundReceipts = pgTable(
   {
     chatId: text('chat_id').notNull(),
     messageId: text('message_id').notNull(),
-    state: text('state', { enum: ['processing', 'done'] }).notNull().default('processing'),
+    state: text('state', { enum: ['processing', 'done'] })
+      .notNull()
+      .default('processing'),
     leaseUntil: tstz('lease_until').notNull(),
     createdAt: tstz('created_at').notNull(),
   },

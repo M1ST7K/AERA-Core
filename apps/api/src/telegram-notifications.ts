@@ -4,6 +4,7 @@ import { dealCycleDigest } from './deal-cycle'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { TelegramRuntimeConfig } from './telegram'
+import { loadSuppressionMatcher } from './signal-suppression'
 import {
   BUSINESS_SIGNALS,
   signalAlertKey,
@@ -215,8 +216,9 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
           })
 
           if (account.criticalAlertsEnabled) {
+            const suppression = await loadSuppressionMatcher(repo, at)
             const issues = await repo.listDataQualityIssues()
-            const dataKeys = [
+            const allDataKeys = [
               ...issues
                 .filter((issue) => issue.severity === 'critical' || issue.severity === 'high')
                 .map((issue) => `issue:${issue.id}`),
@@ -226,13 +228,17 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 )
                 .map((connection) => `connection:${connection.id}:${connection.health.status}`),
             ]
+            const dataKeys = allDataKeys.filter((key) => !suppression.isKeySuppressed(key))
             // Rolling-window signals are keyed by local day; mature-period reconciliation and
             // CAC-plan signals use stable period-scoped ids through signalAlertKey().
-            const signals = analysis.insights.filter(
-              (insight) => insight.severity === 'critical' && BUSINESS_SIGNALS.has(insight.type),
-            )
-            const signalKey = (insight: (typeof signals)[number]) =>
+            const signalKey = (insight: (typeof analysis.insights)[number]) =>
               signalAlertKey(insight, local.date)
+            const signals = analysis.insights.filter(
+              (insight) =>
+                insight.severity === 'critical' &&
+                BUSINESS_SIGNALS.has(insight.type) &&
+                !suppression.isKeySuppressed(signalKey(insight)),
+            )
             const input = {
               repo,
               workspace,
@@ -245,6 +251,11 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               ...((await options.extraAlerts?.(input)) ?? []),
               ...((await configuredExtraAlerts?.(input)) ?? []),
             ]
+              .map((extra) => ({
+                ...extra,
+                keys: extra.keys.filter((key) => !suppression.isKeySuppressed(key)),
+              }))
+              .filter((extra) => extra.keys.length > 0)
             const extraKeys = extras.flatMap((extra) => extra.keys)
             const stored = splitFingerprint(state.lastAlertFingerprint, workspace.id)
             const known = stored.mine

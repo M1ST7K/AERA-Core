@@ -130,6 +130,14 @@ export const AUDIT_ACTIONS = [
   'crm_action_previewed',
   'crm_action_rejected',
   'crm_action_executed',
+  // Feature list 13.11: suppressions, plan import, call scripts, follow-ups, bot setup, portfolios.
+  'signal_suppression_changed',
+  'sales_plan_imported',
+  'call_script_changed',
+  'followup_created',
+  'bot_setup_applied',
+  'portfolio_changed',
+  'stage_interval_metric_changed',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 
