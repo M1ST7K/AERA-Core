@@ -35,7 +35,13 @@ export type MoyskladInstallation = Readonly<{
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const TOKEN = /^[\x21-\x7e]{1,4096}$/
-const REMAP_RESOURCE = 'https://api.moysklad.ru/api/remap/1.2'
+// Both are first-party JSON API 1.2 resources; published Vendor descriptors
+// may use online.moysklad.ru while the JSON API client uses api.moysklad.ru.
+// Never accept a redirect, arbitrary host, query or a different API version.
+const REMAP_RESOURCES = new Set([
+  'https://api.moysklad.ru/api/remap/1.2',
+  'https://online.moysklad.ru/api/remap/1.2',
+])
 
 function invalid(): never {
   // Never print a vendor callback or any access token.
@@ -113,7 +119,7 @@ export function parseMoyskladVendorLifecycle(
         const token = grant?.['access_token']
         const scope = grant?.['scope']
         if (
-          grant?.['resource'] !== REMAP_RESOURCE ||
+          typeof grant?.['resource'] !== 'string' || !REMAP_RESOURCES.has(grant['resource']) ||
           !Array.isArray(scope) || scope.length !== 1 || scope[0] !== 'custom' ||
           !isReadOnlyPermissions(grant?.['permissions']) ||
           typeof token !== 'string' || !TOKEN.test(token)
