@@ -31,10 +31,17 @@ export class WazzupLabelContactSnapshot {
     return Buffer.from(JSON.stringify([COLLECTION, workspaceId, id]), 'utf8')
   }
 
-  private seal(workspaceId: string, contact: WazzupContact): string {
+  private storageId(workspaceId: string, generation: string, providerId: string): string {
+    // A contact identifier is personal data and is NEVER a plaintext document key.
+    return createHmac('sha256', this.key)
+      .update(JSON.stringify([COLLECTION, workspaceId, generation, providerId]))
+      .digest('hex')
+  }
+
+  private seal(workspaceId: string, documentId: string, contact: WazzupContact): string {
     const nonce = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', this.key, nonce)
-    cipher.setAAD(this.associated(workspaceId, contact.id))
+    cipher.setAAD(this.associated(workspaceId, documentId))
     const encrypted = Buffer.concat([
       cipher.update(JSON.stringify(contact), 'utf8'),
       cipher.final(),
@@ -60,7 +67,8 @@ export class WazzupLabelContactSnapshot {
       decipher.final(),
     ]).toString('utf8'))
     if (!contact || typeof contact !== 'object' ||
-        (contact as { id?: unknown }).id !== id)
+        typeof (contact as { id?: unknown }).id !== 'string' ||
+        !(contact as { id: string }).id)
       throw new Error('WAZZUP_CONTACT_ENVELOPE_INVALID')
     return contact as WazzupContact
   }
@@ -74,20 +82,32 @@ export class WazzupLabelContactSnapshot {
       throw new Error('WAZZUP_CONTACT_SNAPSHOT_INVALID')
     const workspaceId = repo.workspaceId
     const old = await this.manifest(repo)
-    const ids = contacts.map((contact) => contact.id)
-    if (ids.some((id) => !id || id.length > 256) ||
-        new Set(ids).size !== ids.length)
+    const providerIds = contacts.map((contact) => contact.id)
+    if (providerIds.some((id) => !id || id.length > 256) ||
+        new Set(providerIds).size !== providerIds.length)
       throw new Error('WAZZUP_CONTACT_SNAPSHOT_INVALID')
+    const generation = randomBytes(16).toString('hex')
+    const ids = providerIds.map((id) => this.storageId(workspaceId, generation, id))
     const stamp = at.toISOString()
-    for (const contact of contacts) {
-      await repo.putWorkspaceDocument({
-        workspaceId,
-        collection: COLLECTION,
-        id: contact.id,
-        doc: { ciphertext: this.seal(workspaceId, contact) },
-        createdAt: stamp,
-        updatedAt: stamp,
-      })
+    const written: string[] = []
+    try {
+      for (let index = 0; index < contacts.length; index++) {
+        const contact = contacts[index]!
+        const documentId = ids[index]!
+        await repo.putWorkspaceDocument({
+          workspaceId,
+          collection: COLLECTION,
+          id: documentId,
+          doc: { ciphertext: this.seal(workspaceId, documentId, contact) },
+          createdAt: stamp,
+          updatedAt: stamp,
+        })
+        written.push(documentId)
+      }
+    } catch {
+      // A partial snapshot must not overwrite the previous published generation.
+      for (const id of written) await repo.deleteWorkspaceDocument(COLLECTION, id).catch(() => false)
+      throw new Error('WAZZUP_CONTACT_SNAPSHOT_FAILED')
     }
     // This single tenant-scoped write is the authorization boundary for reads:
     // an incomplete attempt never becomes the published manifest.
@@ -100,8 +120,7 @@ export class WazzupLabelContactSnapshot {
       updatedAt: stamp,
     })
     for (const obsolete of old?.ids ?? []) {
-      if (!ids.includes(obsolete))
-        await repo.deleteWorkspaceDocument(COLLECTION, obsolete)
+      await repo.deleteWorkspaceDocument(COLLECTION, obsolete)
     }
     return { count: ids.length, syncAt: stamp }
   }
@@ -113,7 +132,7 @@ export class WazzupLabelContactSnapshot {
     if (!doc) return null
     if (!Array.isArray(ids) ||
         ids.length > MAX_DOCUMENTS ||
-        ids.some((id) => typeof id !== 'string' || id.length > 256) ||
+        ids.some((id) => typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) ||
         new Set(ids).size !== ids.length ||
         typeof syncAt !== 'string' || !Number.isFinite(Date.parse(syncAt)))
       throw new Error('WAZZUP_CONTACT_MANIFEST_INVALID')
