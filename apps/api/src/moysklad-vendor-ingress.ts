@@ -107,10 +107,12 @@ export function registerMoyskladVendorIngress(
         // The official Vendor protocol retries DELETE after a lost response.
         // Never resurrect or re-bind an absent/revoked account; a new valid,
         // uniquely signed DELETE is a safe no-op returning 204.
-        if (event.action === 'uninstall' &&
-            (!previous || previous.phase === 'UNINSTALLED')) return 'Uninstalled'
-        if (event.action === 'suspend' &&
-            (!previous || previous.phase === 'SUSPENDED' || previous.phase === 'UNINSTALLED'))
+        if (event.action === 'uninstall' && (!previous || previous.phase === 'UNINSTALLED'))
+          return 'Uninstalled'
+        if (
+          event.action === 'suspend' &&
+          (!previous || previous.phase === 'SUSPENDED' || previous.phase === 'UNINSTALLED')
+        )
           return previous?.phase === 'UNINSTALLED' ? 'Uninstalled' : 'Suspended'
         const state = nextMoyskladInstallation(previous, event)
         await tx.write(state, event.accessTokens)
