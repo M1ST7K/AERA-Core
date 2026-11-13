@@ -372,9 +372,11 @@ describe(
       const dry = await call<{ created: { contact: number; company: number }; dryRun: boolean }>(
         'POST',
         w('/records/contacts/import'),
-        { ...body, dryRun: true },
+        // No mapping: columns are recognised by their Russian headers.
+        { format: body.format, contentBase64: body.contentBase64, dryRun: true },
       )
       expect(dry.status).toBe(200)
+      expect((dry.body as unknown as { mapping: unknown }).mapping).toEqual(body.mapping)
       expect(dry.body.created).toMatchObject({ contact: 1000, company: 10 })
       const empty = await call<{ items: unknown[] }>('GET', w('/records/contacts?q=import.example'))
       expect(empty.body.items).toHaveLength(0)

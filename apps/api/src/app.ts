@@ -453,6 +453,17 @@ export function createApp(options: ApiOptions) {
   )
   app.use('*', async (c, next) => {
     if (c.req.method === 'POST' && /\/(imports|attachments)$/.test(c.req.path)) return next()
+    // A CRM file import carries the file as base64 (up to 5 000 rows); the route sets its own limit.
+    if (
+      c.req.method === 'POST' &&
+      /\/records\/(contacts|companies|deals)\/import$/.test(c.req.path)
+    )
+      return bodyLimit({
+        maxSize: 6 * 1024 * 1024,
+        onError: () => {
+          throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge')
+        },
+      })(c, next)
     return bodyLimit({
       maxSize:
         c.req.method === 'POST' && /\/ask-aera\/voice\/transcribe$/.test(c.req.path)

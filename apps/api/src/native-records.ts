@@ -659,13 +659,17 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
           undefined,
           'imports.create',
         )
-      const rows = importRows(object, body)
-      return run(
+      const file = importRows(object, body)
+      const response = await run(
         c,
         'records.write',
-        { type: 'import', object, rows, dryRun },
+        { type: 'import', object, rows: file.rows, dryRun },
         { idempotent: !dryRun, body },
       )
+      if (!dryRun) return response
+      // The preview also says which column went where, so the owner can correct the mapping.
+      const preview = (await response.json()) as Record<string, unknown>
+      return c.json({ ...preview, headers: file.headers, mapping: file.mapping }, 200)
     })
   }
 
@@ -999,10 +1003,52 @@ async function optionalBody(c: Context<Env>) {
 export type { NativeRelated }
 
 /** The file's rows mapped to import fields; a readable 400 for anything the importer cannot use. */
+const IMPORT_HEADER_HINTS: Record<string, string[]> = {
+  displayName: ['имя', 'фио', 'полное имя', 'контакт', 'name', 'full name'],
+  email: ['email', 'e-mail', 'эл. почта', 'почта', 'рабочий email'],
+  phone: ['телефон', 'рабочий телефон', 'мобильный телефон', 'phone', 'mobile'],
+  company: ['компания', 'название компании', 'организация', 'company'],
+  tags: ['теги', 'тег', 'tags'],
+  name: ['название сделки', 'сделка', 'название', 'наименование', 'name', 'deal'],
+  domain: ['сайт', 'домен', 'web', 'website', 'domain'],
+  amount: ['бюджет', 'сумма', 'стоимость', 'amount', 'budget'],
+  currency: ['валюта', 'currency'],
+  pipeline: ['воронка', 'направление', 'pipeline'],
+  stage: ['этап', 'этап сделки', 'статус', 'стадия', 'stage', 'status'],
+  source: ['источник', 'источник сделки', 'utm_source', 'source'],
+  contact: ['основной контакт', 'контакт', 'contact'],
+  closeDate: ['дата закрытия', 'закрыта', 'close date'],
+}
+
+/** Column guesses by header name (amoCRM and Битрикс24 export headers in Russian). */
+function guessMapping(object: 'contact' | 'company' | 'deal', headers: string[]) {
+  const fields: string[] = [...NATIVE_IMPORT_FIELDS[object]]
+  const hints = (field: string) =>
+    object === 'company' && field === 'name'
+      ? ['название', 'компания', 'наименование', 'name', 'company']
+      : (IMPORT_HEADER_HINTS[field] ?? [])
+  const taken = new Set<string>()
+  const mapping: Record<string, string> = {}
+  for (const exact of [true, false])
+    for (const field of fields) {
+      if (mapping[field]) continue
+      const header = headers.find((candidate) => {
+        if (taken.has(candidate)) return false
+        const lower = candidate.trim().toLowerCase()
+        return hints(field).some((hint) => (exact ? lower === hint : lower.includes(hint)))
+      })
+      if (header) {
+        mapping[field] = header
+        taken.add(header)
+      }
+    }
+  return mapping
+}
+
 function importRows(
   object: 'contact' | 'company' | 'deal',
   body: Record<string, unknown>,
-): Array<Record<string, string>> {
+): { rows: Array<Record<string, string>>; headers: string[]; mapping: Record<string, string> } {
   const invalid = (field: string, code = 'INVALID') =>
     new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [field]: code })
   const format = body.format
@@ -1014,32 +1060,37 @@ function importRows(
     throw invalid('contentBase64')
   }
   if (isLegacyXls(bytes)) throw invalid('format', 'XLS_UNSUPPORTED')
-  const mapping: Record<string, string> = {}
-  const allowed = new Set<string>(NATIVE_IMPORT_FIELDS[object])
-  if (!body.mapping || typeof body.mapping !== 'object' || Array.isArray(body.mapping))
-    throw invalid('mapping')
-  for (const [field, header] of Object.entries(body.mapping as Record<string, unknown>)) {
-    if (typeof header !== 'string' || !header.trim()) continue
-    if (!allowed.has(field) && !/^prop:[a-z][a-z0-9_]{0,63}$/.test(field))
-      throw invalid(`mapping.${field}`, 'UNKNOWN_FIELD')
-    mapping[field] = header
-  }
-  const key = object === 'contact' ? null : 'name'
-  if (key && !mapping[key]) throw invalid(`mapping.${key}`, 'REQUIRED')
-  if (object === 'contact' && !mapping.displayName && !mapping.email && !mapping.phone)
-    throw invalid('mapping.displayName', 'REQUIRED')
   let table
   try {
     table = format === 'xlsx' ? parseXlsx(bytes) : parseCsv(decodeText(bytes))
   } catch (error) {
     throw invalid('contentBase64', error instanceof Error ? error.message : 'FILE_UNREADABLE')
   }
+  let mapping: Record<string, string> = {}
+  const allowed = new Set<string>(NATIVE_IMPORT_FIELDS[object])
+  if (
+    body.mapping !== undefined &&
+    body.mapping !== null &&
+    (typeof body.mapping !== 'object' || Array.isArray(body.mapping))
+  )
+    throw invalid('mapping')
+  for (const [field, header] of Object.entries((body.mapping ?? {}) as Record<string, unknown>)) {
+    if (typeof header !== 'string' || !header.trim()) continue
+    if (!allowed.has(field) && !/^prop:[a-z][a-z0-9_]{0,63}$/.test(field))
+      throw invalid(`mapping.${field}`, 'UNKNOWN_FIELD')
+    mapping[field] = header
+  }
+  if (Object.keys(mapping).length === 0) mapping = guessMapping(object, table.headers)
+  const key = object === 'contact' ? null : 'name'
+  if (key && !mapping[key]) throw invalid(`mapping.${key}`, 'REQUIRED')
+  if (object === 'contact' && !mapping.displayName && !mapping.email && !mapping.phone)
+    throw invalid('mapping.displayName', 'REQUIRED')
   for (const header of Object.values(mapping))
     if (!table.headers.includes(header)) throw invalid('mapping', 'HEADER_NOT_FOUND')
   const rows = mapRows(table, mapping)
   if (rows.length === 0) throw invalid('contentBase64', 'EMPTY')
   if (rows.length > NATIVE_IMPORT_ROW_LIMIT) throw invalid('contentBase64', 'TOO_MANY_ROWS')
-  return rows
+  return { rows, headers: table.headers, mapping }
 }
 
 /** UTF-8 when the file is valid UTF-8, otherwise Windows-1251 (amoCRM and 1С exports). */
