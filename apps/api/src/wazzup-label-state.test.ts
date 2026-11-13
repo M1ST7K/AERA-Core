@@ -28,9 +28,12 @@ function store() {
   const consumed = new Map<string, string>()
   const repo: WazzupLabelStateReplayStore = {
     async consumeOAuthState(input) {
-      if (input.provider !== 'wazzup-label' ||
-          input.userId !== owner ||
-          consumed.has(input.nonceHash)) return false
+      if (
+        input.provider !== 'wazzup-label' ||
+        input.userId !== owner ||
+        consumed.has(input.nonceHash)
+      )
+        return false
       consumed.set(input.nonceHash, input.expiresAt)
       return true
     },
@@ -70,19 +73,29 @@ describe('Wazzup Label encrypted OAuth state / PKCE / durable replay', () => {
       n: grant.nonce,
       exp: now.getTime() + 10 * 60_000,
     })
-    expect(() => verifyWazzupLabelGrant(grant.state, secret, 'usr_intruder', grant.nonce, now))
-      .toThrow(WazzupLabelStateError)
-    expect(() => verifyWazzupLabelGrant(grant.state, secret, owner, 'x'.repeat(43), now))
-      .toThrow(WazzupLabelStateError)
-    expect(() => verifyWazzupLabelGrant(grant.state, 'different-32-byte-server-secret-for-test', owner, grant.nonce, now))
-      .toThrow(WazzupLabelStateError)
+    expect(() =>
+      verifyWazzupLabelGrant(grant.state, secret, 'usr_intruder', grant.nonce, now),
+    ).toThrow(WazzupLabelStateError)
+    expect(() => verifyWazzupLabelGrant(grant.state, secret, owner, 'x'.repeat(43), now)).toThrow(
+      WazzupLabelStateError,
+    )
+    expect(() =>
+      verifyWazzupLabelGrant(
+        grant.state,
+        'different-32-byte-server-secret-for-test',
+        owner,
+        grant.nonce,
+        now,
+      ),
+    ).toThrow(WazzupLabelStateError)
   })
 
   it('fails closed on expiry, malformed/tampered state, missing nonce and wrong provider domain', () => {
     const grant = started()
     const expired = new Date(now.getTime() + 10 * 60_000)
-    expect(() => verifyWazzupLabelGrant(grant.state, secret, owner, grant.nonce, expired))
-      .toThrow(WazzupLabelStateError)
+    expect(() => verifyWazzupLabelGrant(grant.state, secret, owner, grant.nonce, expired)).toThrow(
+      WazzupLabelStateError,
+    )
     for (const changed of [
       grant.state + '.extra',
       grant.state.replace(/^wz1/, 'legacy'),
@@ -91,11 +104,13 @@ describe('Wazzup Label encrypted OAuth state / PKCE / durable replay', () => {
       'wz1.AA.AA.AA',
       'a'.repeat(1025),
     ]) {
-      expect(() => verifyWazzupLabelGrant(changed, secret, owner, grant.nonce, now))
-        .toThrow(WazzupLabelStateError)
+      expect(() => verifyWazzupLabelGrant(changed, secret, owner, grant.nonce, now)).toThrow(
+        WazzupLabelStateError,
+      )
     }
-    expect(() => verifyWazzupLabelGrant(grant.state, secret, owner, '', now))
-      .toThrow(WazzupLabelStateError)
+    expect(() => verifyWazzupLabelGrant(grant.state, secret, owner, '', now)).toThrow(
+      WazzupLabelStateError,
+    )
   })
 
   it('consumes state once in the existing workspace repository without storing plaintext', async () => {
@@ -108,8 +123,7 @@ describe('Wazzup Label encrypted OAuth state / PKCE / durable replay', () => {
     expect(nonceHash).toMatch(/^[a-f0-9]{64}$/)
     expect(nonceHash).not.toContain(grant.nonce)
     expect(JSON.stringify([...consumed])).not.toContain(grant.state)
-    await expect(consumeWazzupLabelGrant(state, repo, now))
-      .rejects.toThrow(WazzupLabelStateError)
+    await expect(consumeWazzupLabelGrant(state, repo, now)).rejects.toThrow(WazzupLabelStateError)
   })
 
   it('rejects concurrent replay and does not consume expired state', async () => {
@@ -124,17 +138,21 @@ describe('Wazzup Label encrypted OAuth state / PKCE / durable replay', () => {
     expect(outcomes.filter((x) => x.status === 'rejected')).toHaveLength(1)
     expect(consumed.size).toBe(1)
     const fresh = store()
-    await expect(consumeWazzupLabelGrant(state, fresh.repo, new Date(now.getTime() + 10 * 60_000)))
-      .rejects.toThrow(WazzupLabelStateError)
+    await expect(
+      consumeWazzupLabelGrant(state, fresh.repo, new Date(now.getTime() + 10 * 60_000)),
+    ).rejects.toThrow(WazzupLabelStateError)
     expect(fresh.consumed.size).toBe(0)
   })
 
   it('rejects invalid initial owner and workspace before constructing an OAuth link', () => {
-    expect(() => startWazzupLabelGrant(config, secret, '!', owner, now))
-      .toThrow(WazzupLabelStateError)
-    expect(() => startWazzupLabelGrant(config, secret, workspace, '!', now))
-      .toThrow(WazzupLabelStateError)
-    expect(() => startWazzupLabelGrant(config, 'short', workspace, owner, now))
-      .toThrow(WazzupLabelStateError)
+    expect(() => startWazzupLabelGrant(config, secret, '!', owner, now)).toThrow(
+      WazzupLabelStateError,
+    )
+    expect(() => startWazzupLabelGrant(config, secret, workspace, '!', now)).toThrow(
+      WazzupLabelStateError,
+    )
+    expect(() => startWazzupLabelGrant(config, 'short', workspace, owner, now)).toThrow(
+      WazzupLabelStateError,
+    )
   })
 })
