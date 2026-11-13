@@ -60,6 +60,23 @@ describe('work API', () => {
     expect(((await list.json()) as { total: number }).total).toBe(1)
   })
 
+  it('gives a task without an owner to its author, and keeps an explicit null unassigned', async () => {
+    const create = (body: Record<string, unknown>, idem: string) =>
+      app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/tasks`, {
+        method: 'POST',
+        headers: { ...headers(), 'idempotency-key': idem },
+        body: JSON.stringify(body),
+      })
+    const mine = (await (await create({ title: 'Перезвонить' }, 'owner-default-0001')).json()) as {
+      task: { ownerId: string | null }
+    }
+    expect(mine.task.ownerId).toEqual(expect.any(String))
+    const open = (await (
+      await create({ title: 'Кто-нибудь', ownerId: null }, 'owner-default-0002')
+    ).json()) as { task: { ownerId: string | null } }
+    expect(open.task.ownerId).toBeNull()
+  })
+
   it('rejects legacy xls with a stored machine-readable error', async () => {
     const bytes = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0, 0])
     const response = await app.request(`/v1/workspaces/${DEMO_WORKSPACE_ID}/imports`, {

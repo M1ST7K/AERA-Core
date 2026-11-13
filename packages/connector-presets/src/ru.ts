@@ -421,8 +421,8 @@ const moysklad: ApiPreset = {
   method: 'api',
   docsUrl: 'https://dev.moysklad.ru/doc/api/remap/1.2/',
   reads: L(
-    'Заказы, поступления денег, розничные продажи и возвраты, контрагенты, товары, модификации, услуги, комплекты и склады. Остатки, позиции документов и остальные сущности требуют отдельного полного read-контракта.',
-    'Orders, incoming payments, retail sales and returns, counterparties, products, variants, services, bundles and stores. Stock and full document lines require a separate complete read contract.',
+    'Заказы с позициями, поступления денег, розничные продажи и возвраты, контрагенты, товары и остатки, модификации, услуги, комплекты и склады.',
+    'Orders with their lines, incoming payments, retail sales and returns, counterparties, products and stock, variants, services, bundles and stores.',
   ),
   fields: [
     secret(
