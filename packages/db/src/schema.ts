@@ -1875,7 +1875,9 @@ export const airtablePendingSelections = pgTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    sealed: jsonb('sealed_payload').notNull().$type<import('@aera/ingestion').StoredConnectorCredential>(),
+    sealed: jsonb('sealed_payload')
+      .notNull()
+      .$type<import('@aera/ingestion').StoredConnectorCredential>(),
     version: integer('version').notNull().default(1),
     expiresAt: tstz('expires_at').notNull(),
     createdAt: tstz('created_at').notNull(),
@@ -1884,10 +1886,7 @@ export const airtablePendingSelections = pgTable(
   },
   (t) => [
     index('airtable_pending_selections_expires_idx').on(t.expiresAt),
-    check(
-      'airtable_pending_selections_hash',
-      sql`${t.selectionHash} ~ '^[a-f0-9]{64}$'`,
-    ),
+    check('airtable_pending_selections_hash', sql`${t.selectionHash} ~ '^[a-f0-9]{64}$'`),
     check(
       'airtable_pending_selections_lease_pair',
       sql`(${t.reservationKey} IS NULL AND ${t.reservedUntil} IS NULL) OR (${t.reservationKey} IS NOT NULL AND ${t.reservedUntil} IS NOT NULL)`,
@@ -2080,9 +2079,11 @@ export const askFieldReadConsents = pgTable(
   'ask_field_read_consents',
   {
     workspaceId: text('workspace_id')
-      .notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
     connectionId: text('connection_id')
-      .notNull().references(() => connections.id, { onDelete: 'cascade' }),
+      .notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
     canonicalType: text('canonical_type').notNull(),
     purpose: text('purpose').notNull(),
     fields: jsonb('fields').$type<string[]>().notNull(),
@@ -2096,8 +2097,7 @@ export const askFieldReadConsents = pgTable(
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.connectionId, t.canonicalType, t.purpose] }),
     index('ask_field_read_consents_expiry_idx').on(t.expiresAt),
-    check('ask_field_read_consents_first_party_only',
-      sql`${t.purpose} = 'first_party_answer'`),
+    check('ask_field_read_consents_first_party_only', sql`${t.purpose} = 'first_party_answer'`),
   ],
 )
 
@@ -2115,9 +2115,11 @@ export const askSourceNativeConsents = pgTable(
   'ask_source_native_consents',
   {
     workspaceId: text('workspace_id')
-      .notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
     connectionId: text('connection_id')
-      .notNull().references(() => connections.id, { onDelete: 'cascade' }),
+      .notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
     resourceKey: text('resource_key').notNull(),
     purpose: text('purpose').notNull(),
     fields: jsonb('fields').$type<string[]>().notNull(),
@@ -2132,8 +2134,7 @@ export const askSourceNativeConsents = pgTable(
   (t) => [
     primaryKey({ columns: [t.workspaceId, t.connectionId, t.resourceKey, t.purpose] }),
     index('ask_source_native_expiry_idx').on(t.expiresAt),
-    check('ask_source_native_first_party_only',
-      sql`${t.purpose} = 'first_party_answer'`),
+    check('ask_source_native_first_party_only', sql`${t.purpose} = 'first_party_answer'`),
   ],
 )
 
@@ -2141,9 +2142,11 @@ export const askMoyskladNativeConsents = pgTable(
   'ask_moysklad_native_consents',
   {
     workspaceId: text('workspace_id')
-      .notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
     connectionId: text('connection_id')
-      .notNull().references(() => connections.id, { onDelete: 'cascade' }),
+      .notNull()
+      .references(() => connections.id, { onDelete: 'cascade' }),
     collection: text('collection').notNull(),
     purpose: text('purpose').notNull(),
     fields: jsonb('fields').$type<string[]>().notNull(),
