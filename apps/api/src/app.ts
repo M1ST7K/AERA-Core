@@ -106,6 +106,7 @@ import { registerDirectAgencyRoutes } from './yandex-direct-agency'
 import { registerSignalSuppressionRoutes } from './signal-suppression'
 import { registerAuditLogRoutes } from './audit-log'
 import { registerMediaPlanRoutes } from './media-plan'
+import { registerCallScriptRoutes } from './call-script'
 import { registerCrmActionRoutes } from './crm-actions'
 import { registerCrmImportRoutes } from './crm-import'
 import { registerMoyskladArchiveRoutes } from './moysklad-archive'
@@ -1270,6 +1271,7 @@ export function createApp(options: ApiOptions) {
   registerSignalSuppressionRoutes(app, { access, now })
   registerAuditLogRoutes(app, { access })
   registerMediaPlanRoutes(app, { access, now })
+  registerCallScriptRoutes(app, { access, now })
   registerDirectAgencyRoutes(app, {
     runtime: options.runtime,
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,

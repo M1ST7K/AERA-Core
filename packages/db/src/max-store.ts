@@ -63,10 +63,7 @@ export class MemoryMaxStore implements MaxStore {
     const key = `${chatId}:${messageId}`
     const existing = this.inbound.get(key)
     if (existing && (existing.state === 'done' || existing.leaseUntil >= at)) return false
-    this.inbound.set(key, {
-      state: 'processing',
-      leaseUntil: new Date(new Date(at).getTime() + 90_000).toISOString(),
-    })
+    this.inbound.set(key, { state: 'processing', leaseUntil: new Date(new Date(at).getTime() + 90_000).toISOString() })
     return true
   }
 
@@ -154,34 +151,21 @@ export class DrizzleMaxStore implements MaxStore {
         target: [maxInboundReceipts.chatId, maxInboundReceipts.messageId],
         set: { state: 'processing', leaseUntil },
         // and() of two defined conditions is never undefined; setWhere needs SQL (exactOptionalPropertyTypes).
-        setWhere: and(
-          eq(maxInboundReceipts.state, 'processing'),
-          lt(maxInboundReceipts.leaseUntil, at),
-        ) as SQL,
+        setWhere: and(eq(maxInboundReceipts.state, 'processing'), lt(maxInboundReceipts.leaseUntil, at)) as SQL,
       })
       .returning({ chatId: maxInboundReceipts.chatId })
     return rows.length === 1
   }
 
   async completeInboundMessage(chatId: string, messageId: string, at: string): Promise<void> {
-    await this.db
-      .update(maxInboundReceipts)
+    await this.db.update(maxInboundReceipts)
       .set({ state: 'done', leaseUntil: at })
-      .where(
-        and(eq(maxInboundReceipts.chatId, chatId), eq(maxInboundReceipts.messageId, messageId)),
-      )
+      .where(and(eq(maxInboundReceipts.chatId, chatId), eq(maxInboundReceipts.messageId, messageId)))
   }
 
   async releaseInboundMessage(chatId: string, messageId: string): Promise<void> {
-    await this.db
-      .delete(maxInboundReceipts)
-      .where(
-        and(
-          eq(maxInboundReceipts.chatId, chatId),
-          eq(maxInboundReceipts.messageId, messageId),
-          eq(maxInboundReceipts.state, 'processing'),
-        ),
-      )
+    await this.db.delete(maxInboundReceipts)
+      .where(and(eq(maxInboundReceipts.chatId, chatId), eq(maxInboundReceipts.messageId, messageId), eq(maxInboundReceipts.state, 'processing')))
   }
 
   async insertGrant(grant: MaxLinkGrant): Promise<void> {

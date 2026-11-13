@@ -776,11 +776,9 @@ export class MemoryTenantStore implements TenantStore {
     for (const [key, value] of this.airtableSelections)
       if (
         Date.parse(value.expiresAt) <= now.getTime() &&
-        (!value.reservationKey ||
-          !value.reservedUntil ||
+        (!value.reservationKey || !value.reservedUntil ||
           Date.parse(value.reservedUntil) <= now.getTime())
-      )
-        this.airtableSelections.delete(key)
+      ) this.airtableSelections.delete(key)
     if (this.airtableSelections.size >= 128 || this.airtableSelections.has(row.selectionHash))
       return false
     this.airtableSelections.set(row.selectionHash, clone(row))
@@ -804,14 +802,10 @@ export class MemoryTenantStore implements TenantStore {
     // No await between the current version read and mutation. Otherwise two
     // concurrent Memory callers could both pass CAS and lose metadata.
     const row = this.airtableSelections.get(selectionHash)
-    if (
-      !row ||
-      row.userId !== userId ||
-      Date.parse(row.expiresAt) <= now.getTime() ||
-      row.version !== expectedVersion ||
-      (row.reservationKey && Date.parse(row.reservedUntil!) > now.getTime())
-    )
-      return false
+    if (!row || row.userId !== userId ||
+        Date.parse(row.expiresAt) <= now.getTime() ||
+        row.version !== expectedVersion ||
+        (row.reservationKey && Date.parse(row.reservedUntil!) > now.getTime())) return false
     row.sealed = clone(sealed)
     row.version += 1
     this.airtableSelections.set(selectionHash, row)
@@ -828,12 +822,9 @@ export class MemoryTenantStore implements TenantStore {
     // Claim and assignment are one synchronous critical section, matching a
     // PostgreSQL compare-and-set UPDATE; never await between checking and owning.
     const row = this.airtableSelections.get(selectionHash)
-    if (
-      !row ||
-      row.userId !== userId ||
-      Date.parse(row.expiresAt) <= now.getTime() ||
-      (row.reservationKey && Date.parse(row.reservedUntil!) > now.getTime())
-    )
+    if (!row || row.userId !== userId ||
+        Date.parse(row.expiresAt) <= now.getTime() ||
+        (row.reservationKey && Date.parse(row.reservedUntil!) > now.getTime()))
       return null
     row.reservationKey = reservationKey
     row.reservedUntil = reservedUntil.toISOString()
@@ -849,17 +840,13 @@ export class MemoryTenantStore implements TenantStore {
     now: Date,
   ) {
     const row = this.airtableSelections.get(selectionHash)
-    if (
-      !row ||
-      row.userId !== userId ||
-      row.reservationKey !== reservationKey ||
-      !row.reservedUntil ||
-      Date.parse(row.reservedUntil) <= now.getTime()
-    )
+    if (!row || row.userId !== userId ||
+        row.reservationKey !== reservationKey ||
+        !row.reservedUntil || Date.parse(row.reservedUntil) <= now.getTime())
       return false
-    row.reservedUntil = new Date(
-      Math.max(Date.parse(row.reservedUntil), reservedUntil.getTime()),
-    ).toISOString()
+    row.reservedUntil = new Date(Math.max(
+      Date.parse(row.reservedUntil), reservedUntil.getTime(),
+    )).toISOString()
     this.airtableSelections.set(selectionHash, row)
     return true
   }
@@ -872,13 +859,14 @@ export class MemoryTenantStore implements TenantStore {
     progressExpiresAt?: Date,
   ) {
     const row = this.airtableSelections.get(selectionHash)
-    if (!row || row.userId !== userId || row.reservationKey !== reservationKey) return false
+    if (!row || row.userId !== userId || row.reservationKey !== reservationKey)
+      return false
     if (consume) this.airtableSelections.delete(selectionHash)
     else {
       if (progressExpiresAt && Number.isFinite(progressExpiresAt.getTime()))
-        row.expiresAt = new Date(
-          Math.max(Date.parse(row.expiresAt), progressExpiresAt.getTime()),
-        ).toISOString()
+        row.expiresAt = new Date(Math.max(
+          Date.parse(row.expiresAt), progressExpiresAt.getTime(),
+        )).toISOString()
       row.reservationKey = null
       row.reservedUntil = null
       this.airtableSelections.set(selectionHash, row)
@@ -1551,10 +1539,7 @@ export class MemoryTenantStore implements TenantStore {
         if (doc.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
         const key = `${doc.collection}\u0000${doc.id}`
         const existing = d.workspaceDocuments.get(key)
-        d.workspaceDocuments.set(
-          key,
-          clone({ ...doc, createdAt: existing?.createdAt ?? doc.createdAt }),
-        )
+        d.workspaceDocuments.set(key, clone({ ...doc, createdAt: existing?.createdAt ?? doc.createdAt }))
       },
       deleteWorkspaceDocument: async (collection, id) =>
         d.workspaceDocuments.delete(`${collection}\u0000${id}`),

@@ -91,6 +91,7 @@ import { createSalesMail } from './sales-mail'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 import { configureTelegramExtraAlerts } from './telegram-notifications'
+import { loadCallScript } from './call-script'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
 
@@ -271,6 +272,8 @@ if (config.mode === 'production') {
     ...(cloudKey ? { ai: new CloudRuCallAi(cloudKey) } : {}),
     quota: aiRequests,
     spend: aiSpend,
+    checklistFor: async (workspaceId) =>
+      (await loadCallScript(await runtime.store.forWorkspace(workspaceId)))?.items ?? null,
     download: async (url) => {
       const mango = parseMangoRecordingRef(url.toString())
       if (!mango) {

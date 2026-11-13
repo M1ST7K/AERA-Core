@@ -361,17 +361,12 @@ function ads(request: SafeRequest): JsonResponse | null {
       !['ic-eu', 'ic-foreign', 'ic-us'].includes(code ?? '')
     )
       return reply(401, { error: 'invalid_code' })
-    const token =
-      code === 'ic-foreign' ? 'ic-foreign-token' : code === 'ic-us' ? 'ic-us-token' : 'ic-eu-token'
+    const token = code === 'ic-foreign' ? 'ic-foreign-token' : code === 'ic-us' ? 'ic-us-token' : 'ic-eu-token'
     return reply(200, { token_type: 'Bearer', token, access_token: token })
   }
   if (['api.intercom.io', 'api.eu.intercom.io', 'api.au.intercom.io'].includes(host)) {
     const access = request.headers['authorization']
-    if (
-      !['Bearer ic-eu-token', 'Bearer ic-foreign-token', 'Bearer ic-us-token'].includes(
-        access ?? '',
-      )
-    )
+    if (!['Bearer ic-eu-token', 'Bearer ic-foreign-token', 'Bearer ic-us-token'].includes(access ?? ''))
       return reply(401, { error: 'unauthorized' })
     if (request.url.pathname === '/me')
       return reply(200, {
@@ -385,15 +380,7 @@ function ads(request: SafeRequest): JsonResponse | null {
       })
     if (request.url.pathname === '/contacts')
       return reply(200, {
-        data: [
-          {
-            id: 'ic-contact-1',
-            role: 'user',
-            name: 'Synthetic Contact',
-            created_at: 1_790_000_000,
-            updated_at: 1_790_000_000,
-          },
-        ],
+        data: [{ id: 'ic-contact-1', role: 'user', name: 'Synthetic Contact', created_at: 1_790_000_000, updated_at: 1_790_000_000 }],
         pages: { next: null },
       })
     return reply(404, { error: 'not_found' })
@@ -1214,15 +1201,11 @@ describe('api: oauth connect', () => {
       call<IntegrationProvidersDto>(actor, 'GET', '/integration-providers' + query)
     const defaultPlan = await plans(owner)
     expect(defaultPlan.body.providers.find((p) => p.id === 'bitrix24')).toMatchObject({
-      action: 'api_key',
-      registration: 'APP_DRAFT_CREATED',
+      action: 'api_key', registration: 'APP_DRAFT_CREATED',
     })
     const allowed = await plans(owner, `?workspaceId=${workspaceId}`)
     expect(allowed.body.providers.find((p) => p.id === 'bitrix24')).toMatchObject({
-      action: 'connect',
-      method: 'oauth',
-      testOnly: true,
-      testPortal: 'acme.bitrix24.ru',
+      action: 'connect', method: 'oauth', testOnly: true, testPortal: 'acme.bitrix24.ru',
       registration: 'APP_DRAFT_CREATED',
     })
     const other = await user(`other-${Math.random()}@oauth.example`)
@@ -1491,20 +1474,16 @@ describe('api: generic oauth providers (ADR-018)', () => {
     )
     expect(done.status, done.text).toBe(201)
     const base = `/workspaces/${workspaceId}/connections/${done.body.source.id}/yandex-direct/agency-clients`
-    const list = await call<{ clients: { login: string; name: string; connected: boolean }[] }>(
-      owner,
-      'GET',
-      base,
-    )
+    type Clients = { clients: { login: string; name: string; connected: boolean }[] }
+    const list = await call<Clients>(owner, 'GET', base)
     expect(list.status, list.text).toBe(200)
     expect(list.body.clients.map((c) => [c.login, c.name, c.connected])).toEqual([
       ['shop-two', 'ООО Вторая', false],
       ['shop-one', 'ООО Первая', false],
     ])
     expect(list.text).not.toContain('ya-access')
-    const connect = await call<{
-      results: { login: string; state: string; connectionId: string }[]
-    }>(owner, 'POST', base, { logins: ['shop-one', 'stranger'] })
+    type Results = { results: { login: string; state: string; connectionId: string }[] }
+    const connect = await call<Results>(owner, 'POST', base, { logins: ['shop-one', 'stranger'] })
     expect(connect.status, connect.text).toBe(201)
     expect(connect.body.results.map((r) => [r.login, r.state])).toEqual([
       ['shop-one', 'connected'],
@@ -1514,18 +1493,11 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const child = await repo.getConnection(connect.body.results[0]!.connectionId)
     expect(child?.displayName).toBe('Яндекс Директ · ООО Первая')
     expect(child?.sourceIdentity).toBe('rest-api:account:yandex-direct:300000001')
-    expect((child?.config?.['staticHeaders'] as Record<string, string>)['Client-Login']).toBe(
-      'shop-one',
-    )
-    const again = await call<{ clients: { login: string; connected: boolean }[] }>(
-      owner,
-      'GET',
-      base,
-    )
+    const headers = child?.config?.['staticHeaders'] as Record<string, string>
+    expect(headers['Client-Login']).toBe('shop-one')
+    const again = await call<Clients>(owner, 'GET', base)
     expect(again.body.clients.find((c) => c.login === 'shop-one')?.connected).toBe(true)
-    const repeat = await call<{ results: { state: string }[] }>(owner, 'POST', base, {
-      logins: ['shop-one'],
-    })
+    const repeat = await call<Results>(owner, 'POST', base, { logins: ['shop-one'] })
     expect(repeat.body.results[0]?.state).toBe('already_connected')
   })
 
@@ -1870,19 +1842,18 @@ describe('api: generic oauth providers (ADR-018)', () => {
     ).toBe(true)
   })
 
+
   it('does not expose or accept customer private Intercom Access Tokens', async () => {
     const { call, owner, workspaceId } = await setup(OAUTH)
-    const catalog = await call<{
-      presets: Array<{ id: string; oauthOnly?: boolean; fields: Array<{ key: string }> }>
-    }>(owner, 'GET', '/connector-presets')
+    const catalog = await call<{ presets: Array<{ id: string; oauthOnly?: boolean; fields: Array<{ key: string }> }> }>(
+      owner, 'GET', '/connector-presets',
+    )
     expect(catalog.status).toBe(200)
     const intercom = catalog.body.presets.find((p) => p.id === 'intercom')
     expect(intercom?.oauthOnly).toBe(true)
     expect(intercom?.fields.map((f) => f.key)).toEqual(['region'])
     const attempt = await call<ApiErrorDto>(
-      owner,
-      'POST',
-      `/workspaces/${workspaceId}/sources/presets/intercom`,
+      owner, 'POST', `/workspaces/${workspaceId}/sources/presets/intercom`,
       { values: { region: 'eu', token: 'forbidden-user-private-token' } },
     )
     expect(attempt.status).toBe(409)
@@ -1893,9 +1864,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
   it('connects regional Intercom with access-only OAuth and refuses duplicate or foreign reconnect', async () => {
     const { api, call, owner, workspaceId } = await setup(OAUTH)
     const startPath = `/workspaces/${workspaceId}/sources/oauth/intercom/start`
-    const badRegion = await call<ApiErrorDto>(owner, 'POST', startPath, {
-      values: { region: 'eu.evil.tld' },
-    })
+    const badRegion = await call<ApiErrorDto>(owner, 'POST', startPath, { values: { region: 'eu.evil.tld' } })
     expect(badRegion.status).toBe(422)
     const missingRegion = await call<ApiErrorDto>(owner, 'POST', startPath, {})
     expect(missingRegion.status).toBe(422)
@@ -1908,17 +1877,9 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(auth.searchParams.get('state')).toBeTruthy()
 
     const body = { code: 'ic-eu', state: stateOf(begin.body.authorizeUrl), nonce: begin.body.nonce }
-    const wrongNonce = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/intercom/complete', {
-      ...body,
-      nonce: 'wrong',
-    })
+    const wrongNonce = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/intercom/complete', { ...body, nonce: 'wrong' })
     expect(wrongNonce.status).toBe(400)
-    const done = await call<OAuthCompletedDto>(
-      owner,
-      'POST',
-      '/sources/oauth/intercom/complete',
-      body,
-    )
+    const done = await call<OAuthCompletedDto>(owner, 'POST', '/sources/oauth/intercom/complete', body)
     expect(done.status).toBe(201)
     expect(done.text).not.toMatch(/ic-eu-token|ic-fixture-secret/)
     const exchange = adsRequests.filter((r) => r.url.pathname === '/auth/eagle/token').at(-1)!
@@ -1936,10 +1897,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(connected?.sourceIdentity).toContain('account:intercom:eu:workspace_primary')
     expect(connected?.config?.['baseUrl']).toBe('https://api.eu.intercom.io')
     expect(connected?.config?.['auth']).toEqual({ kind: 'oauth2', client: 'intercom' })
-    const stored = await api.runtime.vault.get(repo, {
-      workspaceId,
-      connectionId: done.body.source.id,
-    })
+    const stored = await api.runtime.vault.get(repo, { workspaceId, connectionId: done.body.source.id })
     expect(stored['accessToken']).toBe('ic-eu-token')
     expect(stored['refreshToken']).toBeUndefined()
     expect(stored['expiresAt']).toBeUndefined()
@@ -1947,9 +1905,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
 
     const again = await call<OAuthStartDto>(owner, 'POST', startPath, { values: { region: 'eu' } })
     const duplicate = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/intercom/complete', {
-      code: 'ic-eu',
-      state: stateOf(again.body.authorizeUrl),
-      nonce: again.body.nonce,
+      code: 'ic-eu', state: stateOf(again.body.authorizeUrl), nonce: again.body.nonce,
     })
     expect(duplicate.status).toBe(409)
     expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
@@ -1960,16 +1916,11 @@ describe('api: generic oauth providers (ADR-018)', () => {
     })
     expect(reconnect.status).toBe(200)
     const foreign = await call<ApiErrorDto>(owner, 'POST', '/sources/oauth/intercom/complete', {
-      code: 'ic-foreign',
-      state: stateOf(reconnect.body.authorizeUrl),
-      nonce: reconnect.body.nonce,
+      code: 'ic-foreign', state: stateOf(reconnect.body.authorizeUrl), nonce: reconnect.body.nonce,
     })
     expect(foreign.status).toBe(409)
     expect(foreign.body.error.code).toBe('SOURCE_ACCOUNT_MISMATCH')
-    const after = await api.runtime.vault.get(repo, {
-      workspaceId,
-      connectionId: done.body.source.id,
-    })
+    const after = await api.runtime.vault.get(repo, { workspaceId, connectionId: done.body.source.id })
     expect(after['accessToken']).toBe('ic-eu-token')
   })
 
@@ -2149,9 +2100,7 @@ describe('api: generic oauth providers (ADR-018)', () => {
       {},
     )
     const consent = await call<{ selectionId: string }>(
-      owner,
-      'POST',
-      '/sources/oauth/airtable/complete',
+      owner, 'POST', '/sources/oauth/airtable/complete',
       {
         code: 'air-code',
         state: stateOf(started.body.authorizeUrl),
@@ -2159,28 +2108,22 @@ describe('api: generic oauth providers (ADR-018)', () => {
       },
     )
     expect(consent.status).toBe(200)
-    const oauthExchanges = () =>
-      adsRequests.filter(
-        (request) =>
-          request.url.host === 'airtable.com' && request.url.pathname === '/oauth2/v1/token',
-      ).length
+    const oauthExchanges = () => adsRequests.filter((request) =>
+      request.url.host === 'airtable.com' &&
+      request.url.pathname === '/oauth2/v1/token').length
     const exchangeCount = oauthExchanges()
-    const freshRouter = () =>
-      createApp({
-        runtime: api.runtime,
-        auth: api.auth,
-        trackingSites: new Map(),
-        corsOrigins: [],
-        now,
-        oauth: OAUTH,
-        amoTransport: amo.transport,
-        restTransport: bitrix,
-      })
+    const freshRouter = () => createApp({
+      runtime: api.runtime,
+      auth: api.auth,
+      trackingSites: new Map(),
+      corsOrigins: [],
+      now,
+      oauth: OAUTH,
+      amoTransport: amo.transport,
+      restTransport: bitrix,
+    })
     const through = async (
-      router: ReturnType<typeof createApp>,
-      method: string,
-      path: string,
-      body?: unknown,
+      router: ReturnType<typeof createApp>, method: string, path: string, body?: unknown,
     ) => {
       const response = await router.request('/v1' + path, {
         method,
@@ -2199,37 +2142,29 @@ describe('api: generic oauth providers (ADR-018)', () => {
     const next = freshRouter()
     const discovery = await through(next, 'GET', '/sources/oauth/airtable/discovery/' + id)
     expect(discovery.status).toBe(200)
-    const metadata = await through(
-      next,
-      'GET',
-      '/sources/oauth/airtable/discovery/' + id + '/tables/app12345678901234',
-    )
+    const metadata = await through(next, 'GET',
+      '/sources/oauth/airtable/discovery/' + id + '/tables/app12345678901234')
     expect(metadata.status).toBe(200)
     const first = await through(next, 'POST', '/sources/oauth/airtable/select-batch', {
       selectionId: id,
-      tables: [
-        {
-          baseId: 'app12345678901234',
-          tableId: 'tbl12345678901234',
-          entity: 'booking',
-        },
-      ],
+      tables: [{
+        baseId: 'app12345678901234',
+        tableId: 'tbl12345678901234',
+        entity: 'booking',
+      }],
       keepOpen: true,
     })
     expect(first.status).toBe(201)
     const finalRouter = freshRouter()
-    expect(
-      (await through(finalRouter, 'GET', '/sources/oauth/airtable/discovery/' + id)).status,
-    ).toBe(200)
+    expect((await through(finalRouter, 'GET',
+      '/sources/oauth/airtable/discovery/' + id)).status).toBe(200)
     const second = await through(finalRouter, 'POST', '/sources/oauth/airtable/select-batch', {
       selectionId: id,
-      tables: [
-        {
-          baseId: 'app12345678901234',
-          tableId: 'tbl98765432109876',
-          entity: 'product_or_service',
-        },
-      ],
+      tables: [{
+        baseId: 'app12345678901234',
+        tableId: 'tbl98765432109876',
+        entity: 'product_or_service',
+      }],
     })
     expect(second.status).toBe(201)
     const repo = await api.runtime.store.forWorkspace(workspaceId)
@@ -2238,9 +2173,8 @@ describe('api: generic oauth providers (ADR-018)', () => {
     expect(new Set(sources.map((source) => source.config?.['oauthGrantId'])).size).toBe(1)
     expect(oauthExchanges()).toBe(exchangeCount)
     expect(first.body + second.body + metadata.body).not.toMatch(/air-refresh|air-access/)
-    expect(
-      (await through(next, 'GET', '/sources/oauth/airtable/discovery/' + id)).status,
-    ).toBeGreaterThanOrEqual(400)
+    expect((await through(next, 'GET',
+      '/sources/oauth/airtable/discovery/' + id)).status).toBeGreaterThanOrEqual(400)
   })
 
   it('connects Airtable via PKCE and only activates a user-selected authorized table', async () => {

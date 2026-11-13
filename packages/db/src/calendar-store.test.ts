@@ -107,13 +107,15 @@ describe('calendar store', () => {
   it('postgres', async () => {
     const pg = await createPgliteDb()
     try {
-      await pg.db.insert(s.workspaces).values({
-        id: 'ws_cal',
-        name: 'Cal',
-        baseCurrency: 'RUB',
-        timezone: 'Europe/Moscow',
-        locale: 'ru',
-      })
+      await pg.db
+        .insert(s.workspaces)
+        .values({
+          id: 'ws_cal',
+          name: 'Cal',
+          baseCurrency: 'RUB',
+          timezone: 'Europe/Moscow',
+          locale: 'ru',
+        })
       await contract(new DrizzleCalendarStore(pg.db as never))
     } finally {
       await pg.close()

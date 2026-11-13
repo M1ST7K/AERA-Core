@@ -18,13 +18,11 @@ export type RetailPositionFact = {
 }
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
-const ASSORTMENT_PATH =
-  /^\/api\/remap\/1\.2\/entity\/(?:product|variant|service|bundle)\/([a-f0-9-]{36})$/i
+const ASSORTMENT_PATH = /^\/api\/remap\/1\.2\/entity\/(?:product|variant|service|bundle)\/([a-f0-9-]{36})$/i
 
 function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null
+    ? value as Record<string, unknown> : null
 }
 
 /** A document counts only when explicitly posted, never merely created. */
@@ -35,8 +33,7 @@ export function retailDocumentFact(
 ): RetailDocumentFact | null {
   const value = object(raw)
   return UUID.test(id) && value?.['id'] === id && value['applicable'] === true
-    ? { id: id.toLowerCase(), kind }
-    : null
+    ? { id: id.toLowerCase(), kind } : null
 }
 
 /**
@@ -51,7 +48,8 @@ export function retailPositionFact(
   const positionId = value?.['id']
   if (typeof positionId !== 'string' || !UUID.test(positionId)) return null
   const units = value?.['quantity']
-  if (typeof units !== 'number' || !Number.isFinite(units) || units <= 0 || units > 1_000_000)
+  if (typeof units !== 'number' || !Number.isFinite(units) ||
+      units <= 0 || units > 1_000_000)
     return null
   // Decimal quantities like 1.005 are represented imprecisely by IEEE-754:
   // 1.005 * 1000 can be 1004.9999999999999. Use a tight tolerance, but
@@ -67,28 +65,15 @@ export function retailPositionFact(
   try {
     const parsed = new URL(href)
     const match = ASSORTMENT_PATH.exec(parsed.pathname)
-    if (
-      parsed.origin === 'https://api.moysklad.ru' &&
-      !parsed.username &&
-      !parsed.password &&
-      !parsed.search &&
-      !parsed.hash &&
-      match &&
-      UUID.test(match[1]!)
-    )
-      identifier = match[1]!.toLowerCase()
-  } catch {
-    return null
-  }
-  return identifier
-    ? {
-        documentId: document.id,
-        kind: document.kind,
-        positionId: positionId.toLowerCase(),
-        productId: identifier,
-        units: milliUnits / 1000,
-      }
-    : null
+    if (parsed.origin === 'https://api.moysklad.ru' && !parsed.username &&
+        !parsed.password && !parsed.search && !parsed.hash &&
+        match && UUID.test(match[1]!)) identifier = match[1]!.toLowerCase()
+  } catch { return null }
+  return identifier ? {
+    documentId: document.id, kind: document.kind,
+    positionId: positionId.toLowerCase(),
+    productId: identifier, units: milliUnits / 1000,
+  } : null
 }
 
 export type RetailSalesPreview = {
@@ -129,10 +114,7 @@ export function summarizeRetailPreview(input: {
   for (const item of input.positions) {
     if (!active.has(item.kind + ':' + item.documentId)) continue
     const key = item.kind + ':' + item.documentId + ':' + item.positionId
-    if (seen.has(key)) {
-      duplicatePositions += 1
-      continue
-    }
+    if (seen.has(key)) { duplicatePositions += 1; continue }
     seen.add(key)
     const counts = byProduct.get(item.productId) ?? { sold: 0, returned: 0 }
     if (item.kind === 'retaildemand') counts.sold += item.units
@@ -140,17 +122,13 @@ export function summarizeRetailPreview(input: {
     byProduct.set(item.productId, counts)
     included += 1
   }
-  const items = [...byProduct.entries()]
-    .map(([productId, count]) => ({
-      productId,
-      observedSoldUnits: Number(count.sold.toFixed(3)),
-      observedReturnedUnits: Number(count.returned.toFixed(3)),
-      observedNetUnits: Number((count.sold - count.returned).toFixed(3)),
-    }))
-    .sort(
-      (a, b) => b.observedNetUnits - a.observedNetUnits || a.productId.localeCompare(b.productId),
-    )
-    .slice(0, 10)
+  const items = [...byProduct.entries()].map(([productId, count]) => ({
+    productId,
+    observedSoldUnits: Number(count.sold.toFixed(3)),
+    observedReturnedUnits: Number(count.returned.toFixed(3)),
+    observedNetUnits: Number((count.sold - count.returned).toFixed(3)),
+  })).sort((a, b) => b.observedNetUnits - a.observedNetUnits ||
+    a.productId.localeCompare(b.productId)).slice(0, 10)
   return {
     state: included > 0 ? 'partial' : 'unavailable',
     complete: false,
@@ -158,8 +136,7 @@ export function summarizeRetailPreview(input: {
     periodVerified: false,
     returnsVerified: false,
     salesDocuments: input.documents.filter((document) => document.kind === 'retaildemand').length,
-    returnDocuments: input.documents.filter((document) => document.kind === 'retailsalesreturn')
-      .length,
+    returnDocuments: input.documents.filter((document) => document.kind === 'retailsalesreturn').length,
     positionsRead: included,
     rejectedPositions: input.rejectedPositions + duplicatePositions,
     truncated: input.truncated,

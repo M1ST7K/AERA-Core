@@ -36,18 +36,10 @@ describe('MemoryTelegramStore', () => {
     const telegram = new MemoryTelegramStore()
     const at = '2026-11-09T00:00:00.000Z'
     const value = {
-      telegramUserId: '1001',
-      workspaceId: 'ws_one',
-      userId: 'user_one',
-      username: null,
-      firstName: 'One',
-      lastName: null,
-      notificationsEnabled: true,
-      digestEnabled: true,
-      criticalAlertsEnabled: true,
-      language: 'ru' as const,
-      isPlatformAdmin: false,
-      lastSeenAt: at,
+      telegramUserId: '1001', workspaceId: 'ws_one', userId: 'user_one',
+      username: null, firstName: 'One', lastName: null,
+      notificationsEnabled: true, digestEnabled: true, criticalAlertsEnabled: true,
+      language: 'ru' as const, isPlatformAdmin: false, lastSeenAt: at,
     }
     expect(await telegram.linkAccountOnce(value)).toBe('new')
     expect(await telegram.linkAccountOnce(value)).toBe('existing')
@@ -126,9 +118,7 @@ describe('DrizzleTelegramStore', () => {
     expect((await telegram.getAccount('42424242'))?.language).toBe('en')
     const original = (await telegram.getAccount('42424242'))!
     expect(await telegram.linkAccountOnce(original)).toBe('existing')
-    expect(await telegram.linkAccountOnce({ ...original, telegramUserId: '51515151' })).toBe(
-      'conflict',
-    )
+    expect(await telegram.linkAccountOnce({ ...original, telegramUserId: '51515151' })).toBe('conflict')
     await auth.ensureUser({
       id: 'usr_second_telegram_test',
       email: 'second-telegram-test@aera.invalid',
@@ -136,9 +126,7 @@ describe('DrizzleTelegramStore', () => {
       createdAt: at,
       disabledAt: null,
     })
-    expect(
-      await telegram.linkAccountOnce({ ...original, userId: 'usr_second_telegram_test' }),
-    ).toBe('conflict')
+    expect(await telegram.linkAccountOnce({ ...original, userId: 'usr_second_telegram_test' })).toBe('conflict')
     expect((await telegram.getAccount('42424242'))?.userId).toBe('usr_telegram_test')
     expect(await telegram.getAccount('51515151')).toBeUndefined()
     await telegram.setPreferences('42424242', { digestEnabled: false }, at)

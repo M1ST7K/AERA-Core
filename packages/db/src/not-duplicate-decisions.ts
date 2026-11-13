@@ -4,7 +4,7 @@ import { dataQualityNotDuplicateDecisions as decisions } from './schema'
 import type { AeraDatabase } from './store'
 
 export type NotDuplicateReason =
-  'different_entities' | 'same_name_only' | 'related_but_distinct' | 'manual_review'
+  | 'different_entities' | 'same_name_only' | 'related_but_distinct' | 'manual_review'
 export type VerifiedEntityRef = {
   connectionId: string
   entityType: string
@@ -33,10 +33,7 @@ export type NotDuplicateDecision = {
 
 const HEX_SHA256 = /^[a-f0-9]{64}$/
 const VALID_REASON: readonly NotDuplicateReason[] = [
-  'different_entities',
-  'same_name_only',
-  'related_but_distinct',
-  'manual_review',
+  'different_entities', 'same_name_only', 'related_but_distinct', 'manual_review',
 ]
 const ACTIVE = and(isNull(decisions.invalidatedAt), isNull(decisions.undoneAt))
 function validateAt(at: string): void {
@@ -49,24 +46,16 @@ export function verifiedDuplicatePairHash(candidate: VerifiedDuplicateCandidate)
   if (!candidate.workspaceId || !HEX_SHA256.test(candidate.materialHash))
     throw new Error('Untrusted duplicate material state')
   const refs = [candidate.left, candidate.right].map((ref) => {
-    if (
-      ![ref.connectionId, ref.entityType, ref.providerId].every(
-        (value) =>
-          typeof value === 'string' &&
-          value.length > 0 &&
-          value.length <= 256 &&
-          !/[\u0000-\u001f]/u.test(value),
-      )
-    )
-      throw new Error('Invalid duplicate entity reference')
+    if (![ref.connectionId, ref.entityType, ref.providerId].every(
+      (value) => typeof value === 'string' && value.length > 0 &&
+        value.length <= 256 && !/[\u0000-\u001f]/u.test(value),
+    )) throw new Error('Invalid duplicate entity reference')
     return [ref.connectionId, ref.entityType, ref.providerId]
   })
   const canonical = refs.map((ref) => JSON.stringify(ref)).sort()
   if (canonical[0] === canonical[1])
     throw new Error('Duplicate decision requires two distinct records')
-  return createHash('sha256')
-    .update(JSON.stringify([candidate.workspaceId, ...canonical]))
-    .digest('hex')
+  return createHash('sha256').update(JSON.stringify([candidate.workspaceId, ...canonical])).digest('hex')
 }
 
 function safeInput(candidate: VerifiedDuplicateCandidate, at: string): string {
@@ -88,29 +77,18 @@ export class DrizzleNotDuplicateDecisionStore {
   async observe(candidate: VerifiedDuplicateCandidate, at: string): Promise<boolean> {
     const pairHash = safeInput(candidate, at)
     return this.db.transaction(async (tx) => {
-      await tx
-        .update(decisions)
-        .set({ invalidatedAt: at })
-        .where(
-          and(
-            eq(decisions.workspaceId, candidate.workspaceId),
-            eq(decisions.pairHash, pairHash),
-            ACTIVE,
-            ne(decisions.materialHash, candidate.materialHash),
-          ),
-        )
-      const [active] = await tx
-        .select({ id: decisions.id })
-        .from(decisions)
-        .where(
-          and(
-            eq(decisions.workspaceId, candidate.workspaceId),
-            eq(decisions.pairHash, pairHash),
-            eq(decisions.materialHash, candidate.materialHash),
-            ACTIVE,
-          ),
-        )
-        .limit(1)
+      await tx.update(decisions).set({ invalidatedAt: at }).where(and(
+        eq(decisions.workspaceId, candidate.workspaceId),
+        eq(decisions.pairHash, pairHash),
+        ACTIVE,
+        ne(decisions.materialHash, candidate.materialHash),
+      ))
+      const [active] = await tx.select({ id: decisions.id }).from(decisions).where(and(
+        eq(decisions.workspaceId, candidate.workspaceId),
+        eq(decisions.pairHash, pairHash),
+        eq(decisions.materialHash, candidate.materialHash),
+        ACTIVE,
+      )).limit(1)
       return Boolean(active)
     })
   }
@@ -129,34 +107,18 @@ export class DrizzleNotDuplicateDecisionStore {
     const { candidate, at } = input
     const pairHash = safeInput(candidate, at)
     return this.db.transaction(async (tx) => {
-      await tx
-        .update(decisions)
-        .set({ invalidatedAt: at })
-        .where(
-          and(
-            eq(decisions.workspaceId, candidate.workspaceId),
-            eq(decisions.pairHash, pairHash),
-            ACTIVE,
-            ne(decisions.materialHash, candidate.materialHash),
-          ),
-        )
+      await tx.update(decisions).set({ invalidatedAt: at }).where(and(
+        eq(decisions.workspaceId, candidate.workspaceId),
+        eq(decisions.pairHash, pairHash), ACTIVE,
+        ne(decisions.materialHash, candidate.materialHash),
+      ))
       const id = randomUUID()
-      const inserted = await tx
-        .insert(decisions)
-        .values({
-          id,
-          workspaceId: candidate.workspaceId,
-          pairHash,
-          materialHash: candidate.materialHash,
-          actorId: input.actorId,
-          reason: input.reason,
-          createdAt: at,
-          undoneAt: null,
-          undoneBy: null,
-          invalidatedAt: null,
-        })
-        .onConflictDoNothing()
-        .returning({ id: decisions.id })
+      const inserted = await tx.insert(decisions).values({
+        id, workspaceId: candidate.workspaceId, pairHash,
+        materialHash: candidate.materialHash, actorId: input.actorId,
+        reason: input.reason, createdAt: at,
+        undoneAt: null, undoneBy: null, invalidatedAt: null,
+      }).onConflictDoNothing().returning({ id: decisions.id })
       return { created: inserted.length === 1, id: inserted[0]?.id ?? null }
     })
   }
@@ -169,46 +131,32 @@ export class DrizzleNotDuplicateDecisionStore {
     canReview: boolean
     at: string
   }): Promise<boolean> {
-    if (!input.canReview || !input.workspaceId || !input.actorId || !input.decisionId) return false
+    if (!input.canReview || !input.workspaceId || !input.actorId || !input.decisionId)
+      return false
     validateAt(input.at)
-    const rows = await this.db
-      .update(decisions)
+    const rows = await this.db.update(decisions)
       .set({ undoneAt: input.at, undoneBy: input.actorId })
-      .where(
-        and(
-          eq(decisions.workspaceId, input.workspaceId),
-          eq(decisions.id, input.decisionId),
-          ACTIVE,
-        ),
-      )
-      .returning({ id: decisions.id })
+      .where(and(
+        eq(decisions.workspaceId, input.workspaceId),
+        eq(decisions.id, input.decisionId), ACTIVE,
+      )).returning({ id: decisions.id })
     return rows.length === 1
   }
 
   async history(
-    workspaceId: string,
-    candidate: VerifiedDuplicateCandidate,
+    workspaceId: string, candidate: VerifiedDuplicateCandidate,
     canReview: boolean,
   ): Promise<NotDuplicateDecision[]> {
     if (!canReview || workspaceId !== candidate.workspaceId) return []
     const pairHash = verifiedDuplicatePairHash(candidate)
-    const rows = await this.db
-      .select()
-      .from(decisions)
-      .where(and(eq(decisions.workspaceId, workspaceId), eq(decisions.pairHash, pairHash)))
-      .orderBy(desc(decisions.createdAt))
-      .limit(30)
+    const rows = await this.db.select().from(decisions).where(and(
+      eq(decisions.workspaceId, workspaceId), eq(decisions.pairHash, pairHash),
+    )).orderBy(desc(decisions.createdAt)).limit(30)
     return rows.map((r) => ({
-      id: r.id,
-      workspaceId: r.workspaceId,
-      pairHash: r.pairHash,
-      materialHash: r.materialHash,
-      actorId: r.actorId,
-      reason: r.reason as NotDuplicateReason,
-      createdAt: r.createdAt,
-      invalidatedAt: r.invalidatedAt,
-      undoneAt: r.undoneAt,
-      undoneBy: r.undoneBy,
+      id: r.id, workspaceId: r.workspaceId, pairHash: r.pairHash,
+      materialHash: r.materialHash, actorId: r.actorId,
+      reason: r.reason as NotDuplicateReason, createdAt: r.createdAt,
+      invalidatedAt: r.invalidatedAt, undoneAt: r.undoneAt, undoneBy: r.undoneBy,
     }))
   }
 }
