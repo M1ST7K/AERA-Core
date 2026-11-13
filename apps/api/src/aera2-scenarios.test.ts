@@ -553,6 +553,56 @@ describe(
       },
     )
 
+    // 25 managers move deals at the same moment. Each move fires the workflow under the workspace
+    // lock; with a pool of 10 the waiters used to take every connection and the API stopped.
+    it.skipIf(!DATABASE_URL)(
+      'S12b 25 simultaneous stage changes in one workspace all finish, one task each',
+      async () => {
+        const pipe = await pipeline('S12b')
+        const [fresh, offer] = pipe.stages
+        const flow = await call('POST', w('/automation/workflows'), {
+          name: 'КП массово',
+          enabled: true,
+          definition: {
+            version: 1,
+            trigger: { type: 'stage_changed', stageId: offer?.id },
+            conditions: [],
+            branches: [],
+            elseActions: [{ id: 'a1', type: 'create_task', title: 'КП массово' }],
+          },
+        })
+        expect(flow.status).toBeLessThan(300)
+        const deals: Array<{ id: string; version: number }> = []
+        for (let i = 0; i < 25; i += 1) {
+          const deal = await call<{ id: string; version: number }>('POST', w('/records/deals'), {
+            name: `Нагрузка ${i}`,
+            pipelineId: pipe.id,
+            stageId: fresh?.id,
+          })
+          deals.push(deal.body)
+        }
+        const moved = await Promise.all(
+          deals.map((deal) =>
+            call('PATCH', w(`/records/deals/${deal.id}`), {
+              version: deal.version,
+              stageId: offer?.id,
+            }),
+          ),
+        )
+        expect(moved.map((r) => r.status)).toEqual(deals.map(() => 200))
+        let made = 0
+        for (const deal of deals) {
+          const tasks = await call<{ items: Array<{ title: string }> }>(
+            'GET',
+            w(`/tasks?entityType=deal&entityId=${deal.id}&limit=50`),
+          )
+          made += tasks.body.items.filter((t) => t.title === 'КП массово').length
+        }
+        expect(made).toBe(25)
+      },
+      60_000,
+    )
+
     it.fails(
       'S13 funnel conversion over AERA own CRM deals (GAP: /analytics/crm-funnel reads only synced CRM sources)',
       async () => {
