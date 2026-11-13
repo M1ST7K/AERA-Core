@@ -37,6 +37,8 @@ function setup() {
     workspaceId: WORKSPACE,
     getWorkspace: async () => ({ status: 'active' }),
     listConnections: async () => [...connections.values()],
+    getConnection: async (id: string) => connections.get(id),
+    listWorkspaceDocuments: async (collection: string) => [...docs.values()].filter((d) => d.collection === collection),
     consumeOAuthState: async ({ nonceHash }: { nonceHash: string }) => {
       if (consumed.has(nonceHash)) return false
       consumed.add(nonceHash)
@@ -73,6 +75,7 @@ function setup() {
     },
     vault: {
       seal: (_ref: unknown, credentials: any) => ({ encrypted: 'fixture-envelope', credentials }),
+      get: async (_repo: unknown, ref: { connectionId: string }) => vault.get(ref.connectionId)?.credentials,
     },
   } as unknown as IntegrationRuntime
   const auth = {
@@ -86,6 +89,12 @@ function setup() {
     expiresAt: '2026-11-13T18:00:00.000Z',
   }))
   const contacts = vi.fn(async () => [fixture])
+  const subscribe = vi.fn(async () => [
+    { event: 'message.add' as const, id: 'd6c04-7623-43ae-a024-7b36c4004c13' },
+    { event: 'message.status_update' as const, id: 'b0a26-10d9-4d47-8cda-892c9b471a05' },
+    { event: 'messages_dump.status_update' as const, id: 'dbf4-07bd-4c24-942b-27d5c820c879' },
+  ])
+  const unsubscribe = vi.fn(async () => true)
   const app = new Hono<Env>().basePath('/v1')
   app.onError((error, c) => error instanceof HttpError
     ? c.json({ error: { code: error.code } }, error.status)
@@ -94,7 +103,7 @@ function setup() {
     auth, runtime, config: cfg,
     stateSecret: 'server-only-signed-state-secret-long-enough-xyz',
     credentialsKeyBase64: Buffer.alloc(32, 11).toString('base64'),
-    now: () => NOW, exchange, contacts,
+    now: () => NOW, exchange, contacts, subscribe, unsubscribe,
   })
   async function start(authorization = 'Bearer owner-token', workspaceId = WORKSPACE) {
     const response = await app.request(`/v1/workspaces/${workspaceId}/sources/wazzup-label/start`, {
@@ -109,7 +118,7 @@ function setup() {
       body: JSON.stringify({ code, state, nonce }),
     })
   }
-  return { start, complete, app, contacts, exchange, docs, vault, connections, actor }
+  return { start, complete, app, contacts, exchange, subscribe, unsubscribe, docs, vault, connections, actor }
 }
 
 describe('Wazzup Label HTTP owner OAuth through actual workspace repository contract', () => {
@@ -161,6 +170,62 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     expect(response.status).toBeGreaterThanOrEqual(400)
     expect(t.connections.size).toBe(0)
     expect(t.vault.size).toBe(0)
+  })
+
+
+  it('rejects spoofed webhook authorization and activates WhatsApp only on authenticated inbound delivery', async () => {
+    const t = setup()
+    const start = await (await t.start()).json() as any
+    const state = new URL(start.authorizeUrl).searchParams.get('state')!
+    const response = await t.complete('code', state, start.nonce)
+    expect(response.status).toBe(201)
+    const { connectionId } = await response.json() as { connectionId: string }
+    const url = `/v1/webhooks/wazzup-label/${WORKSPACE}/${connectionId}`
+    const incoming = {
+      event: 'message.add',
+      data: [{
+        message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+        channel_id: '5f3f029a-8e76-4203-9434-fd490f8db848',
+        direction: 'inbound',
+        timestamp: NOW.getTime(),
+        text: 'PRIVATE WHATSAPP TEXT',
+        recipient: { chat_type: 'whatsapp', chat_id: '79990001122' },
+      }],
+      meta: { idempotency_key: '9ef07b18-e95f-4ba1-9981-63d95d8ed468', timestamp: Math.floor(NOW.getTime() / 1000) },
+    }
+    const fake = await t.app.request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer invalid-secret' },
+      body: JSON.stringify(incoming),
+    })
+    expect(fake.status).toBe(401)
+    expect([...t.connections.values()][0].health.status).toBe('degraded')
+
+    const secret = t.vault.get(connectionId).credentials.webhookSecret
+    const authenticated = async () => t.app.request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + secret },
+      body: JSON.stringify(incoming),
+    })
+    expect((await authenticated()).status).toBe(200)
+    expect((await authenticated()).status).toBe(200)
+    expect([...t.connections.values()][0].health.status).toBe('healthy')
+    const docsAsText = JSON.stringify([...t.docs.values()])
+    expect(docsAsText).not.toContain('PRIVATE WHATSAPP TEXT')
+    expect(docsAsText).not.toContain('79990001122')
+    const status = await t.app.request(
+      `/v1/workspaces/${WORKSPACE}/sources/wazzup-label/status`,
+      { headers: { authorization: 'Bearer owner-token' } },
+    )
+    expect(await status.json()).toMatchObject({ connected: true, phase: 'connected' })
+    const msgs = await t.app.request(
+      `/v1/workspaces/${WORKSPACE}/sources/wazzup-label/messages`,
+      { headers: { authorization: 'Bearer owner-token' } },
+    )
+    expect(msgs.status).toBe(200)
+    const data = await msgs.json() as any
+    expect(data.total).toBe(1)
+    expect(data.items[0].text).toBe('PRIVATE WHATSAPP TEXT')
   })
 
   it('owner can retrieve encrypted contacts and locally revoke all access', async () => {
