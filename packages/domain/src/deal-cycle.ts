@@ -10,9 +10,19 @@ export type DealCycleRule = {
   pipelineId: string
   /** null = from the deal's creation. */
   fromStageId: string | null
-  /** null = until the deal is won. */
+  /**
+   * null = until the deal is won (as before). A stage id, or a closing outcome from the won/lost
+   * stages: `@won`, `@lost`, `@closed` (won or lost).
+   */
   toStageId: string | null
 }
+
+export const DEAL_CYCLE_OUTCOME_ENDS = ['@won', '@lost', '@closed'] as const
+export type DealCycleOutcomeEnd = (typeof DEAL_CYCLE_OUTCOME_ENDS)[number]
+const isOutcomeEnd = (value: unknown): value is DealCycleOutcomeEnd =>
+  typeof value === 'string' && (DEAL_CYCLE_OUTCOME_ENDS as readonly string[]).includes(value)
+const WON_STATES = new Set(['completed'])
+const LOST_STATES = new Set(['lost', 'cancelled'])
 
 export type DealCyclePolicy = { version: 1; rules: DealCycleRule[] }
 
@@ -39,7 +49,7 @@ export function parseDealCyclePolicy(value: unknown): DealCyclePolicy | null {
     const to = rule?.['toStageId'] ?? null
     if (typeof pipelineId !== 'string' || !ID.test(pipelineId)) return null
     if (from !== null && (typeof from !== 'string' || !ID.test(from))) return null
-    if (to !== null && (typeof to !== 'string' || !ID.test(to))) return null
+    if (to !== null && !isOutcomeEnd(to) && (typeof to !== 'string' || !ID.test(to))) return null
     if (from !== null && from === to) return null
     if (seen.has(pipelineId)) return null
     seen.add(pipelineId)
@@ -71,9 +81,17 @@ function firstEntry(
   return null
 }
 
-/** When the deal was won: its entry into the stage it is in now, if the provider reported it. */
-function wonAt(record: CanonicalRecord): Point | null {
-  if (record.state !== 'completed') return null
+/** Whether the deal is closed with the outcome the rule ends on. */
+function closedWith(record: CanonicalRecord, end: DealCycleOutcomeEnd | null): boolean {
+  const state = record.state ?? ''
+  if (end === null || end === '@won') return WON_STATES.has(state)
+  if (end === '@lost') return LOST_STATES.has(state)
+  return WON_STATES.has(state) || LOST_STATES.has(state)
+}
+
+/** When the deal was closed: its entry into the stage it is in now, if the provider reported it. */
+function closedAt(record: CanonicalRecord, end: DealCycleOutcomeEnd | null): Point | null {
+  if (!closedWith(record, end)) return null
   const stage = record.attributes.funnelStage
   if (!stage) return null
   const entries = history(record)
@@ -123,17 +141,16 @@ export function dealCycleSamples(input: {
           : null
         : firstEntry(record, stage.pipelineId, rule.fromStageId, Number.NEGATIVE_INFINITY)
     if (!start) continue
-    const reachedEnd =
-      rule.toStageId === null
-        ? record.state === 'completed'
-        : history(record).some(
-            (item) => item.pipelineId === stage.pipelineId && item.stageId === rule.toStageId,
-          ) || stage.stageId === rule.toStageId
+    const outcomeEnd = rule.toStageId === null || isOutcomeEnd(rule.toStageId)
+    const reachedEnd = outcomeEnd
+      ? closedWith(record, rule.toStageId as DealCycleOutcomeEnd | null)
+      : history(record).some(
+          (item) => item.pipelineId === stage.pipelineId && item.stageId === rule.toStageId,
+        ) || stage.stageId === rule.toStageId
     if (!reachedEnd) continue
-    const end =
-      rule.toStageId === null
-        ? wonAt(record)
-        : firstEntry(record, stage.pipelineId, rule.toStageId, start.at)
+    const end = outcomeEnd
+      ? closedAt(record, rule.toStageId as DealCycleOutcomeEnd | null)
+      : firstEntry(record, stage.pipelineId, rule.toStageId!, start.at)
     if (!end || end.at < start.at) {
       // Reached the end stage, but with no dated transition: it cannot be measured.
       withoutDates += 1
