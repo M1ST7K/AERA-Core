@@ -178,10 +178,15 @@ const BITRIX_PATHS = new Set([
   '/scope.json',
 ])
 
-function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | null {
+/** One allowlisted Bitrix24 REST call through the stored source and its credentials. */
+export function bitrixCaller(
+  connection: Connection,
+  deps: GatewayDeps,
+  allowed: ReadonlySet<string> = BITRIX_PATHS,
+) {
   const stored = connection.config ?? {}
-  async function call(path: string, query: Record<string, string>, body?: unknown) {
-    if (!BITRIX_PATHS.has(path)) throw new Error('Bitrix24 method is not allowlisted')
+  return async function call(path: string, query: Record<string, string>, body?: unknown) {
+    if (!allowed.has(path)) throw new Error('Bitrix24 method is not allowlisted')
     const parsed = parseRestConfig({
       ...stored,
       resources: [
@@ -214,6 +219,10 @@ function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | 
       { key: deps.oauthKey, store: deps.credentialStore },
     )
   }
+}
+
+function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | null {
+  const call = bitrixCaller(connection, deps)
   const result = (body: unknown) => record(body)?.['result']
 
   return {
@@ -377,11 +386,15 @@ function bitrixGateway(connection: Connection, deps: GatewayDeps): CrmGateway | 
 // amoCRM / Kommo: API v4 on the account's own host. Deals are `leads`.
 // amocrm.ru/developers/content/crm_platform/leads-api, tasks-api, users-api.
 
-function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | null {
+/** A lazily built amoCRM client for the stored connection, or null when its config is broken. */
+export function amoClientOf(
+  connection: Connection,
+  deps: GatewayDeps,
+): (() => Promise<AmoClient>) | null {
   const config = parseAmoConfig(connection.config ?? {})
   if (!config.ok) return null
   let client: AmoClient | null = null
-  const amo = async () => {
+  return async () => {
     client ??= amoClientFor(
       {
         credentials: await deps.credentials(),
@@ -396,6 +409,11 @@ function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | nul
     )
     return client
   }
+}
+
+function amoGateway(connection: Connection, deps: GatewayDeps): CrmGateway | null {
+  const amo = amoClientOf(connection, deps)
+  if (!amo) return null
   const embeddedFirstId = (body: unknown, key: string) => {
     const list = record(record(body)?.['_embedded'])?.[key]
     return Array.isArray(list) ? safeId(record(list[0])?.['id']) : null
