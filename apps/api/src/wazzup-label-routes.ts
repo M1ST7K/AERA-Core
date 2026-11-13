@@ -1,0 +1,247 @@
+import { randomUUID } from 'node:crypto'
+import type { AuthService } from '@aera/auth'
+import { defineCapabilities, type Connection } from '@aera/domain'
+import type { IntegrationRuntime } from '@aera/integration-runtime'
+import type { Context, Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { bearer, HttpError, jsonObject, type Env } from './http'
+import { RateLimiter } from './rate-limit'
+import {
+  type WazzupLabelConfig,
+  wazzupLabelCodeExchange,
+} from './wazzup-label-oauth'
+import {
+  startWazzupLabelGrant,
+  verifyWazzupLabelGrant,
+  consumeWazzupLabelGrant,
+  wazzupLabelGrantPkceVerifier,
+} from './wazzup-label-state'
+import { exchangeWazzupLabelTokens } from './wazzup-label-token-http'
+import {
+  readWazzupLabelContacts,
+  type WazzupContact,
+} from './wazzup-label-contacts-import'
+import { WazzupLabelContactSnapshot } from './wazzup-label-contact-snapshot'
+
+const PROVIDER_KEY = 'wazzup_label'
+const CAPABILITIES = defineCapabilities({ webhooks: true })
+const MAX_CODE = 1024
+const MAX_STATE = 1024
+const NONCE = /^[A-Za-z0-9_-]{43}$/
+
+export type WazzupLabelRoutesDeps = {
+  auth: AuthService
+  runtime: IntegrationRuntime
+  config: WazzupLabelConfig
+  stateSecret: string
+  credentialsKeyBase64: string
+  now?: () => Date
+  /** Test-only substitution; production uses official fixed-host API. */
+  exchange?: typeof exchangeWazzupLabelTokens
+  /** Test-only substitution; production uses official bounded contacts import. */
+  contacts?: (accessToken: string) => Promise<readonly WazzupContact[]>
+}
+
+/**
+ * Wazzup Label customer OAuth, not White Label account/channel management.
+ * A provider callback alone NEVER creates a source. The authenticated actor
+ * must still own the exact signed workspace; state/replay is durable in the
+ * existing tenant repository. Wazzup exposes no account introspection API.
+ *
+ * This flow only imports contacts *already transferred to Wazzup*. A
+ * WhatsApp channel is configured by the customer in Wazzup's own account;
+ * historical WhatsApp messages need separate dump+webhooks, so status remains
+ * pending_channel until a real inbound event proves message delivery.
+ */
+export function registerWazzupLabelRoutes(
+  app: Hono<Env>,
+  deps: WazzupLabelRoutesDeps,
+) {
+  const now = deps.now ?? (() => new Date())
+  const limiter = new RateLimiter(now, 10, 60_000)
+  const snapshot = new WazzupLabelContactSnapshot(deps.credentialsKeyBase64)
+  const exchange = deps.exchange ?? exchangeWazzupLabelTokens
+  const contacts = deps.contacts ?? readWazzupLabelContacts
+
+  const manage = async (c: Context<Env>) => {
+    const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
+    const workspaceId = c.req.param('workspaceId') ?? ''
+    const membership = (await deps.runtime.store.listMemberships(userId)).find(
+      (m) => m.workspaceId === workspaceId && m.status === 'active',
+    )
+    // A signed provider grant is never enough to select a workspace.
+    if (!membership)
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    if (membership.role !== 'owner')
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const repo = await deps.runtime.store.forWorkspace(workspaceId)
+    if ((await repo.getWorkspace()).status !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return { repo, userId, workspaceId }
+  }
+
+  const live = async (repo: Awaited<ReturnType<typeof deps.runtime.store.forWorkspace>>) =>
+    (await repo.listConnections()).find(
+      (connection) =>
+        connection.providerKey === PROVIDER_KEY &&
+        connection.health.status !== 'disconnected',
+    )
+
+  app.use('/workspaces/:workspaceId/sources/wazzup-label/*', bodyLimit({
+    maxSize: 16 * 1024,
+    onError: () => new Response('INVALID_BODY', { status: 413 }),
+  }))
+
+  app.post('/workspaces/:workspaceId/sources/wazzup-label/start', async (c) => {
+    const { repo, userId, workspaceId } = await manage(c)
+    if (!limiter.allow(userId))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    if (await live(repo))
+      throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+    const grant = startWazzupLabelGrant(deps.config, deps.stateSecret, workspaceId, userId, now())
+    c.header('Cache-Control', 'no-store')
+    return c.json({ authorizeUrl: grant.authorizeUrl, nonce: grant.nonce })
+  })
+
+  app.post('/workspaces/:workspaceId/sources/wazzup-label/complete', async (c) => {
+    const { repo, workspaceId, userId } = await manage(c)
+    if (!limiter.allow(userId))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const body = await jsonObject(c)
+    const code = body['code']
+    const token = body['state']
+    const nonce = body['nonce']
+    if (typeof code !== 'string' || code.length < 1 || code.length > MAX_CODE ||
+        /[\u0000-\u001f\u007f]/.test(code) ||
+        typeof token !== 'string' || token.length > MAX_STATE ||
+        typeof nonce !== 'string' || !NONCE.test(nonce))
+      throw new HttpError(400, 'WAZZUP_LABEL_STATE_INVALID', 'errors.oauthStateInvalid')
+    const state = verifyWazzupLabelGrant(token, deps.stateSecret, userId, nonce, now())
+    if (state.w !== workspaceId)
+      throw new HttpError(400, 'WAZZUP_LABEL_STATE_INVALID', 'errors.oauthStateInvalid')
+    // Atomic DB replay before token exchange, not a signed-state-only check.
+    await consumeWazzupLabelGrant(state, repo, now())
+    if (await live(repo))
+      throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+    const serverPkce = wazzupLabelGrantPkceVerifier(token, deps.stateSecret)
+    const granted = await exchange(wazzupLabelCodeExchange(deps.config, code, serverPkce), now())
+    // Probe all documented contact pages BEFORE a source can appear as ready.
+    // Never use /accounts or /channels: these are White Label only.
+    const rows = await contacts(granted.accessToken)
+    return repo.withCredentialLock('wazzup-label-connection', async () => {
+      if (await live(repo))
+        throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+      const at = now().toISOString()
+      const result = await snapshot.save(repo, rows, now())
+      const connection: Connection = {
+        id: `conn_${randomUUID()}`,
+        workspaceId,
+        kind: 'auxiliary',
+        position: 100 + (await repo.listConnections()).length,
+        providerKey: PROVIDER_KEY,
+        providerVersion: '2.0.0',
+        displayName: 'Wazzup Label · WhatsApp',
+        accountDescriptor: 'Customer OAuth consent',
+        category: 'sales',
+        capabilities: CAPABILITIES,
+        // A contacts read does not prove an operational WhatsApp channel.
+        health: {
+          status: 'degraded',
+          errorCount: 0,
+          lastApiSuccessAt: at,
+        },
+        createdAt: at,
+      }
+      const created = await repo.createConnectionBundle({
+        connection,
+        credential: deps.runtime.vault.seal(
+          { workspaceId, connectionId: connection.id, providerKey: PROVIDER_KEY },
+          {
+            accessToken: granted.accessToken,
+            refreshToken: granted.refreshToken,
+            expiresAt: granted.expiresAt,
+          },
+          at,
+        ),
+        audit: {
+          id: randomUUID(),
+          actorId: userId,
+          action: 'connection_created',
+          targetType: 'connection',
+          targetId: connection.id,
+          at,
+          details: {
+            providerKey: PROVIDER_KEY,
+            state: 'pending_channel',
+            contactCount: result.count,
+          },
+        },
+      })
+      c.header('Cache-Control', 'no-store')
+      return c.json({
+        workspaceId,
+        connectionId: created.id,
+        status: 'pending_channel',
+        contactsImported: result.count,
+        syncAt: result.syncAt,
+      }, 201)
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/sources/wazzup-label/status', async (c) => {
+    const { repo, workspaceId } = await manage(c)
+    const connection = await live(repo)
+    c.header('Cache-Control', 'no-store')
+    if (!connection) return c.json({ workspaceId, connected: false })
+    const contacts = await snapshot.list(repo, 1, 0)
+    return c.json({
+      workspaceId,
+      connected: false,
+      phase: 'pending_channel',
+      connectionId: connection.id,
+      contactsImported: contacts.total,
+      lastSyncAt: contacts.syncAt,
+    })
+  })
+
+  app.get('/workspaces/:workspaceId/sources/wazzup-label/contacts', async (c) => {
+    const { repo } = await manage(c)
+    if (!(await live(repo)))
+      throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+    const limit = Number(c.req.query('limit') ?? 50)
+    const offset = Number(c.req.query('offset') ?? 0)
+    try {
+      const page = await snapshot.list(repo, limit, offset)
+      c.header('Cache-Control', 'no-store, private')
+      return c.json(page)
+    } catch {
+      throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
+    }
+  })
+
+  app.post('/workspaces/:workspaceId/sources/wazzup-label/disconnect', async (c) => {
+    const { repo, workspaceId, userId } = await manage(c)
+    return repo.withCredentialLock('wazzup-label-connection', async () => {
+      const target = await live(repo)
+      if (!target) return c.json({ connected: false })
+      // Vault removal BEFORE source health mutation: worker cannot continue
+      // with stale credentials even if the process is interrupted.
+      await repo.deleteCredential(target.id)
+      await repo.saveConnection({
+        ...target,
+        health: { ...target.health, status: 'disconnected' },
+      })
+      await snapshot.clear(repo)
+      await repo.appendAudit({
+        id: randomUUID(),
+        actorId: userId,
+        action: 'connection_removed',
+        targetType: 'connection',
+        targetId: target.id,
+        at: now().toISOString(),
+        details: { providerKey: PROVIDER_KEY, localTokensRevoked: true },
+      })
+      return c.json({ workspaceId, connected: false })
+    })
+  })
+}
