@@ -6,7 +6,8 @@ const EVENTS = ['message.add', 'message.status_update', 'messages_dump.status_up
 type Event = (typeof EVENTS)[number]
 const MAX_RESPONSE_BYTES = 32 * 1024
 const UUID = /^[a-f0-9-]{8,64}$/i
-const SAFE_TOKEN = /^[\x21-\x7e]{1,4096}$/
+const validToken = (token: string) => token.length >= 1 && token.length <= 4096 &&
+  !Array.from(token).some((char) => char.charCodeAt(0) < 33 || char.charCodeAt(0) > 126)
 const CALLBACK = /^https:\/\/api\.aera-platform\.ru\/v1\/webhooks\/wazzup-label\/ws_[A-Za-z0-9_-]{3,128}\/conn_[A-Za-z0-9_-]{3,128}$/
 
 export type WazzupLabelWebhookSubscription = Readonly<{
@@ -68,7 +69,7 @@ export async function subscribeWazzupLabelWebhooks(
   callbackAuthorization: string,
   fetcher: typeof fetch = fetch,
 ): Promise<readonly WazzupLabelWebhookSubscription[]> {
-  if (!SAFE_TOKEN.test(accessToken) || !CALLBACK.test(callbackUrl) ||
+  if (!validToken(accessToken) || !CALLBACK.test(callbackUrl) ||
       !/^Bearer [A-Za-z0-9_-]{43}$/.test(callbackAuthorization))
     return fail()
   const body = JSON.stringify({
@@ -124,7 +125,7 @@ export async function deleteWazzupLabelWebhooks(
   subscriptions: readonly WazzupLabelWebhookSubscription[],
   fetcher: typeof fetch = fetch,
 ): Promise<boolean> {
-  if (!SAFE_TOKEN.test(accessToken) || subscriptions.length > 3 ||
+  if (!validToken(accessToken) || subscriptions.length > 3 ||
       subscriptions.some((s) => !UUID.test(s.id) || !EVENTS.includes(s.event)))
     return false
   if (subscriptions.length === 0) return true
