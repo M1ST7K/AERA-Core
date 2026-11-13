@@ -46,6 +46,29 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
     expect(lifecycle('PUT', withoutUid).action).toBe('install')
   })
 
+  it('accepts exactly two fixed first-party JSON API 1.2 resources, not arbitrary origins', () => {
+    for (const resource of [
+      'https://api.moysklad.ru/api/remap/1.2',
+      'https://online.moysklad.ru/api/remap/1.2',
+    ]) {
+      expect(lifecycle('PUT', {
+        ...installBody,
+        access: [{ ...installBody.access[0], resource }],
+      }).action).toBe('install')
+    }
+    for (const resource of [
+      'https://api.moysklad.ru.evil.invalid/api/remap/1.2',
+      'http://api.moysklad.ru/api/remap/1.2',
+      'https://online.moysklad.ru/api/remap/1.3',
+      'https://online.moysklad.ru/api/remap/1.2?token=bad',
+    ]) {
+      expect(() => lifecycle('PUT', {
+        ...installBody,
+        access: [{ ...installBody.access[0], resource }],
+      })).toThrow('MOYSKLAD_VENDOR_LIFECYCLE_INVALID')
+    }
+  })
+
   it('fails closed for partial/multiple grants, unknown lifecycle causes and bad methods', () => {
     for (const [method, body] of [
       ['PUT', { appUid: config.appUid, cause: 'Install', access: [] }],
