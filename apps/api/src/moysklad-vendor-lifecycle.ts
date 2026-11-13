@@ -1,7 +1,4 @@
-import {
-  isExpectedMoyskladAppId,
-  type MoyskladVendorConfig,
-} from './moysklad-vendor-auth'
+import { isExpectedMoyskladAppId, type MoyskladVendorConfig } from './moysklad-vendor-auth'
 
 /**
  * Pure, post-JWT Vendor API lifecycle contract. Caller MUST first run
@@ -12,7 +9,7 @@ import {
  * Verified cause spellings against the official moysklad/node-js-demo-app.
  */
 export type MoyskladVendorCause =
-  | 'Install' | 'Resume' | 'TariffChanged' | 'Autoprolongation' | 'Suspend' | 'Uninstall'
+  'Install' | 'Resume' | 'TariffChanged' | 'Autoprolongation' | 'Suspend' | 'Uninstall'
 
 export type MoyskladLifecycleEvent = Readonly<{
   appId: string
@@ -23,7 +20,8 @@ export type MoyskladLifecycleEvent = Readonly<{
   accessTokens?: readonly string[]
 }>
 
-export type MoyskladInstallationPhase = 'PENDING_OWNER_CLAIM' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
+export type MoyskladInstallationPhase =
+  'PENDING_OWNER_CLAIM' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
 
 export type MoyskladInstallation = Readonly<{
   appId: string
@@ -49,7 +47,8 @@ function invalid(): never {
 }
 function object(value: unknown): Readonly<Record<string, unknown>> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? value as Readonly<Record<string, unknown>> : null
+    ? (value as Readonly<Record<string, unknown>>)
+    : null
 }
 
 /**
@@ -66,9 +65,11 @@ function isReadOnlyPermissions(value: unknown, depth = 0): boolean {
   for (const [key, raw] of entries) {
     // Never accept a future/unknown privilege simply because its value is "ALL".
     // Preserve safe deny-only flags; reject prototype properties at any nesting.
-    if (!/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(key) ||
-        key === 'constructor' || key === 'prototype') return false
-    if (/^(?:create|update|delete|remove|edit|admin|approve|write|modify|post|put|patch)$/i.test(key)) {
+    if (!/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(key) || key === 'constructor' || key === 'prototype')
+      return false
+    if (
+      /^(?:create|update|delete|remove|edit|admin|approve|write|modify|post|put|patch)$/i.test(key)
+    ) {
       if (raw !== false && raw !== null && raw !== 'NONE' && raw !== 'NO') return false
       continue
     }
@@ -76,8 +77,11 @@ function isReadOnlyPermissions(value: unknown, depth = 0): boolean {
       if (raw && !/^(?:view|read|list)(?:[A-Z][A-Za-z0-9]*)?$/.test(key)) return false
     } else if (typeof raw === 'string') {
       // The provider documents ALL/OWN/NONE on view permission leaves only.
-      if (!/^(?:view|read|list)(?:[A-Z][A-Za-z0-9]*)?$/.test(key) ||
-          !['ALL', 'OWN', 'NONE', 'NO'].includes(raw.toUpperCase())) return false
+      if (
+        !/^(?:view|read|list)(?:[A-Z][A-Za-z0-9]*)?$/.test(key) ||
+        !['ALL', 'OWN', 'NONE', 'NO'].includes(raw.toUpperCase())
+      )
+        return false
     } else if (!isReadOnlyPermissions(raw, depth + 1)) {
       return false
     }
@@ -101,14 +105,19 @@ export function parseMoyskladVendorLifecycle(
   // validation are authoritative; a supplied appUid must match exactly.
   if (appUid !== undefined && appUid !== config.appUid) return invalid()
   if (method === 'PUT') {
-    if (cause !== 'Install' && cause !== 'Resume' &&
-        cause !== 'TariffChanged' && cause !== 'Autoprolongation')
+    if (
+      cause !== 'Install' &&
+      cause !== 'Resume' &&
+      cause !== 'TariffChanged' &&
+      cause !== 'Autoprolongation'
+    )
       return invalid()
-    const action = cause === 'Install' ? 'install' :
-      cause === 'Resume' ? 'resume' : 'metadata'
+    const action = cause === 'Install' ? 'install' : cause === 'Resume' ? 'resume' : 'metadata'
     const access = payload?.['access']
-    if ((cause === 'Install' || cause === 'Resume') &&
-        (!Array.isArray(access) || access.length === 0))
+    if (
+      (cause === 'Install' || cause === 'Resume') &&
+      (!Array.isArray(access) || access.length === 0)
+    )
       return invalid()
     let accessTokens: string[] | undefined
     if (access !== undefined) {
@@ -119,17 +128,24 @@ export function parseMoyskladVendorLifecycle(
         const token = grant?.['access_token']
         const scope = grant?.['scope']
         if (
-          typeof grant?.['resource'] !== 'string' || !REMAP_RESOURCES.has(grant['resource']) ||
-          !Array.isArray(scope) || scope.length !== 1 || scope[0] !== 'custom' ||
+          typeof grant?.['resource'] !== 'string' ||
+          !REMAP_RESOURCES.has(grant['resource']) ||
+          !Array.isArray(scope) ||
+          scope.length !== 1 ||
+          scope[0] !== 'custom' ||
           !isReadOnlyPermissions(grant?.['permissions']) ||
-          typeof token !== 'string' || !TOKEN.test(token)
-        ) return invalid()
+          typeof token !== 'string' ||
+          !TOKEN.test(token)
+        )
+          return invalid()
         return token
       })
     }
     return {
-      appId: appId.toLowerCase(), accountId: accountId.toLowerCase(),
-      cause, action,
+      appId: appId.toLowerCase(),
+      accountId: accountId.toLowerCase(),
+      cause,
+      action,
       ...(accessTokens ? { accessTokens } : {}),
     }
   }
@@ -138,7 +154,9 @@ export function parseMoyskladVendorLifecycle(
     const access = payload?.['access']
     if (access !== undefined) return invalid()
     return {
-      appId: appId.toLowerCase(), accountId: accountId.toLowerCase(), cause,
+      appId: appId.toLowerCase(),
+      accountId: accountId.toLowerCase(),
+      cause,
       action: cause === 'Uninstall' ? 'uninstall' : 'suspend',
     }
   }
@@ -159,10 +177,20 @@ export function nextMoyskladInstallation(
   switch (event.action) {
     case 'install':
       // Reinstall is always a fresh owner claim, never resurrect a revoked workspace grant.
-      return { appId: event.appId, accountId: event.accountId, phase: 'PENDING_OWNER_CLAIM', workspaceId: null }
+      return {
+        appId: event.appId,
+        accountId: event.accountId,
+        phase: 'PENDING_OWNER_CLAIM',
+        workspaceId: null,
+      }
     case 'resume':
       if (!previous || previous.phase === 'UNINSTALLED')
-        return { appId: event.appId, accountId: event.accountId, phase: 'PENDING_OWNER_CLAIM', workspaceId: null }
+        return {
+          appId: event.appId,
+          accountId: event.accountId,
+          phase: 'PENDING_OWNER_CLAIM',
+          workspaceId: null,
+        }
       return previous.phase === 'ACTIVE'
         ? previous
         : { ...previous, phase: 'PENDING_OWNER_CLAIM', workspaceId: null }
@@ -174,17 +202,27 @@ export function nextMoyskladInstallation(
       return { ...previous, phase: 'SUSPENDED' }
     case 'uninstall':
       // Retain only non-secret audit identity; credentials must be revoked/deleted atomically.
-      return { appId: event.appId, accountId: event.accountId, phase: 'UNINSTALLED', workspaceId: null }
+      return {
+        appId: event.appId,
+        accountId: event.accountId,
+        phase: 'UNINSTALLED',
+        workspaceId: null,
+      }
   }
 }
 
 /** The only provider-visible status suitable before owner consent is SettingsRequired. */
-export function moyskladInstallationVendorStatus(state: MoyskladInstallation):
-  'SettingsRequired' | 'Activated' | 'Suspended' | 'Uninstalled' {
+export function moyskladInstallationVendorStatus(
+  state: MoyskladInstallation,
+): 'SettingsRequired' | 'Activated' | 'Suspended' | 'Uninstalled' {
   switch (state.phase) {
-    case 'ACTIVE': return 'Activated'
-    case 'PENDING_OWNER_CLAIM': return 'SettingsRequired'
-    case 'SUSPENDED': return 'Suspended'
-    case 'UNINSTALLED': return 'Uninstalled'
+    case 'ACTIVE':
+      return 'Activated'
+    case 'PENDING_OWNER_CLAIM':
+      return 'SettingsRequired'
+    case 'SUSPENDED':
+      return 'Suspended'
+    case 'UNINSTALLED':
+      return 'Uninstalled'
   }
 }
