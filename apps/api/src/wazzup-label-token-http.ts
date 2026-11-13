@@ -1,6 +1,6 @@
 import {
   WAZZUP_LABEL_TOKEN,
-  wazzupLabelCodeExchange,
+  type wazzupLabelCodeExchange,
   wazzupLabelTokensFromResponse,
   type WazzupLabelTokens,
 } from './wazzup-label-oauth'
