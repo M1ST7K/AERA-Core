@@ -122,6 +122,19 @@ describe('metric catalog', () => {
     ).json()) as { values: MetricValue[] }
     expect(body.rows.length).toBe(value.values[0]!.value ?? 0)
   })
+
+  it('splits CRM period numbers by stage so the rows add up to the widget', async () => {
+    for (const id of ['crm.new_deals', 'crm.won_deals', 'crm.lost_deals']) {
+      const rows = (await (await get(`${base}/metric-catalog/rows?days=90&id=${id}`)).json()) as {
+        rows: Array<{ value: number | null }>
+      }
+      const value = (await (
+        await get(`${base}/metric-catalog/values?days=90&ids=${id}`)
+      ).json()) as { values: MetricValue[] }
+      const sum = rows.rows.reduce((total, row) => total + (row.value ?? 0), 0)
+      expect(sum).toBe(value.values[0]!.value ?? 0)
+    }
+  })
 })
 
 describe('home boards', () => {

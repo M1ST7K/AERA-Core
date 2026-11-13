@@ -968,23 +968,86 @@ export async function metricRows(
         ...ctx.period,
         currency: ctx.workspace.baseCurrency,
       })
-      const byStage = new Map<string, { created: number; closed: number; amount: number }>()
+      // Each row is the same measure as the widget, split by stage, so the rows add up to the value.
+      const measure = metric.measure.slice('crm.'.length)
+      const byStage = new Map<
+        string,
+        {
+          created: number
+          closed: number
+          amount: number
+          unknown: number
+          cycleSum: number
+          cycleCount: number
+        }
+      >()
       for (const row of totals) {
-        const entry = byStage.get(row.stageId) ?? { created: 0, closed: 0, amount: 0 }
+        const entry = byStage.get(row.stageId) ?? {
+          created: 0,
+          closed: 0,
+          amount: 0,
+          unknown: 0,
+          cycleSum: 0,
+          cycleCount: 0,
+        }
         entry.created += row.created
         entry.closed += row.closed
         entry.amount += row.closedAmountMinor
+        entry.unknown += row.closedAmountUnknown
+        entry.cycleSum += row.cycleDaysSum
+        entry.cycleCount += row.cycleCount
         byStage.set(row.stageId, entry)
       }
       for (const [stageId, entry] of byStage) {
         const stage = name.get(stageId)
+        const kind = stage?.kind ?? 'open'
+        let value: number | null
+        switch (measure) {
+          case 'new_deals':
+            value = entry.created
+            break
+          case 'won_deals':
+            value = kind === 'won' ? entry.closed : 0
+            break
+          case 'lost_deals':
+            value = kind === 'lost' ? entry.closed : 0
+            break
+          case 'won_amount':
+            value = kind !== 'won' ? 0 : entry.closed > entry.unknown ? entry.amount : null
+            break
+          case 'avg_won_amount': {
+            const known = entry.closed - entry.unknown
+            value = kind === 'won' && known > 0 ? Math.round(entry.amount / known) : null
+            break
+          }
+          case 'avg_cycle_days':
+            value =
+              kind !== 'open' && entry.cycleCount > 0
+                ? Math.round((entry.cycleSum / entry.cycleCount) * 10) / 10
+                : null
+            break
+          default:
+            // A share has no per-stage value: the row shows how many deals closed there.
+            value = null
+        }
+        const relevant =
+          measure === 'new_deals'
+            ? entry.created > 0
+            : measure === 'win_rate'
+              ? kind !== 'open' && entry.closed > 0
+              : measure === 'avg_cycle_days'
+                ? kind !== 'open' && entry.cycleCount > 0
+                : measure === 'lost_deals'
+                  ? kind === 'lost' && entry.closed > 0
+                  : kind === 'won' && entry.closed > 0
+        if (!relevant) continue
         rows.push({
           date: null,
           label:
             [pipelines.get(stage?.pipelineId ?? ''), stage?.name].filter(Boolean).join(' · ') ||
             stageId,
-          value: null,
-          extra: { created: entry.created, closed: entry.closed, closedAmount: entry.amount },
+          value,
+          extra: { created: entry.created, closed: entry.closed },
         })
       }
     }
