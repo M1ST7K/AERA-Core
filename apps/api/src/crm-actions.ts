@@ -374,6 +374,8 @@ export function registerCrmActionRoutes(app: Hono<Env>, deps: CrmActionDeps): vo
       provider: review.providerKey,
       kind: intent.kind,
       connectionId: connection.id,
+      // The person still confirms; the journal says Ask AERA suggested the action.
+      origin: body['origin'] === 'ask_aera' ? 'ask_aera' : 'user',
     })
     c.header('Cache-Control', 'no-store, private')
     return c.json<CrmActionPreviewDto>({

@@ -302,6 +302,24 @@ export const mailSlaPolicies = pgTable('mail_sla_policies', {
   updatedAt: tstz('updated_at').notNull(),
 })
 
+export const workspaceDocuments = pgTable(
+  'workspace_documents',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    collection: text('collection').notNull(),
+    id: text('id').notNull(),
+    doc: jsonb('doc').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.collection, t.id] }),
+    index('workspace_documents_collection_idx').on(t.workspaceId, t.collection, t.createdAt),
+  ],
+)
+
 export const savedCharts = pgTable(
   'saved_charts',
   {
@@ -1888,6 +1906,7 @@ export const TENANT_TABLES = [
   analyticsViews,
   analyticsAnnotations,
   savedCharts,
+  workspaceDocuments,
   staleDealPolicies,
   mailSlaPolicies,
   dealCyclePolicies,

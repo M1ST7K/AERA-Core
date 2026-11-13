@@ -615,7 +615,9 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       ? {
           telegram: {
             accounts: telegramStore,
-            send: options.reportSender ?? telegramReportSender(options.telegram.botToken),
+            send:
+              options.reportSender ??
+              telegramReportSender(options.telegram.botToken, { deliveredMark: true }),
           },
         }
       : {}),
@@ -1229,7 +1231,7 @@ export async function bootstrapProductionApi(
       ? {
           telegram: {
             accounts: prodTelegramStore,
-            send: telegramReportSender(options.telegram.botToken),
+            send: telegramReportSender(options.telegram.botToken, { deliveredMark: true }),
           },
         }
       : {}),

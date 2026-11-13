@@ -513,7 +513,14 @@ function reportPlainText(text: string): string {
     .replace(/&amp;/g, '&')
 }
 
-export function telegramReportSender(botToken: string): TelegramReportSender {
+export const DELIVERED_MARK = '✓ Доставлено'
+/** Shown on a report sent again after the first attempt may not have reached Telegram. */
+export const RESEND_NOTE = 'Досылка: прошлая отправка могла не дойти из-за связи с Telegram.'
+
+export function telegramReportSender(
+  botToken: string,
+  options: { deliveredMark?: boolean } = {},
+): TelegramReportSender {
   return async ({ chatId, text }) => {
     let response: Response
     try {
@@ -542,7 +549,22 @@ export function telegramReportSender(botToken: string): TelegramReportSender {
       result?: { message_id?: number }
     } | null
     if (!body?.ok) return { ok: false, kind: 'rejected' }
-    return { ok: true, messageId: String(body.result?.message_id ?? '') }
+    const messageId = body.result?.message_id
+    // «Доставлено»: Telegram accepted the message, so the recipient sees the mark under it.
+    if (options.deliveredMark && typeof messageId === 'number' && text.length < 3900)
+      await fetch(`https://api.telegram.org/bot${botToken}/editMessageText`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          text: `${text}\n\n<i>${DELIVERED_MARK}</i>`,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        }),
+        signal: AbortSignal.timeout(5_000),
+      }).catch(() => undefined)
+    return { ok: true, messageId: String(messageId ?? '') }
   }
 }
 
@@ -819,13 +841,25 @@ export function createReportSweep(
       return retry('RENDER_FAILED')
     }
     if (!(await deps.store.markSending(workspaceId, delivery.id, leaseOwner, at))) return 'skipped'
-    const result = await destination.send({ chatId: destination.chatId, text: rendered.text })
+    const text =
+      delivery.errorCode === 'DELIVERY_OUTCOME_UNKNOWN' && sub.deliveryChannel === 'telegram'
+        ? `<i>${RESEND_NOTE}</i>\n\n${rendered.text}`
+        : rendered.text
+    const result = await destination.send({ chatId: destination.chatId, text })
     if (result.kind === 'accepted') {
       await finish('sent', null, { providerMessageId: result.providerMessageId })
       await touch(workspaceId, sub.id, { lastSuccessfulDeliveryAt: at, lastError: null })
       return 'sent'
     }
     if (result.kind === 'retryable') return retry('PROVIDER_UNAVAILABLE')
+    // A dropped Telegram connection leaves the outcome unknown: send once more, marked as a
+    // re-send, instead of losing the report. A second unknown outcome stops there.
+    if (
+      result.kind === 'unknown' &&
+      sub.deliveryChannel === 'telegram' &&
+      delivery.errorCode !== 'DELIVERY_OUTCOME_UNKNOWN'
+    )
+      return retry('DELIVERY_OUTCOME_UNKNOWN')
     if (result.kind === 'unknown') return fail('DELIVERY_OUTCOME_UNKNOWN')
     return fail('PROVIDER_REJECTED')
   }
