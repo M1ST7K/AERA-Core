@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { CrmStage, Period, WorkspacePermission, WorkspaceRole } from '@aera/domain'
 import { workspaceRoleHasPermission } from '@aera/domain'
 import type { WorkspaceDocument, WorkspaceRepository } from '@aera/ingestion'
-import type { WorkspaceAnalysis } from '@aera/semantic-layer'
+import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
 import type { AskCrmReader } from './ask-aera-crm-facts'
 import {
@@ -12,10 +12,12 @@ import {
 } from './ask-aera-product-facts'
 import { isConnectedMoysklad } from './ask-aera-product-coverage'
 import { HttpError, jsonObject, type Env } from './http'
+import { reportMetricLine } from './metric-report-text'
 import {
   buildCatalog,
   metricRows,
   metricValues,
+  resolveMetrics,
   type CatalogMetric,
   type ValueContext,
 } from './metric-catalog'
@@ -34,13 +36,17 @@ type Access = (
 export const BOARD_COLLECTION = 'metric_board'
 export const REPORT_COLLECTION = 'metric_report'
 export const WIDGET_SIZES = ['s', 'm', 'l', 'w'] as const
-export const WIDGET_VIEWS = ['number', 'line', 'bar', 'table'] as const
+export const WIDGET_VIEWS = ['number', 'line', 'bar', 'table', 'funnel', 'pie'] as const
+/** A widget may keep its own period instead of the one chosen on screen. */
+export const WIDGET_DAYS = ['1', '7', '30', '90', '365'] as const
+const MAX_GOAL = 1e15
 export const MAX_WIDGETS = 48
 export const MAX_REPORTS = 100
 const MAX_VALUE_IDS = 60
 const MAX_EXPORT_IDS = 60
 const WIDGET_ID = /^[A-Za-z0-9_-]{1,40}$/
-const METRIC_ID = /^[A-Za-z0-9_.-]{1,200}$/
+/** Catalog id, optionally with a CRM filter suffix: `crm.won_amount@pipeline=pl_1;owner=usr_2`. */
+const METRIC_ID = /^[A-Za-z0-9_.-]{1,200}(@[A-Za-z0-9_=;-]{1,200})?$/
 const REPORT_ID = /^rep_[A-Za-z0-9-]{8,64}$/
 
 export type MetricWidget = {
@@ -48,6 +54,10 @@ export type MetricWidget = {
   metricId: string
   size: (typeof WIDGET_SIZES)[number]
   view: (typeof WIDGET_VIEWS)[number]
+  /** Own period in days; absent = the period chosen on screen. */
+  days?: (typeof WIDGET_DAYS)[number]
+  /** Goal for the period in the metric's unit (money in minor units); absent = no goal. */
+  goal?: number
 }
 
 export type MetricBoard = {
@@ -83,7 +93,8 @@ export function parseWidgets(value: unknown): MetricWidget[] {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid(field)
     const widget = raw as Record<string, unknown>
     for (const key of Object.keys(widget))
-      if (!['id', 'metricId', 'size', 'view'].includes(key)) invalid(field, 'UNSUPPORTED')
+      if (!['id', 'metricId', 'size', 'view', 'days', 'goal'].includes(key))
+        invalid(field, 'UNSUPPORTED')
     const id = widget['id']
     const metricId = widget['metricId']
     const size = widget['size']
@@ -96,11 +107,25 @@ export function parseWidgets(value: unknown): MetricWidget[] {
       invalid(`${field}.size`)
     if (typeof view !== 'string' || !(WIDGET_VIEWS as readonly string[]).includes(view))
       invalid(`${field}.view`)
+    const days = widget['days']
+    const goal = widget['goal']
+    if (
+      days !== undefined &&
+      (typeof days !== 'string' || !(WIDGET_DAYS as readonly string[]).includes(days))
+    )
+      invalid(`${field}.days`)
+    if (
+      goal !== undefined &&
+      (typeof goal !== 'number' || !Number.isFinite(goal) || goal <= 0 || goal > MAX_GOAL)
+    )
+      invalid(`${field}.goal`)
     return {
       id,
       metricId,
       size: size as MetricWidget['size'],
       view: view as MetricWidget['view'],
+      ...(days !== undefined ? { days: days as NonNullable<MetricWidget['days']> } : {}),
+      ...(goal !== undefined ? { goal: goal as number } : {}),
     }
   })
 }
@@ -158,6 +183,27 @@ function canReadReport(report: MetricReport, userId: string): boolean {
 function canEditReport(report: MetricReport, userId: string, role: WorkspaceRole): boolean {
   if (report.visibility === 'personal') return report.ownerUserId === userId
   return report.ownerUserId === userId || workspaceRoleHasPermission(role, 'analytics.views.manage')
+}
+
+/** How report subscriptions read a saved metric report; set when the routes are registered. */
+export type MetricReportSource = {
+  resolve(
+    repo: WorkspaceRepository,
+    reportId: string,
+    viewerUserId: string,
+  ): Promise<{ name: string; days: number | null } | 'deleted' | 'forbidden'>
+  render(
+    repo: WorkspaceRepository,
+    reportId: string,
+    periods: { period: Period; comparison: Period },
+    lang: 'ru' | 'en',
+  ): Promise<string[] | null>
+}
+
+let configuredMetricReportSource: MetricReportSource | undefined
+
+export function metricReportSource(): MetricReportSource | undefined {
+  return configuredMetricReportSource
 }
 
 export function registerMetricCatalogRoutes(
@@ -226,15 +272,21 @@ export function registerMetricCatalogRoutes(
   }
 
   /** Everything a catalog and its values need, read once per request. */
-  const contextFor = async (c: Context<Env>, repo: WorkspaceRepository) => {
-    const [workspace, connections, records, analysis, crm, products, periods] = await Promise.all([
+  const contextFor = async (c: Context<Env>, repo: WorkspaceRepository) =>
+    buildContext(repo, await periodsFor(c, repo), () => deps.analysisFor(c, repo))
+
+  const buildContext = async (
+    repo: WorkspaceRepository,
+    periods: { period: Period; comparison: Period },
+    analysisOf: () => Promise<WorkspaceAnalysis>,
+  ) => {
+    const [workspace, connections, records, analysis, crm, products] = await Promise.all([
       repo.getWorkspace(),
       repo.listConnections(),
       repo.listRecords(),
-      deps.analysisFor(c, repo),
+      analysisOf(),
       crmState(repo),
       productFacts(repo),
-      periodsFor(c, repo),
     ])
     const at = now()
     const catalog = buildCatalog({
@@ -259,18 +311,72 @@ export function registerMetricCatalogRoutes(
     return { catalog, ctx, periods }
   }
 
-  const pick = (catalog: CatalogMetric[], ids: string[]) => {
-    const byId = new Map(catalog.map((metric) => [metric.id, metric]))
-    return {
-      found: ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])),
-      missing: ids.filter((id) => !byId.has(id)),
+  const pick = (catalog: CatalogMetric[], ids: string[]) => resolveMetrics(catalog, ids)
+
+  // Scheduled delivery (report subscriptions) reads reports through the same catalog and values.
+  configuredMetricReportSource = {
+    async resolve(repo, reportId, viewerUserId) {
+      const document = await repo.getWorkspaceDocument(REPORT_COLLECTION, reportId)
+      if (!document) return 'deleted'
+      const report = asReport(document)
+      if (!canReadReport(report, viewerUserId)) return 'forbidden'
+      return { name: report.name, days: report.days }
+    },
+    async render(repo, reportId, periods, lang) {
+      const document = await repo.getWorkspaceDocument(REPORT_COLLECTION, reportId)
+      if (!document) return null
+      const report = asReport(document)
+      const { catalog, ctx } = await buildContext(repo, periods, () =>
+        analyzeWorkspace(repo, { ...periods, now: now() }),
+      )
+      const { found, missing } = pick(
+        catalog,
+        report.widgets.map((widget) => widget.metricId),
+      )
+      const values = await metricValues(ctx, found, { series: false })
+      const lines = found.map((metric, index) =>
+        reportMetricLine(metric, values[index]!, ctx.workspace.baseCurrency, lang),
+      )
+      if (missing.length)
+        lines.push(
+          lang === 'ru'
+            ? `<i>Больше не приходят: ${missing.length}</i>`
+            : `<i>No longer arrive: ${missing.length}</i>`,
+        )
+      return lines
+    },
+  }
+
+  /** Pipelines and deal owners a CRM widget can be narrowed to. Names of owners come from the team list. */
+  const dimensionsFor = async (repo: WorkspaceRepository) => {
+    if (!deps.crm) return { pipelines: [], owners: [] }
+    try {
+      const workspace = await repo.getWorkspace()
+      const [pipelines, totals] = await Promise.all([
+        deps.crm.listPipelines(repo.workspaceId),
+        deps.crm.dealTotals(repo.workspaceId, { currency: workspace.baseCurrency }),
+      ])
+      const owners = [
+        ...new Set(totals.flatMap((row) => (row.ownerUserId ? [row.ownerUserId] : []))),
+      ]
+      return { pipelines: pipelines.map((item) => ({ id: item.id, name: item.name })), owners }
+    } catch {
+      return { pipelines: [], owners: [] }
     }
   }
 
   app.get('/workspaces/:workspaceId/metric-catalog', async (c) => {
     const { repo } = await access(c, 'analytics.read')
-    const { catalog, periods } = await contextFor(c, repo)
-    return c.json({ generatedAt: now().toISOString(), period: periods.period, metrics: catalog })
+    const [{ catalog, periods }, dimensions] = await Promise.all([
+      contextFor(c, repo),
+      dimensionsFor(repo),
+    ])
+    return c.json({
+      generatedAt: now().toISOString(),
+      period: periods.period,
+      metrics: catalog,
+      dimensions,
+    })
   })
 
   app.get('/workspaces/:workspaceId/metric-catalog/values', async (c) => {
@@ -293,7 +399,7 @@ export function registerMetricCatalogRoutes(
     const { repo } = await access(c, 'analytics.read')
     const [id] = parseIds(c.req.query('id'), 1)
     const { catalog, ctx, periods } = await contextFor(c, repo)
-    const metric = catalog.find((item) => item.id === id)
+    const metric = pick(catalog, [id!]).found[0]
     if (!metric) throw new HttpError(404, 'METRIC_NOT_FOUND', 'errors.notFound')
     const { rows, truncated } = await metricRows(ctx, metric)
     return c.json({ period: periods.period, metric, rows, truncated })

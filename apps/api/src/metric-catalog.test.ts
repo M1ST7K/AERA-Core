@@ -238,3 +238,125 @@ describe('reports', () => {
     expect(removed.status).toBe(204)
   })
 })
+
+describe('AERA 2.0 parity: filters, own period, goals, scheduled reports', () => {
+  it('narrows a CRM number to one pipeline; the parts never exceed the whole', async () => {
+    const catalog = (await (await get(`${base}/metric-catalog?days=90`)).json()) as {
+      dimensions: { pipelines: Array<{ id: string; name: string }>; owners: string[] }
+    }
+    expect(Array.isArray(catalog.dimensions.pipelines)).toBe(true)
+    const all = (await (
+      await get(`${base}/metric-catalog/values?days=90&ids=crm.new_deals`)
+    ).json()) as { values: MetricValue[] }
+    let sum = 0
+    for (const pipeline of catalog.dimensions.pipelines) {
+      const id = `crm.new_deals@pipeline=${pipeline.id}`
+      const res = await get(`${base}/metric-catalog/values?days=90&ids=${encodeURIComponent(id)}`)
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as { values: MetricValue[]; missing: string[] }
+      expect(body.missing).toEqual([])
+      expect(body.values[0]!.id).toBe(id)
+      sum += body.values[0]!.value ?? 0
+    }
+    expect(sum).toBe(all.values[0]!.value ?? 0)
+    const nobody = (await (
+      await get(
+        `${base}/metric-catalog/values?days=90&ids=${encodeURIComponent('crm.new_deals@owner=usr_nobody')}`,
+      )
+    ).json()) as { values: MetricValue[] }
+    expect(nobody.values[0]!.value ?? 0).toBe(0)
+    // Filters exist only for CRM numbers, and odd suffixes are refused.
+    const source = await get(
+      `${base}/metric-catalog/values?days=90&ids=${encodeURIComponent('a.verified_paid_revenue@owner=x')}`,
+    )
+    expect(((await source.json()) as { missing: string[] }).missing).toHaveLength(1)
+    const odd = await get(
+      `${base}/metric-catalog/values?ids=${encodeURIComponent('crm.new_deals@owner=a=b')}`,
+    )
+    expect(((await odd.json()) as { missing: string[] }).missing).toEqual([
+      'crm.new_deals@owner=a=b',
+    ])
+    expect(
+      (await get(`${base}/metric-catalog/values?ids=${encodeURIComponent('crm.x@owner=a b')}`))
+        .status,
+    ).toBe(400)
+  })
+
+  it('keeps a widget period, a goal and funnel/pie views; rejects bad ones', async () => {
+    const board = (await (await get(`${base}/metric-boards/home`)).json()) as {
+      personal: { version: number } | null
+    }
+    const version = board.personal?.version ?? 0
+    const ok = await send(`${base}/metric-boards/home/personal`, 'PUT', {
+      version,
+      widgets: [
+        {
+          id: 'g1',
+          metricId: 'crm.won_amount',
+          size: 'm',
+          view: 'number',
+          days: '90',
+          goal: 500000,
+        },
+        { id: 'g2', metricId: 'crm.open_deals@pipeline=pl_x', size: 'l', view: 'funnel' },
+        { id: 'g3', metricId: 'crm.new_deals', size: 's', view: 'pie' },
+      ],
+    })
+    expect(ok.status).toBe(200)
+    for (const widget of [
+      { id: 'b1', metricId: 'crm.won_amount', size: 's', view: 'number', days: '2' },
+      { id: 'b2', metricId: 'crm.won_amount', size: 's', view: 'number', goal: -1 },
+      { id: 'b3', metricId: 'crm.won_amount', size: 's', view: 'number', goal: '5' },
+    ]) {
+      const bad = await send(`${base}/metric-boards/home/personal`, 'PUT', {
+        version: version + 1,
+        widgets: [widget],
+      })
+      expect(bad.status).toBe(400)
+    }
+  })
+
+  it('offers saved reports as a scheduled slice and renders the same numbers', async () => {
+    const created = await send(`${base}/metric-reports`, 'POST', {
+      name: 'Утренний отчёт',
+      visibility: 'personal',
+      days: 30,
+      widgets: [
+        { id: 's1', metricId: 'a.verified_paid_revenue', size: 'w', view: 'number' },
+        { id: 's2', metricId: 'crm.open_deals', size: 's', view: 'number' },
+      ],
+    })
+    const { report } = (await created.json()) as { report: { id: string } }
+    const slices = (await (await get(`${base}/report-slices`)).json()) as {
+      items: Array<{ sliceType: string; sliceId: string; supported: boolean }>
+    }
+    expect(slices.items).toContainEqual(
+      expect.objectContaining({ sliceType: 'metric_report', sliceId: report.id, supported: true }),
+    )
+    const memberSlices = (await (await get(`${base}/report-slices`, member)).json()) as {
+      items: Array<{ sliceId: string }>
+    }
+    expect(memberSlices.items.some((item) => item.sliceId === report.id)).toBe(false)
+
+    const { metricReportSource } = await import('./metric-catalog-routes')
+    const source = metricReportSource()!
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    expect(await source.resolve(repo, report.id, 'usr_metric_member')).toBe('forbidden')
+    const values = (await (
+      await get(`${base}/metric-catalog/values?days=30&ids=a.verified_paid_revenue`)
+    ).json()) as {
+      period: { from: string; to: string }
+      comparison: { from: string; to: string }
+      values: MetricValue[]
+    }
+    const lines = await source.render(
+      repo,
+      report.id,
+      { period: values.period, comparison: values.comparison },
+      'ru',
+    )
+    expect(lines).toHaveLength(2)
+    const rub = Math.round((values.values[0]!.value ?? 0) / 100)
+    expect(lines![0]!.replace(/\D/g, '')).toContain(String(rub))
+  })
+})

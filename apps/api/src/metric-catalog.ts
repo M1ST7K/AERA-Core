@@ -61,6 +61,64 @@ export type CatalogMetric = {
   reason: string | null
   lastSyncAt: string | null
   trust: TrustClass
+  /** A CRM number narrowed to one pipeline and/or one owner; the id then carries `@pipeline=…;owner=…`. */
+  filter?: CatalogFilter | null
+}
+
+export type CatalogFilter = { pipelineId?: string; ownerUserId?: string }
+
+const FILTER_VALUE = /^[A-Za-z0-9_-]{1,80}$/
+
+/**
+ * `crm.won_amount@pipeline=pl_1;owner=usr_2` → the base id and its filter. Filters exist only for
+ * CRM numbers: deals carry a pipeline and an owner, other sources do not.
+ */
+export function parseMetricRef(
+  id: string,
+): { baseId: string; filter: CatalogFilter | null } | null {
+  const at = id.indexOf('@')
+  if (at < 0) return { baseId: id, filter: null }
+  const baseId = id.slice(0, at)
+  if (!baseId.startsWith('crm.')) return null
+  const filter: CatalogFilter = {}
+  for (const part of id.slice(at + 1).split(';')) {
+    const [key, value, extra] = part.split('=')
+    if (extra !== undefined || !value || !FILTER_VALUE.test(value)) return null
+    if (key === 'pipeline' && !filter.pipelineId) filter.pipelineId = value
+    else if (key === 'owner' && !filter.ownerUserId) filter.ownerUserId = value
+    else return null
+  }
+  return { baseId, filter: Object.keys(filter).length ? filter : null }
+}
+
+/** Canonical id of a filtered metric, so the same filter always gives the same id. */
+export function filteredMetricId(baseId: string, filter: CatalogFilter | null | undefined): string {
+  const parts = [
+    filter?.pipelineId ? `pipeline=${filter.pipelineId}` : null,
+    filter?.ownerUserId ? `owner=${filter.ownerUserId}` : null,
+  ].filter(Boolean)
+  return parts.length ? `${baseId}@${parts.join(';')}` : baseId
+}
+
+/** Resolve requested ids against the catalog; filtered CRM ids become copies with `filter` set. */
+export function resolveMetrics(catalog: CatalogMetric[], ids: string[]) {
+  const byId = new Map(catalog.map((metric) => [metric.id, metric]))
+  const found: CatalogMetric[] = []
+  const missing: string[] = []
+  for (const id of ids) {
+    const ref = parseMetricRef(id)
+    const base = ref ? byId.get(ref.baseId) : undefined
+    if (!ref || !base) {
+      missing.push(id)
+      continue
+    }
+    found.push(
+      ref.filter
+        ? { ...base, id: filteredMetricId(ref.baseId, ref.filter), filter: ref.filter }
+        : base,
+    )
+  }
+  return { found, missing }
 }
 
 export type MetricPoint = { date: string; value: number }
@@ -609,8 +667,16 @@ async function crmValue(ctx: ValueContext, metric: CatalogMetric) {
   const stages = new Map((await reader.listStages(workspaceId)).map((stage) => [stage.id, stage]))
   const kind = (stageId: string) => stages.get(stageId)?.kind ?? 'open'
   const measure = metric.measure.slice('crm.'.length)
+  const owners = metric.filter?.ownerUserId ? [metric.filter.ownerUserId] : undefined
+  const inPipeline = (stageId: string) =>
+    !metric.filter?.pipelineId || stages.get(stageId)?.pipelineId === metric.filter.pipelineId
   if (measure === 'open_deals' || measure === 'open_amount') {
-    const totals = await reader.dealTotals(workspaceId, { currency })
+    const totals = (
+      await reader.dealTotals(workspaceId, {
+        currency,
+        ...(owners ? { ownerUserIds: owners } : {}),
+      })
+    ).filter((row) => inPipeline(row.stageId))
     let count = 0
     let amount = 0
     for (const row of totals) {
@@ -621,7 +687,13 @@ async function crmValue(ctx: ValueContext, metric: CatalogMetric) {
     return { value: measure === 'open_deals' ? count : amount, comparison: null, basis: count }
   }
   const periodValue = async (period: Period) => {
-    const rows = await reader.dealPeriodTotals(workspaceId, { ...period, currency })
+    const rows = (
+      await reader.dealPeriodTotals(workspaceId, {
+        ...period,
+        currency,
+        ...(owners ? { ownerUserIds: owners } : {}),
+      })
+    ).filter((row) => inPipeline(row.stageId))
     let created = 0
     let won = 0
     let lost = 0
@@ -844,6 +916,11 @@ export async function metricValues(
 
 export const MAX_METRIC_ROWS = 2000
 
+/** Order of a stage across pipelines, for funnel charts: pipeline order is not known here, so stage position. */
+function stagePosition(stage: { position: number } | undefined): number {
+  return stage?.position ?? 9999
+}
+
 /** The rows a number is made of, for drill-down and export. Labels are the source's own names. */
 export async function metricRows(
   ctx: ValueContext,
@@ -941,8 +1018,13 @@ export async function metricRows(
     const pipelines = new Map((await ctx.crm.listPipelines(workspaceId)).map((p) => [p.id, p.name]))
     const name = new Map(stages.map((stage) => [stage.id, stage]))
     const money = metric.unit === 'money'
+    const owners = metric.filter?.ownerUserId ? { ownerUserIds: [metric.filter.ownerUserId] } : {}
+    const inPipeline = (stageId: string) =>
+      !metric.filter?.pipelineId || name.get(stageId)?.pipelineId === metric.filter.pipelineId
     if (!metric.periodic) {
-      const totals = await ctx.crm.dealTotals(workspaceId, { currency: ctx.workspace.baseCurrency })
+      const totals = (
+        await ctx.crm.dealTotals(workspaceId, { currency: ctx.workspace.baseCurrency, ...owners })
+      ).filter((row) => inPipeline(row.stageId))
       const byStage = new Map<string, { count: number; amount: number }>()
       for (const row of totals) {
         const stage = name.get(row.stageId)
@@ -960,14 +1042,21 @@ export async function metricRows(
             [pipelines.get(stage?.pipelineId ?? ''), stage?.name].filter(Boolean).join(' · ') ||
             stageId,
           value: money ? entry.amount : entry.count,
-          extra: { deals: entry.count, amount: entry.amount },
+          extra: {
+            deals: entry.count,
+            amount: entry.amount,
+            position: stagePosition(name.get(stageId)),
+          },
         })
       }
     } else {
-      const totals = await ctx.crm.dealPeriodTotals(workspaceId, {
-        ...ctx.period,
-        currency: ctx.workspace.baseCurrency,
-      })
+      const totals = (
+        await ctx.crm.dealPeriodTotals(workspaceId, {
+          ...ctx.period,
+          currency: ctx.workspace.baseCurrency,
+          ...owners,
+        })
+      ).filter((row) => inPipeline(row.stageId))
       // Each row is the same measure as the widget, split by stage, so the rows add up to the value.
       const measure = metric.measure.slice('crm.'.length)
       const byStage = new Map<
@@ -1047,7 +1136,7 @@ export async function metricRows(
             [pipelines.get(stage?.pipelineId ?? ''), stage?.name].filter(Boolean).join(' · ') ||
             stageId,
           value,
-          extra: { created: entry.created, closed: entry.closed },
+          extra: { created: entry.created, closed: entry.closed, position: stagePosition(stage) },
         })
       }
     }

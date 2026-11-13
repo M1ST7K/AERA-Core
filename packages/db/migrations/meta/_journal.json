@@ -729,6 +729,13 @@
       "when": 1794398623000,
       "tag": "0103_workspace_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1794398823000,
+      "tag": "0105_metric_report_slice",
+      "breakpoints": true
     }
   ]
 }
