@@ -576,8 +576,10 @@ async function bitrix(request: SafeRequest): Promise<JsonResponse> {
   const q = request.url.searchParams
   if (request.url.host === 'oauth.bitrix24.tech') {
     const authorizationCode = q.get('code')
-    if (q.get('client_secret') !== 'bx-secret' ||
-      (authorizationCode !== 'bx-code' && authorizationCode !== 'bx-code-foreign'))
+    if (
+      q.get('client_secret') !== 'bx-secret' ||
+      (authorizationCode !== 'bx-code' && authorizationCode !== 'bx-code-foreign')
+    )
       return reply(400, { error: 'invalid_grant' })
     return reply(200, {
       access_token: 'bx-access',
@@ -586,9 +588,10 @@ async function bitrix(request: SafeRequest): Promise<JsonResponse> {
       // Bitrix24 returns the AUTH issuer as domain, never the tenant host.
       domain: 'oauth.bitrix24.tech',
       server_endpoint: 'https://oauth.bitrix24.tech/rest/',
-      client_endpoint: authorizationCode === 'bx-code-foreign'
-        ? 'https://other.bitrix24.ru/rest/'
-        : 'https://acme.bitrix24.ru/rest/',
+      client_endpoint:
+        authorizationCode === 'bx-code-foreign'
+          ? 'https://other.bitrix24.ru/rest/'
+          : 'https://acme.bitrix24.ru/rest/',
       member_id: 'a223c6b3710f85df22e9377d6c4f7553',
       scope: 'crm,user',
       status: 'F',
