@@ -581,8 +581,13 @@ async function bitrix(request: SafeRequest): Promise<JsonResponse> {
       access_token: 'bx-access',
       refresh_token: 'bx-refresh',
       expires_in: 3600,
-      domain: 'acme.bitrix24.ru',
+      // Bitrix24 returns the AUTH issuer as domain, never the tenant host.
+      domain: 'oauth.bitrix24.tech',
+      server_endpoint: 'https://oauth.bitrix24.tech/rest/',
       client_endpoint: 'https://acme.bitrix24.ru/rest/',
+      member_id: 'a223c6b3710f85df22e9377d6c4f7553',
+      scope: 'crm,user',
+      status: 'F',
     })
   }
   if (request.url.host !== 'acme.bitrix24.ru' || q.get('auth') !== 'bx-access')
