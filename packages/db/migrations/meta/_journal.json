@@ -729,6 +729,13 @@
       "when": 1794398623000,
       "tag": "0103_workspace_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1794560000000,
+      "tag": "0104_moysklad_vendor_ingress",
+      "breakpoints": true
     }
   ]
 }
