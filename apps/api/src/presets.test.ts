@@ -213,6 +213,56 @@ describe('api: connector presets', () => {
     expect(rejected.text).not.toContain('wrong-token')
   })
 
+  it('rejects legacy Bitrix webhooks and MoySklad pasted tokens for new sources', async () => {
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const before = (await repo.listConnections()).length
+    const requestCount = requests.length
+    const fixtures = [
+      {
+        id: 'bitrix24',
+        code: 'OAUTH_REQUIRED',
+        values: {
+          portal: 'owner.bitrix24.ru',
+          webhook: '1/example-secret-not-real',
+        },
+      },
+      {
+        id: 'moysklad',
+        code: 'ACCOUNT_LOGIN_REQUIRED',
+        values: {
+          token: 'example-customer-token-not-real',
+          currency: 'RUB',
+        },
+      },
+    ]
+    for (const { id, code, values } of fixtures) {
+      const res = await call<ApiErrorDto>(
+        'POST',
+        `/workspaces/${workspaceId}/sources/presets/${id}`,
+        { values },
+      )
+      expect(res.status, id).toBe(409)
+      expect(res.body.error.code).toBe(code)
+      for (const secret of Object.values(values)) expect(res.text).not.toContain(secret)
+    }
+    expect(requests.length).toBe(requestCount)
+    expect((await repo.listConnections()).length).toBe(before)
+  })
+
+  it('still routes MoySklad account login through an authenticated provider read', async () => {
+    const secret = 'test-only-moysklad-password'
+    const res = await call<ApiErrorDto>(
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/moysklad/login`,
+      { values: { login: 'owner@example.invalid', password: secret, currency: 'RUB' } },
+    )
+    // Our fake transport has no MoySklad account. The provider rejects this
+    // credential; critically the endpoint did not fall back to token activation.
+    expect(res.status).toBe(502)
+    expect(res.body.error.code).toMatch(/^SOURCE_/)
+    expect(res.text).not.toContain(secret)
+  })
+
   it('checks SQNS login via the REST provider rather than blocking the form', async () => {
     const before = requests.length
     const secret = 'sqns-test-only-fixture'
@@ -272,7 +322,7 @@ describe('api: connector presets', () => {
     ).toBeNull()
   })
 
-  it('rejects unverified Intercom/shared-host REST sources before creating any connection', async () => {
+  it('rejects Intercom manual tokens now that official OAuth is mandatory', async () => {
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     const before = (await repo.listConnections()).length
     const rejected = await call<ApiErrorDto>(
@@ -280,8 +330,8 @@ describe('api: connector presets', () => {
       `/workspaces/${workspaceId}/sources/presets/intercom`,
       { values: { token: INTERCOM_TOKEN } },
     )
-    expect(rejected.status).toBe(422)
-    expect(rejected.body.error.code).toBe('SOURCE_IDENTITY_UNVERIFIED')
+    expect(rejected.status).toBe(409)
+    expect(rejected.body.error.code).toBe('OAUTH_REQUIRED')
     expect(rejected.text).not.toContain(INTERCOM_TOKEN)
     expect((await repo.listConnections()).length).toBe(before)
   })
