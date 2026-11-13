@@ -215,6 +215,7 @@ export type BootstrapOptions = {
   inbox?: {
     publicBaseUrl?: string
     adapters?: Partial<Record<InboxProviderKey, InboxAdapter>>
+    meta?: { appSecret: string; verifyToken: string }
   }
   /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
   mailTransport?: MailTransport
@@ -406,6 +407,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.inbox?.publicBaseUrl ? { publicBaseUrl: options.inbox.publicBaseUrl } : {}),
     ...(options.inbox?.adapters ? { adapters: options.inbox.adapters } : {}),
+    ...(options.inbox?.meta ? { meta: options.inbox.meta } : {}),
   })
   registerSalesPlanRoutes(app, {
     auth,
@@ -691,6 +693,7 @@ export async function bootstrapProductionApi(
     max?: MaxRuntimeConfig
     /** Public API origin for shared-inbox messenger webhooks. */
     inboxPublicBaseUrl?: string
+    inboxMeta?: { appSecret: string; verifyToken: string }
     oauth?: OAuthRuntimeConfig
     yookassa?: YooKassaConfig
     tbank?: TBankConfig
@@ -903,6 +906,7 @@ export async function bootstrapProductionApi(
     crm: crmService,
     now,
     ...(options.inboxPublicBaseUrl ? { publicBaseUrl: options.inboxPublicBaseUrl } : {}),
+    ...(options.inboxMeta ? { meta: options.inboxMeta } : {}),
   })
   registerSalesPlanRoutes(app, {
     auth,

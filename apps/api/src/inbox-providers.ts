@@ -5,7 +5,15 @@
  * caller never blindly resends a message to a customer.
  */
 
-export const INBOX_PROVIDERS = ['telegram_bot', 'max_bot', 'wazzup', 'site_chat'] as const
+export const INBOX_PROVIDERS = [
+  'telegram_bot',
+  'max_bot',
+  'wazzup',
+  'site_chat',
+  'vk_group',
+  'instagram',
+  'facebook',
+] as const
 export type InboxProviderKey = (typeof INBOX_PROVIDERS)[number]
 
 export const isInboxProvider = (value: unknown): value is InboxProviderKey =>
@@ -38,9 +46,19 @@ export type InboxSendResult =
   | { state: 'failed'; error: string }
   | { state: 'unknown'; error: string }
 
-export type InboxAccount = { externalId: string | null; name: string }
+export type InboxAccount = {
+  externalId: string | null
+  name: string
+  /** Non-secret provider details kept sealed with the token (VK confirmation code, page id). */
+  extra?: Record<string, string>
+}
 
-export type InboxWebhookTarget = { url: string; secret: string }
+export type InboxWebhookTarget = {
+  url: string
+  secret: string
+  /** The provider account id from `verify` (VK community id, Facebook page id). */
+  accountId?: string | null
+}
 
 export interface InboxAdapter {
   verify(token: string): Promise<InboxAccount>
@@ -459,11 +477,290 @@ export class SiteChatInboxAdapter implements InboxAdapter {
   }
 }
 
+// ---------------------------------------------------------------------------------------------
+// VK community messages (Callback API) with the community's own access token
+
+const VK_API = 'https://api.vk.com/method'
+const VK_VERSION = '5.199'
+const VK_TOKEN = /^vk1\.a\.[A-Za-z0-9_-]{40,400}$|^[A-Za-z0-9_-]{80,300}$/
+
+type VkResult = { status: number; ok: unknown; errorCode: number | null }
+
+export class VkGroupInboxAdapter implements InboxAdapter {
+  constructor(private readonly doFetch: Fetch = globalThis.fetch.bind(globalThis)) {}
+
+  private async method(
+    token: string,
+    name: string,
+    params: Record<string, string>,
+  ): Promise<VkResult> {
+    if (!VK_TOKEN.test(token)) throw new InboxProviderError('TOKEN_INVALID')
+    const form = new URLSearchParams({ ...params, v: VK_VERSION })
+    const result = await call(this.doFetch, `${VK_API}/${name}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+    })
+    const body = record(result.body)
+    const error = record(body?.['error'])
+    const code = typeof error?.['error_code'] === 'number' ? error['error_code'] : null
+    return { status: result.status, ok: error ? null : body?.['response'], errorCode: code }
+  }
+
+  async verify(token: string): Promise<InboxAccount> {
+    const me = await this.method(token, 'groups.getById', {})
+    if (me.status === 0) throw new InboxProviderError('PROVIDER_UNAVAILABLE')
+    const response = record(me.ok)
+    const groups = Array.isArray(response?.['groups'])
+      ? response['groups']
+      : Array.isArray(me.ok)
+        ? me.ok
+        : []
+    const group = record(groups[0])
+    const id = idOf(group?.['id'])
+    if (!group || !id) throw new InboxProviderError('TOKEN_REJECTED')
+    const code = await this.method(token, 'groups.getCallbackConfirmationCode', { group_id: id })
+    const confirmation = str(record(code.ok)?.['code'], 64)
+    // Without «Управление сообществом» VK does not give the code: the token is too narrow.
+    if (!confirmation) throw new InboxProviderError('TOKEN_SCOPE')
+    return {
+      externalId: id,
+      name: str(group['name'], 80) ?? 'ВКонтакте',
+      extra: { confirmation },
+    }
+  }
+
+  async connectWebhook(token: string, target: InboxWebhookTarget): Promise<void> {
+    const groupId = target.accountId
+    if (!groupId) throw new InboxProviderError('WEBHOOK_SETUP_FAILED')
+    const added = await this.method(token, 'groups.addCallbackServer', {
+      group_id: groupId,
+      url: target.url,
+      title: 'AERA',
+      secret_key: target.secret.slice(0, 50),
+    })
+    const serverId = idOf(record(added.ok)?.['server_id'])
+    if (!serverId) throw new InboxProviderError('WEBHOOK_SETUP_FAILED')
+    const settings = await this.method(token, 'groups.setCallbackSettings', {
+      group_id: groupId,
+      server_id: serverId,
+      api_version: VK_VERSION,
+      message_new: '1',
+      message_reply: '1',
+    })
+    if (settings.ok !== 1) throw new InboxProviderError('WEBHOOK_SETUP_FAILED')
+    // Communities must allow messages; best effort, an owner may already have them on.
+    await this.method(token, 'groups.setSettings', { group_id: groupId, messages: '1' })
+  }
+
+  async disconnectWebhook(token: string, target: InboxWebhookTarget): Promise<void> {
+    const groupId = target.accountId
+    if (!groupId) return
+    const list = await this.method(token, 'groups.getCallbackServers', { group_id: groupId })
+    const items = record(list.ok)?.['items']
+    if (!Array.isArray(items)) return
+    for (const raw of items) {
+      const item = record(raw)
+      const url = str(item?.['url'], 500)
+      const id = idOf(item?.['id'])
+      if (id && url && url.startsWith(target.url))
+        await this.method(token, 'groups.deleteCallbackServer', {
+          group_id: groupId,
+          server_id: id,
+        })
+    }
+  }
+
+  parse(body: unknown, now: string): InboxInbound[] {
+    const event = record(body)
+    const type = event?.['type']
+    if (type !== 'message_new' && type !== 'message_reply') return []
+    const object = record(event?.['object'])
+    // message_new wraps the message; message_reply is the message itself.
+    const message = record(object?.['message']) ?? object
+    if (!message) return []
+    const peer = idOf(message['peer_id'])
+    const messageId = idOf(message['id']) ?? idOf(message['conversation_message_id'])
+    // Only one-to-one chats with people (peer ids below 2e9 are users).
+    if (!peer || !messageId || Number(peer) <= 0 || Number(peer) >= 2_000_000_000) return []
+    const attachments: InboxInbound['attachments'] = []
+    if (Array.isArray(message['attachments']))
+      for (const raw of message['attachments'].slice(0, 10)) {
+        const kind = str(record(raw)?.['type'], 20)
+        if (kind)
+          attachments.push({ kind: kind === 'photo' ? 'image' : kind, name: null, url: null })
+      }
+    const text = str(message['text'], TEXT_LIMIT) ?? ''
+    if (!text && attachments.length === 0) return []
+    return [
+      {
+        externalChannelId: '',
+        externalChatId: peer,
+        transport: 'vk',
+        externalMessageId: `vk_${messageId}`,
+        text,
+        attachments,
+        fromName: null,
+        phone: null,
+        username: `id${peer}`,
+        sentAt: isoFromSeconds(message['date'], now),
+        echo: type === 'message_reply',
+      },
+    ]
+  }
+
+  async send(token: string, to: InboxSendTarget, text: string): Promise<InboxSendResult> {
+    const result = await this.method(token, 'messages.send', {
+      peer_id: to.externalChatId,
+      random_id: String(Math.floor(Math.random() * 2_000_000_000)),
+      message: text,
+    })
+    if (result.status === 0) return { state: 'unknown', error: 'NETWORK_OUTCOME_UNKNOWN' }
+    if (result.errorCode === 5) return { state: 'failed', error: 'HTTP_401_TOKEN_REJECTED' }
+    if (result.errorCode === 901) return { state: 'failed', error: 'BLOCKED_BY_USER' }
+    if (result.errorCode === 6 || result.errorCode === 9)
+      return { state: 'failed', error: 'RATE_LIMITED' }
+    if (result.errorCode !== null) return { state: 'failed', error: `VK_${result.errorCode}` }
+    const id = typeof result.ok === 'number' ? String(result.ok) : null
+    return sendOutcome(result.status, id ? `vk_${id}` : null)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Facebook Page and Instagram Direct through AERA's Meta app: one app-level webhook, the page
+// access token per workspace. Instagram and Facebook belong to Meta, recognised as extremist and
+// banned in Russia; the cabinet says so next to the buttons.
+
+const META_API = 'https://graph.facebook.com/v21.0'
+
+export class MetaInboxAdapter implements InboxAdapter {
+  constructor(
+    private readonly kind: 'facebook' | 'instagram',
+    private readonly doFetch: Fetch = globalThis.fetch.bind(globalThis),
+  ) {}
+
+  private url(token: string, path: string, params: Record<string, string> = {}) {
+    if (!/^[A-Za-z0-9_-]{40,600}$/.test(token)) throw new InboxProviderError('TOKEN_INVALID')
+    const url = new URL(`${META_API}/${path}`)
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
+    return url
+  }
+
+  private auth(token: string) {
+    return { Authorization: `Bearer ${token}` }
+  }
+
+  async verify(token: string): Promise<InboxAccount> {
+    const result = await call(
+      this.doFetch,
+      this.url(token, 'me', { fields: 'id,name,instagram_business_account{id,username}' }),
+      { method: 'GET', headers: this.auth(token) },
+    )
+    if (result.status === 0) throw new InboxProviderError('PROVIDER_UNAVAILABLE')
+    const page = record(result.body)
+    const pageId = idOf(page?.['id'])
+    if (result.status !== 200 || !page || !pageId) throw new InboxProviderError('TOKEN_REJECTED')
+    if (this.kind === 'facebook')
+      return { externalId: pageId, name: str(page['name'], 80) ?? 'Facebook', extra: { pageId } }
+    const ig = record(page['instagram_business_account'])
+    const igId = idOf(ig?.['id'])
+    // A page token without a linked professional Instagram account cannot read Direct.
+    if (!igId) throw new InboxProviderError('INSTAGRAM_NOT_LINKED')
+    const username = str(ig?.['username'], 64)
+    return { externalId: igId, name: username ? `@${username}` : 'Instagram', extra: { pageId } }
+  }
+
+  async connectWebhook(token: string): Promise<void> {
+    const result = await call(
+      this.doFetch,
+      this.url(token, 'me/subscribed_apps', { subscribed_fields: 'messages,message_echoes' }),
+      { method: 'POST', headers: this.auth(token) },
+    )
+    if (record(result.body)?.['success'] !== true)
+      throw new InboxProviderError('WEBHOOK_SETUP_FAILED')
+  }
+
+  async disconnectWebhook(token: string): Promise<void> {
+    // Another AERA channel (Instagram of the same page) may still need the subscription.
+    void token
+  }
+
+  /** The `entry` items of one webhook POST for this kind; the route picks the channel by id. */
+  parse(body: unknown, now: string): InboxInbound[] {
+    const root = record(body)
+    const object = this.kind === 'facebook' ? 'page' : 'instagram'
+    if (root?.['object'] !== object || !Array.isArray(root['entry'])) return []
+    const out: InboxInbound[] = []
+    for (const rawEntry of root['entry'].slice(0, 50)) {
+      const entry = record(rawEntry)
+      const accountId = idOf(entry?.['id'])
+      if (!entry || !accountId || !Array.isArray(entry['messaging'])) continue
+      for (const raw of entry['messaging'].slice(0, 100)) {
+        const event = record(raw)
+        const message = record(event?.['message'])
+        const sender = idOf(record(event?.['sender'])?.['id'])
+        const recipient = idOf(record(event?.['recipient'])?.['id'])
+        const mid = str(message?.['mid'], 300)
+        if (!message || !sender || !recipient || !mid) continue
+        const echo = message['is_echo'] === true || sender === accountId
+        const attachments: InboxInbound['attachments'] = []
+        if (Array.isArray(message['attachments']))
+          for (const rawAttachment of message['attachments'].slice(0, 10)) {
+            const attachment = record(rawAttachment)
+            const kind = str(attachment?.['type'], 20) ?? 'file'
+            const url = str(record(attachment?.['payload'])?.['url'], 1000)
+            attachments.push({ kind, name: null, url })
+          }
+        const text = str(message['text'], TEXT_LIMIT) ?? ''
+        if (!text && attachments.length === 0) continue
+        out.push({
+          externalChannelId: accountId,
+          externalChatId: echo ? recipient : sender,
+          transport: this.kind,
+          externalMessageId: mid,
+          text,
+          attachments,
+          fromName: null,
+          phone: null,
+          username: null,
+          sentAt: isoFromMillis(event?.['timestamp'], now),
+          echo,
+        })
+      }
+    }
+    return out
+  }
+
+  async send(token: string, to: InboxSendTarget, text: string): Promise<InboxSendResult> {
+    const result = await call(this.doFetch, this.url(token, 'me/messages'), {
+      method: 'POST',
+      headers: { ...this.auth(token), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        recipient: { id: to.externalChatId },
+        messaging_type: 'RESPONSE',
+        message: { text },
+      }),
+    })
+    const error = record(record(result.body)?.['error'])
+    // 10 / 2018278: outside Meta's 24-hour window, the client has to write first.
+    if (error?.['code'] === 10 || error?.['error_subcode'] === 2018278)
+      return { state: 'failed', error: 'OUTSIDE_24H_WINDOW' }
+    if (error?.['code'] === 190) return { state: 'failed', error: 'HTTP_401_TOKEN_REJECTED' }
+    return sendOutcome(result.status, str(record(result.body)?.['message_id'], 300))
+  }
+}
+
 export function inboxAdapters(doFetch?: Fetch): Record<InboxProviderKey, InboxAdapter> {
   return {
     telegram_bot: new TelegramInboxAdapter(doFetch),
     max_bot: new MaxInboxAdapter(doFetch),
     wazzup: new WazzupInboxAdapter(doFetch),
     site_chat: new SiteChatInboxAdapter(),
+    vk_group: new VkGroupInboxAdapter(doFetch),
+    instagram: new MetaInboxAdapter('instagram', doFetch),
+    facebook: new MetaInboxAdapter('facebook', doFetch),
   }
 }
