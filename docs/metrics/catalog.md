@@ -168,3 +168,20 @@ separate preference table.
 - Consumers of the same resolution: `GET /dashboard` (`kpis`), the Telegram summary, Mini App and
   daily digest of the linked user (`telegram_accounts.user_id`). The cabinet notification digest is
   sent to all members of a workspace and keeps the automatic selection.
+
+## Workspace metric catalog (cabinet widgets, reports, exports)
+
+`GET /workspaces/:id/metric-catalog` lists every number the cabinet can show for a workspace, built
+from what really arrived (`apps/api/src/metric-catalog.ts`). Families and stable ids:
+
+| Family     | Id                                                | Source of the value                                                                                                                                    |
+| ---------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `analysis` | `a.<metric_key>`                                  | The analysis metrics above (same trust and availability).                                                                                              |
+| `crm`      | `crm.<measure>`                                   | Native CRM totals (`open_deals`, `open_amount`, `new_deals`, `won_deals`, `won_amount`, `lost_deals`, `win_rate`, `avg_won_amount`, `avg_cycle_days`). |
+| `source`   | `s.<connection>.<canonical_type>.<field>[.<CUR>]` | Sum of a numeric canonical field, or `count` of records, of one connection. Money stays per currency.                                                  |
+| `products` | `p.<connection>.<measure>`                        | Product archive facts (SKU, stock, stock value, sales, returns) — the same facts Ask AERA quotes.                                                      |
+
+Rules: a period before a source's first record is `null`, not 0; money is minor units and never
+summed across currencies; `values`, `rows` and `export` compute through one function, so a widget,
+a report and an export agree for the same period. Boards (`metric-boards/home`, personal and company)
+and reports (`metric-reports`) store only widget placement and metric ids in workspace documents.

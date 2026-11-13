@@ -338,6 +338,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const recordAccess = new MemoryAccessPolicyStore()
   const serviceDesk = new MemoryServiceDeskStore()
   const app = createApp({
+    metricCrm: crm,
     runtime,
     auth,
     now,
@@ -822,6 +823,7 @@ export async function bootstrapProductionApi(
       ? new DrizzleAskSourceNativeStore(pg.db)
       : undefined
   const app = createApp({
+    metricCrm: crm,
     runtime,
     auth,
     now,

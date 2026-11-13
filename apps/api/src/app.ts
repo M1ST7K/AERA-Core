@@ -82,6 +82,8 @@ import {
 } from './dashboard-layout'
 import { registerAnalyticsExplorerRoutes, parseDimensionFilter } from './analytics-explorer'
 import { registerSavedChartRoutes } from './saved-charts'
+import { registerMetricCatalogRoutes } from './metric-catalog-routes'
+import type { AskCrmReader } from './ask-aera-crm-facts'
 import type { LoginEvent } from './login-alerts'
 import { parsePeriods, PeriodError } from './period'
 import { assertProductAccess, productAccessRequirementForMethod } from './product-access'
@@ -306,6 +308,8 @@ export type ApiOptions = {
   restTransport?: RestTransport
   /** Owner-approved encrypted MoySklad archive; absent means every archive route is disabled. */
   moyskladArchive?: import('@aera/db').DrizzleMoyskladReadStore
+  /** Native CRM totals for the metric catalog (home widgets, reports, exports). */
+  metricCrm?: AskCrmReader
   /** Separate owner consent for first-party reads of encrypted MoySklad native fields. */
   askMoyskladNative?: import('@aera/db').DrizzleAskMoyskladNativeStore
   /**
@@ -1374,6 +1378,13 @@ export function createApp(options: ApiOptions) {
 
   registerAnalyticsExplorerRoutes(app, { access, now, analysisFor })
   registerSavedChartRoutes(app, { access, now })
+  registerMetricCatalogRoutes(app, {
+    access,
+    now,
+    analysisFor,
+    ...(options.metricCrm ? { crm: options.metricCrm } : {}),
+    ...(options.moyskladArchive ? { products: options.moyskladArchive } : {}),
+  })
 
   // Provider webhooks: authenticated by signature, never by session.
   app.post('/webhooks/:workspaceId/:connectionId', async (c) => {
