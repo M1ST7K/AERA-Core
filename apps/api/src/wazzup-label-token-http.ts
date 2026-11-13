@@ -10,7 +10,7 @@ import {
  * No provider-controlled URL, automatic redirect, unbounded response or raw HTTP error
  * may reach logs or the browser. This does not activate a customer connection: callers
  * must first consume the workspace-bound OAuth state, and then persist the grant in the
- * encrypted tenant vault with verified account identity.
+ * encrypted tenant vault bound to the consumed signed AERA owner/workspace flow.\n * Wazzup Label does NOT expose account introspection (vendor confirmation\n * 2026-11-13); do not claim this method independently verifies the account.
  *
  * https://wazzup24.com/help/api/auth-full/
  */
