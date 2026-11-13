@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import type { AuthService } from '@aera/auth'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { registerWazzupLabelRoutes } from './wazzup-label-routes'
-import type { Env } from './http'
+import { HttpError, type Env } from './http'
 import { WAZZUP_LABEL_REDIRECT } from './wazzup-label-oauth'
 
 const WORKSPACE = 'ws_00000000-0000-4000-8000-000000000005'
@@ -87,6 +87,9 @@ function setup() {
   }))
   const contacts = vi.fn(async () => [fixture])
   const app = new Hono<Env>().basePath('/v1')
+  app.onError((error, c) => error instanceof HttpError
+    ? c.json({ error: { code: error.code } }, error.status)
+    : c.json({ error: { code: 'INTERNAL' } }, 500))
   registerWazzupLabelRoutes(app, {
     auth, runtime, config: cfg,
     stateSecret: 'server-only-signed-state-secret-long-enough-xyz',
