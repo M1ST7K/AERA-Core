@@ -108,6 +108,7 @@ import { registerAuditLogRoutes } from './audit-log'
 import { registerMediaPlanRoutes } from './media-plan'
 import { registerCallScriptRoutes } from './call-script'
 import { registerFollowupRoutes } from './followups'
+import { registerPortfolioRoutes } from './portfolio'
 import { registerCrmActionRoutes } from './crm-actions'
 import { registerCrmImportRoutes } from './crm-import'
 import { registerMoyskladArchiveRoutes } from './moysklad-archive'
@@ -1274,6 +1275,12 @@ export function createApp(options: ApiOptions) {
   registerMediaPlanRoutes(app, { access, now })
   registerCallScriptRoutes(app, { access, now })
   registerFollowupRoutes(app, { access, now })
+  registerPortfolioRoutes(app, {
+    tenants: store,
+    requireUser,
+    isFrozen: async (workspaceId) => Boolean((await frozen(workspaceId))?.frozen),
+    now,
+  })
   registerDirectAgencyRoutes(app, {
     runtime: options.runtime,
     restEgress: options.restEgress ?? DEFAULT_EGRESS_POLICY,
