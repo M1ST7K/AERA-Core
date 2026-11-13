@@ -60,9 +60,12 @@ export async function exchangeWazzupLabelTokens(
   transport: WazzupLabelHttpTransport = fetch,
 ): Promise<WazzupLabelTokens> {
   // Even an erroneously constructed request cannot turn this into an SSRF primitive.
-  if (request.url !== WAZZUP_LABEL_TOKEN || request.method !== 'POST' ||
-      !request.headers.authorization?.startsWith('Basic ') ||
-      request.headers['content-type'] !== 'application/json')
+  if (
+    request.url !== WAZZUP_LABEL_TOKEN ||
+    request.method !== 'POST' ||
+    !request.headers.authorization?.startsWith('Basic ') ||
+    request.headers['content-type'] !== 'application/json'
+  )
     throw new WazzupLabelExchangeError()
 
   try {
