@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import { defineCapabilities, type Connection } from '@aera/domain'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
@@ -23,6 +23,8 @@ import {
   type WazzupContact,
 } from './wazzup-label-contacts-import'
 import { WazzupLabelContactSnapshot } from './wazzup-label-contact-snapshot'
+import { subscribeWazzupLabelWebhooks, deleteWazzupLabelWebhooks } from './wazzup-label-webhooks'
+import { parseWazzupLabelMessageAdd, WazzupLabelMessageStore } from './wazzup-label-messages'
 
 const PROVIDER_KEY = 'wazzup_label'
 const CAPABILITIES = defineCapabilities({ webhooks: true })
@@ -41,6 +43,8 @@ export type WazzupLabelRoutesDeps = {
   exchange?: typeof exchangeWazzupLabelTokens
   /** Test-only substitution; production uses official bounded contacts import. */
   contacts?: (accessToken: string) => Promise<readonly WazzupContact[]>
+  subscribe?: typeof subscribeWazzupLabelWebhooks
+  unsubscribe?: typeof deleteWazzupLabelWebhooks
 }
 
 /**
@@ -61,6 +65,9 @@ export function registerWazzupLabelRoutes(
   const now = deps.now ?? (() => new Date())
   const limiter = new RateLimiter(now, 10, 60_000)
   const snapshot = new WazzupLabelContactSnapshot(deps.credentialsKeyBase64)
+  const messages = new WazzupLabelMessageStore(deps.credentialsKeyBase64)
+  const subscribe = deps.subscribe ?? subscribeWazzupLabelWebhooks
+  const unsubscribe = deps.unsubscribe ?? deleteWazzupLabelWebhooks
   const exchange = deps.exchange ?? exchangeWazzupLabelTokens
   const contacts = deps.contacts ?? readWazzupLabelContacts
 
@@ -140,13 +147,25 @@ export function registerWazzupLabelRoutes(
     // Probe all documented contact pages BEFORE a source can appear as ready.
     // Never use /accounts or /channels: these are White Label only.
     const rows = await contacts(granted.accessToken)
-    return repo.withCredentialLock('wazzup-label-connection', async () => {
-      if (await live(repo))
-        throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
-      const at = now().toISOString()
-      const result = await snapshot.save(repo, rows, now())
-      const connection: Connection = {
-        id: `conn_${randomUUID()}`,
+    const connectionId = `conn_${randomUUID()}`
+    const webhookSecret = randomBytes(32).toString('base64url')
+    const callbackUrl = `https://api.aera-platform.ru/v1/webhooks/wazzup-label/${workspaceId}/${connectionId}`
+    let subscriptions: Awaited<ReturnType<typeof subscribe>>
+    try {
+      subscriptions = await subscribe(
+        granted.accessToken, callbackUrl, 'Bearer ' + webhookSecret,
+      )
+    } catch {
+      throw new HttpError(502, 'WAZZUP_LABEL_WEBHOOK_FAILED', 'errors.oauthExchangeFailed')
+    }
+    try {
+      return await repo.withCredentialLock('wazzup-label-connection', async () => {
+        if (await live(repo))
+          throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+        const at = now().toISOString()
+        const result = await snapshot.save(repo, rows, now())
+        const connection: Connection = {
+          id: connectionId,
         workspaceId,
         kind: 'auxiliary',
         position: 100 + (await repo.listConnections()).length,
@@ -172,6 +191,8 @@ export function registerWazzupLabelRoutes(
             accessToken: granted.accessToken,
             refreshToken: granted.refreshToken,
             expiresAt: granted.expiresAt,
+            webhookSecret,
+            webhookSubscriptions: JSON.stringify(subscriptions),
           },
           at,
         ),
@@ -197,7 +218,12 @@ export function registerWazzupLabelRoutes(
         contactsImported: result.count,
         syncAt: result.syncAt,
       }, 201)
-    })
+      })
+    } catch (error) {
+      // If local storage fails, the new provider hook must not remain orphaned.
+      await unsubscribe(granted.accessToken, subscriptions).catch(() => false)
+      throw error
+    }
   })
 
   app.get('/workspaces/:workspaceId/sources/wazzup-label/status', async (c) => {
@@ -208,8 +234,8 @@ export function registerWazzupLabelRoutes(
     const contacts = await snapshot.list(repo, 1, 0)
     return c.json({
       workspaceId,
-      connected: false,
-      phase: 'pending_channel',
+      connected: connection.health.status === 'healthy',
+      phase: connection.health.status === 'healthy' ? 'connected' : 'pending_channel',
       connectionId: connection.id,
       contactsImported: contacts.total,
       lastSyncAt: contacts.syncAt,
@@ -236,14 +262,27 @@ export function registerWazzupLabelRoutes(
     return repo.withCredentialLock('wazzup-label-connection', async () => {
       const target = await live(repo)
       if (!target) return c.json({ connected: false })
-      // Vault removal BEFORE source health mutation: worker cannot continue
-      // with stale credentials even if the process is interrupted.
+      // Revoke the callback secret locally even if the external API is down.
+      // Subscriptions are best-effort deleted; remote retries then receive 401.
+      let remoteSubscriptionsRevoked = false
+      try {
+        const credentials = await deps.runtime.vault.get(repo, {
+          workspaceId, connectionId: target.id,
+        })
+        const raw = credentials['webhookSubscriptions']
+        const subs = typeof raw === 'string' ? JSON.parse(raw) as Awaited<ReturnType<typeof subscribe>> : []
+        if (typeof credentials['accessToken'] === 'string' && Array.isArray(subs))
+          remoteSubscriptionsRevoked = await unsubscribe(credentials['accessToken'], subs)
+      } catch {
+        remoteSubscriptionsRevoked = false
+      }
       await repo.deleteCredential(target.id)
       await repo.saveConnection({
         ...target,
         health: { ...target.health, status: 'disconnected' },
       })
       await snapshot.clear(repo)
+      await messages.clear(repo, target.id)
       await repo.appendAudit({
         id: randomUUID(),
         actorId: userId,
@@ -251,7 +290,7 @@ export function registerWazzupLabelRoutes(
         targetType: 'connection',
         targetId: target.id,
         at: now().toISOString(),
-        details: { providerKey: PROVIDER_KEY, localTokensRevoked: true },
+        details: { providerKey: PROVIDER_KEY, localTokensRevoked: true, remoteSubscriptionsRevoked },
       })
       return c.json({ workspaceId, connected: false })
     })
