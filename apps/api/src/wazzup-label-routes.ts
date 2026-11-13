@@ -112,7 +112,7 @@ export function registerWazzupLabelRoutes(
     const token = body['state']
     const nonce = body['nonce']
     if (typeof code !== 'string' || code.length < 1 || code.length > MAX_CODE ||
-        // eslint-disable-next-line no-control-regex -- reject injected OAuth code control characters\n        /[\u0000-\u001f\u007f]/.test(code) ||
+        Array.from(code).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127) ||
         typeof token !== 'string' || token.length > MAX_STATE ||
         typeof nonce !== 'string' || !NONCE.test(nonce))
       throw new HttpError(400, 'WAZZUP_LABEL_STATE_INVALID', 'errors.oauthStateInvalid')
