@@ -82,7 +82,7 @@ function previousPeriod(period: string): string {
 
 /** «1 234 567,89 ₽», «1234567.89», «—» → number | null; throws on garbage. */
 export function parsePlanNumber(raw: string): number | null {
-  const text = raw.replace(/[\s  ₽$€]|руб\.?|rub/gi, '')
+  const text = raw.replace(/[\s\u00a0\u202f₽$€]|руб\.?|rub/gi, '')
   if (!text || text === '-' || text === '—') return null
   const normalized = /^-?\d+(,\d+)$/.test(text) ? text.replace(',', '.') : text.replace(/,/g, '')
   if (!/^-?\d+(\.\d+)?$/.test(normalized)) throw new Error('BAD_NUMBER')
