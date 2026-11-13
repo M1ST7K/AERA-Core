@@ -22,10 +22,11 @@ RUNTIME_ENV = Path('/home/aera-deploy/.config/aera/runtime.env')
 CALLBACK = 'https://aera-platform.ru/api/connect/callback/wazzup'
 UUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 EMAIL = re.compile(r'[^\s@:]+@[^\s@:]+')
-# Quotes, dollar-sign expansion, spaces and backslashes are deliberately
-# excluded: Docker Compose env_file uses its own quoting/interpolation rules.
-# Reject unsupported values rather than silently changing a live password.
-SAFE_PASSWORD = re.compile(r'[A-Za-z0-9._~!@%&*()+,/:;=?^|\-]{8,512}')
+# Docker Compose env_file interpolates $ in unquoted credentials, while
+# single-quoted values are literal. Escape the single quote only; reject
+# control characters and backslashes until their exact round-trip is proven.
+# This allows passwords with $ or # without interpolation.
+CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 KEYS = (
     'WAZZUP_LABEL_CLIENT_ID',
     'WAZZUP_LABEL_REDIRECT_URI',
@@ -60,18 +61,17 @@ def provision(
     password = read_secret('Wazzup partner password (hidden): ')
     if not EMAIL.fullmatch(email) or len(email) > 254:
         raise ValueError('Invalid partner email; no changes made')
-    if SAFE_PASSWORD.fullmatch(password) is None:
-        raise ValueError(
-            'Password cannot be represented safely in an unquoted env file; '
-            'no changes made'
-        )
+    if len(password) < 8 or len(password) > 512 or CONTROL.search(password) or '\\' in password:
+        raise ValueError('Password contains unsupported control/escape characters; no changes made')
+    # Compose env_file single-quoted values are literal, including dollar signs.
+    quoted_password = "'" + password.replace("'", "\\'") + "'"
     existing = [line for line in original.splitlines() if line.partition('=')[0] not in KEYS]
     updated = '\n'.join([
         *existing,
         f'{KEYS[0]}={client_id}',
         f'{KEYS[1]}={CALLBACK}',
         f'{KEYS[2]}={email}',
-        f'{KEYS[3]}={password}',
+        f'{KEYS[3]}={quoted_password}',
     ]) + '\n'
 
     fd, temp_path = tempfile.mkstemp(prefix='.aera-wazzup-', dir=path.parent)
