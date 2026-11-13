@@ -220,6 +220,38 @@ describe('MoySklad official Vendor install ingress', () => {
     expect(foreign.status).toBe(404)
   })
 
+  it('accepts signed repeated DELETE and missing installations idempotently without restoring a grant', async () => {
+    const { request, states } = setup()
+    const unknown = await request('Uninstall', 'uninstalled-before-install', {
+      method: 'DELETE',
+      fields: { appUid: config.appUid, cause: 'Uninstall' },
+    })
+    expect(unknown.status).toBe(204)
+    expect(states.size).toBe(0)
+    expect((await request('Install', 'fresh-install')).status).toBe(200)
+    for (const jti of ['suspend-1', 'suspend-2']) {
+      const result = await request('Suspend', jti, {
+        method: 'DELETE',
+        fields: { appUid: config.appUid, cause: 'Suspend' },
+      })
+      expect(result.status).toBe(204)
+    }
+    const deleteOne = await request('Uninstall', 'uninstall-first', {
+      method: 'DELETE',
+      fields: { appUid: config.appUid, cause: 'Uninstall' },
+    })
+    const deleteAgain = await request('Uninstall', 'uninstall-second', {
+      method: 'DELETE',
+      fields: { appUid: config.appUid, cause: 'Uninstall' },
+    })
+    expect(deleteOne.status).toBe(204)
+    expect(deleteAgain.status).toBe(204)
+    expect(states.get(appId + ':' + account)).toMatchObject({
+      phase: 'UNINSTALLED',
+      workspaceId: null,
+    })
+  })
+
   it('uses independent AES-256-GCM sealing with app/account associated data', () => {
     const c = new MoyskladVendorTokenCipher(Buffer.alloc(32, 31).toString('base64'))
     const cipher = c.seal(appId, account, token)
