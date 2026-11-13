@@ -5,7 +5,7 @@ import {
   type WazzupReadTransport,
 } from './wazzup-label-first-read'
 
-describe('Wazzup Label customer Bearer read — NO White Label API', () => {
+describe('Wazzup Label customer Bearer read â NO White Label API', () => {
   it('queries only the documented fixed customer contacts endpoint without returning PII', async () => {
     const transport = vi.fn<WazzupReadTransport>(async ({ url, headers }) => {
       expect(url).toBe(WAZZUP_LABEL_CONTACTS_URL)
@@ -53,9 +53,12 @@ describe('Wazzup Label customer Bearer read — NO White Label API', () => {
       { data: [{ id: 'first' }, { id: 'second' }] },
     ]
     for (const body of invalid) {
-      await expect(wazzupLabelReadOnlyProbe('token', async () => ({
-        status: 200, body,
-      }))).rejects.toThrow('WAZZUP_RESPONSE_INVALID')
+      await expect(
+        wazzupLabelReadOnlyProbe('token', async () => ({
+          status: 200,
+          body,
+        })),
+      ).rejects.toThrow('WAZZUP_RESPONSE_INVALID')
     }
   })
 
@@ -66,18 +69,25 @@ describe('Wazzup Label customer Bearer read — NO White Label API', () => {
       [429, 'WAZZUP_READ_FAILED'],
       [500, 'WAZZUP_READ_FAILED'],
     ] as const) {
-      await expect(wazzupLabelReadOnlyProbe('token', async () => ({
-        status, body: { error: 'private-vendor-credential' },
-      }))).rejects.toThrow(code)
+      await expect(
+        wazzupLabelReadOnlyProbe('token', async () => ({
+          status,
+          body: { error: 'private-vendor-credential' },
+        })),
+      ).rejects.toThrow(code)
     }
     const noNetwork = vi.fn<WazzupReadTransport>(async () => ({
-      status: 200, body: { data: [] },
+      status: 200,
+      body: { data: [] },
     }))
-    await expect(wazzupLabelReadOnlyProbe('bad\ntoken', noNetwork))
-      .rejects.toThrow('WAZZUP_AUTH_REJECTED')
+    await expect(wazzupLabelReadOnlyProbe('bad\ntoken', noNetwork)).rejects.toThrow(
+      'WAZZUP_AUTH_REJECTED',
+    )
     expect(noNetwork).not.toHaveBeenCalled()
-    await expect(wazzupLabelReadOnlyProbe('token', async () => {
-      throw new Error('private-network-details')
-    })).rejects.toThrow('WAZZUP_READ_FAILED')
+    await expect(
+      wazzupLabelReadOnlyProbe('token', async () => {
+        throw new Error('private-network-details')
+      }),
+    ).rejects.toThrow('WAZZUP_READ_FAILED')
   })
 })
