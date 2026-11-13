@@ -215,6 +215,26 @@ for key in WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL; do
   grep -q "^${key}=" "$CAPTURE.shared" && fail "$key reached the worker"
 done
 
+# Wazzup Label uses partner Basic, not a generic OAuth client-secret. All four
+# credentials may reach API only and must never be copied to the shared worker env.
+write_runtime_env 'WAZZUP_LABEL_CLIENT_ID=39046f76-9d3e-4295-830b-6bd426b52b23' \
+  'WAZZUP_LABEL_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/wazzup' \
+  'WAZZUP_LABEL_PARTNER_EMAIL=partner@example.invalid' \
+  'WAZZUP_LABEL_PARTNER_PASSWORD=fixture-only-not-real'
+: >"$LOG"
+: >"$CAPTURE"
+wazzup="$(run_runtime_deploy 2>&1)" || {
+  printf '%s\n' "$wazzup" >&2
+  fail "Wazzup Label protected runtime env deploy failed"
+}
+[[ "$wazzup" == *"Wazzup Label partner credentials staged for API only: yes"* ]] ||
+  fail "Wazzup Label runtime readiness was not reported"
+for key in WAZZUP_LABEL_CLIENT_ID WAZZUP_LABEL_REDIRECT_URI \
+  WAZZUP_LABEL_PARTNER_EMAIL WAZZUP_LABEL_PARTNER_PASSWORD; do
+  grep -q "^${key}=" "$CAPTURE" || fail "$key did not reach the API"
+  grep -q "^${key}=" "$CAPTURE.shared" && fail "$key was leaked to the worker"
+done
+
 # AI unit prices and operator ids reach the API only, and only when set.
 write_runtime_env 'AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS=50' 'AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS=150' \
   'AI_PRICE_STT_PER_MINUTE_KOPECKS=120' 'AERA_OPERATOR_USER_IDS=user_op' 'AI_PRICE_UNKNOWN=1'
@@ -273,6 +293,21 @@ expect_runtime_rejection 'exactly one GOOGLE_ADS_DEVELOPER_TOKEN' \
   'GOOGLE_ADS_CLIENT_ID=i' 'GOOGLE_ADS_CLIENT_SECRET=s' 'GOOGLE_ADS_REDIRECT_URI=https://aera.test/cb'
 expect_runtime_rejection 'GOOGLE_ADS_DEVELOPER_TOKEN requires the GOOGLE_ADS OAuth client' \
   'GOOGLE_ADS_DEVELOPER_TOKEN=dev-token'
+expect_runtime_rejection 'Wazzup Label requires client ID, exact redirect URI, partner email and partner password together' \
+  'WAZZUP_LABEL_CLIENT_ID=39046f76-9d3e-4295-830b-6bd426b52b23'
+expect_runtime_rejection 'Wazzup Label requires client ID, exact redirect URI, partner email and partner password together' \
+  'WAZZUP_LABEL_CLIENT_ID=39046f76-9d3e-4295-830b-6bd426b52b23' \
+  'WAZZUP_LABEL_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/wazzup' \
+  'WAZZUP_LABEL_PARTNER_EMAIL=partner@example.invalid' 'WAZZUP_LABEL_PARTNER_PASSWORD='
+expect_runtime_rejection 'Wazzup Label redirect URI must be the exact registered website callback' \
+  'WAZZUP_LABEL_CLIENT_ID=39046f76-9d3e-4295-830b-6bd426b52b23' \
+  'WAZZUP_LABEL_REDIRECT_URI=https://attacker.invalid/callback' \
+  'WAZZUP_LABEL_PARTNER_EMAIL=partner@example.invalid' 'WAZZUP_LABEL_PARTNER_PASSWORD=fixture-only-not-real'
+expect_runtime_rejection 'at most one WAZZUP_LABEL_PARTNER_PASSWORD' \
+  'WAZZUP_LABEL_CLIENT_ID=39046f76-9d3e-4295-830b-6bd426b52b23' \
+  'WAZZUP_LABEL_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/wazzup' \
+  'WAZZUP_LABEL_PARTNER_EMAIL=partner@example.invalid' \
+  'WAZZUP_LABEL_PARTNER_PASSWORD=one-fixture' 'WAZZUP_LABEL_PARTNER_PASSWORD=second-fixture'
 expect_runtime_rejection 'must set WOOCOMMERCE_CALLBACK_URL and WOOCOMMERCE_RETURN_URL together' \
   'WOOCOMMERCE_CALLBACK_URL=https://api.aera.test/v1/sources/oauth/woocommerce/keys' \
   'WOOCOMMERCE_RETURN_URL= '
