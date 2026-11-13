@@ -52,8 +52,9 @@ describe('Wazzup Label trusted token HTTP transport', () => {
   it('rejects any caller-supplied token endpoint without making a network call', async () => {
     const transport = vi.fn<WazzupLabelHttpTransport>(async () => json(granted))
     const forged = { ...request, url: 'https://attacker.example/token' } as typeof request
-    await expect(exchangeWazzupLabelTokens(forged, now, transport))
-      .rejects.toBeInstanceOf(WazzupLabelExchangeError)
+    await expect(exchangeWazzupLabelTokens(forged, now, transport)).rejects.toBeInstanceOf(
+      WazzupLabelExchangeError,
+    )
     expect(transport).not.toHaveBeenCalled()
   })
 
@@ -65,8 +66,9 @@ describe('Wazzup Label trusted token HTTP transport', () => {
       new Response('redirect', { status: 302, headers: { location: 'https://attacker.example/' } }),
     ]) {
       const transport: WazzupLabelHttpTransport = async () => response
-      await expect(exchangeWazzupLabelTokens(request, now, transport))
-        .rejects.toThrow('WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED')
+      await expect(exchangeWazzupLabelTokens(request, now, transport)).rejects.toThrow(
+        'WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED',
+      )
     }
   })
 
@@ -83,8 +85,9 @@ describe('Wazzup Label trusted token HTTP transport', () => {
       }),
     ]
     for (const response of responses) {
-      await expect(exchangeWazzupLabelTokens(request, now, async () => response))
-        .rejects.toThrow('WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED')
+      await expect(exchangeWazzupLabelTokens(request, now, async () => response)).rejects.toThrow(
+        'WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED',
+      )
     }
   })
 
@@ -92,7 +95,8 @@ describe('Wazzup Label trusted token HTTP transport', () => {
     const transport: WazzupLabelHttpTransport = async () => {
       throw new Error('Sensitive HTTP error: fixture-access')
     }
-    await expect(exchangeWazzupLabelTokens(request, now, transport))
-      .rejects.toThrow('WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED')
+    await expect(exchangeWazzupLabelTokens(request, now, transport)).rejects.toThrow(
+      'WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED',
+    )
   })
 })
