@@ -97,6 +97,7 @@ import {
 import { RateLimiter } from './rate-limit'
 import { airtableProbeTransport } from './airtable-probe-gate'
 import { registerSmartConnectRoutes } from './smart-connect'
+import { verifyBitrixOAuthTenant } from './bitrix24-oauth-tenant'
 import {
   activateRestSource,
   assertDraftValid,
@@ -2341,15 +2342,17 @@ async function completeBitrix(
       policy: deps.restEgress,
       timeoutMs: 15_000,
     })
-    const reported = (response.body as { domain?: unknown } | null)?.domain
-    if (response.status !== 200 || (typeof reported === 'string' && reported !== portal))
-      throw exchangeFailed()
-    grantedScopes = oauthGrantedScopes(response.body)
+    if (response.status !== 200) throw exchangeFailed()
+    // In Bitrix24's official token response, domain is the OAuth SERVER, not
+    // the customer's portal. Proof is the exact HTTPS client_endpoint plus
+    // member_id/scopes from the OAuth server; the browser's domain is only a
+    // signed-state consistency check and cannot attest token ownership.
+    const identity = verifyBitrixOAuthTenant(response.body, portal)
+    grantedScopes = [...identity.scopes]
     tokens = tokensFromResponse(response.body, deps.now())
-  } catch (error) {
-    if (error instanceof HttpError || error instanceof RestHttpError || isConnectorError(error))
-      throw exchangeFailed()
-    throw error
+  } catch {
+    // Fail closed with a stable public error; never log a token or vendor body.
+    throw exchangeFailed()
   }
   const credentials = oauthCredentials(tokens)
   const compiled = (() => {

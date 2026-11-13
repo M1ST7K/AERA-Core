@@ -575,14 +575,26 @@ async function bitrix(request: SafeRequest): Promise<JsonResponse> {
   })
   const q = request.url.searchParams
   if (request.url.host === 'oauth.bitrix24.tech') {
-    if (q.get('client_secret') !== 'bx-secret' || q.get('code') !== 'bx-code')
+    const authorizationCode = q.get('code')
+    if (
+      q.get('client_secret') !== 'bx-secret' ||
+      (authorizationCode !== 'bx-code' && authorizationCode !== 'bx-code-foreign')
+    )
       return reply(400, { error: 'invalid_grant' })
     return reply(200, {
       access_token: 'bx-access',
       refresh_token: 'bx-refresh',
       expires_in: 3600,
-      domain: 'acme.bitrix24.ru',
-      client_endpoint: 'https://acme.bitrix24.ru/rest/',
+      // Bitrix24 returns the AUTH issuer as domain, never the tenant host.
+      domain: 'oauth.bitrix24.tech',
+      server_endpoint: 'https://oauth.bitrix24.tech/rest/',
+      client_endpoint:
+        authorizationCode === 'bx-code-foreign'
+          ? 'https://other.bitrix24.ru/rest/'
+          : 'https://acme.bitrix24.ru/rest/',
+      member_id: 'a223c6b3710f85df22e9377d6c4f7553',
+      scope: 'crm,user',
+      status: 'F',
     })
   }
   if (request.url.host !== 'acme.bitrix24.ru' || q.get('auth') !== 'bx-access')
@@ -1257,6 +1269,26 @@ describe('api: oauth connect', () => {
       domain: 'other.bitrix24.ru',
     })
     expect(mismatch.body.error.code).toBe('OAUTH_STATE_INVALID')
+
+    const otherTenant = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/bitrix24/start`,
+      { portal: 'acme.bitrix24.ru' },
+    )
+    const rejectedTenant = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      '/sources/oauth/bitrix24/complete',
+      {
+        code: 'bx-code-foreign',
+        state: stateOf(otherTenant.body.authorizeUrl),
+        nonce: otherTenant.body.nonce,
+        domain: 'acme.bitrix24.ru',
+      },
+    )
+    expect(rejectedTenant.status).toBe(502)
+    expect(rejectedTenant.body.error.code).toBe('OAUTH_EXCHANGE_FAILED')
 
     const again = await call<OAuthStartDto>(
       owner,
