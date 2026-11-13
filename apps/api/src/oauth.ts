@@ -97,6 +97,7 @@ import {
 import { RateLimiter } from './rate-limit'
 import { airtableProbeTransport } from './airtable-probe-gate'
 import { registerSmartConnectRoutes } from './smart-connect'
+import type { WazzupLabelConfig } from './wazzup-label-oauth'
 import {
   activateRestSource,
   assertDraftValid,
@@ -117,7 +118,7 @@ import {
 
 export type OAuthRuntimeConfig = {
   /** Wazzup Label partner Basic credentials, API-only; no customer CTA until grant activation is implemented. */
-  wazzupLabel?: import('./wazzup-label-oauth').WazzupLabelConfig
+  wazzupLabel?: WazzupLabelConfig
   /** HMAC key of `state`; at least 32 characters. */
   stateSecret: string
   clients: Partial<Record<OAuthProviderId, OAuthClientConfig>>
