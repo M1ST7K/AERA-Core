@@ -10,6 +10,7 @@ import type {
 } from '@aera/domain'
 import { lastDataAt } from '@aera/domain'
 import type { WorkspaceAnalysis } from '@aera/semantic-layer'
+import type { CrmStore } from '@aera/db'
 import type { AskCrmReader } from './ask-aera-crm-facts'
 import type { ProductFacts } from './ask-aera-product-facts'
 
@@ -694,54 +695,65 @@ async function crmValue(ctx: ValueContext, metric: CatalogMetric) {
         ...(owners ? { ownerUserIds: owners } : {}),
       })
     ).filter((row) => inPipeline(row.stageId))
-    let created = 0
-    let won = 0
-    let lost = 0
-    let wonAmount = 0
-    let wonAmountUnknown = 0
-    let cycleSum = 0
-    let cycleCount = 0
-    for (const row of rows) {
-      created += row.created
-      const k = kind(row.stageId)
-      if (k === 'won') {
-        won += row.closed
-        wonAmount += row.closedAmountMinor
-        wonAmountUnknown += row.closedAmountUnknown
-      }
-      if (k === 'lost') lost += row.closed
-      if (k !== 'open') {
-        cycleSum += row.cycleDaysSum
-        cycleCount += row.cycleCount
-      }
-    }
-    switch (measure) {
-      case 'new_deals':
-        return { value: created, basis: created }
-      case 'won_deals':
-        return { value: won, basis: won }
-      case 'lost_deals':
-        return { value: lost, basis: lost }
-      case 'won_amount':
-        return { value: won === 0 || won > wonAmountUnknown ? wonAmount : null, basis: won }
-      case 'win_rate':
-        return { value: won + lost > 0 ? won / (won + lost) : null, basis: won + lost }
-      case 'avg_won_amount': {
-        const known = won - wonAmountUnknown
-        return { value: known > 0 ? Math.round(wonAmount / known) : null, basis: known }
-      }
-      case 'avg_cycle_days':
-        return {
-          value: cycleCount > 0 ? Math.round((cycleSum / cycleCount) * 10) / 10 : null,
-          basis: cycleCount,
-        }
-      default:
-        return { value: null, basis: null }
-    }
+    return crmPeriodMeasure(rows, kind, measure)
   }
   const current = await periodValue(ctx.period)
   const previous = await periodValue(ctx.comparison)
   return { value: current.value, comparison: previous.value, basis: current.basis }
+}
+
+type CrmPeriodRow = Awaited<ReturnType<AskCrmReader['dealPeriodTotals']>>[number]
+
+/** One CRM measure over deal rows of a period; the same arithmetic for the total and every group. */
+function crmPeriodMeasure(
+  rows: readonly CrmPeriodRow[],
+  kind: (stageId: string) => string,
+  measure: string,
+): { value: number | null; basis: number | null } {
+  let created = 0
+  let won = 0
+  let lost = 0
+  let wonAmount = 0
+  let wonAmountUnknown = 0
+  let cycleSum = 0
+  let cycleCount = 0
+  for (const row of rows) {
+    created += row.created
+    const k = kind(row.stageId)
+    if (k === 'won') {
+      won += row.closed
+      wonAmount += row.closedAmountMinor
+      wonAmountUnknown += row.closedAmountUnknown
+    }
+    if (k === 'lost') lost += row.closed
+    if (k !== 'open') {
+      cycleSum += row.cycleDaysSum
+      cycleCount += row.cycleCount
+    }
+  }
+  switch (measure) {
+    case 'new_deals':
+      return { value: created, basis: created }
+    case 'won_deals':
+      return { value: won, basis: won }
+    case 'lost_deals':
+      return { value: lost, basis: lost }
+    case 'won_amount':
+      return { value: won === 0 || won > wonAmountUnknown ? wonAmount : null, basis: won }
+    case 'win_rate':
+      return { value: won + lost > 0 ? won / (won + lost) : null, basis: won + lost }
+    case 'avg_won_amount': {
+      const known = won - wonAmountUnknown
+      return { value: known > 0 ? Math.round(wonAmount / known) : null, basis: known }
+    }
+    case 'avg_cycle_days':
+      return {
+        value: cycleCount > 0 ? Math.round((cycleSum / cycleCount) * 10) / 10 : null,
+        basis: cycleCount,
+      }
+    default:
+      return { value: null, basis: null }
+  }
 }
 
 function productValue(ctx: ValueContext, metric: CatalogMetric, withSeries: boolean) {
@@ -1147,3 +1159,182 @@ export async function metricRows(
 }
 
 export const PRODUCT_WINDOW = PRODUCT_LINE_WINDOW_DAYS
+
+/** How a CRM number can be split in reports, like the grouping in HubSpot and Pipedrive Insights. */
+export const BREAKDOWN_DIMENSIONS = ['owner', 'pipeline', 'stage', 'month', 'lost_reason'] as const
+export type BreakdownDimension = (typeof BREAKDOWN_DIMENSIONS)[number]
+export type BreakdownRow = {
+  /** Owner user id, pipeline id, stage id, `YYYY-MM` or the lost reason; null = not set. */
+  key: string | null
+  label: string | null
+  value: number | null
+  basis: number | null
+}
+
+/** Start of the calendar month that holds `iso`, in the workspace time zone, as an instant. */
+function monthStart(year: number, month: number, timeZone: string): number {
+  const guess = Date.UTC(year, month, 1)
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).formatToParts(new Date(guess))
+    const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0)
+    const wall = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'))
+    return guess - (wall - guess)
+  } catch {
+    return guess
+  }
+}
+
+/** The period cut into calendar months of the workspace; the first and last may be partial. */
+export function periodMonths(period: Period, timeZone: string): Array<{ key: string } & Period> {
+  const out: Array<{ key: string } & Period> = []
+  const end = Date.parse(period.to)
+  let [year, month] = localDay(period.from, timeZone).split('-').map(Number) as [number, number]
+  month -= 1
+  let from = Date.parse(period.from)
+  while (from < end && out.length < 24) {
+    const nextMonth = month === 11 ? [year + 1, 0] : [year, month + 1]
+    const next = monthStart(nextMonth[0]!, nextMonth[1]!, timeZone)
+    const to = Math.min(next, end)
+    out.push({
+      key: `${year}-${String(month + 1).padStart(2, '0')}`,
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+    })
+    from = to
+    ;[year, month] = nextMonth as [number, number]
+  }
+  return out
+}
+
+/**
+ * A CRM number split by owner, pipeline, stage, month or lost reason. Every group uses the same
+ * arithmetic as the widget, so counts and sums add up to the widget value. Null for numbers that
+ * cannot be split this way (a reason exists only for lost deals; a live number has no months).
+ */
+export async function metricBreakdown(
+  ctx: ValueContext,
+  metric: CatalogMetric,
+  by: BreakdownDimension,
+): Promise<BreakdownRow[] | null> {
+  const reader = ctx.crm
+  if (metric.family !== 'crm' || !reader) return null
+  const workspaceId = ctx.workspace.id
+  const currency = ctx.workspace.baseCurrency
+  const measure = metric.measure.slice('crm.'.length)
+  const stageList = await reader.listStages(workspaceId)
+  const stages = new Map(stageList.map((stage) => [stage.id, stage]))
+  const pipelines = new Map((await reader.listPipelines(workspaceId)).map((p) => [p.id, p.name]))
+  const kind = (stageId: string) => stages.get(stageId)?.kind ?? 'open'
+  const owners = metric.filter?.ownerUserId ? [metric.filter.ownerUserId] : undefined
+  const inPipeline = (stageId: string) =>
+    !metric.filter?.pipelineId || stages.get(stageId)?.pipelineId === metric.filter.pipelineId
+  const stageLabel = (stageId: string) => {
+    const stage = stages.get(stageId)
+    return [pipelines.get(stage?.pipelineId ?? ''), stage?.name].filter(Boolean).join(' · ') || null
+  }
+  const groupOf = (row: { ownerUserId: string | null; stageId: string }) => {
+    const stage = stages.get(row.stageId)
+    if (by === 'owner') return { key: row.ownerUserId, label: null }
+    if (by === 'pipeline')
+      return {
+        key: stage?.pipelineId ?? null,
+        label: pipelines.get(stage?.pipelineId ?? '') ?? null,
+      }
+    return { key: row.stageId, label: stageLabel(row.stageId) }
+  }
+  const sorted = (rows: BreakdownRow[]) =>
+    rows.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
+
+  if (!metric.periodic) {
+    if (by === 'month' || by === 'lost_reason') return null
+    const totals = (
+      await reader.dealTotals(workspaceId, {
+        currency,
+        ...(owners ? { ownerUserIds: owners } : {}),
+      })
+    ).filter((row) => inPipeline(row.stageId) && kind(row.stageId) === 'open')
+    const groups = new Map<string, BreakdownRow>()
+    for (const row of totals) {
+      const group = groupOf(row)
+      const entry = groups.get(group.key ?? '') ?? { ...group, value: 0, basis: 0 }
+      entry.value! += measure === 'open_deals' ? row.count : row.amountMinor
+      entry.basis! += row.count
+      groups.set(group.key ?? '', entry)
+    }
+    return sorted([...groups.values()])
+  }
+
+  if (by === 'month') {
+    const out: BreakdownRow[] = []
+    for (const month of periodMonths(ctx.period, ctx.workspace.timezone ?? 'UTC')) {
+      const rows = (
+        await reader.dealPeriodTotals(workspaceId, {
+          from: month.from,
+          to: month.to,
+          currency,
+          ...(owners ? { ownerUserIds: owners } : {}),
+        })
+      ).filter((row) => inPipeline(row.stageId))
+      out.push({ key: month.key, label: month.key, ...crmPeriodMeasure(rows, kind, measure) })
+    }
+    return out
+  }
+
+  if (by === 'lost_reason') {
+    if (measure !== 'lost_deals' || !('dealLostReasons' in reader)) return null
+    const lostReasons = (reader as AskCrmReader & Pick<CrmStore, 'dealLostReasons'>).dealLostReasons
+    const rows = (
+      await lostReasons.call(reader, workspaceId, {
+        ...ctx.period,
+        ...(owners ? { ownerUserIds: owners } : {}),
+      })
+    ).filter((row) => inPipeline(row.stageId) && kind(row.stageId) === 'lost')
+    const groups = new Map<string, BreakdownRow>()
+    for (const row of rows) {
+      const entry = groups.get(row.lostReason ?? '') ?? {
+        key: row.lostReason,
+        label: row.lostReason,
+        value: 0,
+        basis: 0,
+      }
+      entry.value! += row.count
+      entry.basis! += row.count
+      groups.set(row.lostReason ?? '', entry)
+    }
+    return sorted([...groups.values()])
+  }
+
+  const rows = (
+    await reader.dealPeriodTotals(workspaceId, {
+      ...ctx.period,
+      currency,
+      ...(owners ? { ownerUserIds: owners } : {}),
+    })
+  ).filter((row) => inPipeline(row.stageId))
+  const groups = new Map<
+    string,
+    { key: string | null; label: string | null; rows: CrmPeriodRow[] }
+  >()
+  for (const row of rows) {
+    const group = groupOf(row)
+    const entry = groups.get(group.key ?? '') ?? { ...group, rows: [] }
+    entry.rows.push(row)
+    groups.set(group.key ?? '', entry)
+  }
+  const out: BreakdownRow[] = []
+  for (const group of groups.values()) {
+    const result = crmPeriodMeasure(group.rows, kind, measure)
+    // A group with nothing relevant for this number (no wins for a won sum) is left out.
+    if (!result.basis) continue
+    out.push({ key: group.key, label: group.label, ...result })
+  }
+  return sorted(out)
+}

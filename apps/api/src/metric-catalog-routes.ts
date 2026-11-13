@@ -14,10 +14,13 @@ import { isConnectedMoysklad } from './ask-aera-product-coverage'
 import { HttpError, jsonObject, type Env } from './http'
 import { reportMetricLine } from './metric-report-text'
 import {
+  BREAKDOWN_DIMENSIONS,
   buildCatalog,
+  metricBreakdown,
   metricRows,
   metricValues,
   resolveMetrics,
+  type BreakdownDimension,
   type CatalogMetric,
   type ValueContext,
 } from './metric-catalog'
@@ -64,6 +67,11 @@ export type MetricBoard = {
   scope: 'personal' | 'company'
   version: number
   widgets: MetricWidget[]
+  /**
+   * Connections whose key numbers were already put on this board. A new connection adds its
+   * blocks once; a block the user removed does not come back.
+   */
+  seenConnections?: string[]
   updatedAt: string
   updatedBy: string
 }
@@ -83,6 +91,18 @@ export type MetricReport = {
 
 function invalid(field: string, code = 'INVALID'): never {
   throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [field]: code })
+}
+
+const CONNECTION_ID = /^[A-Za-z0-9_.:-]{1,120}$/
+
+export function parseSeenConnections(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 200) invalid('seenConnections')
+  const out = new Set<string>()
+  for (const item of value) {
+    if (typeof item !== 'string' || !CONNECTION_ID.test(item)) invalid('seenConnections')
+    out.add(item)
+  }
+  return [...out]
 }
 
 export function parseWidgets(value: unknown): MetricWidget[] {
@@ -405,6 +425,25 @@ export function registerMetricCatalogRoutes(
     return c.json({ period: periods.period, metric, rows, truncated })
   })
 
+  /** A CRM number grouped by owner, pipeline, stage, month or lost reason (report builder). */
+  app.get('/workspaces/:workspaceId/metric-catalog/breakdown', async (c) => {
+    const { repo } = await access(c, 'analytics.read')
+    const [id] = parseIds(c.req.query('id'), 1)
+    const by = c.req.query('by') ?? ''
+    if (!(BREAKDOWN_DIMENSIONS as readonly string[]).includes(by)) invalid('by')
+    const { catalog, ctx, periods } = await contextFor(c, repo)
+    const metric = pick(catalog, [id!]).found[0]
+    if (!metric) throw new HttpError(404, 'METRIC_NOT_FOUND', 'errors.notFound')
+    const rows = await metricBreakdown(ctx, metric, by as BreakdownDimension)
+    return c.json({
+      period: periods.period,
+      metric,
+      by,
+      supported: rows !== null,
+      rows: rows ?? [],
+    })
+  })
+
   /** Values, daily series and rows with a manifest; the cabinet renders CSV, Excel and PDF. */
   app.get('/workspaces/:workspaceId/metric-catalog/export', async (c) => {
     const { repo } = await access(c, 'analytics.export')
@@ -477,9 +516,10 @@ export function registerMetricCatalogRoutes(
     const userId = c.get('userId')
     const body = await jsonObject(c)
     for (const key of Object.keys(body))
-      if (!['version', 'widgets'].includes(key)) invalid(key, 'UNSUPPORTED')
+      if (!['version', 'widgets', 'seenConnections'].includes(key)) invalid(key, 'UNSUPPORTED')
     const version = parseVersion(body['version'])
     const widgets = parseWidgets(body['widgets'])
+    const seen = 'seenConnections' in body ? parseSeenConnections(body['seenConnections']) : null
     const id = boardDocId(scope, userId)
     const current = asBoard(await repo.getWorkspaceDocument(BOARD_COLLECTION, id))
     if ((current?.version ?? 0) !== version)
@@ -489,6 +529,9 @@ export function registerMetricCatalogRoutes(
       scope,
       version: version + 1,
       widgets,
+      ...((seen ?? current?.seenConnections)
+        ? { seenConnections: seen ?? current!.seenConnections! }
+        : {}),
       updatedAt: at,
       updatedBy: userId,
     }

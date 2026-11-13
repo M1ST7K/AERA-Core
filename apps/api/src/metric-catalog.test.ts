@@ -360,3 +360,133 @@ describe('AERA 2.0 parity: filters, own period, goals, scheduled reports', () =>
     expect(lines![0]!.replace(/\D/g, '')).toContain(String(rub))
   })
 })
+
+describe('CRM report grouping', () => {
+  it('splits a CRM number by owner, pipeline, stage, month and lost reason; groups add up', async () => {
+    const crm = `${base}/crm`
+    const pipelines = (await (await get(`${crm}/pipelines`)).json()) as {
+      pipelines: Array<{ id: string; stages: Array<{ id: string; kind: string }> }>
+    }
+    const stages = pipelines.pipelines[0]!.stages
+    const lostStage = stages.find((stage) => stage.kind === 'lost')!
+    const wonStage = stages.find((stage) => stage.kind === 'won')!
+    const make = async (name: string, amountMinor: number) => {
+      const res = await send(`${crm}/deals`, 'POST', { name, amountMinor })
+      expect(res.status).toBe(201)
+      return ((await res.json()) as { record: { id: string; version: number } }).record
+    }
+    for (const [name, reason] of [
+      ['Дорого 1', 'Дорого'],
+      ['Дорого 2', 'Дорого'],
+      ['Ушёл к конкуренту', 'Конкурент'],
+    ] as const) {
+      // The cabinet's records route takes the lost reason with the deal.
+      const res = await ctx.app.request(`${base}/records/deals`, {
+        method: 'POST',
+        headers: {
+          ...auth(owner),
+          'content-type': 'application/json',
+          'idempotency-key': `lost-${name.length}-${reason.length}-${Date.now()}`,
+        },
+        body: JSON.stringify({
+          name,
+          amountMinor: 100_00,
+          currency: 'RUB',
+          pipelineId: pipelines.pipelines[0]!.id,
+          stageId: lostStage.id,
+        }),
+      })
+      expect(res.status, await res.clone().text()).toBe(201)
+      const created = (await res.json()) as { id: string; version: number }
+      const patched = await send(`${base}/records/deals/${created.id}`, 'PATCH', {
+        version: created.version,
+        lostReason: reason,
+      })
+      expect(patched.status, await patched.clone().text()).toBe(200)
+    }
+    const won = await make('Выиграли', 500_00)
+    expect(
+      (
+        await send(`${crm}/deals/${won.id}/stage`, 'POST', {
+          stageId: wonStage.id,
+          expectedVersion: won.version,
+        })
+      ).status,
+    ).toBe(200)
+
+    const value = async (id: string) =>
+      (
+        (await (await get(`${base}/metric-catalog/values?days=30&ids=${id}`)).json()) as {
+          values: MetricValue[]
+        }
+      ).values[0]!.value ?? 0
+    type Breakdown = {
+      supported: boolean
+      rows: Array<{ key: string | null; label: string | null; value: number | null }>
+    }
+    const breakdown = async (id: string, by: string) => {
+      const res = await get(`${base}/metric-catalog/breakdown?days=30&id=${id}&by=${by}`)
+      expect(res.status).toBe(200)
+      return (await res.json()) as Breakdown
+    }
+    for (const id of ['crm.new_deals', 'crm.won_amount', 'crm.lost_deals', 'crm.open_deals']) {
+      const total = await value(id)
+      for (const by of ['owner', 'pipeline', 'stage', 'month']) {
+        const result = await breakdown(id, by)
+        if (id === 'crm.open_deals' && by === 'month') {
+          expect(result.supported).toBe(false)
+          continue
+        }
+        expect(result.supported).toBe(true)
+        const sum = result.rows.reduce((acc, row) => acc + (row.value ?? 0), 0)
+        expect(sum).toBe(total)
+      }
+    }
+    const reasons = await breakdown('crm.lost_deals', 'lost_reason')
+    expect(reasons.supported).toBe(true)
+    expect(reasons.rows.find((row) => row.key === 'Дорого')?.value).toBe(2)
+    expect(reasons.rows.find((row) => row.key === 'Конкурент')?.value).toBe(1)
+    expect((await breakdown('crm.won_amount', 'lost_reason')).supported).toBe(false)
+    expect(
+      (await get(`${base}/metric-catalog/breakdown?days=30&id=crm.new_deals&by=planet`)).status,
+    ).toBe(400)
+    expect((await breakdown('a.verified_paid_revenue', 'owner')).supported).toBe(false)
+  })
+
+  it('cuts a period into calendar months of the workspace', async () => {
+    const { periodMonths } = await import('./metric-catalog')
+    const months = periodMonths(
+      { from: '2026-09-15T00:00:00.000Z', to: '2026-11-13T12:00:00.000Z' },
+      'Europe/Moscow',
+    )
+    expect(months.map((month) => month.key)).toEqual(['2026-09', '2026-10', '2026-11'])
+    expect(months[1]!.from).toBe('2026-09-30T21:00:00.000Z')
+    expect(months.at(-1)!.to).toBe('2026-11-13T12:00:00.000Z')
+  })
+
+  it('remembers which connections already put their numbers on the home board', async () => {
+    const home = (await (await get(`${base}/metric-boards/home`)).json()) as {
+      personal: { version: number } | null
+    }
+    const version = home.personal?.version ?? 0
+    const saved = await send(`${base}/metric-boards/home/personal`, 'PUT', {
+      version,
+      widgets: [],
+      seenConnections: ['conn_a', 'conn_b'],
+    })
+    expect(saved.status).toBe(200)
+    // Saving without the list keeps it, so a removed block does not come back.
+    const again = await send(`${base}/metric-boards/home/personal`, 'PUT', {
+      version: version + 1,
+      widgets: [],
+    })
+    const board = ((await again.json()) as { board: { seenConnections?: string[] } }).board
+    expect(board.seenConnections).toEqual(['conn_a', 'conn_b'])
+    const bad = await send(`${base}/metric-boards/home/personal`, 'PUT', {
+      version: version + 2,
+      widgets: [],
+      seenConnections: ['bad id'],
+    })
+    expect(bad.status).toBe(400)
+  })
+})
