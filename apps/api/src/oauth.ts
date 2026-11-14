@@ -97,6 +97,7 @@ import {
 import { RateLimiter } from './rate-limit'
 import { airtableProbeTransport } from './airtable-probe-gate'
 import { registerSmartConnectRoutes } from './smart-connect'
+import type { WazzupLabelConfig } from './wazzup-label-oauth'
 import { verifyBitrixOAuthTenant } from './bitrix24-oauth-tenant'
 import {
   activateRestSource,
@@ -117,6 +118,8 @@ import {
  */
 
 export type OAuthRuntimeConfig = {
+  /** Wazzup Label partner credentials: API only. Customer grant verified separately. */
+  wazzupLabel?: WazzupLabelConfig
   /** HMAC key of `state`; at least 32 characters. */
   stateSecret: string
   clients: Partial<Record<OAuthProviderId, OAuthClientConfig>>
