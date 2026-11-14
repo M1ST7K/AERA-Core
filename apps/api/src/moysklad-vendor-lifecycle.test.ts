@@ -173,6 +173,14 @@ describe('MoySklad Vendor API lifecycle boundary after JWT verification', () => 
       phase: 'PENDING_OWNER_CLAIM',
       workspaceId: null,
     })
+    // Resume with a newly issued Vendor token cannot retain the old tenant's
+    // REST-source credential as ACTIVE. It must revoke and rebind by owner.
+    const resumedActive = nextMoyskladInstallation(active, resume)
+    expect(resumedActive).toMatchObject({
+      phase: 'PENDING_OWNER_CLAIM',
+      workspaceId: null,
+    })
+    expect(moyskladInstallationVendorStatus(resumedActive)).toBe('SettingsRequired')
     const removed = nextMoyskladInstallation(
       active,
       lifecycle('DELETE', { appUid: config.appUid, cause: 'Uninstall' }),

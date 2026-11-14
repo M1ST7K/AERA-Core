@@ -21,7 +21,7 @@ export type MoyskladLifecycleEvent = Readonly<{
 }>
 
 export type MoyskladInstallationPhase =
-  'PENDING_OWNER_CLAIM' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
+  'PENDING_OWNER_CLAIM' | 'CLAIMING' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
 
 export type MoyskladInstallation = Readonly<{
   appId: string
@@ -184,16 +184,17 @@ export function nextMoyskladInstallation(
         workspaceId: null,
       }
     case 'resume':
-      if (!previous || previous.phase === 'UNINSTALLED')
-        return {
-          appId: event.appId,
-          accountId: event.accountId,
-          phase: 'PENDING_OWNER_CLAIM',
-          workspaceId: null,
-        }
-      return previous.phase === 'ACTIVE'
-        ? previous
-        : { ...previous, phase: 'PENDING_OWNER_CLAIM', workspaceId: null }
+      // A resumed installation can rotate its Vendor access token. The
+      // tenant's previously encrypted REST-source token is NOT atomically
+      // rotated by this lifecycle transaction. Never keep a source ACTIVE
+      // using a stale credential; revoke it and require fresh owner proof.
+      // This applies even if the pre-event phase was ACTIVE.
+      return {
+        appId: event.appId,
+        accountId: event.accountId,
+        phase: 'PENDING_OWNER_CLAIM',
+        workspaceId: null,
+      }
     case 'metadata':
       if (!previous || previous.phase === 'UNINSTALLED') return invalid()
       return previous
@@ -219,6 +220,7 @@ export function moyskladInstallationVendorStatus(
     case 'ACTIVE':
       return 'Activated'
     case 'PENDING_OWNER_CLAIM':
+    case 'CLAIMING':
       return 'SettingsRequired'
     case 'SUSPENDED':
       return 'Suspended'

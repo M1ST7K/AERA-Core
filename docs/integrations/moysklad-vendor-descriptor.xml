@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AERA MoySklad Vendor v2 descriptor — developer draft, NOT deployed/published.
+  Publish only after an authorized Core/Website release and live HTTPS route checks.
+  Scope=custom with view-only permissions; NEVER request admin or any write rights.
+  The Vendor API automatically appends /api/moysklad/vendor/1.0/... to endpointBase.
+-->
+<ServerApplication xmlns="https://apps-api.moysklad.ru/xml/ns/appstore/app/v2"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="https://apps-api.moysklad.ru/xml/ns/appstore/app/v2 https://apps-api.moysklad.ru/xml/ns/appstore/app/v2/application-v2.xsd">
+  <vendorApi>
+    <endpointBase>https://api.aera-platform.ru/v1</endpointBase>
+  </vendorApi>
+  <access>
+    <resource>https://api.moysklad.ru/api/remap/1.2</resource>
+    <scope>custom</scope>
+    <permissions>
+      <!-- These entity groups cover the ten read-only REST resources in AERA's MoySklad preset. -->
+      <customerOrder><view/></customerOrder>
+      <paymentIn><view/></paymentIn>
+      <retailDemand><view/></retailDemand>
+      <retailSalesReturn><view/></retailSalesReturn>
+      <company><view/></company>
+      <good><view/></good>
+      <warehouse><view/></warehouse>
+    </permissions>
+  </access>
+  <iframes>
+    <iframe type="main" sourceUrl="https://aera-platform.ru/moysklad-vendor/iframe" useContextKey="false">
+      <uses>
+        <user-context/>
+      </uses>
+    </iframe>
+  </iframes>
+</ServerApplication>

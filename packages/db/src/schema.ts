@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -2256,6 +2257,10 @@ export const moyskladVendorRequests = pgTable(
   {
     requestId: text('request_id').primaryKey(),
     expiresAt: tstz('expires_at').notNull(),
+    /** SHA-256 of canonical method/app/account/raw body. No tokens stored here. */
+    requestFingerprint: text('request_fingerprint'),
+    /** Provider response after a fully committed installation transaction. */
+    responseStatus: text('response_status'),
   },
   (t) => [index('moysklad_vendor_requests_expiry').on(t.expiresAt)],
 )
@@ -2269,17 +2274,60 @@ export const moyskladVendorInstallations = pgTable(
     workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'set null' }),
     connectionId: text('connection_id').references(() => connections.id, { onDelete: 'set null' }),
     tokenCiphertext: text('token_ciphertext'),
+    claimExpiresAt: tstz('claim_expires_at'),
+    activationAckAt: tstz('activation_ack_at'),
+    activationAttemptAt: tstz('activation_attempt_at'),
     updatedAt: tstz('updated_at').notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.appId, t.accountId] }),
     uniqueIndex('moysklad_vendor_connection_unique').on(t.connectionId),
     check('moysklad_vendor_installations_phase',
-      sql`${t.phase} in ('PENDING_OWNER_CLAIM', 'ACTIVE', 'SUSPENDED', 'UNINSTALLED')`),
+      sql`${t.phase} in ('PENDING_OWNER_CLAIM', 'CLAIMING', 'ACTIVE', 'SUSPENDED', 'UNINSTALLED')`),
     check('moysklad_vendor_installations_tenant', sql`
-      (${t.phase} = 'ACTIVE' and ${t.workspaceId} is not null and ${t.connectionId} is not null and ${t.tokenCiphertext} is not null)
-      or (${t.phase} = 'PENDING_OWNER_CLAIM' and ${t.workspaceId} is null and ${t.connectionId} is null and ${t.tokenCiphertext} is not null)
-      or (${t.phase} in ('SUSPENDED','UNINSTALLED') and ${t.workspaceId} is null and ${t.connectionId} is null and ${t.tokenCiphertext} is null)
+      (${t.phase} = 'ACTIVE' and ${t.workspaceId} is not null and ${t.connectionId} is not null and ${t.tokenCiphertext} is not null and ${t.claimExpiresAt} is null)
+      or (${t.phase} = 'CLAIMING' and ${t.workspaceId} is not null and ${t.connectionId} is null and ${t.tokenCiphertext} is not null and ${t.claimExpiresAt} is not null)
+      or (${t.phase} = 'PENDING_OWNER_CLAIM' and ${t.workspaceId} is null and ${t.connectionId} is null and ${t.tokenCiphertext} is not null and ${t.claimExpiresAt} is null)
+      or (${t.phase} in ('SUSPENDED','UNINSTALLED') and ${t.workspaceId} is null and ${t.connectionId} is null and ${t.tokenCiphertext} is null and ${t.claimExpiresAt} is null)
     `),
   ],
 )
+
+
+/** Short-lived, single-use proof that a MoySklad admin opened our installed iframe. */
+export const moyskladVendorClaimTickets = pgTable(
+  'moysklad_vendor_claim_tickets',
+  {
+    ticketHash: text('ticket_hash').primaryKey(),
+    appId: text('app_id').notNull(),
+    accountId: text('account_id').notNull(),
+    userUidHash: text('user_uid_hash').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    consumedAt: tstz('consumed_at'),
+  },
+  (t) => [
+    foreignKey({ columns: [t.appId, t.accountId], foreignColumns: [moyskladVendorInstallations.appId, moyskladVendorInstallations.accountId], name: 'moysklad_vendor_claim_tickets_identity' }).onDelete('cascade'),
+    index('moysklad_vendor_claim_tickets_expiry').on(t.expiresAt),
+    index('moysklad_vendor_claim_tickets_account').on(t.appId, t.accountId),
+    check('moysklad_vendor_ticket_hash_format', sql`${t.ticketHash} ~ '^[a-f0-9]{64}$'`),
+    check('moysklad_vendor_ticket_user_hash_format', sql`${t.userUidHash} ~ '^[a-f0-9]{64}$'`),
+  ],
+)
+
+/**
+ * Bitrix24 mass-market installation events are unattached to any AERA tenant.
+ * OAuth grants are sealed with a provider-specific key, NOT exposed to the
+ * customer or treated as workspace owner authorization.
+ */
+export const bitrix24Installations = pgTable('bitrix24_app_installations', {
+  memberId: text('member_id').primaryKey(),
+  portal: text('portal').notNull(),
+  appTokenDigest: text('application_token_digest').notNull(),
+  installerGrantCipher: text('installer_grant_ciphertext'),
+  systemGrantCipher: text('system_grant_ciphertext'),
+  installerEventAt: tstz('installer_event_at'),
+  systemEventAt: tstz('system_event_at'),
+  updatedAt: tstz('updated_at').notNull(),
+}, (t) => [
+  check('bitrix24_app_token_digest_format', sql`${t.appTokenDigest} ~ '^[a-f0-9]{64}$'`),
+])

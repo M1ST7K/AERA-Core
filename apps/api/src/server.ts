@@ -17,6 +17,7 @@ import {
   DrizzleMcpOAuthStore,
   DrizzleMoyskladReadStore,
   DrizzleMoyskladVendorStore,
+  DrizzleBitrix24InstallStore,
   MoyskladReadCipher,
   MoyskladVendorTokenCipher,
   type McpOAuthStore,
@@ -97,6 +98,9 @@ import { configureTelegramExtraAlerts } from './telegram-notifications'
 import { loadCallScript } from './call-script'
 import { loadMoyskladVendorConfig } from './moysklad-vendor-auth'
 import { registerMoyskladVendorIngress } from './moysklad-vendor-ingress'
+import { registerBitrix24InstallRoutes } from './bitrix24-install-routes'
+import { registerMoyskladVendorOwnerRoutes } from './moysklad-vendor-owner-routes'
+import { startMoyskladVendorActivation } from './moysklad-vendor-activation'
 import { sendTelegramWithLink, startFollowupScheduler } from './followups'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
@@ -116,6 +120,7 @@ const inboxMeta = inboxMetaConfig(process.env)
 let close: (() => Promise<void>) | undefined
 let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
+let stopMoyskladVendorActivation: (() => void) | undefined
 let stopCallAnalysis: (() => Promise<void>) | undefined
 let stopAiQuotaNotifications: (() => void) | undefined
 let stopNoticeChannels: (() => Promise<void>) | undefined
@@ -159,17 +164,35 @@ if (config.mode === 'production') {
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   mcpPii = new DrizzleMcpPiiSettingsStore(machineDb.db)
   mcpOAuthStore = new DrizzleMcpOAuthStore(machineDb.db)
+  // Bitrix24 install events are NOT tenant OAuth. Encrypted per-member grants
+  // are stored before any separately owner-consented workspace connection.
+  const bitrixMarketApp = config.oauth?.clients.bitrix24
+  if (bitrixMarketApp) {
+    registerBitrix24InstallRoutes(app, {
+      clientId: bitrixMarketApp.clientId,
+      store: new DrizzleBitrix24InstallStore(
+        machineDb.db, config.production.credentialsKeyBase64,
+      ),
+    })
+  }
   // Provider-signed Vendor lifecycle; no workspace claim or worker scope is
   // granted by this route. Disabled unless the exact 3/3 server-only config is present.
   const moyskladVendor = loadMoyskladVendorConfig(process.env)
-  if (moyskladVendor)
-    registerMoyskladVendorIngress(app, {
+  if (moyskladVendor) {
+    const store = new DrizzleMoyskladVendorStore(
+      machineDb.db,
+      new MoyskladVendorTokenCipher(config.production.credentialsKeyBase64),
+    )
+    registerMoyskladVendorIngress(app, { config: moyskladVendor, store })
+    registerMoyskladVendorOwnerRoutes(app, {
       config: moyskladVendor,
-      store: new DrizzleMoyskladVendorStore(
-        machineDb.db,
-        new MoyskladVendorTokenCipher(config.production.credentialsKeyBase64),
-      ),
+      store,
+      auth,
+      runtime,
+      restEgress: config.production.restEgress,
     })
+    stopMoyskladVendorActivation = startMoyskladVendorActivation(store, moyskladVendor)
+  }
   // Official Wazzup Label customer OAuth; no White Label /accounts or /channels.
   // Fail closed on partially staged partner runtime. API-only secrets; no worker mount.
   const wazzupLabel = wazzupLabelConfigFromEnv(process.env)
@@ -567,6 +590,7 @@ const server = serve({ fetch: fetchHandler, port: config.port, hostname: config.
 })
 async function shutdown() {
   server.close()
+  stopMoyskladVendorActivation?.()
   configureTelegramExtraAlerts(undefined)
   configureEffectiveEntitlementAiSpend(undefined)
   stopAiQuotaNotifications?.()
