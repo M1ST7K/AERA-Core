@@ -35,12 +35,12 @@ export async function notifyMoyskladVendorActivated(
     )
     if (response.status === 204) return true
     if (response.status !== 200 ||
-        !/^application\\/json(?:\\s*;|\\s*$)/i.test(response.headers.get('content-type') ?? ''))
+        !/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? ''))
       return false
     // The official Vendor API response is {status:'Activated'}. HTTP 200
     // with SettingsRequired is NOT an activation acknowledgment.
     const lengthHeader = response.headers.get('content-length')
-    if (lengthHeader !== null && (!/^\\d+$/.test(lengthHeader) || Number(lengthHeader) > 2_048))
+    if (lengthHeader !== null && (!/^\d+$/.test(lengthHeader) || Number(lengthHeader) > 2_048))
       return false
     if (!response.body) return false
     const reader = response.body.getReader()
