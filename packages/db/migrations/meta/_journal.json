@@ -729,6 +729,13 @@
       "when": 1794398623000,
       "tag": "0103_workspace_documents",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1794399323000,
+      "tag": "0110_note_mentions",
+      "breakpoints": true
     }
   ]
 }

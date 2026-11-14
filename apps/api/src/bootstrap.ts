@@ -123,6 +123,7 @@ import {
 import { clientRiskTelegramAlerts, registerClientRiskRoutes } from './client-risk'
 import { startClientRiskScheduler } from './client-risk-scheduler'
 import { startTaskReminderScheduler } from './task-reminders'
+import { configureNoteMentionNotifier, noteMentionNotifier } from './note-mentions'
 import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
@@ -1179,6 +1180,9 @@ export async function bootstrapProductionApi(
     isFrozen,
     now,
   })
+  configureNoteMentionNotifier(
+    noteMentionNotifier({ db: pg.db, tenantStore: runtime.store, center: notifications }),
+  )
   const stopTaskReminders = startTaskReminderScheduler({
     db: pg.db,
     tenantStore: runtime.store,
@@ -1316,6 +1320,7 @@ export async function bootstrapProductionApi(
       stopMaxCallFollowup?.()
       stopClientRisk()
       stopTaskReminders()
+      configureNoteMentionNotifier(null)
       stopMailSync()
       stopSequences()
       stopCalendarSync()

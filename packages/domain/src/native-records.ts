@@ -107,6 +107,8 @@ export type NativeDeal = {
   closeDate: string | null
   /** Why the deal was lost; kept only while it sits on a lost stage. */
   lostReason?: string | null
+  /** When the deal entered its current stage: the board flags deals idle longer than the rule. */
+  stageChangedAt?: string | null
   /** Products or services in the deal. While there are any, the amount is their total. */
   lineItems?: NativeLineItem[]
   amountSource?: 'manual' | 'line_items'
@@ -1023,6 +1025,7 @@ function dealSummary(row: NativeDeal) {
     contactId: row.contactId,
     closeDate: row.closeDate,
     lostReason: row.lostReason ?? null,
+    stageChangedAt: row.stageChangedAt ?? null,
     amountSource: row.amountSource ?? 'manual',
     tags: row.tags,
     archived: row.archived,

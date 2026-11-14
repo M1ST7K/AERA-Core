@@ -173,7 +173,8 @@ export class CrmNativeRecordsStore implements NativeRecordsStore {
 
 /** The cabinet document plus the CRM watermarks it has absorbed up to. */
 type BridgeState = NativeRecordsState & { crmSync?: CrmSync }
-type CrmSync = { records?: string; links?: string }
+/** `stageClock`: every deal in the document carries the time it entered its stage. */
+type CrmSync = { records?: string; links?: string; stageClock?: true }
 
 /** Reruns a little of the recent past: a write committed late is still picked up. */
 const SYNC_OVERLAP_MS = 5 * 60_000
@@ -353,7 +354,9 @@ async function absorbCrm(
     })
   }
   const dealsById = new Map(state.deals.map((row) => [row.id, row]))
-  for (const record of await listAll(crm, workspaceId, 'deal', since(sync.records))) {
+  // Documents cached before deals carried their stage clock read every deal once more.
+  const dealSince = sync.stageClock ? since(sync.records) : since(undefined)
+  for (const record of await listAll(crm, workspaceId, 'deal', dealSince)) {
     if (record.objectType !== 'deal') continue
     seen(record)
     const mapped = dealFromCrm(record, tagName)
@@ -362,9 +365,10 @@ async function absorbCrm(
       state.deals.push(mapped)
       dealsById.set(mapped.id, mapped)
       changed++
-    } else if (record.version !== current.version) {
+    } else if (record.version !== current.version || current.stageChangedAt === undefined) {
       changed++
       current.name = mapped.name
+      current.stageChangedAt = mapped.stageChangedAt ?? null
       current.amountMinor = mapped.amountMinor
       current.currency = mapped.currency
       current.ownerId = mapped.ownerId
@@ -386,7 +390,11 @@ async function absorbCrm(
       newestLink = link.createdAt
   return {
     changed,
-    sync: { ...(newest ? { records: newest } : {}), ...(newestLink ? { links: newestLink } : {}) },
+    sync: {
+      ...(newest ? { records: newest } : {}),
+      ...(newestLink ? { links: newestLink } : {}),
+      stageClock: true,
+    },
   }
 }
 
@@ -531,6 +539,7 @@ function dealFromCrm(record: CrmDeal, tagName: Map<string, string>): NativeDeal 
     contactId: null,
     closeDate: record.expectedCloseDate,
     lostReason: record.lostReason ?? null,
+    stageChangedAt: record.stageChangedAt,
     tags: namesOf(record.tagIds, tagName),
     archived: false,
     deletedAt: record.deletedAt,

@@ -23,6 +23,7 @@ import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HttpError, type Env } from './http'
+import { notifyNoteMentions, parseMentions } from './note-mentions'
 import {
   decodeImportBase64,
   encodeTable,
@@ -94,6 +95,32 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', {
         ownerId: 'NOT_A_MEMBER',
       })
+  }
+
+  /** Tells colleagues @mentioned in a saved note; a replayed request is deduplicated by the centre. */
+  const mentionNotice = async (
+    c: Context<Env>,
+    repo: Awaited<ReturnType<TenantStore['forWorkspace']>>,
+    authorId: string,
+    body: unknown,
+  ) => {
+    const note = (body as { note?: { id?: unknown; body?: unknown } } | null)?.note
+    if (!note || typeof note.id !== 'string' || typeof note.body !== 'string') return
+    if (parseMentions(note.body).length === 0) return
+    const noteId = note.id
+    const targets = await repo.work().read((engine) =>
+      engine
+        .snapshot()
+        .links.filter((link) => link.fromType === 'note' && link.fromId === noteId)
+        .map((link) => ({ entityType: link.toType, entityId: link.toId })),
+    )
+    await notifyNoteMentions({
+      workspaceId: c.req.param('workspaceId') ?? '',
+      authorId,
+      noteId,
+      body: note.body,
+      targets,
+    })
   }
 
   app.get('/workspaces/:workspaceId/tasks', async (c) => {
@@ -213,6 +240,7 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
       status: 201,
       body: engine.createNote(objectBody(raw), userId),
     }))
+    await mentionNotice(c, repo, userId, outcome.body)
     return c.json(outcome.body, outcome.status as 201)
   })
 
@@ -223,6 +251,7 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
       status: 200,
       body: engine.updateNote(c.req.param('noteId'), objectBody(raw), userId),
     }))
+    await mentionNotice(c, repo, userId, outcome.body)
     return c.json(outcome.body, outcome.status as 200)
   })
 
