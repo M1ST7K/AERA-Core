@@ -2271,6 +2271,8 @@ export const moyskladVendorInstallations = pgTable(
     connectionId: text('connection_id').references(() => connections.id, { onDelete: 'set null' }),
     tokenCiphertext: text('token_ciphertext'),
     claimExpiresAt: tstz('claim_expires_at'),
+    activationAckAt: tstz('activation_ack_at'),
+    activationAttemptAt: tstz('activation_attempt_at'),
     updatedAt: tstz('updated_at').notNull(),
   },
   (t) => [

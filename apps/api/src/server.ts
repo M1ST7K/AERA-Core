@@ -98,6 +98,7 @@ import { loadCallScript } from './call-script'
 import { loadMoyskladVendorConfig } from './moysklad-vendor-auth'
 import { registerMoyskladVendorIngress } from './moysklad-vendor-ingress'
 import { registerMoyskladVendorOwnerRoutes } from './moysklad-vendor-owner-routes'
+import { startMoyskladVendorActivation } from './moysklad-vendor-activation'
 import { sendTelegramWithLink, startFollowupScheduler } from './followups'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
@@ -117,6 +118,7 @@ const inboxMeta = inboxMetaConfig(process.env)
 let close: (() => Promise<void>) | undefined
 let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
+let stopMoyskladVendorActivation: (() => void) | undefined
 let stopCallAnalysis: (() => Promise<void>) | undefined
 let stopAiQuotaNotifications: (() => void) | undefined
 let stopNoticeChannels: (() => Promise<void>) | undefined
@@ -176,6 +178,7 @@ if (config.mode === 'production') {
       runtime,
       restEgress: config.production.restEgress,
     })
+    stopMoyskladVendorActivation = startMoyskladVendorActivation(store, moyskladVendor)
   }
   // Official Wazzup Label customer OAuth; no White Label /accounts or /channels.
   // Fail closed on partially staged partner runtime. API-only secrets; no worker mount.
@@ -574,6 +577,7 @@ const server = serve({ fetch: fetchHandler, port: config.port, hostname: config.
 })
 async function shutdown() {
   server.close()
+  stopMoyskladVendorActivation?.()
   configureTelegramExtraAlerts(undefined)
   configureEffectiveEntitlementAiSpend(undefined)
   stopAiQuotaNotifications?.()

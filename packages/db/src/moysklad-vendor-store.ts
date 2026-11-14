@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, createHmac, createHash, randomBytes } from 'node:crypto'
-import { and, eq, lt, sql } from 'drizzle-orm'
-import { connectorCredentials, connections, moyskladVendorClaimTickets, moyskladVendorInstallations, moyskladVendorJti, moyskladVendorRequests } from './schema'
+import { and, asc, eq, isNull, lt, or, sql } from 'drizzle-orm'
+import { connectorCredentials, connections, moyskladVendorClaimTickets, moyskladVendorInstallations, moyskladVendorJti, moyskladVendorRequests, syncJobs } from './schema'
 import type { AeraDatabase } from './store'
 
 /** Global, unclaimed vendor installations live outside a tenant until owner proof. */
@@ -139,6 +139,9 @@ export class DrizzleMoyskladVendorStore {
               connectionId: moyskladVendorInstallations.connectionId,
               workspaceId: moyskladVendorInstallations.workspaceId,
               claimExpiresAt: moyskladVendorInstallations.claimExpiresAt,
+              phase: moyskladVendorInstallations.phase,
+              activationAckAt: moyskladVendorInstallations.activationAckAt,
+              activationAttemptAt: moyskladVendorInstallations.activationAttemptAt,
             })
             .from(moyskladVendorInstallations)
             .where(
@@ -191,6 +194,11 @@ export class DrizzleMoyskladVendorStore {
             connectionId: active ? prior!.connectionId : null,
             tokenCiphertext,
             claimExpiresAt: claiming ? prior!.claimExpiresAt : null,
+            // A fresh install/reinstall/resume invalidates any previous provider ACK.
+            activationAckAt: active && prior?.phase === 'ACTIVE'
+              ? prior.activationAckAt : null,
+            activationAttemptAt: active && prior?.phase === 'ACTIVE'
+              ? prior.activationAttemptAt : null,
             updatedAt: new Date().toISOString(),
           }
           await tx
@@ -204,6 +212,8 @@ export class DrizzleMoyskladVendorStore {
                 connectionId: row.connectionId,
                 tokenCiphertext: row.tokenCiphertext,
                 claimExpiresAt: row.claimExpiresAt,
+                activationAckAt: row.activationAckAt,
+                activationAttemptAt: row.activationAttemptAt,
                 updatedAt: row.updatedAt,
               },
             })
@@ -387,6 +397,8 @@ export class DrizzleMoyskladVendorStore {
         phase: 'ACTIVE',
         connectionId,
         claimExpiresAt: null,
+        activationAckAt: null,
+        activationAttemptAt: null,
         updatedAt: now.toISOString(),
       }).where(and(eq(moyskladVendorInstallations.appId, claim.appId),
         eq(moyskladVendorInstallations.accountId, claim.accountId)))
@@ -412,6 +424,85 @@ export class DrizzleMoyskladVendorStore {
         eq(moyskladVendorInstallations.workspaceId, claim.workspaceId),
         eq(moyskladVendorInstallations.claimExpiresAt, claim.claimExpiresAt)))
     })
+  }
+
+  /**
+   * Retryable Vendor API Activated acknowledgment, only after a durable initial
+   * job succeeds and this exact business source is healthy. The shared per-account
+   * advisory lock serializes the bounded outbound PUT against signed Suspend/
+   * Uninstall/Resume events, preventing late activation of a revoked installation.
+   *
+   * Successful upstream + failed DB commit can safely retry the idempotent PUT.
+   * No worker ever receives the Vendor service signing key.
+   */
+  async acknowledgeSyncedActivations(
+    expectedAppId: string,
+    announce: (appId: string, accountId: string) => Promise<boolean>,
+    now = new Date(),
+  ): Promise<{ attempted: number; acknowledged: number }> {
+    if (!Number.isFinite(now.getTime())) throw new Error('Invalid activation clock')
+    const attemptBefore = new Date(now.getTime() - 60_000).toISOString()
+    const candidates = await this.db.select({
+      appId: moyskladVendorInstallations.appId,
+      accountId: moyskladVendorInstallations.accountId,
+    }).from(moyskladVendorInstallations).where(and(
+      eq(moyskladVendorInstallations.appId, expectedAppId),
+      eq(moyskladVendorInstallations.phase, 'ACTIVE'),
+      isNull(moyskladVendorInstallations.activationAckAt),
+      or(isNull(moyskladVendorInstallations.activationAttemptAt),
+        lt(moyskladVendorInstallations.activationAttemptAt, attemptBefore)),
+    )).orderBy(asc(moyskladVendorInstallations.activationAttemptAt)).limit(8)
+    let attempted = 0
+    let acknowledged = 0
+    for (const candidate of candidates) {
+      const result = await this.db.transaction(async (tx): Promise<'skipped' | 'failed' | 'acknowledged'> => {
+        const key = `aera:moysklad:vendor:${candidate.appId}:${candidate.accountId}`
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`)
+        const [install] = await tx.select().from(moyskladVendorInstallations).where(and(
+          eq(moyskladVendorInstallations.appId, candidate.appId),
+          eq(moyskladVendorInstallations.accountId, candidate.accountId),
+        )).limit(1).for('update')
+        if (!install || install.phase !== 'ACTIVE' ||
+            !install.workspaceId || !install.connectionId ||
+            !install.tokenCiphertext || install.activationAckAt ||
+            (install.activationAttemptAt && Date.parse(install.activationAttemptAt) >= Date.parse(attemptBefore)))
+          return 'skipped'
+        const [source] = await tx.select({ id: connections.id })
+          .from(connections).where(and(
+            eq(connections.id, install.connectionId),
+            eq(connections.workspaceId, install.workspaceId),
+            eq(connections.providerKey, 'rest-api'),
+            eq(connections.sourceIdentity, 'rest-api:account:moysklad:' + install.accountId),
+            eq(connections.status, 'healthy'),
+          )).limit(1)
+        if (!source) return 'skipped'
+        const [successfulInitial] = await tx.select({ id: syncJobs.id })
+          .from(syncJobs).where(and(
+            eq(syncJobs.workspaceId, install.workspaceId),
+            eq(syncJobs.connectionId, install.connectionId),
+            eq(syncJobs.kind, 'initial'),
+            eq(syncJobs.state, 'succeeded'),
+          )).limit(1)
+        if (!successfulInitial) return 'skipped'
+        // Intentionally keep the DB/advisory lock across the bounded provider
+        // network call: an incoming uninstall must wait and then revoke, rather
+        // than racing an obsolete Activated PUT after its revocation.
+        let accepted = false
+        try { accepted = await announce(candidate.appId, candidate.accountId) }
+        catch { accepted = false }
+        await tx.update(moyskladVendorInstallations).set({
+          activationAttemptAt: now.toISOString(),
+          activationAckAt: accepted ? now.toISOString() : null,
+        }).where(and(
+          eq(moyskladVendorInstallations.appId, candidate.appId),
+          eq(moyskladVendorInstallations.accountId, candidate.accountId),
+        ))
+        return accepted ? 'acknowledged' : 'failed'
+      })
+      if (result !== 'skipped') attempted += 1
+      if (result === 'acknowledged') acknowledged += 1
+    }
+    return { attempted, acknowledged }
   }
 
   async cleanupExpiredReplay(at = new Date()) {

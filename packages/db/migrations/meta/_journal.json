@@ -799,6 +799,13 @@
       "when": 1794999300000,
       "tag": "0113_moysklad_vendor_owner_claim",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1794999400000,
+      "tag": "0114_moysklad_vendor_activation_delivery",
+      "breakpoints": true
     }
   ]
 }
