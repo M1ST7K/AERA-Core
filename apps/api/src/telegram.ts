@@ -10,6 +10,15 @@ import { workspaceRoleHasPermission, type AiRequestMeter, type WorkspaceRole } f
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
+import {
+  applyCompanySetup,
+  isSetupRequest,
+  planCompanySetup,
+  SETUP_APPLY_CALLBACK,
+  SETUP_CANCEL_CALLBACK,
+  setupAppliedText,
+  setupPlanText,
+} from './bot-setup'
 import { CALL_TASK_CALLBACK } from './call-followup'
 import { connectionDto, latestJobs } from './present'
 import type { ApiApp } from './app'
@@ -913,6 +922,42 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           await bot.sendMessage(query.message.chat.id, text, mainKeyboard(options.config, lang))
           return c.json({ ok: true })
         }
+        if (query.data === SETUP_APPLY_CALLBACK || query.data === SETUP_CANCEL_CALLBACK) {
+          let text = lang === 'en' ? 'Setup cancelled.' : 'Хорошо, ничего не меняю.'
+          if (query.data === SETUP_APPLY_CALLBACK) {
+            if (await isFrozen(repo.workspaceId)) text = workspaceFrozen(lang)
+            else if (
+              !workspaceRoleHasPermission(resolved.membership.role, 'dashboard.layout.manage')
+            )
+              text =
+                lang === 'en'
+                  ? 'Your role cannot change the workspace setup. Ask the owner.'
+                  : 'Ваша роль не может менять настройку кабинета. Попросите владельца.'
+            else {
+              const { analysis } = await windowAnalysis(repo, now(), 30)
+              const plan = planCompanySetup(analysis)
+              await applyCompanySetup(repo, {
+                userId: resolved.account.userId,
+                plan,
+                channel: 'telegram',
+                at: now(),
+                setPreferences: () =>
+                  options.telegramStore.setPreferences(
+                    tgId,
+                    {
+                      notificationsEnabled: true,
+                      digestEnabled: true,
+                      criticalAlertsEnabled: true,
+                    },
+                    now().toISOString(),
+                  ),
+              })
+              text = setupAppliedText(plan, lang)
+            }
+          }
+          await bot.sendMessage(query.message.chat.id, text, mainKeyboard(options.config, lang))
+          return c.json({ ok: true })
+        }
         let reply: string | null = null
         if (
           ['summary', 'insights', 'sources'].includes(query.data ?? '') &&
@@ -1079,6 +1124,40 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         })
       } else if (!resolved) {
         await bot.sendMessage(message.chat.id, t.signInToSee, mainKeyboard(options.config, lang))
+      } else if (isSetupRequest(text)) {
+        // «Настрой под мою компанию»: AERA proposes the numbers and the schedule; nothing
+        // changes until the user presses «Применить».
+        const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
+        if (await isFrozen(repo.workspaceId))
+          await bot.sendMessage(
+            message.chat.id,
+            workspaceFrozen(lang),
+            mainKeyboard(options.config, lang),
+          )
+        else {
+          const { analysis } = await windowAnalysis(repo, now(), 30)
+          const plan = planCompanySetup(analysis)
+          await bot.sendMessage(
+            message.chat.id,
+            setupPlanText(plan, lang),
+            plan.sources.length === 0
+              ? mainKeyboard(options.config, lang)
+              : {
+                  inline_keyboard: [
+                    [
+                      {
+                        text: lang === 'en' ? 'Apply' : 'Применить',
+                        callback_data: SETUP_APPLY_CALLBACK,
+                      },
+                      {
+                        text: lang === 'en' ? 'Not now' : 'Не сейчас',
+                        callback_data: SETUP_CANCEL_CALLBACK,
+                      },
+                    ],
+                  ],
+                },
+          )
+        }
       } else if (text.length === 0 || text.startsWith('/')) {
         // Stickers, photos, voice notes and unknown commands get the menu, not a data query.
         await bot.sendMessage(message.chat.id, t.openOrAsk, mainKeyboard(options.config, lang))

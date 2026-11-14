@@ -307,7 +307,7 @@ const MAX_XLSX_ENTRIES = 128
  * Only worksheet/shared-string XML is inflated; the remaining entries are validated
  * against the declared size budgets without allocating their contents.
  */
-function readZip(bytes: Uint8Array) {
+function readZip(bytes: Uint8Array, wanted: (name: string) => boolean = isXlsxPart) {
   if (bytes.byteLength > MAX_IMPORT_FILE_BYTES) throw new Error('XLSX_COMPRESSED_LIMIT')
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const decoder = new TextDecoder()
@@ -376,7 +376,7 @@ function readZip(bytes: Uint8Array) {
     if (uncompressedSize > remaining) throw new Error('XLSX_EXPANDED_LIMIT')
     expandedBytes += uncompressedSize
     // Ignore irrelevant Office parts, but still account for their advertised size.
-    if (name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name)) {
+    if (wanted(name)) {
       const compressed = bytes.subarray(dataStart, dataStart + compressedSize)
       const value = method === 0 ? compressed : inflateRawSync(compressed, { maxOutputLength: Math.max(1, remaining) })
       if (value.byteLength !== uncompressedSize) throw new Error('XLSX_UNCOMPRESSED_SIZE_MISMATCH')
@@ -451,4 +451,31 @@ function unescape(value: string) {
     .replaceAll('&quot;', '"')
     .replaceAll('&apos;', "'")
     .replaceAll('&amp;', '&')
+}
+
+function isXlsxPart(name: string) {
+  return name === 'xl/sharedStrings.xml' || /^xl\/worksheets\/sheet\d+\.xml$/.test(name)
+}
+
+/** Paragraph text of a .docx (word/document.xml): one line per paragraph, list markers kept as «- ». */
+export function docxText(bytes: Uint8Array): string {
+  const entries = readZip(bytes, (name) => name === 'word/document.xml')
+  const xml = entries.get('word/document.xml')
+  if (!xml) throw new Error('DOCX_DOCUMENT_MISSING')
+  const source = new TextDecoder().decode(xml)
+  const lines: string[] = []
+  for (const paragraph of source.split(/<\/w:p>/)) {
+    const list = /<w:numPr[\s/>]/.test(paragraph)
+    const text = [...paragraph.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)]
+      .map((m) => unescape(m[1] ?? ''))
+      .join('')
+      .trim()
+    if (text) lines.push(list ? `- ${text}` : text)
+  }
+  return lines.join('\n')
+}
+
+/** Test seam: a stored (uncompressed) zip from text entries. */
+export function zipStoredForTest(files: Array<[string, string]>): Uint8Array {
+  return zipStored(files)
 }

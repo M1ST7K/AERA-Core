@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type { AeraDatabase } from '@aera/db'
 import {
+  callCredits,
   classifyEmptyCall,
   emptyShare,
   wavDurationMs,
@@ -16,6 +17,18 @@ import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
 import { llmUsageOf, type LlmUsage } from './gigachat'
 import { bearer, HttpError, type Env } from './http'
+import {
+  anchorOf,
+  buildUtterances,
+  indexedTranscript,
+  scoreChecklist,
+  talkShare,
+  type Anchor,
+  type CallScore,
+  type ChecklistItem,
+  type TalkShare,
+  type Utterance,
+} from './call-utterances'
 const MAX_BYTES = 25 * 1024 * 1024,
   MAX_ATTEMPTS = 5,
   BASE = 'https://foundation-models.api.cloud.ru/v1',
@@ -46,15 +59,23 @@ const OUTCOMES = ['won', 'lost', 'follow_up', 'unknown'] as const
 /** Deal ids are CRM or provider ids: letters, digits, `_`, `-`, `:` and `.`. */
 const DEAL_ID = /^[A-Za-z0-9_.:-]{1,120}$/
 type Segment = { start: number; end: number; text: string }
-type Evidence = { start: number; end: number; quote: string } | null
+/** Older analyses carry `{start,end,quote}`; new ones an anchor on one reply (superset). */
+type Evidence = { start: number; end: number; quote: string } | Anchor | null
 type Analysis = {
   summary: string
   outcome: 'won' | 'lost' | 'follow_up' | 'unknown'
+  /** The reply that shows the outcome; missing in older analyses. */
+  outcomeEvidence?: Anchor | null
   /** Missing in analyses made before lead classes existed. */
   leadClass?: LeadClass
   objections: Array<{ text: string; evidence: Evidence }>
   nextStep: { text: string; evidence: Evidence } | null
   risks: string[]
+  /** Replies with speakers (manager/client); missing in older analyses. */
+  utterances?: Utterance[]
+  talk?: TalkShare
+  /** Score on the workspace's own call standard, when one is set. */
+  score?: CallScore | null
 }
 type Row = {
   id: string
@@ -122,6 +143,20 @@ const dto = (r: Row, d: boolean | 'analysis' = false) => ({
   updatedAt: iso(r.updated_at),
   completedAt: iso(r.completed_at),
 })
+export type AnalysedCallView = {
+  id: string
+  workspaceId: string
+  ownerUserId: string
+  dealId: string | null
+  completedAt: string
+  analysis: {
+    summary?: string
+    outcome?: string
+    nextStep?: { text?: string } | null
+    objections?: Array<{ text?: string }>
+    score?: { percent: number | null } | null
+  } | null
+}
 export type CallAnalysisStats = {
   from: string
   to: string
@@ -251,6 +286,21 @@ export class CallAnalysisStore {
           : sql`SELECT * FROM call_analysis_jobs WHERE workspace_id=${w} ORDER BY created_at DESC LIMIT 100`,
       ),
     )
+  }
+  /** Analysed calls completed since `since`, across workspaces, for follow-ups. */
+  async recentAnalysed(since: Date, limit = 500) {
+    return rows<Row>(
+      await this.db.execute(
+        sql`SELECT * FROM call_analysis_jobs WHERE state='succeeded' AND completed_at>=${iso(since)!} ORDER BY completed_at ASC LIMIT ${limit}`,
+      ),
+    ).map((r) => ({
+      id: r.id,
+      workspaceId: r.workspace_id,
+      ownerUserId: r.owner_user_id,
+      dealId: r.deal_id,
+      completedAt: iso(r.completed_at)!,
+      analysis: (r.analysis ?? null) as unknown as AnalysedCallView['analysis'],
+    }))
   }
   /** Counts for reports; no transcript text leaves the database. */
   async stats(w: string, from: Date, to: Date): Promise<CallAnalysisStats> {
@@ -396,6 +446,42 @@ export class CallAnalysisStore {
     )
   }
 }
+/** Keeps only anchors the transcript supports and adds speakers, talk share and the score. */
+export function finalizeAnalysis(
+  v: Analysis & Record<string, unknown>,
+  segments: readonly Segment[],
+  checklist: readonly ChecklistItem[] | null,
+): Analysis {
+  const utterances = buildUtterances(segments, v['turns'])
+  const {
+    turns: _turns,
+    checklist: rawChecklist,
+    outcomeEvidence: rawOutcome,
+    ...rest
+  } = v as Record<string, unknown>
+  void _turns
+  const analysis = rest as unknown as Analysis
+  return {
+    ...analysis,
+    outcomeEvidence: anchorOf(rawOutcome, utterances),
+    objections: analysis.objections.map((o) => ({
+      text: typeof o?.text === 'string' ? o.text : '',
+      evidence: anchorOf(o?.evidence, utterances),
+    })),
+    nextStep:
+      analysis.nextStep && typeof analysis.nextStep.text === 'string'
+        ? {
+            text: analysis.nextStep.text,
+            evidence: anchorOf(analysis.nextStep.evidence, utterances),
+          }
+        : null,
+    utterances,
+    talk: talkShare(utterances),
+    score:
+      checklist && checklist.length ? scoreChecklist(checklist, rawChecklist, utterances) : null,
+  }
+}
+
 export class CloudRuCallAi {
   constructor(
     private key: string,
@@ -451,7 +537,12 @@ export class CloudRuCallAi {
       durationMs,
     }
   }
-  async analyze(t: string, s: Segment[], onUsage?: (usage: LlmUsage) => void): Promise<Analysis> {
+  async analyze(
+    t: string,
+    s: Segment[],
+    onUsage?: (usage: LlmUsage) => void,
+    checklist: readonly ChecklistItem[] | null = null,
+  ): Promise<Analysis> {
     const x = await this.fetcher(`${BASE}/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.key}`, 'content-type': 'application/json' },
@@ -464,9 +555,27 @@ export class CloudRuCallAi {
           {
             role: 'system',
             content:
-              'Analyze a sales call. Return only JSON with summary, outcome (won|lost|follow_up|unknown), leadClass (hot|warm|cold|not_a_lead|unknown: how ready the caller is to buy), objections [{text,evidence:{start,end,quote}|null}], nextStep {text,evidence}|null, risks [string]. Write every text in the language of the transcript. Never invent evidence; evidence must be supported by transcript timestamps, otherwise null. Use unknown when the call does not show it.',
+              'Analyze a sales call between a company manager and a client. The transcript is given as numbered replies [i]. Return only JSON with summary, outcome (won|lost|follow_up|unknown), outcomeEvidence {i,quote}|null, leadClass (hot|warm|cold|not_a_lead|unknown: how ready the caller is to buy), turns [{i,speaker:manager|client|unknown}] for every reply, objections [{text,evidence:{i,quote}|null}] (objections are said by the client), nextStep {text,evidence:{i,quote}|null}|null, risks [string]' +
+              (checklist && checklist.length
+                ? ', checklist [{id,met:true|false|null,i,quote}] judging every item of the given checklist (met only when a reply shows it; null when the call does not show it either way)'
+                : '') +
+              '. quote must be copied word for word from reply i. Write every text in the language of the transcript. Never invent evidence: when no reply supports it, use null. Use unknown when the call does not show it.',
           },
-          { role: 'user', content: JSON.stringify({ transcript: t, segments: s }) },
+          {
+            role: 'user',
+            content: JSON.stringify({
+              transcript: s.length ? indexedTranscript(s) : t,
+              ...(checklist && checklist.length
+                ? {
+                    checklist: checklist.map((item) => ({
+                      id: item.id,
+                      text: item.text,
+                      speaker: item.speaker,
+                    })),
+                  }
+                : {}),
+            }),
+          },
         ],
       }),
     })
@@ -492,7 +601,7 @@ export class CloudRuCallAi {
       !Array.isArray(v.risks)
     )
       throw new Error('LLM_INVALID')
-    return v as Analysis
+    return finalizeAnalysis(v as Analysis & Record<string, unknown>, s, checklist)
   }
 }
 export function startCallAnalysisScheduler(i: {
@@ -503,6 +612,8 @@ export function startCallAnalysisScheduler(i: {
   quota?: AiRequestMeter
   /** Volume of model work per call (audio length, tokens). */
   spend?: AiSpendLedger
+  /** The workspace's own call standard (checklist from its script), when one is set. */
+  checklistFor?: (workspaceId: string) => Promise<readonly ChecklistItem[] | null>
   now?: () => Date
   intervalMs?: number
 }) {
@@ -562,8 +673,14 @@ export function startCallAnalysisScheduler(i: {
         }
         // Keyed by the job: a retry after a crash between here and `startTranscribing` does not
         // take a second request for the same call.
+        // One credit per started minute: a one-hour call costs 60, not the same as a question.
         if (r.state === 'recording_available' && i.quota) {
-          const quota = await i.quota.consume(r.workspace_id, now(), { key: `call:${r.id}` })
+          const known =
+            (r.recording_bytes ? wavDurationMs(r.recording_bytes) : null) ?? r.reported_duration_ms
+          const quota = await i.quota.consume(r.workspace_id, now(), {
+            key: `call:${r.id}`,
+            units: callCredits(known),
+          })
           if (!quota.allowed) return i.store.fail(r.id, o, now(), 'AI_REQUEST_LIMIT_REACHED')
         }
         await i.store.startTranscribing(r.id, o, now())
@@ -589,6 +706,20 @@ export function startCallAnalysisScheduler(i: {
               at: now().toISOString(),
             })
         }
+        // The provider's length is the real one. When the call was longer than charged up front
+        // (unknown or under-reported length), the rest is taken now: the work is already done.
+        const heard = (billed as { durationMs: number | null } | null)?.durationMs ?? null
+        if (i.quota && heard !== null) {
+          const known =
+            (r.recording_bytes ? wavDurationMs(r.recording_bytes) : null) ?? r.reported_duration_ms
+          const extra = callCredits(heard) - callCredits(known)
+          if (extra > 0)
+            await i.quota.consume(r.workspace_id, now(), {
+              key: `call:${r.id}:rest`,
+              units: extra,
+              force: true,
+            })
+        }
         await i.store.transcript(r.id, o, now(), t.text, t.language, t.segments)
         return
       }
@@ -597,9 +728,15 @@ export function startCallAnalysisScheduler(i: {
         let usage: LlmUsage | null = null
         let analysis: Analysis
         try {
-          analysis = await i.ai.analyze(r.transcript, r.transcript_segments ?? [], (u) => {
-            usage = u
-          })
+          const checklist = await i.checklistFor?.(r.workspace_id).catch(() => null)
+          analysis = await i.ai.analyze(
+            r.transcript,
+            r.transcript_segments ?? [],
+            (u) => {
+              usage = u
+            },
+            checklist ?? null,
+          )
         } finally {
           const u = usage as LlmUsage | null
           if (u)

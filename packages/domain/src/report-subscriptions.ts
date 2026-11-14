@@ -9,6 +9,8 @@ export const REPORT_SLICE_TYPES = [
   'saved_dataset',
   'native_saved_view',
   'call_analysis',
+  /** A saved report from the report builder (workspace document `metric_report`). */
+  'metric_report',
 ] as const
 /** The one call-analysis slice: all analysed calls of the workspace in the report's period. */
 export const CALL_ANALYSIS_SLICE_ID = 'calls'

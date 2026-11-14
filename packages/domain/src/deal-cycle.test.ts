@@ -135,4 +135,40 @@ describe('deal cycle', () => {
     ).toBeNull()
     expect(parseDealCyclePolicy({ rules: [{ pipelineId: 'p' }, { pipelineId: 'p' }] })).toBeNull()
   })
+
+  it('ends on the lost or any closing stage (won/lost stages)', () => {
+    const closing = [
+      deal('w', {
+        createdDaysAgo: 10,
+        history: [step('NEW', 10), step('KP', 8), step('WON', 2)],
+        state: 'completed',
+        owner: 'm1',
+      }),
+      deal('l', {
+        createdDaysAgo: 12,
+        history: [step('NEW', 12), step('KP', 6), step('LOST', 1)],
+        state: 'lost',
+        owner: 'm2',
+      }),
+    ]
+    const run = (toStageId: string) =>
+      computeDealCycle({
+        records: closing,
+        policy: { version: 1, rules: [{ pipelineId: 'p', fromStageId: 'KP', toStageId }] },
+        now: NOW,
+        days: 30,
+      })
+    expect(run('@lost').current).toMatchObject({ deals: 1, medianDays: 5 })
+    expect(run('@won').current).toMatchObject({ deals: 1, medianDays: 6 })
+    const closed = run('@closed')
+    expect(closed.current.deals).toBe(2)
+    expect(closed.byOwner.map((row) => [row.key, row.medianDays])).toEqual([
+      ['m1', 6],
+      ['m2', 5],
+    ])
+    expect(
+      parseDealCyclePolicy({ rules: [{ pipelineId: 'p', fromStageId: 'KP', toStageId: '@lost' }] }),
+    ).not.toBeNull()
+    expect(parseDealCyclePolicy({ rules: [{ pipelineId: 'p', toStageId: '@maybe' }] })).toBeNull()
+  })
 })

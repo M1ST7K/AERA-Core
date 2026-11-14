@@ -6,6 +6,7 @@ import {
   DrizzleAiSpendStore,
   DrizzleAuthStore,
   DrizzleBillingReader,
+  DrizzleCalendarStore,
   DrizzleMaxStore,
   DrizzleTelegramStore,
   DrizzleNotificationStore,
@@ -91,8 +92,12 @@ import { createSalesMail } from './sales-mail'
 import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 import { configureTelegramExtraAlerts } from './telegram-notifications'
+import { loadCallScript } from './call-script'
+import { sendTelegramWithLink, startFollowupScheduler } from './followups'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
+import { wazzupLabelConfigFromEnv } from './wazzup-label-oauth'
+import { registerWazzupLabelRoutes } from './wazzup-label-routes'
 
 const config = loadApiConfig(process.env)
 const maxConfig = loadMaxRuntimeConfig(process.env, config.mode === 'production')
@@ -148,6 +153,21 @@ if (config.mode === 'production') {
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   mcpPii = new DrizzleMcpPiiSettingsStore(machineDb.db)
   mcpOAuthStore = new DrizzleMcpOAuthStore(machineDb.db)
+  // Official Wazzup Label customer OAuth; no White Label /accounts or /channels.
+  // Fail closed on partially staged partner runtime. API-only secrets; no worker mount.
+  const wazzupLabel = wazzupLabelConfigFromEnv(process.env)
+  if (wazzupLabel) {
+    if (!config.oauth?.stateSecret)
+      throw new Error('Wazzup Label requires AERA OAuth state signing secret')
+    registerWazzupLabelRoutes(app, {
+      auth,
+      runtime,
+      config: wazzupLabel,
+      stateSecret: config.oauth.stateSecret,
+      credentialsKeyBase64: config.production.credentialsKeyBase64,
+    })
+  }
+
   if (process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true')
     machineMoyskladScopeReader = new DrizzleMoyskladReadStore(
       machineDb.db,
@@ -271,6 +291,8 @@ if (config.mode === 'production') {
     ...(cloudKey ? { ai: new CloudRuCallAi(cloudKey) } : {}),
     quota: aiRequests,
     spend: aiSpend,
+    checklistFor: async (workspaceId) =>
+      (await loadCallScript(await runtime.store.forWorkspace(workspaceId)))?.items ?? null,
     download: async (url) => {
       const mango = parseMangoRecordingRef(url.toString())
       if (!mango) {
@@ -301,6 +323,48 @@ if (config.mode === 'production') {
     },
   })
   stopCallAnalysis = callScheduler.stop
+  // Follow-ups after analysed calls and meetings, and call advice to Telegram / MAX.
+  {
+    const followupMax = maxConfig ? new MaxClient(maxConfig) : null
+    const followupTelegram =
+      config.telegram && machineDb.db ? new DrizzleTelegramStore(machineDb.db) : null
+    const botToken = config.telegram?.botToken
+    const stopFollowups = startFollowupScheduler({
+      tenants: runtime.store,
+      recentCalls: (since) => callStore.recentAnalysed(since),
+      calendar: new DrizzleCalendarStore(machineDb.db),
+      isFrozen: machineIsFrozen,
+      cabinetUrl: channelBaseUrl,
+      channels: {
+        ...(followupTelegram && botToken
+          ? {
+              telegram: async (userId, text, link) => {
+                const account = await followupTelegram.getAccountByUserId(userId)
+                if (!account || !account.notificationsEnabled) return 'skipped'
+                return (await sendTelegramWithLink(botToken, account.telegramUserId, text, link))
+                  ? 'sent'
+                  : 'failed'
+              },
+            }
+          : {}),
+        ...(followupMax
+          ? {
+              max: async (userId, text) => {
+                const account = await maxStore.getAccountByUserId(userId)
+                if (!account || account.stoppedAt || !account.notificationsEnabled) return 'skipped'
+                const result = await followupMax.sendText(account.chatId, text)
+                return result.kind === 'accepted' ? 'sent' : 'failed'
+              },
+            }
+          : {}),
+      },
+    })
+    const previousStop = stopCallAnalysis
+    stopCallAnalysis = async () => {
+      stopFollowups()
+      await previousStop()
+    }
+  }
 
   const email = config.production.email
   passwordResetMailer =

@@ -722,6 +722,41 @@
       "when": 1794398523000,
       "tag": "0102_inbox_bot",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1794398623000,
+      "tag": "0103_workspace_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1794398624000,
+      "tag": "0104_crm_deal_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1794398625000,
+      "tag": "0105_ai_usage_units",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1794398685000,
+      "tag": "0106_billing_catalog_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1794398923000,
+      "tag": "0107_metric_report_slice",
+      "breakpoints": true
     }
   ]
 }

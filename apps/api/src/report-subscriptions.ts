@@ -47,6 +47,7 @@ import { METRIC_KEYS, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
 import type { CallAnalysisStats } from './call-analysis'
+import { metricReportSource, REPORT_COLLECTION } from './metric-catalog-routes'
 import { MailAddressError, SmtpReplyError, SmtpUnconfirmedDeliveryError } from './email'
 import { bearer, HttpError, type Env, type HttpStatus } from './http'
 import type { SalesMail } from './sales-routes'
@@ -147,6 +148,7 @@ const SLICE_PERMISSION: Record<ReportSliceType, WorkspacePermission> = {
   saved_dataset: 'analytics.read',
   native_saved_view: 'records.read',
   call_analysis: 'records.read',
+  metric_report: 'analytics.read',
 }
 
 const CALL_SLICE_NAME = { ru: 'Разбор звонков', en: 'Call analysis' } as const
@@ -167,6 +169,23 @@ export async function resolveReportSlice(
       id: CALL_ANALYSIS_SLICE_ID,
       name: CALL_SLICE_NAME.ru,
       periodDays: null,
+      metricKeys: [],
+      filters: null,
+      nativeObject: null,
+    }
+  }
+  if (sliceType === 'metric_report') {
+    const source = metricReportSource()
+    if (!source) return { ok: false, reason: 'SLICE_UNSUPPORTED' }
+    const report = await source.resolve(repo, sliceId, viewerUserId)
+    if (report === 'deleted') return { ok: false, reason: 'SLICE_DELETED' }
+    if (report === 'forbidden') return { ok: false, reason: 'SLICE_FORBIDDEN' }
+    return {
+      ok: true,
+      type: sliceType,
+      id: sliceId,
+      name: report.name,
+      periodDays: report.days,
       metricKeys: [],
       filters: null,
       nativeObject: null,
@@ -386,6 +405,34 @@ export async function renderReport(
       ),
     }
   }
+  if (slice.type === 'metric_report') {
+    const source = metricReportSource()
+    if (!source) throw new Error('METRIC_REPORTS_UNAVAILABLE')
+    const window = reportAnalysisWindow(
+      subscription,
+      new Date(slot),
+      slice.periodDays,
+      workspace.entitlements.historyDays,
+    )
+    const lines = (await source.render(repo, slice.id, window, lang)) ?? [
+      `<i>${escapeHtml(pick(lang, 'Отчёт удалён.', 'The report was deleted.'))}</i>`,
+    ]
+    return {
+      text: truncate(
+        [
+          ...header,
+          `${escapeHtml(pick(lang, 'Период', 'Period'))}: ${escapeHtml(formatDate(window.period.from, zone, lang))} – ${escapeHtml(formatDate(window.period.to, zone, lang))} (${escapeHtml(zone)})`,
+          `${escapeHtml(pick(lang, 'Сравнение', 'Compared with'))}: ${escapeHtml(formatDate(window.comparison.from, zone, lang))} – ${escapeHtml(formatDate(window.comparison.to, zone, lang))}`,
+          '',
+          ...(lines.length
+            ? lines
+            : [
+                `<i>${escapeHtml(pick(lang, 'В отчёте нет показателей.', 'The report has no metrics.'))}</i>`,
+              ]),
+        ].join('\n'),
+      ),
+    }
+  }
   if (slice.type === 'native_saved_view') {
     const count = await countNativeView(deps, repo.workspaceId, slice, subscription.ownerUserId)
     const value =
@@ -513,7 +560,14 @@ function reportPlainText(text: string): string {
     .replace(/&amp;/g, '&')
 }
 
-export function telegramReportSender(botToken: string): TelegramReportSender {
+export const DELIVERED_MARK = '✓ Доставлено'
+/** Shown on a report sent again after the first attempt may not have reached Telegram. */
+export const RESEND_NOTE = 'Досылка: прошлая отправка могла не дойти из-за связи с Telegram.'
+
+export function telegramReportSender(
+  botToken: string,
+  options: { deliveredMark?: boolean } = {},
+): TelegramReportSender {
   return async ({ chatId, text }) => {
     let response: Response
     try {
@@ -542,7 +596,22 @@ export function telegramReportSender(botToken: string): TelegramReportSender {
       result?: { message_id?: number }
     } | null
     if (!body?.ok) return { ok: false, kind: 'rejected' }
-    return { ok: true, messageId: String(body.result?.message_id ?? '') }
+    const messageId = body.result?.message_id
+    // «Доставлено»: Telegram accepted the message, so the recipient sees the mark under it.
+    if (options.deliveredMark && typeof messageId === 'number' && text.length < 3900)
+      await fetch(`https://api.telegram.org/bot${botToken}/editMessageText`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          text: `${text}\n\n<i>${DELIVERED_MARK}</i>`,
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+        }),
+        signal: AbortSignal.timeout(5_000),
+      }).catch(() => undefined)
+    return { ok: true, messageId: String(messageId ?? '') }
   }
 }
 
@@ -819,13 +888,25 @@ export function createReportSweep(
       return retry('RENDER_FAILED')
     }
     if (!(await deps.store.markSending(workspaceId, delivery.id, leaseOwner, at))) return 'skipped'
-    const result = await destination.send({ chatId: destination.chatId, text: rendered.text })
+    const text =
+      delivery.errorCode === 'DELIVERY_OUTCOME_UNKNOWN' && sub.deliveryChannel === 'telegram'
+        ? `<i>${RESEND_NOTE}</i>\n\n${rendered.text}`
+        : rendered.text
+    const result = await destination.send({ chatId: destination.chatId, text })
     if (result.kind === 'accepted') {
       await finish('sent', null, { providerMessageId: result.providerMessageId })
       await touch(workspaceId, sub.id, { lastSuccessfulDeliveryAt: at, lastError: null })
       return 'sent'
     }
     if (result.kind === 'retryable') return retry('PROVIDER_UNAVAILABLE')
+    // A dropped Telegram connection leaves the outcome unknown: send once more, marked as a
+    // re-send, instead of losing the report. A second unknown outcome stops there.
+    if (
+      result.kind === 'unknown' &&
+      sub.deliveryChannel === 'telegram' &&
+      delivery.errorCode !== 'DELIVERY_OUTCOME_UNKNOWN'
+    )
+      return retry('DELIVERY_OUTCOME_UNKNOWN')
     if (result.kind === 'unknown') return fail('DELIVERY_OUTCOME_UNKNOWN')
     return fail('PROVIDER_REJECTED')
   }
@@ -1075,6 +1156,16 @@ export function registerReportSubscriptionRoutes(
         name: dataset.name,
         supported: dataset.source.kind === 'metrics',
       })
+    for (const document of await ctx.repo.listWorkspaceDocuments(REPORT_COLLECTION)) {
+      const report = document.doc as { name?: string; visibility?: string; ownerUserId?: string }
+      if (report.visibility === 'shared' || report.ownerUserId === ctx.userId)
+        items.push({
+          sliceType: 'metric_report',
+          sliceId: document.id,
+          name: report.name ?? document.id,
+          supported: Boolean(metricReportSource()),
+        })
+    }
     if (callStatsProvider(deps)) {
       const workspace = await ctx.repo.getWorkspace()
       items.push({

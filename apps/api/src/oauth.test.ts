@@ -479,7 +479,19 @@ function ads(request: SafeRequest): JsonResponse | null {
       }
       if (payload.method !== 'get' || payload.params?.FieldNames?.join(',') !== 'ClientId')
         return reply(400, { error: 'invalid_request' })
-      return reply(200, { result: { Clients: [{ ClientId: 219876543 }] } })
+      const login = request.headers['Client-Login']
+      const ids: Record<string, number> = { 'shop-one': 300000001, 'shop-two': 300000002 }
+      return reply(200, { result: { Clients: [{ ClientId: login ? ids[login] : 219876543 }] } })
+    }
+    if (request.url.pathname === '/json/v5/agencyclients') {
+      return reply(200, {
+        result: {
+          Clients: [
+            { Login: 'shop-two', ClientInfo: 'ООО Вторая', ClientId: 300000002 },
+            { Login: 'Shop-One', ClientInfo: 'ООО Первая', ClientId: 300000001 },
+          ],
+        },
+      })
     }
     if (request.url.pathname !== '/json/v501/reports') return reply(404, null)
     const day = new Date(clock - 86_400_000).toISOString().slice(0, 10)
@@ -563,14 +575,26 @@ async function bitrix(request: SafeRequest): Promise<JsonResponse> {
   })
   const q = request.url.searchParams
   if (request.url.host === 'oauth.bitrix24.tech') {
-    if (q.get('client_secret') !== 'bx-secret' || q.get('code') !== 'bx-code')
+    const authorizationCode = q.get('code')
+    if (
+      q.get('client_secret') !== 'bx-secret' ||
+      (authorizationCode !== 'bx-code' && authorizationCode !== 'bx-code-foreign')
+    )
       return reply(400, { error: 'invalid_grant' })
     return reply(200, {
       access_token: 'bx-access',
       refresh_token: 'bx-refresh',
       expires_in: 3600,
-      domain: 'acme.bitrix24.ru',
-      client_endpoint: 'https://acme.bitrix24.ru/rest/',
+      // Bitrix24 returns the AUTH issuer as domain, never the tenant host.
+      domain: 'oauth.bitrix24.tech',
+      server_endpoint: 'https://oauth.bitrix24.tech/rest/',
+      client_endpoint:
+        authorizationCode === 'bx-code-foreign'
+          ? 'https://other.bitrix24.ru/rest/'
+          : 'https://acme.bitrix24.ru/rest/',
+      member_id: 'a223c6b3710f85df22e9377d6c4f7553',
+      scope: 'crm,user',
+      status: 'F',
     })
   }
   if (request.url.host !== 'acme.bitrix24.ru' || q.get('auth') !== 'bx-access')
@@ -1246,6 +1270,26 @@ describe('api: oauth connect', () => {
     })
     expect(mismatch.body.error.code).toBe('OAUTH_STATE_INVALID')
 
+    const otherTenant = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/bitrix24/start`,
+      { portal: 'acme.bitrix24.ru' },
+    )
+    const rejectedTenant = await call<ApiErrorDto>(
+      owner,
+      'POST',
+      '/sources/oauth/bitrix24/complete',
+      {
+        code: 'bx-code-foreign',
+        state: stateOf(otherTenant.body.authorizeUrl),
+        nonce: otherTenant.body.nonce,
+        domain: 'acme.bitrix24.ru',
+      },
+    )
+    expect(rejectedTenant.status).toBe(502)
+    expect(rejectedTenant.body.error.code).toBe('OAUTH_EXCHANGE_FAILED')
+
     const again = await call<OAuthStartDto>(
       owner,
       'POST',
@@ -1444,6 +1488,49 @@ describe('api: generic oauth providers (ADR-018)', () => {
       { id: 'woocommerce', configured: false, needsPortal: false, fields: ['siteUrl'] },
     ])
     for (const p of res.body.providers) expect(p.id).toMatch(/^[a-z0-9][a-z0-9_-]{0,47}$/)
+  })
+
+  it('lists agency advertisers and connects each one as its own Direct channel', async () => {
+    const { api, call, owner, workspaceId } = await setup(OAUTH)
+    const start = await call<OAuthStartDto>(
+      owner,
+      'POST',
+      `/workspaces/${workspaceId}/sources/oauth/yandex-direct/start`,
+      { values: { currency: 'RUB' } },
+    )
+    const done = await call<OAuthCompletedDto>(
+      owner,
+      'POST',
+      '/sources/oauth/yandex-direct/complete',
+      { code: 'ya-code', state: stateOf(start.body.authorizeUrl), nonce: start.body.nonce },
+    )
+    expect(done.status, done.text).toBe(201)
+    const base = `/workspaces/${workspaceId}/connections/${done.body.source.id}/yandex-direct/agency-clients`
+    type Clients = { clients: { login: string; name: string; connected: boolean }[] }
+    const list = await call<Clients>(owner, 'GET', base)
+    expect(list.status, list.text).toBe(200)
+    expect(list.body.clients.map((c) => [c.login, c.name, c.connected])).toEqual([
+      ['shop-two', 'ООО Вторая', false],
+      ['shop-one', 'ООО Первая', false],
+    ])
+    expect(list.text).not.toContain('ya-access')
+    type Results = { results: { login: string; state: string; connectionId: string }[] }
+    const connect = await call<Results>(owner, 'POST', base, { logins: ['shop-one', 'stranger'] })
+    expect(connect.status, connect.text).toBe(201)
+    expect(connect.body.results.map((r) => [r.login, r.state])).toEqual([
+      ['shop-one', 'connected'],
+      ['stranger', 'not_found'],
+    ])
+    const repo = await api.runtime.store.forWorkspace(workspaceId)
+    const child = await repo.getConnection(connect.body.results[0]!.connectionId)
+    expect(child?.displayName).toBe('Яндекс Директ · ООО Первая')
+    expect(child?.sourceIdentity).toBe('rest-api:account:yandex-direct:300000001')
+    const headers = child?.config?.['staticHeaders'] as Record<string, string>
+    expect(headers['Client-Login']).toBe('shop-one')
+    const again = await call<Clients>(owner, 'GET', base)
+    expect(again.body.clients.find((c) => c.login === 'shop-one')?.connected).toBe(true)
+    const repeat = await call<Results>(owner, 'POST', base, { logins: ['shop-one'] })
+    expect(repeat.body.results[0]?.state).toBe('already_connected')
   })
 
   it('starts Yandex Direct without asking for optional UTM or currency fields', async () => {
