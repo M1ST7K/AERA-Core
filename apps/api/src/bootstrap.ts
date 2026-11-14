@@ -19,6 +19,7 @@ import {
   DrizzleAuthStore,
   DrizzleBillingLifecycleStore,
   DrizzleAiRequestMeter,
+  readOnSaleCatalog,
   DrizzleBillingReader,
   DrizzleBillingStore,
   DrizzleForecastSnapshotStore,
@@ -112,6 +113,7 @@ import { startAutomationResumeScheduler } from './automation-scheduler'
 import { startNativeImportProjectionScheduler } from './work-import-reconciler'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
+import { registerBillingCatalogRoute } from './billing-catalog-route'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
 import { CallAnalysisStore, callRecordingQueue } from './call-analysis'
 import {
@@ -866,6 +868,10 @@ export async function bootstrapProductionApi(
     store,
     records: nativeRecords,
     now,
+    recordLimits: async (workspaceId, at) => {
+      const terms = await aiRequests.planTerms(workspaceId, at)
+      return terms ? { contacts: terms.contacts, openDeals: terms.openDeals } : null
+    },
     dealEvents: () => dealEvents,
     unsorted: { mail: new DrizzleMailStore(pg.db), findContact: crmContactFinder(pg.db) },
   })
@@ -874,6 +880,10 @@ export async function bootstrapProductionApi(
     store,
     profiles,
     now,
+    seatCap: async (workspaceId, at) => {
+      const terms = await aiRequests.planTerms(workspaceId, at)
+      return terms?.plan === 'FREE' ? terms.seats : null
+    },
     ...(inviteTransport
       ? {
           invites: {
@@ -1146,6 +1156,10 @@ export async function bootstrapProductionApi(
     askOwnerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
     checkout,
     paymentsEnabled: options.yookassa !== undefined,
+    now,
+  })
+  registerBillingCatalogRoute(app, {
+    read: (at, currency) => readOnSaleCatalog(pg.db, at, currency),
     now,
   })
   registerBillingRoutes(app, {

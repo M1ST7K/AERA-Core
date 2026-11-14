@@ -182,6 +182,9 @@ const READ_ONLY = (command: NativeCommand) =>
   command.type === 'list' ||
   command.type === 'get' ||
   command.type === 'audit' ||
+  command.type === 'export' ||
+  command.type === 'funnel' ||
+  (command.type === 'import' && command.dryRun) ||
   command.type === 'duplicates' ||
   (command.type === 'associate' && command.op === 'list') ||
   (command.type === 'views' && (command.op === 'list' || command.op === 'get'))
@@ -372,6 +375,7 @@ async function absorbCrm(
       current.stageId = mapped.stageId
       current.closeDate = mapped.closeDate
       current.lostReason = mapped.lostReason ?? null
+      current.source = mapped.source ?? null
       current.tags = mapped.tags
       current.deletedAt = mapped.deletedAt
       current.updatedAt = mapped.updatedAt
@@ -531,6 +535,7 @@ function dealFromCrm(record: CrmDeal, tagName: Map<string, string>): NativeDeal 
     contactId: null,
     closeDate: record.expectedCloseDate,
     lostReason: record.lostReason ?? null,
+    source: record.source ?? null,
     tags: namesOf(record.tagIds, tagName),
     archived: false,
     deletedAt: record.deletedAt,
@@ -853,6 +858,7 @@ async function projectDeal(
         : row.updatedAt
       : null,
     lostReason: row.lostReason ?? null,
+    source: row.source ?? null,
   }
   await upsert(crm, existing, record, row)
   if (row.companyId) {
