@@ -358,6 +358,9 @@ async function buildAudience(
   const workspaceId = repo.workspaceId
   const contacts = await segmentContacts(deps.crm, workspaceId, segment)
   const blocked = await optedOut(repo)
+  // A single tenant-scoped read avoids one database round-trip per recipient.
+  const consentDocs = await repo.listWorkspaceDocuments(CONSENT_COLLECTION)
+  const consentMap = new Map(consentDocs.map((doc) => [doc.id, doc.doc]))
   let chats: Set<string> | null = null
   if (channel !== 'email') {
     const transports = MESSENGER_TRANSPORTS[channel]
@@ -390,7 +393,7 @@ async function buildAudience(
       noAddress += 1
       continue
     }
-    if (!(await hasMarketingConsent(repo, contact.id, channel, address, (deps.now ?? (() => new Date()))()))) {
+    if (!validMarketingConsent(consentMap.get(consentId(contact.id, channel)), contact.id, channel, address, (deps.now ?? (() => new Date()))())) {
       noConsent += 1
       continue
     }
