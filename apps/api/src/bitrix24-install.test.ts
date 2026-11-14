@@ -197,6 +197,18 @@ describe('Bitrix24 REST-only installation attestation', () => {
     await expect(attestBitrixInstall(proof, clientId, null, async () =>
       Response.json({ result: { code: clientId, installed: true } }),
     )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
+    // Upstream must never be able to force unbounded JSON buffering by omitting
+    // Content-Length, which commonly happens with chunked responses.
+    await expect(attestBitrixInstall(proof, clientId, null, async () =>
+      new Response(' '.repeat(32_769) + JSON.stringify({ result: { CODE: clientId, INSTALLED: true } }), {
+        headers: { 'content-type': 'application/json' },
+      }),
+    )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
+    await expect(attestBitrixInstall(proof, clientId, null, async () =>
+      new Response(JSON.stringify({ result: { CODE: clientId, INSTALLED: true } }), {
+        headers: { 'content-length': '999999' },
+      }),
+    )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
     await expect(attestBitrixInstall(proof, clientId, 'different-application-token-long', async () => Response.json({ error: 'UNVERIFIED' })))
       .rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
   })
