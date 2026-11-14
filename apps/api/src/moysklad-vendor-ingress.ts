@@ -33,9 +33,10 @@ function error(status: 400 | 401 | 404 | 409 | 413 | 422 | 503, code: string) {
  * Real Vendor API callback ingress: provider signature/replay is not an AERA owner login.
  * Even a valid install remains encrypted and PENDING_OWNER_CLAIM; it cannot sync.
  *
- * Configure the Vendor descriptor endpointBase to:
- * https://api.aera-platform.ru/v1/vendor/moysklad
- * Provider invokes PUT/DELETE /apps/{appId}/{accountId}.
+ * Set the Vendor descriptor endpointBase to https://api.aera-platform.ru/v1.
+ * MoySklad appends the OFFICIAL /api/moysklad/vendor/1.0/apps/{appId}/{accountId}
+ * protocol suffix. The former short /vendor/moysklad/apps path was NOT callable
+ * by MoySklad's descriptor convention and must not be advertised as production.
  */
 export function registerMoyskladVendorIngress(
   app: Hono<Env>,
@@ -46,14 +47,14 @@ export function registerMoyskladVendorIngress(
   },
 ) {
   app.use(
-    '/vendor/moysklad/*',
+    '/api/moysklad/vendor/1.0/*',
     bodyLimit({
       maxSize: MAX_BODY_BYTES,
       onError: () => error(413, 'VENDOR_BODY_TOO_LARGE'),
     }),
   )
 
-  app.on(['PUT', 'DELETE'], '/vendor/moysklad/apps/:appId/:accountId', async (c) => {
+  app.on(['PUT', 'DELETE'], '/api/moysklad/vendor/1.0/apps/:appId/:accountId', async (c) => {
     const appId = c.req.param('appId')
     const accountId = c.req.param('accountId')
     if (

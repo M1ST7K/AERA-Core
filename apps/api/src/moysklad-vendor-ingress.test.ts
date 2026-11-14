@@ -96,7 +96,7 @@ function setup() {
   }
   const app = new Hono<Env>().basePath('/v1')
   registerMoyskladVendorIngress(app, { config, store, now: () => NOW })
-  const uri = `/v1/vendor/moysklad/apps/${appId}/${account}`
+  const uri = `/v1/api/moysklad/vendor/1.0/apps/${appId}/${account}`
   const request = (
     cause: string,
     jti: string,
@@ -198,19 +198,28 @@ describe('MoySklad official Vendor install ingress', () => {
     })
   })
 
+  it('registers the provider-defined Vendor suffix, not the former short alias', async () => {
+    const { app } = setup()
+    const old = await app.request(`/v1/vendor/moysklad/apps/${appId}/${account}`, {
+      method: 'PUT', headers: { authorization: 'Bearer ' + sign('legacy-path'), 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    expect(old.status).toBe(404)
+  })
+
   it('enforces JSON and 32 KiB ingress limits, never trusting a foreign application URL', async () => {
     const { app, request } = setup()
     expect((await request('Install', 'bad-content', { contentType: 'text/plain' })).status).toBe(
       400,
     )
-    const oversized = await app.request(`/v1/vendor/moysklad/apps/${appId}/${account}`, {
+    const oversized = await app.request(`/v1/api/moysklad/vendor/1.0/apps/${appId}/${account}`, {
       method: 'PUT',
       headers: { authorization: 'Bearer ' + sign('oversized'), 'content-type': 'application/json' },
       body: JSON.stringify({ ...payload, extra: randomBytes(33_000).toString('hex') }),
     })
     expect(oversized.status).toBe(413)
     const foreign = await app.request(
-      '/v1/vendor/moysklad/apps/00000000-0000-4000-8000-000000000001/' + account,
+      '/v1/api/moysklad/vendor/1.0/apps/00000000-0000-4000-8000-000000000001/' + account,
       {
         method: 'PUT',
         headers: { authorization: 'Bearer ' + sign('foreign'), 'content-type': 'application/json' },

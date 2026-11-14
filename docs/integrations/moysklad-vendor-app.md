@@ -1,54 +1,44 @@
-# MoySklad Vendor API — registered AERA app / server-side security contract
+# MoySklad Vendor integration — current installation and activation contract (14 Nov 2026)
 
-Status: **foundation in draft, not deployed or installable** (2026-11-11).
-Scope: AERA-Core only; Website, Desktop and Mobile are separate projects.
-Official contract: https://dev.moysklad.ru/doc/api/vendor/1.0/ ; source https://github.com/moysklad/api-vendor-1.0-doc
+Scope: **Core only**. Website SDK iframe and owner handoff are separately implemented in Website draft PR #429. Production must not be declared installed/connected without a real provider event, owner consent and successful ingestion.
 
-## Registered app
+## Provider identity and secrets
 
-- appId: `146d9605-e646-489c-b8c0-403a341a396d`
-- appUid: `aera.aera`
-- Distribution: **developer draft**, **not** approved, published or connected.
-- The solution currently uses a temporary `https://example.com/aera-draft-only` endpointBase.
-- The XML uses `scope=custom`, read-only permissions; no `admin` scope.
-- Any real endpoint URL must be checked against the deployed public reverse proxy and the actual Hono API mount before replacing the draft descriptor.
+- Official app ID: `146d9605-e646-489c-b8c0-403a341a396d`; appUid `aera.aera`; status: **developer draft**, not published. The real developer secret remains only in the encrypted VPS runtime.
+- Exact environment keys: `AERA_MOYSKLAD_VENDOR_APP_ID`, `AERA_MOYSKLAD_VENDOR_APP_UID`, `AERA_MOYSKLAD_VENDOR_SECRET_KEY`. Never echo secret/token in chat, GitHub, files or log output.
+- SDK iframe sourceUrl: `https://aera-platform.ru/moysklad-vendor/iframe`, `useContextKey="false"`, `<uses><user-context/></uses>` as in official example. Only `online.moysklad.ru` may embed this route; rest of Website remains DENY.
 
-## Secrets and process
+## Critical endpointBase: provider appends its standard suffix
 
-The owner supplied an existing Vendor `secretKey` and opted to retain it. This repository **must never** contain its value or a copy of an install/access token. A developer-side JWT fixture uses a different, hardcoded test-only key.
+**Descriptor `<vendorApi><endpointBase>https://api.aera-platform.ru/v1</endpointBase></vendorApi>`**, NOT `https://api.aera-platform.ru/v1/vendor/moysklad`.
 
-At authorized release time, inject the real value into the protected VPS runtime secret store as
-`AERA_MOYSKLAD_VENDOR_SECRET_KEY` alongside:
+The official Vendor API composes the installation URI as:
 
 ```text
-AERA_MOYSKLAD_VENDOR_APP_ID=146d9605-e646-489c-b8c0-403a341a396d
-AERA_MOYSKLAD_VENDOR_APP_UID=aera.aera
-AERA_MOYSKLAD_VENDOR_SECRET_KEY=[secret manager only, never in GitHub]
+{endpointBase}/api/moysklad/vendor/1.0/apps/{appId}/{accountId}
 ```
 
-No secrets in PR, issue, Obsidian, shell history, CI, logs, screenshots or test fixtures. This is a **configuration contract**, not proof that the variables exist on VPS. Production configuration changes/deploy require explicit owner authorization with `aera-production`. Consider key rotation as a security improvement because its value was already sent through a chat; it is not silently performed.
+AERA Core's signed, rate-bounded ingress now mounts:
 
-## What the foundation PR covers
+```text
+PUT    https://api.aera-platform.ru/v1/api/moysklad/vendor/1.0/apps/{appId}/{accountId}
+DELETE https://api.aera-platform.ru/v1/api/moysklad/vendor/1.0/apps/{appId}/{accountId}
+```
 
-`apps/api/src/moysklad-vendor-auth.ts`:
-- complete validated env configuration, no silent partial configuration;
-- JWT `HS256` signature and header validation using constant-time digest comparison;
-- `iat`, `exp`, max 300-second token lifetime and `jti` constraints;
-- **required atomic durable replay-store interface**: in-memory replay-only checks are forbidden in production;
-- exact appId check, no parsing/trusting unsigned provider content before verification.
+The former `/v1/vendor/moysklad/apps/*` was an incorrect assumption about the supplier protocol. It was not a usable descriptor endpoint; changed in the current Core draft PR #536. Confirm the actual public reverse proxy route with a test-only unsigned request: expect a fast authorization denial (401), **not** 404. Do not send real vendor JWTs or raw customer grants from tests.
 
-These functions are **not wired to HTTP routes yet**; no handler responds to install/remove callbacks.
+## Lifecycle
 
-## Required before installing even a test account
+1. Signed Vendor event HS256/JTI and app/account validated transactionally; read-only `scope=custom` grants encrypted; respond `SettingsRequired`, never bind an AERA tenant from callback alone.
+2. On official iframe load, JS Widget SDK gets one-time user-context token; API verifies it against MoySklad `/context/user` under provider-signed JWT. Only `admin` gets a ten-minute one-use ticket. No account/password or pasted API key.
+3. Separately authenticated **AERA workspace owner** confirms ticket in `/connect`. Core checks account and app identity, first actual JSON API read, creates scoped encrypted REST source + durable initial worker sync.
+4. Only **after** recorded initial job `succeeded` and exact source is healthy may API-only reconciler (migration 0114) send official `PUT https://apps-api.moysklad.ru/api/vendor/1.0/apps/{appId}/{accountId}/status` with `{ "status": "Activated" }`. Provider ACK saved; failures retried; no Vendor service secret in worker. Signed Suspend/Uninstall/Resume revoke source credentials and block late activation.
 
-1. Persistent PostgreSQL install journal and transactional/replay-safe unique `jti` table with bounded expiry and pruning. Duplicate provider callbacks must be idempotent; do not lose pending requests across worker restarts.
-2. `PUT` and `DELETE` handlers with exact contract:
-   `{endpointBase}/api/moysklad/vendor/1.0/apps/{appId}/{accountId}`.
-   Authenticate JWT and verify appId+appUid+accountId before any state change. 10-second provider timeout.
-3. Verify submitted `access` resource and read-only custom rights. Encrypt the per-install `access_token` with authenticated workspace/account binding and redact in all logs.
-4. Ensure installation **does not** claim arbitrary AERA tenants; use secure owner-approved claim flow and enforce global uniqueness of provider `accountId`. Before owner has claimed it, respond with `SettingsRequired` and never schedule sync. Do not claim `Activated` prematurely.
-5. Handle retries, `Resume`, `Suspend` and `Uninstall` (revoke/stop all sync); reject stale or duplicate grants with deterministic errors. Test token access fails after uninstallation.
-6. Verify first read with authorized sandbox, exact row counts, pagination, denied scopes and separate provider account isolation, then independently verify UX and privacy/retention policy.
-7. Only after working callbacks have been externally probed through the correct public HTTPS URL, update XML `endpointBase` and request owner permission for production release, followed by manual provider review.
+## QA and release blockers
 
-**None of these acceptance gates is closed by this PR.** Retain the original draft descriptor until the Core service is deployable and explicitly authorized.
+- Source branches: Core draft [#536](https://github.com/M1ST7K/AERA-Core/pull/536), Website draft [#429](https://github.com/M1ST7K/AERA-Website/pull/429), not merged/deployed.
+- A live signed install, owner admin claim, first data import and provider Activated ACK have **not** been observed. The last read-only production DB snapshot had 0 Vendor installations.
+- Run manual exact-head tests/typecheck, migration 0113+0114 on DB copy, HTTPS probe, real test-tenant iframe/owner/first-sync E2E. The 2 GiB VPS is insufficient for unrestricted full Core TypeScript build.
+- The draft descriptor currently points to a placeholder. Only replace it after authorized deployment and successful route probe. No production deploy without separate owner approval; CI is not a release gate.
+
+Official: https://dev.moysklad.ru/doc/api/vendor/1.0/ ; https://github.com/moysklad/node-js-demo-app
