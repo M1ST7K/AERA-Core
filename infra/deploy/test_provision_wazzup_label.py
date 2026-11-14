@@ -123,7 +123,7 @@ class WazzupPartnerProvisionTest(unittest.TestCase):
             provision_from_protected_pending(CLIENT_ID, path=self.path, pending=pending)
         raw = self.path.read_text(encoding='utf-8')
         self.assertFalse(pending.exists())
-        self.assertIn("WAZZUP_LABEL_PARTNER_PASSWORD='fixture$SHOULD_NOT_EXPAND#quo\\'ted'", raw)
+        self.assertIn("WAZZUP_LABEL_PARTNER_PASSWORD='" + PASSWORD.replace("'", "\\'") + "'\n", raw)
         self.assertNotIn("WAZZUP_LABEL_PARTNER_PASSWORD='" + PASSWORD + "'", raw)
         self.assertNotIn(PASSWORD, output.getvalue())
 
