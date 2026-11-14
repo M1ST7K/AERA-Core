@@ -99,4 +99,30 @@ describe('Wazzup Label trusted token HTTP transport', () => {
       'WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED',
     )
   })
+  it('classifies HTTP rejection without exposing upstream error bodies or token data', async () => {
+    const cases = [
+      [400, 'authorization_rejected'],
+      [401, 'partner_access'],
+      [403, 'partner_access'],
+      [422, 'authorization_rejected'],
+      [429, 'rate_limited'],
+      [503, 'upstream_unavailable'],
+    ] as const
+    for (const [status, reason] of cases) {
+      const transport: WazzupLabelHttpTransport = async () =>
+        json({ error: { code: 'UNTRUSTED', token: 'SENSITIVE-EXAMPLE' } }, status)
+      await expect(exchangeWazzupLabelTokens(request, now, transport)).rejects.toMatchObject({
+        name: 'WazzupLabelExchangeError',
+        reason,
+        message: 'WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED',
+      })
+    }
+    await expect(exchangeWazzupLabelTokens(request, now, async () =>
+      new Response('not JSON', { status: 200, headers: { 'content-type': 'text/plain' } }),
+    )).rejects.toMatchObject({ reason: 'invalid_response' })
+    await expect(exchangeWazzupLabelTokens(request, now, async () => {
+      throw new Error('TOKEN_SENSITIVE_NETWORK_DETAILS')
+    })).rejects.toMatchObject({ reason: 'network' })
+  })
+
 })
