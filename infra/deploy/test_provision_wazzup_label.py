@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from provision_wazzup_label import CALLBACK, provision
+from provision_wazzup_label import CALLBACK, provision, provision_from_protected_pending
 
 CLIENT_ID = '39046f76-9d3e-4295-830b-6bd426b52b23'
 EMAIL = 'partner@example.invalid'
@@ -88,6 +88,56 @@ class WazzupPartnerProvisionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             with redirect_stdout(io.StringIO()):
                 provision(CLIENT_ID, path=link, read_email=lambda _: EMAIL, read_secret=lambda _: PASSWORD)
+
+
+    def test_pre_staged_provision_is_one_time_never_logs_credentials(self):
+        pending = Path(self.temp.name, 'partner.pending')
+        pending.write_text(
+            'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\\n'
+            'WAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\\n',
+            encoding='utf-8',
+        )
+        pending.chmod(0o600)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            provision_from_protected_pending(CLIENT_ID, path=self.path, pending=pending)
+        self.assertFalse(pending.exists())
+        raw = self.path.read_text(encoding='utf-8')
+        self.assertIn('WAZZUP_LABEL_CLIENT_ID=' + CLIENT_ID, raw)
+        self.assertIn('WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL, raw)
+        self.assertNotIn(PASSWORD, output.getvalue())
+        self.assertNotIn(EMAIL, output.getvalue())
+        self.assertNotIn(CLIENT_ID, output.getvalue())
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_pre_staged_provision_rejects_unsafe_file_without_mutation(self):
+        pending = Path(self.temp.name, 'partner.pending')
+        valid = ('WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\\n'
+                 'WAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\\n')
+        for body in [
+            valid + 'EXTRA_FIELD=unexpected\\n',
+            valid + 'WAZZUP_LABEL_PARTNER_PASSWORD=duplicate\\n',
+            'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\\n',
+            'WAZZUP_LABEL_PARTNER_EMAIL=\\"quoted\\"\\nWAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\\n',
+        ]:
+            pending.write_text(body, encoding='utf-8')
+            pending.chmod(0o600)
+            with self.assertRaises(ValueError):
+                provision_from_protected_pending(CLIENT_ID, path=self.path, pending=pending)
+            self.assertEqual(self.path.read_text(encoding='utf-8'), self.original)
+            self.assertTrue(pending.exists())
+        pending.write_text(valid, encoding='utf-8')
+        pending.chmod(0o644)
+        with self.assertRaises(ValueError):
+            provision_from_protected_pending(CLIENT_ID, path=self.path, pending=pending)
+        self.assertEqual(self.path.read_text(encoding='utf-8'), self.original)
+        pending.chmod(0o600)
+        link = Path(self.temp.name, 'pending-symlink')
+        os.symlink(pending, link)
+        with self.assertRaises((OSError, ValueError)):
+            provision_from_protected_pending(CLIENT_ID, path=self.path, pending=link)
+        self.assertEqual(self.path.read_text(encoding='utf-8'), self.original)
+
 
 
 if __name__ == '__main__':
