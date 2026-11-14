@@ -5,6 +5,7 @@ import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { registerWazzupLabelRoutes } from './wazzup-label-routes'
 import { HttpError, type Env } from './http'
 import { WAZZUP_LABEL_REDIRECT } from './wazzup-label-oauth'
+import { WazzupLabelExchangeError } from './wazzup-label-token-http'
 
 const WORKSPACE = 'ws_00000000-0000-4000-8000-000000000005'
 const OTHER_WORKSPACE = 'ws_00000000-0000-4000-8000-000000000006'
@@ -172,6 +173,22 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     expect(t.vault.size).toBe(0)
   })
 
+
+  it('returns a safe owner-only reason for rejected token exchange, never creating a source', async () => {
+    const t = setup()
+    const started = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(started.authorizeUrl).searchParams.get('state')!
+    t.exchange.mockRejectedValueOnce(new WazzupLabelExchangeError('partner_access'))
+    const response = await t.complete('single-use-code', state, started.nonce)
+    expect(response.status).toBe(502)
+    expect(await response.json()).toEqual({
+      error: { code: 'WAZZUP_LABEL_PARTNER_ACCESS_REJECTED' },
+    })
+    expect(t.connections.size).toBe(0)
+    expect(t.vault.size).toBe(0)
+    expect(t.contacts).not.toHaveBeenCalled()
+    expect(t.subscribe).not.toHaveBeenCalled()
+  })
 
   it('rejects spoofed webhook authorization and activates WhatsApp only on authenticated inbound delivery', async () => {
     const t = setup()
