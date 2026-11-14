@@ -137,6 +137,11 @@ import { registerSequenceRoutes, startSequenceScheduler } from './sequences'
 import { LiveHub, registerLiveRoutes } from './live-events'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import { registerSellerProfileRoutes } from './commerce-seller'
+import {
+  registerRepeatSalesRoutes,
+  startRepeatSalesScheduler,
+  sweepRepeatSales,
+} from './repeat-sales'
 import { quoteNoticeText, registerQuoteSignRoutes, type QuoteSignNotice } from './quote-sign'
 import type { MailTransport } from './mail-transport'
 import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
@@ -574,6 +579,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     crm: commerceCrm(crm, nativeRecords, now),
   })
+  registerRepeatSalesRoutes(app, { auth, store, crm: crmService, now })
   registerQuoteSignRoutes(app, {
     auth,
     store,
@@ -668,6 +674,13 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     telegramStore,
     liveCalls,
     runSequences: demoSequences.runDue,
+    /** One repeat-sales sweep of a workspace (the scheduler runs only in production). */
+    runRepeatSales: async (workspaceId: string) =>
+      sweepRepeatSales({
+        repo: await store.forWorkspace(workspaceId),
+        crm: crmService,
+        now: now(),
+      }),
     syncIdle: () => drain,
   }
 }
@@ -1177,6 +1190,13 @@ export async function bootstrapProductionApi(
     now,
     crm: commerceCrm(crm, nativeRecords, now),
   })
+  registerRepeatSalesRoutes(app, { auth, store: runtime.store, crm: crmService, now })
+  const stopRepeatSales = startRepeatSalesScheduler({
+    tenants: runtime.store,
+    crm: crmService,
+    now,
+    log: (message, fields) => console.warn(message, fields),
+  })
   registerQuoteSignRoutes(app, {
     auth,
     store: runtime.store,
@@ -1337,6 +1357,7 @@ export async function bootstrapProductionApi(
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()
       stopClientRisk()
+      stopRepeatSales()
       stopTaskReminders()
       stopMailSync()
       stopSequences()
