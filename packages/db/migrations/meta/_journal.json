@@ -750,6 +750,13 @@
       "when": 1794398685000,
       "tag": "0106_billing_catalog_version",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1794398923000,
+      "tag": "0107_metric_report_slice",
+      "breakpoints": true
     }
   ]
 }
