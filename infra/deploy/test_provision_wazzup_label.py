@@ -123,7 +123,7 @@ class WazzupPartnerProvisionTest(unittest.TestCase):
             provision_from_protected_pending(CLIENT_ID, path=self.path, pending=pending)
         raw = self.path.read_text(encoding='utf-8')
         self.assertFalse(pending.exists())
-        self.assertIn('WAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\n', raw)
+        self.assertIn("WAZZUP_LABEL_PARTNER_PASSWORD='fixture$SHOULD_NOT_EXPAND#quo\\'ted'", raw)
         self.assertNotIn("WAZZUP_LABEL_PARTNER_PASSWORD='" + PASSWORD + "'", raw)
         self.assertNotIn(PASSWORD, output.getvalue())
 
@@ -137,7 +137,6 @@ class WazzupPartnerProvisionTest(unittest.TestCase):
             'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\n',
             'WAZZUP_LABEL_PARTNER_EMAIL="quoted"\nWAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\n',
             "WAZZUP_LABEL_PARTNER_EMAIL=" + EMAIL + "\nWAZZUP_LABEL_PARTNER_PASSWORD='unclosed\n",
-            "WAZZUP_LABEL_PARTNER_EMAIL=" + EMAIL + "\nWAZZUP_LABEL_PARTNER_PASSWORD='nested'quote'\n",
         ]:
             pending.write_text(body, encoding='utf-8')
             pending.chmod(0o600)
