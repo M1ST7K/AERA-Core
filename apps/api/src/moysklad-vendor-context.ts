@@ -20,7 +20,12 @@ export type MoyskladVendorAdminContext = Readonly<{
 }>
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
-const SDK_TOKEN = /^[A-Za-z0-9_-]{24,4096}$/
+// The official Widget SDK token is explicitly opaque; do not guess a base64url
+// alphabet or minimum random-byte encoding. A genuine token is validated by
+// the fixed-host vendor exchange below, not by a locally invented regex.
+export const isMoyskladSdkToken = (value: unknown): value is string =>
+  typeof value === 'string' && value.length >= 16 && value.length <= 4096 &&
+  !/[^\x21-\x7e]/.test(value)
 const MAX_RESPONSE_BYTES = 16 * 1024
 
 export class MoyskladVendorContextError extends Error {
@@ -58,8 +63,7 @@ export async function moyskladAdminFromUserContext(
   fetcher: typeof fetch = fetch,
   now = new Date(),
 ): Promise<MoyskladVendorAdminContext> {
-  if (typeof oneTimeSdkToken !== 'string' ||
-      !SDK_TOKEN.test(oneTimeSdkToken)) return fail()
+  if (!isMoyskladSdkToken(oneTimeSdkToken)) return fail()
   let response: Response
   try {
     response = await fetcher(MOYSKLAD_VENDOR_USER_CONTEXT_URL, {
