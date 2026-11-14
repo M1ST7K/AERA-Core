@@ -93,8 +93,8 @@ class WazzupPartnerProvisionTest(unittest.TestCase):
     def test_pre_staged_provision_is_one_time_never_logs_credentials(self):
         pending = Path(self.temp.name, 'partner.pending')
         pending.write_text(
-            'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\\n'
-            'WAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\\n',
+            'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\n'
+            'WAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\n',
             encoding='utf-8',
         )
         pending.chmod(0o600)
@@ -112,13 +112,13 @@ class WazzupPartnerProvisionTest(unittest.TestCase):
 
     def test_pre_staged_provision_rejects_unsafe_file_without_mutation(self):
         pending = Path(self.temp.name, 'partner.pending')
-        valid = ('WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\\n'
-                 'WAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\\n')
+        valid = ('WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\n'
+                 'WAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\n')
         for body in [
-            valid + 'EXTRA_FIELD=unexpected\\n',
-            valid + 'WAZZUP_LABEL_PARTNER_PASSWORD=duplicate\\n',
-            'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\\n',
-            'WAZZUP_LABEL_PARTNER_EMAIL=\\"quoted\\"\\nWAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\\n',
+            valid + 'EXTRA_FIELD=unexpected\n',
+            valid + 'WAZZUP_LABEL_PARTNER_PASSWORD=duplicate\n',
+            'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\n',
+            'WAZZUP_LABEL_PARTNER_EMAIL=\\"quoted\\"\nWAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\n',
         ]:
             pending.write_text(body, encoding='utf-8')
             pending.chmod(0o600)
