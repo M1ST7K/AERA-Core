@@ -1818,7 +1818,7 @@ export const reportSubscriptions = pgTable(
       .where(sql`${t.enabled} = true and ${t.status} = 'active'`),
     check(
       'report_subscriptions_slice_type',
-      sql`${t.sliceType} in ('analytics_view', 'saved_dataset', 'native_saved_view')`,
+      sql`${t.sliceType} in ('analytics_view', 'saved_dataset', 'native_saved_view', 'call_analysis', 'metric_report')`,
     ),
     check('report_subscriptions_frequency', sql`${t.frequency} in ('daily', 'weekly', 'monthly')`),
     check('report_subscriptions_status', sql`${t.status} in ('active', 'invalid')`),
@@ -2236,3 +2236,50 @@ export const airtableRequestBudgets = pgTable('airtable_request_budgets', {
   /** Actual last HTTP dispatch, not just an allocated future reservation. */
   lastStartedAt: tstz('last_started_at').notNull(),
 })
+
+/**
+ * A MoySklad Vendor callback proves only the account's installation lifecycle.
+ * No tenant ownership is inferred until a separately authenticated AERA owner
+ * proves the provider account and the first read. Tokens remain encrypted.
+ */
+export const moyskladVendorJti = pgTable(
+  'moysklad_vendor_jti',
+  {
+    jti: text('jti').primaryKey(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (t) => [index('moysklad_vendor_jti_expiry').on(t.expiresAt)],
+)
+
+export const moyskladVendorRequests = pgTable(
+  'moysklad_vendor_requests',
+  {
+    requestId: text('request_id').primaryKey(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (t) => [index('moysklad_vendor_requests_expiry').on(t.expiresAt)],
+)
+
+export const moyskladVendorInstallations = pgTable(
+  'moysklad_vendor_installations',
+  {
+    appId: text('app_id').notNull(),
+    accountId: text('account_id').notNull(),
+    phase: text('phase').notNull(),
+    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'set null' }),
+    connectionId: text('connection_id').references(() => connections.id, { onDelete: 'set null' }),
+    tokenCiphertext: text('token_ciphertext'),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.appId, t.accountId] }),
+    uniqueIndex('moysklad_vendor_connection_unique').on(t.connectionId),
+    check('moysklad_vendor_installations_phase',
+      sql`${t.phase} in ('PENDING_OWNER_CLAIM', 'ACTIVE', 'SUSPENDED', 'UNINSTALLED')`),
+    check('moysklad_vendor_installations_tenant', sql`
+      (${t.phase} = 'ACTIVE' and ${t.workspaceId} is not null and ${t.connectionId} is not null and ${t.tokenCiphertext} is not null)
+      or (${t.phase} = 'PENDING_OWNER_CLAIM' and ${t.workspaceId} is null and ${t.connectionId} is null and ${t.tokenCiphertext} is not null)
+      or (${t.phase} in ('SUSPENDED','UNINSTALLED') and ${t.workspaceId} is null and ${t.connectionId} is null and ${t.tokenCiphertext} is null)
+    `),
+  ],
+)

@@ -1,3 +1,5 @@
+import { addBusinessMinutes, type BusinessHours } from './mail-sla'
+
 /**
  * Service desk (Major 8): tickets, SLA goals, knowledge base and NPS/CSAT feedback.
  * Contract: Obsidian «2026-10-22 — Major 8 service and marketing contract».
@@ -55,6 +57,10 @@ export type SlaPolicy = {
   name: string
   isDefault: boolean
   targets: SlaTargets
+  /** Working schedule in the workspace time zone; null = the clock runs 24/7. */
+  hours: BusinessHours | null
+  /** «Ждём клиента» and «Отложено» stop the clock until the ticket moves on. */
+  pauseOnPending: boolean
   createdAt: string
   updatedAt: string
   version: number
@@ -62,25 +68,42 @@ export type SlaPolicy = {
 
 /**
  * running — the clock is ticking; at_risk — less than 20 % of the window is left;
- * breached — the deadline passed and nothing happened; met / missed — done in time / late.
+ * breached — the deadline passed and nothing happened; met / missed — done in time / late;
+ * paused — the ticket waits on the customer and the policy stops the clock meanwhile.
  */
-export const SLA_CLOCK_STATES = ['running', 'at_risk', 'breached', 'met', 'missed'] as const
+export const SLA_CLOCK_STATES = [
+  'running',
+  'at_risk',
+  'breached',
+  'met',
+  'missed',
+  'paused',
+] as const
 export type SlaClockState = (typeof SLA_CLOCK_STATES)[number]
 
 export type SlaClock = { dueAt: string; completedAt: string | null; state: SlaClockState }
 
 const AT_RISK_SHARE = 0.2
 
-/** v1 counts calendar time (24/7) and does not pause in pending/on_hold; the UI says so. */
+/** Statuses that stop the clock when the policy pauses on waiting. */
+export const SLA_PAUSE_STATUSES: readonly TicketStatus[] = ['pending', 'on_hold']
+
+/**
+ * Deadlines are stored as instants. Business hours and pauses are applied when they are
+ * computed, so reading a clock stays a plain comparison.
+ */
 export function slaClock(
   startedAt: string,
   dueAt: string,
   completedAt: string | null,
   now: Date,
+  pausedAt: string | null = null,
 ): SlaClock {
   const due = Date.parse(dueAt)
   if (completedAt)
     return { dueAt, completedAt, state: Date.parse(completedAt) <= due ? 'met' : 'missed' }
+  // A pause that began before the deadline freezes the clock; a late pause cannot undo a breach.
+  if (pausedAt && Date.parse(pausedAt) <= due) return { dueAt, completedAt: null, state: 'paused' }
   const at = now.getTime()
   if (at > due) return { dueAt, completedAt: null, state: 'breached' }
   const window = due - Date.parse(startedAt)
@@ -92,8 +115,41 @@ export function slaClock(
   }
 }
 
-export function slaDueAt(startedAt: string, minutes: number): string {
-  return new Date(Date.parse(startedAt) + minutes * 60_000).toISOString()
+export function slaDueAt(
+  startedAt: string,
+  minutes: number,
+  hours: BusinessHours | null = null,
+  timeZone = 'UTC',
+): string {
+  return new Date(addBusinessMinutes(Date.parse(startedAt), minutes, hours, timeZone)).toISOString()
+}
+
+/**
+ * Both deadlines of a ticket: the target plus every minute the clock was paused, counted on
+ * the policy schedule from when the ticket arrived.
+ */
+export function slaDeadlines(input: {
+  createdAt: string
+  target: SlaTarget
+  hours: BusinessHours | null
+  timeZone: string
+  pausedMinutes: number
+}): { firstResponseDueAt: string; resolutionDueAt: string } {
+  const extra = Math.max(0, input.pausedMinutes)
+  return {
+    firstResponseDueAt: slaDueAt(
+      input.createdAt,
+      input.target.firstResponseMinutes + extra,
+      input.hours,
+      input.timeZone,
+    ),
+    resolutionDueAt: slaDueAt(
+      input.createdAt,
+      input.target.resolutionMinutes + extra,
+      input.hours,
+      input.timeZone,
+    ),
+  }
 }
 
 // Knowledge base

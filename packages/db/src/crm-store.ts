@@ -145,6 +145,11 @@ export interface CrmStore {
     options: { from: string; to: string; currency: string; ownerUserIds?: readonly string[] },
   ): Promise<CrmDealPeriodTotal[]>
   countDealsInPipeline(workspaceId: string, pipelineId: string): Promise<number>
+  /** Deals closed in [from, to), grouped by stage and lost reason (null when none was given). */
+  dealLostReasons(
+    workspaceId: string,
+    options: { from: string; to: string; ownerUserIds?: readonly string[] },
+  ): Promise<Array<{ stageId: string; lostReason: string | null; count: number }>>
 
   listPipelines(workspaceId: string): Promise<CrmPipeline[]>
   listStages(workspaceId: string, pipelineId?: string): Promise<CrmStage[]>
@@ -335,6 +340,7 @@ const dealFromRow = (row: typeof c.crmDeals.$inferSelect, tagIds: string[]): Crm
   stageChangedAt: iso(row.stageChangedAt),
   closedAt: isoOrNull(row.closedAt),
   lostReason: row.lostReason ?? null,
+  source: row.source ?? null,
 })
 
 function recordToRow(record: CrmRecord) {
@@ -371,6 +377,7 @@ function recordToRow(record: CrmRecord) {
         stageChangedAt: record.stageChangedAt,
         closedAt: record.closedAt,
         lostReason: record.lostReason ?? null,
+        source: record.source ?? null,
       }
   }
 }
@@ -758,6 +765,31 @@ export class DrizzleCrmStore implements CrmStore {
       closedAmountUnknown: Number(row.closedAmountUnknown),
       cycleDaysSum: Number(row.cycleDaysSum),
       cycleCount: Number(row.cycleCount),
+    }))
+  }
+
+  async dealLostReasons(
+    workspaceId: string,
+    options: { from: string; to: string; ownerUserIds?: readonly string[] },
+  ) {
+    const d = c.crmDeals
+    if (options.ownerUserIds && options.ownerUserIds.length === 0) return []
+    const rows = await this.db
+      .select({ stageId: d.stageId, lostReason: d.lostReason, count: count() })
+      .from(d)
+      .where(
+        and(
+          eq(d.workspaceId, workspaceId),
+          isNull(d.deletedAt),
+          sql`${d.closedAt} >= ${options.from} and ${d.closedAt} < ${options.to}`,
+          ...(options.ownerUserIds ? [inArray(d.ownerUserId, [...options.ownerUserIds])] : []),
+        ),
+      )
+      .groupBy(d.stageId, d.lostReason)
+    return rows.map((row) => ({
+      stageId: row.stageId,
+      lostReason: row.lostReason?.trim() || null,
+      count: Number(row.count),
     }))
   }
 
@@ -1322,6 +1354,28 @@ export class MemoryCrmStore implements CrmStore {
           row.cycleCount += 1
         }
       }
+      out.set(key, row)
+    }
+    return [...out.values()]
+  }
+
+  async dealLostReasons(
+    workspaceId: string,
+    options: { from: string; to: string; ownerUserIds?: readonly string[] },
+  ) {
+    const from = Date.parse(options.from)
+    const to = Date.parse(options.to)
+    const out = new Map<string, { stageId: string; lostReason: string | null; count: number }>()
+    for (const r of this.records.values()) {
+      if (r.workspaceId !== workspaceId || r.objectType !== 'deal' || r.deletedAt) continue
+      if (options.ownerUserIds && !(r.ownerUserId && options.ownerUserIds.includes(r.ownerUserId)))
+        continue
+      const at = r.closedAt ? Date.parse(r.closedAt) : NaN
+      if (!(at >= from && at < to)) continue
+      const reason = r.lostReason?.trim() || null
+      const key = `${r.stageId}\0${reason ?? ''}`
+      const row = out.get(key) ?? { stageId: r.stageId, lostReason: reason, count: 0 }
+      row.count += 1
       out.set(key, row)
     }
     return [...out.values()]

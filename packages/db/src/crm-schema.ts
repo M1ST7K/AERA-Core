@@ -152,6 +152,8 @@ export const crmDeals = pgTable(
     stageChangedAt: tstz('stage_changed_at').notNull(),
     closedAt: tstz('closed_at'),
     lostReason: text('lost_reason'),
+    /** Where the deal came from (сайт, Авито, рекомендация); free text, null = unknown. */
+    source: text('source'),
   },
   (t) => [
     index('crm_deals_ws_updated_idx').on(t.workspaceId, t.updatedAt, t.id),

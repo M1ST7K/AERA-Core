@@ -8,13 +8,18 @@ import type {
   TicketSort,
 } from '@aera/db'
 import {
+  businessMinutesBetween,
   DEFAULT_SERVICE_TOPICS,
   DEFAULT_SLA_TARGETS,
   medianMinutes,
+  parseBusinessHours,
   parseServiceTopics,
+  RESOLVED_TICKET_STATUSES,
+  serviceSlaReport,
   SLA_MAX_MINUTES,
+  SLA_PAUSE_STATUSES,
   slaClock,
-  slaDueAt,
+  slaDeadlines,
   TICKET_CHANNELS,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
@@ -52,9 +57,21 @@ export type ServiceDeskRouteDeps = {
     description: string
     catalog: readonly ServiceTopic[]
   }) => Promise<ServiceTopic | null>
+  /**
+   * Called after a person solves a ticket (CSAT on solve). Failures are logged and never
+   * fail the status change.
+   */
+  onSolved?: (input: {
+    workspaceId: string
+    ticket: StoredTicket
+    actorId: string
+  }) => Promise<{ token: string; expiresAt: string } | null>
 }
 
-type Access = { workspaceId: string; actorId: string; role: WorkspaceRole }
+type Access = { workspaceId: string; actorId: string; role: WorkspaceRole; timeZone: string }
+
+const REPORT_DAYS = [7, 30, 90] as const
+const REPORT_MAX_TICKETS = 5000
 
 const SUMMARY_WINDOW_DAYS = 30
 const MAX_PAGE = 100
@@ -135,14 +152,19 @@ export function parseSlaTargets(value: unknown): SlaTargets {
   return targets
 }
 
+function hoursField(value: unknown): SlaPolicy['hours'] {
+  if (value === null) return null
+  return parseBusinessHours(value) ?? invalid('hours')
+}
+
 function policyDto(policy: SlaPolicy) {
   return {
     id: policy.id,
     name: policy.name,
     isDefault: policy.isDefault,
     targets: policy.targets,
-    hours: 'calendar' as const,
-    pausesOnPending: false,
+    hours: policy.hours ?? ('calendar' as const),
+    pausesOnPending: policy.pauseOnPending,
     createdAt: policy.createdAt,
     updatedAt: policy.updatedAt,
     version: policy.version,
@@ -174,7 +196,12 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
     const workspace = await (await deps.store.forWorkspace(workspaceId)).getWorkspace()
     if ((workspace.status ?? 'active') !== 'active')
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
-    return { workspaceId, actorId: userId, role: membership.role }
+    return {
+      workspaceId,
+      actorId: userId,
+      role: membership.role,
+      timeZone: workspace.timezone || 'UTC',
+    }
   }
 
   const canManage = (actor: Access) => workspaceRoleHasPermission(actor.role, 'service.manage')
@@ -245,13 +272,18 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
               ticket.firstResponseDueAt,
               ticket.firstRespondedAt,
               at,
+              ticket.slaPausedAt,
             ),
             resolution: slaClock(
               ticket.createdAt,
               ticket.resolutionDueAt,
               ticket.solvedAt ?? ticket.closedAt,
               at,
+              ticket.slaPausedAt,
             ),
+            pausedAt: ticket.slaPausedAt,
+            pausedMinutes: ticket.slaPausedMinutes,
+            businessHours: policy ? policy.hours !== null : false,
           }
         : null
     return {
@@ -313,6 +345,50 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
 
   const defaultPolicy = async (workspaceId: string) =>
     (await deps.desk.listPolicies(workspaceId)).find((policy) => policy.isDefault)
+
+  /**
+   * Status and priority side effects on the SLA clock: entering «Ждём клиента» / «Отложено»
+   * pauses it when the policy says so, leaving resumes it and moves both deadlines by the
+   * business minutes it stood still. A first response already given keeps its deadline.
+   */
+  const clockPatch = (
+    actor: Access,
+    ticket: StoredTicket,
+    policy: SlaPolicy | undefined,
+    next: { status: TicketStatus; priority: TicketPriority },
+    at: string,
+  ): TicketPatch => {
+    if (!policy) return {}
+    const patch: TicketPatch = {}
+    let pausedMinutes = ticket.slaPausedMinutes
+    const pausing =
+      policy.pauseOnPending &&
+      SLA_PAUSE_STATUSES.includes(next.status) &&
+      !RESOLVED_TICKET_STATUSES.includes(next.status)
+    if (ticket.slaPausedAt && !pausing) {
+      const from = Date.parse(ticket.slaPausedAt)
+      const to = Date.parse(at)
+      pausedMinutes += policy.hours
+        ? businessMinutesBetween(from, to, policy.hours, actor.timeZone)
+        : Math.max(0, Math.round((to - from) / 60_000))
+      patch.slaPausedAt = null
+      patch.slaPausedMinutes = pausedMinutes
+    } else if (!ticket.slaPausedAt && pausing) {
+      patch.slaPausedAt = at
+    }
+    const resumed = patch.slaPausedAt === null
+    if (!resumed && next.priority === ticket.priority) return patch
+    const due = slaDeadlines({
+      createdAt: ticket.createdAt,
+      target: policy.targets[next.priority],
+      hours: policy.hours,
+      timeZone: actor.timeZone,
+      pausedMinutes,
+    })
+    patch.resolutionDueAt = due.resolutionDueAt
+    if (!ticket.firstRespondedAt) patch.firstResponseDueAt = due.firstResponseDueAt
+    return patch
+  }
 
   const conflict = async (ticket: StoredTicket) => {
     const dto = await ticketDto(ticket, people(), new Map(), now())
@@ -421,6 +497,16 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
       topicId: matched?.id ?? null,
     }
     const target = policy?.targets[priority]
+    const due =
+      policy && target
+        ? slaDeadlines({
+            createdAt: at,
+            target,
+            hours: policy.hours,
+            timeZone: actor.timeZone,
+            pausedMinutes: 0,
+          })
+        : null
     const id = `tkt_${randomUUID()}`
     const { ticket, created } = await deps.desk.createTicket(
       {
@@ -438,11 +524,13 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
         tags,
         ...atCreate,
         slaPolicyId: policy?.id ?? null,
-        firstResponseDueAt: target ? slaDueAt(at, target.firstResponseMinutes) : null,
-        resolutionDueAt: target ? slaDueAt(at, target.resolutionMinutes) : null,
+        firstResponseDueAt: due?.firstResponseDueAt ?? null,
+        resolutionDueAt: due?.resolutionDueAt ?? null,
         firstRespondedAt: null,
         solvedAt: null,
         closedAt: null,
+        slaPausedAt: null,
+        slaPausedMinutes: 0,
         createdBy: actor.actorId,
         createdAt: at,
         updatedAt: at,
@@ -560,20 +648,6 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
       const priority = oneOf(body['priority'], TICKET_PRIORITIES, 'priority')
       if (priority !== ticket.priority) {
         patch.priority = priority
-        const policy = ticket.slaPolicyId
-          ? await deps.desk.getPolicy(actor.workspaceId, ticket.slaPolicyId)
-          : undefined
-        // The deadlines follow the new priority, counted from when the ticket arrived.
-        if (policy) {
-          patch.firstResponseDueAt = slaDueAt(
-            ticket.createdAt,
-            policy.targets[priority].firstResponseMinutes,
-          )
-          patch.resolutionDueAt = slaDueAt(
-            ticket.createdAt,
-            policy.targets[priority].resolutionMinutes,
-          )
-        }
         events.push(
           event(actor, ticket.id, 'priority_changed', at, {
             before: ticket.priority,
@@ -613,6 +687,22 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
         )
       }
     }
+    if (patch.status !== undefined || patch.priority !== undefined) {
+      // The deadlines follow the new priority, counted from when the ticket arrived.
+      const policy = ticket.slaPolicyId
+        ? await deps.desk.getPolicy(actor.workspaceId, ticket.slaPolicyId)
+        : undefined
+      Object.assign(
+        patch,
+        clockPatch(
+          actor,
+          ticket,
+          policy,
+          { status: patch.status ?? ticket.status, priority: patch.priority ?? ticket.priority },
+          at,
+        ),
+      )
+    }
     if (!events.length) {
       if (version !== ticket.version) throw await conflict(ticket)
       return c.json({ ticket: await ticketDto(ticket, people(), new Map(), now()) })
@@ -627,7 +717,29 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
     )
     if (result.kind === 'missing') throw ticketMissing()
     if (result.kind === 'conflict') throw await conflict(result.ticket)
-    return c.json({ ticket: await ticketDto(result.ticket, people(), new Map(), now()) })
+    let csatLink: { token: string; expiresAt: string } | null = null
+    if (
+      deps.onSolved &&
+      result.ticket.status === 'solved' &&
+      !RESOLVED_TICKET_STATUSES.includes(ticket.status)
+    ) {
+      try {
+        csatLink = await deps.onSolved({
+          workspaceId: actor.workspaceId,
+          ticket: result.ticket,
+          actorId: actor.actorId,
+        })
+      } catch (error) {
+        console.error(
+          '[service-desk] on-solved hook failed:',
+          error instanceof Error ? error.message : 'unknown',
+        )
+      }
+    }
+    return c.json({
+      ticket: await ticketDto(result.ticket, people(), new Map(), now()),
+      ...(csatLink ? { csatLink } : {}),
+    })
   })
 
   app.post(`${base}/tickets/:ticketId/events`, async (c) => {
@@ -675,7 +787,9 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
     return c.json({
       items: policies.map(policyDto),
       suggestedTargets: DEFAULT_SLA_TARGETS,
-      limitations: ['calendar_hours', 'no_pause_on_pending'],
+      suggestedHours: { days: [1, 2, 3, 4, 5], startHour: 9, endHour: 18 },
+      timeZone: actor.timeZone,
+      limitations: [],
     })
   })
 
@@ -684,6 +798,10 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
     const body = await jsonObject(c)
     const name = text(body, 'name', { max: 80, required: true })!
     const targets = parseSlaTargets(body['targets'])
+    const hours = body['hours'] === undefined ? null : hoursField(body['hours'])
+    if (body['pauseOnPending'] !== undefined && typeof body['pauseOnPending'] !== 'boolean')
+      invalid('pauseOnPending')
+    const pauseOnPending = body['pauseOnPending'] === true
     const existing = await deps.desk.listPolicies(actor.workspaceId)
     if (existing.length >= 20) throw new HttpError(409, 'LIMIT_REACHED', 'errors.validation')
     const isDefault =
@@ -697,6 +815,8 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
       name,
       isDefault,
       targets,
+      hours,
+      pauseOnPending,
       createdAt: at,
       updatedAt: at,
     })
@@ -711,6 +831,9 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
     if (name === '') invalid('name', 'REQUIRED')
     const targets = body['targets'] === undefined ? undefined : parseSlaTargets(body['targets'])
     if (body['isDefault'] !== undefined && body['isDefault'] !== true) invalid('isDefault')
+    const hours = body['hours'] === undefined ? undefined : hoursField(body['hours'])
+    if (body['pauseOnPending'] !== undefined && typeof body['pauseOnPending'] !== 'boolean')
+      invalid('pauseOnPending')
     const result = await deps.desk.updatePolicy(
       actor.workspaceId,
       c.req.param('policyId'),
@@ -719,6 +842,10 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
         ...(name ? { name } : {}),
         ...(targets ? { targets } : {}),
         ...(body['isDefault'] === true ? { isDefault: true } : {}),
+        ...(hours !== undefined ? { hours } : {}),
+        ...(typeof body['pauseOnPending'] === 'boolean'
+          ? { pauseOnPending: body['pauseOnPending'] }
+          : {}),
       },
       now().toISOString(),
     )
@@ -729,5 +856,47 @@ export function registerServiceDeskRoutes(app: Hono<Env>, deps: ServiceDeskRoute
         version: String(result.policy.version),
       })
     return c.json({ policy: policyDto(result.policy) })
+  })
+
+  // Reports
+
+  app.get(`${base}/reports/sla`, async (c) => {
+    const actor = await access(c, 'service.read')
+    const daysRaw = Number(c.req.query('days') ?? 30)
+    const days = (REPORT_DAYS as readonly number[]).includes(daysRaw) ? daysRaw : invalid('days')
+    const at = now()
+    const since = new Date(at.getTime() - days * 86_400_000).toISOString()
+    const [tickets, policy] = await Promise.all([
+      deps.desk.listTicketsCreatedSince(actor.workspaceId, since, REPORT_MAX_TICKETS + 1),
+      defaultPolicy(actor.workspaceId),
+    ])
+    const hours = policy?.hours ?? null
+    const report = serviceSlaReport({
+      tickets: tickets.slice(0, REPORT_MAX_TICKETS),
+      now: at,
+      days,
+      timeZone: actor.timeZone,
+      ...(hours
+        ? {
+            minutesBetween: (from: number, to: number) =>
+              businessMinutesBetween(from, to, hours, actor.timeZone),
+          }
+        : {}),
+    })
+    const person = people()
+    return c.json({
+      ...report,
+      byAssignee: await Promise.all(
+        report.byAssignee.map(async (row) => ({
+          ...row,
+          assignee: await person(row.assigneeUserId),
+        })),
+      ),
+      truncated: tickets.length > REPORT_MAX_TICKETS,
+      businessHours: hours,
+      timeZone: actor.timeZone,
+      slaConfigured: policy !== undefined,
+      computedAt: at.toISOString(),
+    })
   })
 }

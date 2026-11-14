@@ -16,7 +16,9 @@ import {
   MemoryMcpOAuthStore,
   DrizzleMcpOAuthStore,
   DrizzleMoyskladReadStore,
+  DrizzleMoyskladVendorStore,
   MoyskladReadCipher,
+  MoyskladVendorTokenCipher,
   type McpOAuthStore,
   MemoryWorkspaceApiKeyStore,
   DrizzleMcpPiiSettingsStore,
@@ -93,9 +95,13 @@ import { configureTelegramExperience } from './telegram-experience'
 import { configureTelegramBot } from './telegram'
 import { configureTelegramExtraAlerts } from './telegram-notifications'
 import { loadCallScript } from './call-script'
+import { loadMoyskladVendorConfig } from './moysklad-vendor-auth'
+import { registerMoyskladVendorIngress } from './moysklad-vendor-ingress'
 import { sendTelegramWithLink, startFollowupScheduler } from './followups'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
+import { wazzupLabelConfigFromEnv } from './wazzup-label-oauth'
+import { registerWazzupLabelRoutes } from './wazzup-label-routes'
 
 const config = loadApiConfig(process.env)
 const maxConfig = loadMaxRuntimeConfig(process.env, config.mode === 'production')
@@ -153,6 +159,32 @@ if (config.mode === 'production') {
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   mcpPii = new DrizzleMcpPiiSettingsStore(machineDb.db)
   mcpOAuthStore = new DrizzleMcpOAuthStore(machineDb.db)
+  // Provider-signed Vendor lifecycle; no workspace claim or worker scope is
+  // granted by this route. Disabled unless the exact 3/3 server-only config is present.
+  const moyskladVendor = loadMoyskladVendorConfig(process.env)
+  if (moyskladVendor)
+    registerMoyskladVendorIngress(app, {
+      config: moyskladVendor,
+      store: new DrizzleMoyskladVendorStore(
+        machineDb.db,
+        new MoyskladVendorTokenCipher(config.production.credentialsKeyBase64),
+      ),
+    })
+  // Official Wazzup Label customer OAuth; no White Label /accounts or /channels.
+  // Fail closed on partially staged partner runtime. API-only secrets; no worker mount.
+  const wazzupLabel = wazzupLabelConfigFromEnv(process.env)
+  if (wazzupLabel) {
+    if (!config.oauth?.stateSecret)
+      throw new Error('Wazzup Label requires AERA OAuth state signing secret')
+    registerWazzupLabelRoutes(app, {
+      auth,
+      runtime,
+      config: wazzupLabel,
+      stateSecret: config.oauth.stateSecret,
+      credentialsKeyBase64: config.production.credentialsKeyBase64,
+    })
+  }
+
   if (process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true')
     machineMoyskladScopeReader = new DrizzleMoyskladReadStore(
       machineDb.db,

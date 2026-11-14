@@ -19,6 +19,7 @@ import {
   DrizzleAuthStore,
   DrizzleBillingLifecycleStore,
   DrizzleAiRequestMeter,
+  readOnSaleCatalog,
   DrizzleBillingReader,
   DrizzleBillingStore,
   DrizzleForecastSnapshotStore,
@@ -85,6 +86,10 @@ import {
   DrizzleAiSpendStore,
   type AeraDatabase,
   type WebhookTransport,
+  DrizzleServiceKnowledgeStore,
+  DrizzleServiceSurveyStore,
+  MemoryServiceKnowledgeStore,
+  MemoryServiceSurveyStore,
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
@@ -112,6 +117,7 @@ import { startAutomationResumeScheduler } from './automation-scheduler'
 import { startNativeImportProjectionScheduler } from './work-import-reconciler'
 import { createHttpsWebhookTransport } from './automation-webhook'
 import { BillingPaymentService } from './billing-payments'
+import { registerBillingCatalogRoute } from './billing-catalog-route'
 import { registerBillingRoutes, type BillingLifecycleStore } from './billing-routes'
 import { CallAnalysisStore, callRecordingQueue } from './call-analysis'
 import {
@@ -123,6 +129,7 @@ import {
 import { clientRiskTelegramAlerts, registerClientRiskRoutes } from './client-risk'
 import { startClientRiskScheduler } from './client-risk-scheduler'
 import { startTaskReminderScheduler } from './task-reminders'
+import { configureNoteMentionNotifier, noteMentionNotifier } from './note-mentions'
 import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
@@ -153,6 +160,7 @@ import type { MailTransport } from './mail-transport'
 import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
 import { registerServiceDeskRoutes, type ServiceDeskRouteDeps } from './service-desk'
+import { registerServiceKnowledgeRoutes } from './service-knowledge'
 import { cloudRuFoundationModelsConfigFromEnv } from './gigachat'
 import type { AskChannelModel } from './ask-aera-channel'
 import { cloudRuTicketClassifier } from './service-desk-classify'
@@ -351,6 +359,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   const recordAccess = new MemoryAccessPolicyStore()
   const serviceDesk = new MemoryServiceDeskStore()
   const app = createApp({
+    metricCrm: crm,
     runtime,
     auth,
     now,
@@ -498,12 +507,21 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerDealCycleRoutes(app, { auth, store, now })
   registerChainAuditRoutes(app, { auth, store, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
+  const serviceExtras = registerServiceKnowledgeRoutes(app, {
+    auth,
+    store,
+    desk: serviceDesk,
+    kb: new MemoryServiceKnowledgeStore(),
+    surveys: new MemoryServiceSurveyStore(),
+    now,
+  })
   registerServiceDeskRoutes(app, {
     auth,
     store,
     profiles,
     desk: serviceDesk,
     now,
+    onSolved: serviceExtras.onSolved,
     ...(options.classifyTopic ? { classifyTopic: options.classifyTopic } : {}),
   })
   registerPlatformRoutes(app, { auth, store, profiles, now })
@@ -869,6 +887,7 @@ export async function bootstrapProductionApi(
       ? new DrizzleAskSourceNativeStore(pg.db)
       : undefined
   const app = createApp({
+    metricCrm: crm,
     runtime,
     auth,
     now,
@@ -913,6 +932,10 @@ export async function bootstrapProductionApi(
     store,
     records: nativeRecords,
     now,
+    recordLimits: async (workspaceId, at) => {
+      const terms = await aiRequests.planTerms(workspaceId, at)
+      return terms ? { contacts: terms.contacts, openDeals: terms.openDeals } : null
+    },
     dealEvents: () => dealEvents,
     unsorted: { mail: new DrizzleMailStore(pg.db), findContact: crmContactFinder(pg.db) },
   })
@@ -921,6 +944,10 @@ export async function bootstrapProductionApi(
     store,
     profiles,
     now,
+    seatCap: async (workspaceId, at) => {
+      const terms = await aiRequests.planTerms(workspaceId, at)
+      return terms?.plan === 'FREE' ? terms.seats : null
+    },
     ...(inviteTransport
       ? {
           invites: {
@@ -1061,12 +1088,21 @@ export async function bootstrapProductionApi(
           now,
         })
       : undefined)
+  const serviceExtras = registerServiceKnowledgeRoutes(app, {
+    auth,
+    store,
+    desk: serviceDesk,
+    kb: new DrizzleServiceKnowledgeStore(pg.db),
+    surveys: new DrizzleServiceSurveyStore(pg.db),
+    now,
+  })
   registerServiceDeskRoutes(app, {
     auth,
     store,
     profiles,
     desk: serviceDesk,
     now,
+    onSolved: serviceExtras.onSolved,
     ...(classifyTopic ? { classifyTopic } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
@@ -1200,6 +1236,10 @@ export async function bootstrapProductionApi(
     paymentsEnabled: options.yookassa !== undefined,
     now,
   })
+  registerBillingCatalogRoute(app, {
+    read: (at, currency) => readOnSaleCatalog(pg.db, at, currency),
+    now,
+  })
   registerBillingRoutes(app, {
     auth,
     store: runtime.store,
@@ -1261,6 +1301,9 @@ export async function bootstrapProductionApi(
     isFrozen,
     now,
   })
+  configureNoteMentionNotifier(
+    noteMentionNotifier({ db: pg.db, tenantStore: runtime.store, center: notifications }),
+  )
   const stopTaskReminders = startTaskReminderScheduler({
     db: pg.db,
     tenantStore: runtime.store,
@@ -1400,6 +1443,7 @@ export async function bootstrapProductionApi(
       stopRepeatSales()
       stopBroadcasts()
       stopTaskReminders()
+      configureNoteMentionNotifier(null)
       stopMailSync()
       stopSequences()
       stopCalendarSync()
@@ -1410,6 +1454,23 @@ export async function bootstrapProductionApi(
       await nativeImportProjectionScheduler.stop()
       await pg.close()
     },
+  }
+}
+
+/** Tells the quote owner that the client opened, signed or declined a quote sent by link. */
+function quoteNotifier(center: NotificationCenter) {
+  return async (notice: QuoteSignNotice) => {
+    const text = quoteNoticeText(notice)
+    await center.notify({
+      userId: notice.userId,
+      workspaceId: notice.workspaceId,
+      kind: 'signal',
+      title: text.title,
+      body: text.body,
+      link: notice.dealId ? `/records/deals/${notice.dealId}` : '/money',
+      dedupKey: `quote:${notice.quoteId}:${notice.kind}`,
+      urgent: notice.kind !== 'opened',
+    })
   }
 }
 
@@ -1443,22 +1504,5 @@ function commerceCrm(
         currency: input.currency,
       })
     },
-  }
-}
-
-/** Tells the quote owner that the client opened, signed or declined a quote sent by link. */
-function quoteNotifier(center: NotificationCenter) {
-  return async (notice: QuoteSignNotice) => {
-    const text = quoteNoticeText(notice)
-    await center.notify({
-      userId: notice.userId,
-      workspaceId: notice.workspaceId,
-      kind: 'signal',
-      title: text.title,
-      body: text.body,
-      link: notice.dealId ? `/records/deals/${notice.dealId}` : '/money',
-      dedupKey: `quote:${notice.quoteId}:${notice.kind}`,
-      urgent: notice.kind !== 'opened',
-    })
   }
 }
