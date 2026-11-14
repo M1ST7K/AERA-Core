@@ -138,7 +138,7 @@ describe('Bitrix24 REST-only installation attestation', () => {
       .rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
   })
 
-  it('attests first install only through the validated portal REST app.info with trusted identity', async () => {
+  it('attests first install on official OAuth app.info with exact application and member binding', async () => {
     let called = 0
     const proof = {
       portal,
@@ -148,12 +148,12 @@ describe('Bitrix24 REST-only installation attestation', () => {
     }
     await expect(attestBitrixInstall(proof, clientId, null, async request => {
       called += 1
-      expect(request.url).toBe(`https://${portal}/rest/app.info`)
+      expect(request.url).toBe('https://oauth.bitrix24.tech/rest/app.info')
       expect(request.method).toBe('POST')
       expect(request.redirect).toBe('error')
       expect(await request.text()).toBe(new URLSearchParams({ auth: installerAccessToken }).toString())
       expect(request.headers.get('content-type')).toBe('application/x-www-form-urlencoded')
-      return Response.json({ result: { CODE: clientId, INSTALLED: true, STATUS: 'F' } })
+      return Response.json({ result: { client_id: clientId, install: { installed: true, member_id: proof.memberId } } })
     })).resolves.toBeUndefined()
     expect(called).toBe(1)
   })
@@ -186,26 +186,29 @@ describe('Bitrix24 REST-only installation attestation', () => {
       throw new Error('should not probe')
     })).resolves.toBeUndefined()
     await expect(attestBitrixInstall(proof, clientId, 'rotated-app-token-example', async () =>
-      Response.json({ result: { CODE: clientId, INSTALLED: true, STATUS: 'F' } }),
+      Response.json({ result: { client_id: clientId, install: { installed: true, member_id: proof.memberId } } }),
     )).resolves.toBeUndefined()
     await expect(attestBitrixInstall(proof, clientId, null, async () =>
-      Response.json({ result: { CODE: 'some-other-app', INSTALLED: true } }),
+      Response.json({ result: { client_id: 'some-other-app', install: { installed: true, member_id: proof.memberId } } }),
     )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
     await expect(attestBitrixInstall(proof, clientId, null, async () =>
-      Response.json({ result: { CODE: clientId, INSTALLED: false } }),
+      Response.json({ result: { client_id: clientId, install: { installed: false, member_id: proof.memberId } } }),
     )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
     await expect(attestBitrixInstall(proof, clientId, null, async () =>
-      Response.json({ result: { code: clientId, installed: true } }),
+      Response.json({ result: { CODE: clientId, INSTALLED: true } }),
+    )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
+    await expect(attestBitrixInstall(proof, clientId, null, async () =>
+      Response.json({ result: { client_id: clientId, install: { installed: true, member_id: 'another_member_example_1234567' } } }),
     )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
     // Upstream must never be able to force unbounded JSON buffering by omitting
     // Content-Length, which commonly happens with chunked responses.
     await expect(attestBitrixInstall(proof, clientId, null, async () =>
-      new Response(' '.repeat(32_769) + JSON.stringify({ result: { CODE: clientId, INSTALLED: true } }), {
+      new Response(' '.repeat(32_769) + JSON.stringify({ result: { client_id: clientId, install: { installed: true, member_id: proof.memberId } } }), {
         headers: { 'content-type': 'application/json' },
       }),
     )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
     await expect(attestBitrixInstall(proof, clientId, null, async () =>
-      new Response(JSON.stringify({ result: { CODE: clientId, INSTALLED: true } }), {
+      new Response(JSON.stringify({ result: { client_id: clientId, install: { installed: true, member_id: proof.memberId } } }), {
         headers: { 'content-length': '999999' },
       }),
     )).rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
