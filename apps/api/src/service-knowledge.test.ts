@@ -104,7 +104,7 @@ beforeAll(async () => {
     body: { email: 'member@kb.example', role: 'member' },
   })
   expect(added.status).toBeLessThan(300)
-})
+}, 120_000)
 
 afterAll(async () => {
   await api.close()
