@@ -19,11 +19,29 @@ export type WazzupLabelHttpTransport = (url: string, init: RequestInit) => Promi
 
 const MAX_RESPONSE_BYTES = 16 * 1024
 
+/** Safe, bounded failure categories; never contain provider JSON, tokens or account identities. */
+export type WazzupLabelExchangeFailure =
+  | 'partner_access'
+  | 'authorization_rejected'
+  | 'rate_limited'
+  | 'upstream_unavailable'
+  | 'invalid_response'
+  | 'network'
+
 export class WazzupLabelExchangeError extends Error {
-  constructor() {
+  constructor(readonly reason: WazzupLabelExchangeFailure = 'network') {
     super('WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED')
     this.name = 'WazzupLabelExchangeError'
   }
+}
+
+/** Classification uses only the numeric status, never untrusted upstream body or headers. */
+function failureForHttpStatus(status: number): WazzupLabelExchangeFailure {
+  if (status === 401 || status === 403) return 'partner_access'
+  if (status === 400 || status === 422) return 'authorization_rejected'
+  if (status === 429) return 'rate_limited'
+  if (status >= 500) return 'upstream_unavailable'
+  return 'invalid_response'
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
@@ -68,8 +86,9 @@ export async function exchangeWazzupLabelTokens(
   )
     throw new WazzupLabelExchangeError()
 
+  let response: Response
   try {
-    const response = await transport(WAZZUP_LABEL_TOKEN, {
+    response = await transport(WAZZUP_LABEL_TOKEN, {
       method: 'POST',
       headers: request.headers,
       body: request.body,
@@ -77,11 +96,16 @@ export async function exchangeWazzupLabelTokens(
       cache: 'no-store',
       signal: AbortSignal.timeout(10_000),
     })
-    if (response.status !== 200) throw new Error('HTTP_REJECTED')
+  } catch {
+    // A failed fetch or blocked redirect is not a provider HTTP rejection.
+    throw new WazzupLabelExchangeError('network')
+  }
+  if (response.status !== 200)
+    throw new WazzupLabelExchangeError(failureForHttpStatus(response.status))
+  try {
     return wazzupLabelTokensFromResponse(await boundedJson(response), now)
   } catch {
-    // Token responses may contain customer credentials. Never forward their bodies,
-    // URLs, network exception details or vendor messages into public errors.
-    throw new WazzupLabelExchangeError()
+    // Never expose provider-controlled response bodies, headers or parsed fields.
+    throw new WazzupLabelExchangeError('invalid_response')
   }
 }
