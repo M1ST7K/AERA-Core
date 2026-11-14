@@ -17,7 +17,11 @@ import {
   wazzupLabelGrantPkceVerifier,
   WazzupLabelStateError,
 } from './wazzup-label-state'
-import { exchangeWazzupLabelTokens } from './wazzup-label-token-http'
+import {
+  exchangeWazzupLabelTokens,
+  WazzupLabelExchangeError,
+  type WazzupLabelExchangeFailure,
+} from './wazzup-label-token-http'
 import {
   readWazzupLabelContacts,
   type WazzupContact,
@@ -144,6 +148,24 @@ export function registerWazzupLabelRoutes(
       throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
     const serverPkce = wazzupLabelGrantPkceVerifier(token, deps.stateSecret)
     const granted = await exchange(wazzupLabelCodeExchange(deps.config, code, serverPkce), now())
+      .catch((error: unknown) => {
+        if (!(error instanceof WazzupLabelExchangeError)) throw error
+        // Public errors are static allowlisted categories, not a proxy for
+        // response JSON, provider messages, Basic credentials or OAuth codes.
+        const errors = {
+          partner_access: 'WAZZUP_LABEL_PARTNER_ACCESS_REJECTED',
+          authorization_rejected: 'WAZZUP_LABEL_AUTHORIZATION_REJECTED',
+          rate_limited: 'WAZZUP_LABEL_RATE_LIMITED',
+          upstream_unavailable: 'WAZZUP_LABEL_UPSTREAM_UNAVAILABLE',
+          invalid_response: 'WAZZUP_LABEL_RESPONSE_INVALID',
+          network: 'WAZZUP_LABEL_NETWORK_FAILED',
+        } satisfies Record<WazzupLabelExchangeFailure, string>
+        throw new HttpError(
+          error.reason === 'rate_limited' ? 503 : 502,
+          errors[error.reason],
+          'errors.oauthExchangeFailed',
+        )
+      })
     // Probe all documented contact pages BEFORE a source can appear as ready.
     // Never use /accounts or /channels: these are White Label only.
     const rows = await contacts(granted.accessToken)
