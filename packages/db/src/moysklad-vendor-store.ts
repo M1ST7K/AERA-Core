@@ -1,14 +1,15 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
-import { and, eq, lt, sql } from 'drizzle-orm'
-import { moyskladVendorInstallations, moyskladVendorJti, moyskladVendorRequests } from './schema'
+import { createCipheriv, createDecipheriv, createHmac, createHash, randomBytes } from 'node:crypto'
+import { and, eq, lt, gt, isNull, or, sql } from 'drizzle-orm'
+import { connectorCredentials, connections, moyskladVendorClaimTickets, moyskladVendorInstallations, moyskladVendorJti, moyskladVendorRequests } from './schema'
 import type { AeraDatabase } from './store'
 
 /** Global, unclaimed vendor installations live outside a tenant until owner proof. */
 export type VendorInstallationState = Readonly<{
   appId: string
   accountId: string
-  phase: 'PENDING_OWNER_CLAIM' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
+  phase: 'PENDING_OWNER_CLAIM' | 'CLAIMING' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
   workspaceId: string | null
+  claimExpiresAt?: string | null
 }>
 
 export interface VendorAtomicTransaction {
@@ -31,6 +32,12 @@ export class MoyskladVendorTokenCipher {
     const root = Buffer.from(credentialsKeyBase64, 'base64')
     if (root.length !== 32) throw new Error('Vendor token encryption key unavailable')
     this.key = createHmac('sha256', root).update('aera:moysklad:vendor-pending:v1').digest()
+  }
+
+  adminIdentityHash(userUid: string): string {
+    return createHmac('sha256', this.key)
+      .update('aera:moysklad:vendor-admin-user:v1:' + userUid)
+      .digest('hex')
   }
 
   private aad(appId: string, accountId: string) {
@@ -122,6 +129,7 @@ export class DrizzleMoyskladVendorStore {
             accountId: row.accountId,
             phase: row.phase as VendorInstallationState['phase'],
             workspaceId: row.workspaceId,
+            claimExpiresAt: row.claimExpiresAt,
           }
         },
         write: async (state, tokens) => {
@@ -129,6 +137,8 @@ export class DrizzleMoyskladVendorStore {
             .select({
               tokenCiphertext: moyskladVendorInstallations.tokenCiphertext,
               connectionId: moyskladVendorInstallations.connectionId,
+              workspaceId: moyskladVendorInstallations.workspaceId,
+              claimExpiresAt: moyskladVendorInstallations.claimExpiresAt,
             })
             .from(moyskladVendorInstallations)
             .where(
@@ -143,24 +153,44 @@ export class DrizzleMoyskladVendorStore {
           const token = tokens?.[0]
           const active = state.phase === 'ACTIVE'
           const pending = state.phase === 'PENDING_OWNER_CLAIM'
+          const claiming = state.phase === 'CLAIMING'
           const tokenCiphertext =
-            active || pending
+            active || pending || claiming
               ? token
                 ? this.cipher.seal(state.appId, state.accountId, token)
                 : (prior?.tokenCiphertext ?? null)
               : null
-          if ((active || pending) && !tokenCiphertext)
+          if ((active || pending || claiming) && !tokenCiphertext)
             throw new Error('Vendor pending credential missing')
           if (active && (!state.workspaceId || !prior?.connectionId))
             throw new Error('Vendor activation requires verified source')
+          if (claiming && (!state.workspaceId || !prior?.claimExpiresAt ||
+              prior.workspaceId !== state.workspaceId))
+            throw new Error('Vendor claim lease invalid')
+
+          // A signed Suspend/Uninstall/Reinstall must IMMEDIATELY revoke the
+          // workspace connection inside the SAME transaction. Merely deleting
+          // the global Vendor token leaves a copy in the source vault and is unsafe.
+          if (prior?.connectionId && prior.workspaceId && !active) {
+            await tx.update(connections).set({
+              status: 'disconnected',
+              lastErrorCode: 'MOYSKLAD_VENDOR_ACCESS_REVOKED',
+            }).where(and(eq(connections.id, prior.connectionId),
+              eq(connections.workspaceId, prior.workspaceId)))
+            await tx.delete(connectorCredentials).where(and(
+              eq(connectorCredentials.connectionId, prior.connectionId),
+              eq(connectorCredentials.workspaceId, prior.workspaceId),
+            ))
+          }
 
           const row = {
             appId: state.appId,
             accountId: state.accountId,
             phase: state.phase,
-            workspaceId: active ? state.workspaceId : null,
+            workspaceId: active || claiming ? state.workspaceId : null,
             connectionId: active ? prior!.connectionId : null,
             tokenCiphertext,
+            claimExpiresAt: claiming ? prior!.claimExpiresAt : null,
             updatedAt: new Date().toISOString(),
           }
           await tx
@@ -173,6 +203,7 @@ export class DrizzleMoyskladVendorStore {
                 workspaceId: row.workspaceId,
                 connectionId: row.connectionId,
                 tokenCiphertext: row.tokenCiphertext,
+                claimExpiresAt: row.claimExpiresAt,
                 updatedAt: row.updatedAt,
               },
             })
