@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, createHash, randomBytes } from 'node:crypto'
-import { and, eq, lt, gt, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, lt, sql } from 'drizzle-orm'
 import { connectorCredentials, connections, moyskladVendorClaimTickets, moyskladVendorInstallations, moyskladVendorJti, moyskladVendorRequests } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -212,6 +212,165 @@ export class DrizzleMoyskladVendorStore {
       // The event transaction owns the replay and installation writes. No
       // network calls or owner-claim decisions occur while these locks are held.
       return fn(api)
+    })
+  }
+
+
+  private static readonly ticketTtlMs = 10 * 60_000
+  private static readonly claimTtlMs = 10 * 60_000
+
+  private ticketHash(ticket: string) {
+    return createHash('sha256').update(ticket, 'utf8').digest('hex')
+  }
+
+  /**
+   * Mint only after a trusted Vendor API /context/user exchange returned
+   * role=admin for this installed account. Ticket is a 256-bit bearer and is
+   * never stored in plaintext; all previous unspent tickets are invalidated.
+   */
+  async issueAdminTicket(
+    appId: string, accountId: string, userUid: string, now = new Date(),
+  ): Promise<string> {
+    if (!/^[0-9a-f-]{36}$/i.test(appId) ||
+        !/^[0-9a-f-]{36}$/i.test(accountId) ||
+        !userUid || userUid.length > 256 || !Number.isFinite(now.getTime()))
+      throw new Error('MOYSKLAD_VENDOR_TICKET_UNAVAILABLE')
+    const ticket = randomBytes(32).toString('base64url')
+    const hash = this.ticketHash(ticket)
+    await this.db.transaction(async (tx) => {
+      const lockKey = `aera:moysklad:vendor:${appId}:${accountId}`
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+      const [install] = await tx.select()
+        .from(moyskladVendorInstallations)
+        .where(and(eq(moyskladVendorInstallations.appId, appId),
+          eq(moyskladVendorInstallations.accountId, accountId)))
+        .limit(1).for('update')
+      if (!install || install.phase !== 'PENDING_OWNER_CLAIM' ||
+          !install.tokenCiphertext || install.workspaceId !== null)
+        throw new Error('MOYSKLAD_VENDOR_TICKET_UNAVAILABLE')
+      // Issuance by a second admin invalidates any previous outstanding link.
+      await tx.delete(moyskladVendorClaimTickets).where(and(
+        eq(moyskladVendorClaimTickets.appId, appId),
+        eq(moyskladVendorClaimTickets.accountId, accountId),
+      ))
+      await tx.insert(moyskladVendorClaimTickets).values({
+        ticketHash: hash, appId, accountId,
+        userUidHash: this.cipher.adminIdentityHash(userUid),
+        expiresAt: new Date(now.getTime() + DrizzleMoyskladVendorStore.ticketTtlMs).toISOString(),
+        consumedAt: null,
+      })
+    })
+    return ticket
+  }
+
+  /**
+   * Consume the admin ticket exactly once AND claim a global per-account lease
+   * before any provider call or AERA source creation. The signed install token
+   * can be unsealed only in API memory, never returned from a customer route.
+   */
+  async startOwnerClaim(
+    ticket: string, workspaceId: string, expectedAppId: string, now = new Date(),
+  ): Promise<Readonly<{
+    appId: string
+    accountId: string
+    workspaceId: string
+    accessToken: string
+    claimExpiresAt: string
+  }>> {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(ticket) ||
+        !/^ws_[0-9a-f-]{36}$/i.test(workspaceId) ||
+        !Number.isFinite(now.getTime()))
+      throw new Error('MOYSKLAD_VENDOR_CLAIM_INVALID')
+    const hash = this.ticketHash(ticket)
+    return this.db.transaction(async (tx) => {
+      const [entry] = await tx.select().from(moyskladVendorClaimTickets)
+        .where(eq(moyskladVendorClaimTickets.ticketHash, hash)).limit(1).for('update')
+      if (!entry || entry.appId !== expectedAppId ||
+          entry.consumedAt !== null || Date.parse(entry.expiresAt) <= now.getTime())
+        throw new Error('MOYSKLAD_VENDOR_CLAIM_INVALID')
+      const lockKey = `aera:moysklad:vendor:${entry.appId}:${entry.accountId}`
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+      const [install] = await tx.select().from(moyskladVendorInstallations)
+        .where(and(eq(moyskladVendorInstallations.appId, entry.appId),
+          eq(moyskladVendorInstallations.accountId, entry.accountId)))
+        .limit(1).for('update')
+      if (!install || install.phase !== 'PENDING_OWNER_CLAIM' ||
+          install.workspaceId !== null || install.connectionId !== null ||
+          !install.tokenCiphertext)
+        throw new Error('MOYSKLAD_VENDOR_CLAIM_INVALID')
+      const expiresAt = new Date(now.getTime() + DrizzleMoyskladVendorStore.claimTtlMs).toISOString()
+      const accessToken = this.cipher.open(entry.appId, entry.accountId, install.tokenCiphertext)
+      await tx.update(moyskladVendorClaimTickets).set({
+        consumedAt: now.toISOString(),
+      }).where(eq(moyskladVendorClaimTickets.ticketHash, hash))
+      await tx.update(moyskladVendorInstallations).set({
+        phase: 'CLAIMING',
+        workspaceId,
+        claimExpiresAt: expiresAt,
+        updatedAt: now.toISOString(),
+      }).where(and(eq(moyskladVendorInstallations.appId, entry.appId),
+        eq(moyskladVendorInstallations.accountId, entry.accountId)))
+      return { appId: entry.appId, accountId: entry.accountId,
+        workspaceId, accessToken, claimExpiresAt: expiresAt }
+    })
+  }
+
+  async finishOwnerClaim(
+    claim: Readonly<{ appId: string; accountId: string; workspaceId: string; claimExpiresAt: string }>,
+    connectionId: string, now = new Date(),
+  ) {
+    return this.db.transaction(async (tx) => {
+      const lockKey = `aera:moysklad:vendor:${claim.appId}:${claim.accountId}`
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+      const [install] = await tx.select().from(moyskladVendorInstallations)
+        .where(and(eq(moyskladVendorInstallations.appId, claim.appId),
+          eq(moyskladVendorInstallations.accountId, claim.accountId)))
+        .limit(1).for('update')
+      if (!install || install.phase !== 'CLAIMING' ||
+          install.workspaceId !== claim.workspaceId ||
+          install.claimExpiresAt !== claim.claimExpiresAt ||
+          Date.parse(install.claimExpiresAt) <= now.getTime() ||
+          !install.tokenCiphertext)
+        throw new Error('MOYSKLAD_VENDOR_CLAIM_EXPIRED')
+      const [source] = await tx.select({
+        id: connections.id, sourceIdentity: connections.sourceIdentity,
+      }).from(connections).where(and(
+        eq(connections.id, connectionId),
+        eq(connections.workspaceId, claim.workspaceId),
+        eq(connections.providerKey, 'rest-api'),
+        sql`${connections.status} <> 'disconnected'`,
+      )).limit(1)
+      if (!source || source.sourceIdentity !==
+        `rest-api:account:moysklad:${claim.accountId}`)
+        throw new Error('MOYSKLAD_VENDOR_SOURCE_UNVERIFIED')
+      await tx.update(moyskladVendorInstallations).set({
+        phase: 'ACTIVE',
+        connectionId,
+        claimExpiresAt: null,
+        updatedAt: now.toISOString(),
+      }).where(and(eq(moyskladVendorInstallations.appId, claim.appId),
+        eq(moyskladVendorInstallations.accountId, claim.accountId)))
+      return true
+    })
+  }
+
+  async abortOwnerClaim(
+    claim: Readonly<{ appId: string; accountId: string; workspaceId: string; claimExpiresAt: string }>,
+    now = new Date(),
+  ) {
+    await this.db.transaction(async (tx) => {
+      const lockKey = `aera:moysklad:vendor:${claim.appId}:${claim.accountId}`
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+      await tx.update(moyskladVendorInstallations).set({
+        phase: 'PENDING_OWNER_CLAIM',
+        workspaceId: null,
+        claimExpiresAt: null,
+        updatedAt: now.toISOString(),
+      }).where(and(eq(moyskladVendorInstallations.appId, claim.appId),
+        eq(moyskladVendorInstallations.accountId, claim.accountId),
+        eq(moyskladVendorInstallations.phase, 'CLAIMING'),
+        eq(moyskladVendorInstallations.workspaceId, claim.workspaceId),
+        eq(moyskladVendorInstallations.claimExpiresAt, claim.claimExpiresAt)))
     })
   }
 
