@@ -117,7 +117,7 @@ function setup() {
       headers: {
         authorization: opts.jwt ?? 'Bearer ' + sign(jti),
         'content-type': opts.contentType ?? 'application/json',
-        ...(opts.requestId ? { [opts.officialHeader ? 'X_Lognex_RequestId' : 'x-lognex-requestid']: opts.requestId } : {}),
+        [opts.officialHeader ? 'X_Lognex_RequestId' : 'x-lognex-requestid']: opts.requestId ?? 'req-' + jti,
       },
       body: JSON.stringify(opts.fields ?? { ...payload, cause }),
     })
@@ -234,6 +234,19 @@ describe('MoySklad official Vendor install ingress', () => {
       body: JSON.stringify(payload),
     })
     expect(old.status).toBe(404)
+  })
+
+  it('fails closed when the official retry ID is stripped by a proxy', async () => {
+    const { app } = setup()
+    const noId = await app.request(
+      `/v1/api/moysklad/vendor/1.0/apps/${appId}/${account}`, {
+        method: 'PUT',
+        headers: { authorization: 'Bearer ' + sign('no-id'), 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+    )
+    expect(noId.status).toBe(400)
+    expect(await noId.json()).toMatchObject({ error: { code: 'VENDOR_REQUEST_ID_INVALID' } })
   })
 
   it('enforces JSON and 32 KiB ingress limits, never trusting a foreign application URL', async () => {
