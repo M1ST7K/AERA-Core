@@ -2,6 +2,15 @@
 
 Scope: **Core only**. Website SDK iframe and owner handoff are separately implemented in Website draft PR #429. Production must not be declared installed/connected without a real provider event, owner consent and successful ingestion.
 
+## Prepared official descriptor (not yet published)
+
+- Source: [moysklad-vendor-descriptor.xml](./moysklad-vendor-descriptor.xml) (official Vendor v2 namespace/XSD).
+- Main iframe `https://aera-platform.ru/moysklad-vendor/iframe` requests `<user-context/>`; it **must** be deployed before publishing this descriptor.
+- Vendor `endpointBase=https://api.aera-platform.ru/v1` and provider-added suffix lead to the authenticated Core install ingress.
+- Only `scope=custom` with `<view/>` for `customerOrder`, `paymentIn`, `retailDemand`, `retailSalesReturn`, `company`, `good` and `warehouse`. In AERA's preset the reference resources `counterparty` map to `company`, `product/variant/service/bundle` to `good`, `store` to `warehouse`.
+- XSD and actual customer permission responses must be validated in the developer account; do not upgrade to `admin` scope as a workaround. If a read is denied, revise only the required view permission after investigating the provider's exact granted permissions.
+- **Never submit this descriptor while the Core and Website draft code is not deployed.** An official Install event delivered to a nonexistent route would be rejected.
+
 ## Provider identity and secrets
 
 - Official app ID: `146d9605-e646-489c-b8c0-403a341a396d`; appUid `aera.aera`; status: **developer draft**, not published. The real developer secret remains only in the encrypted VPS runtime.
