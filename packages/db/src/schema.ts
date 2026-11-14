@@ -2289,7 +2289,6 @@ export const moyskladVendorInstallations = pgTable(
       or (${t.phase} = 'CLAIMING' and ${t.workspaceId} is not null and ${t.connectionId} is null and ${t.tokenCiphertext} is not null and ${t.claimExpiresAt} is not null)
       or (${t.phase} = 'PENDING_OWNER_CLAIM' and ${t.workspaceId} is null and ${t.connectionId} is null and ${t.tokenCiphertext} is not null and ${t.claimExpiresAt} is null)
       or (${t.phase} in ('SUSPENDED','UNINSTALLED') and ${t.workspaceId} is null and ${t.connectionId} is null and ${t.tokenCiphertext} is null and ${t.claimExpiresAt} is null)
-    `
     `),
   ],
 )
