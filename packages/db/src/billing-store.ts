@@ -1126,6 +1126,7 @@ export class DrizzleBillingStore {
           const maxBusinessConnections = planConnectionLimit(
             plan.code as PlanCode,
             checkout.integrationSlotQuantity,
+            planPrice.catalogVersion,
           )
           await tx
             .update(workspaces)
@@ -1261,7 +1262,7 @@ export class DrizzleBillingStore {
 
     if (checkout.integrationSlotQuantity > 0) {
       const [plan] = await tx
-        .select({ code: plans.code })
+        .select({ code: plans.code, catalogVersion: planPrices.catalogVersion })
         .from(planPrices)
         .innerJoin(plans, eq(plans.id, planPrices.planId))
         .where(eq(planPrices.id, checkout.planPriceId))
@@ -1290,7 +1291,11 @@ export class DrizzleBillingStore {
         await tx
           .update(workspaces)
           .set({
-            maxBusinessConnections: planConnectionLimit(plan.code as PlanCode, crm?.quantity ?? 0),
+            maxBusinessConnections: planConnectionLimit(
+              plan.code as PlanCode,
+              crm?.quantity ?? 0,
+              plan.catalogVersion,
+            ),
           })
           .where(eq(workspaces.id, payment.workspaceId))
     }

@@ -743,6 +743,13 @@
       "when": 1794398625000,
       "tag": "0105_ai_usage_units",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1794398685000,
+      "tag": "0106_billing_catalog_version",
+      "breakpoints": true
     }
   ]
 }

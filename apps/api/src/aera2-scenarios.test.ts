@@ -98,7 +98,9 @@ beforeAll(async () => {
   } else pg = await createPgliteDb()
   api = await bootstrapProductionApi(CONFIG, {
     scrypt: FAST,
-    database: pg as NonNullable<Parameters<typeof bootstrapProductionApi>[1]>['database'],
+    database: pg as NonNullable<
+      NonNullable<Parameters<typeof bootstrapProductionApi>[1]>['database']
+    >,
   })
   const session = await register('owner@g0.example')
   owner = session.accessToken

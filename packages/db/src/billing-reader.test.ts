@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
+  activateAera2Catalog,
   aiUsageEvents,
   createPgliteDb,
   DrizzleAiRequestMeter,
@@ -229,6 +230,25 @@ describe('DrizzleAiRequestMeter', () => {
       },
     })
     expect((await meter.consume('ws_meter', at)).usage.used).toBe(2)
+  })
+
+  it('gives a plan bought on the AERA 2.0 list its 2.0 credits; older buyers keep theirs', async () => {
+    await activateAera2Catalog(db as unknown as AeraDatabase, '2026-10-01T00:00:00.000Z')
+    await subscribe('ACTIVE')
+    await db.insert(subscriptionItems).values({
+      id: 'sit_meter_base',
+      workspaceId: 'ws_meter',
+      subscriptionId: 'sub_meter',
+      type: 'BASE_PLAN',
+      planPriceId: 'price_pro_month_rub_2026_10_01',
+      quantity: 1,
+    })
+    expect((await meter.getUsage('ws_meter', at)).limit).toBe(6_000)
+    await db
+      .update(subscriptionItems)
+      .set({ planPriceId: 'price_pro_month_2026_10_11' })
+      .where(eq(subscriptionItems.id, 'sit_meter_base'))
+    expect((await meter.getUsage('ws_meter', at)).limit).toBe(5_000)
   })
 
   it.each(['PAST_DUE', 'GRACE_PERIOD', 'EXPIRED'] as const)(

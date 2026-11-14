@@ -12,7 +12,7 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core'
-import { BILLING_CURRENCIES, BILLING_PERIODS } from '@aera/domain'
+import { BILLING_CURRENCIES, BILLING_PERIODS, CATALOG_VERSIONS } from '@aera/domain'
 import { workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -92,6 +92,9 @@ export const planPrices = pgTable(
     activeFrom: tstz('active_from').notNull(),
     activeUntil: tstz('active_until'),
     createdAt: tstz('created_at').notNull().defaultNow(),
+    catalogVersion: text('catalog_version', { enum: CATALOG_VERSIONS })
+      .notNull()
+      .default('2026-10'),
   },
   (table) => [
     uniqueIndex('plan_prices_version_uq').on(
@@ -109,6 +112,10 @@ export const planPrices = pgTable(
     check('plan_prices_billing_period_check', sql`${table.billingPeriod} in ('MONTH', 'YEAR')`),
     check('plan_prices_currency_check', sql`${table.currency} in ('RUB', 'USD')`),
     check('plan_prices_amount_check', sql`${table.amountMinor} > 0`),
+    check(
+      'plan_prices_catalog_version_check',
+      sql`${table.catalogVersion} in ('2026-10', '2026-11')`,
+    ),
     check(
       'plan_prices_interval_check',
       sql`${table.activeUntil} is null or ${table.activeUntil} > ${table.activeFrom}`,
@@ -171,6 +178,9 @@ export const aiRequestPackPrices = pgTable(
     activeFrom: tstz('active_from').notNull(),
     activeUntil: tstz('active_until'),
     createdAt: tstz('created_at').notNull().defaultNow(),
+    catalogVersion: text('catalog_version', { enum: CATALOG_VERSIONS })
+      .notNull()
+      .default('2026-10'),
   },
   (table) => [
     uniqueIndex('ai_request_pack_prices_version_uq').on(
@@ -185,7 +195,14 @@ export const aiRequestPackPrices = pgTable(
       table.billingPeriod,
       table.activeFrom,
     ),
-    check('ai_request_pack_prices_unit_check', sql`${table.unitRequests} in (500, 1000)`),
+    check(
+      'ai_request_pack_prices_unit_check',
+      sql`${table.unitRequests} in (500, 1000, 2000, 5000)`,
+    ),
+    check(
+      'ai_request_pack_prices_catalog_version_check',
+      sql`${table.catalogVersion} in ('2026-10', '2026-11')`,
+    ),
     check(
       'ai_request_pack_prices_billing_period_check',
       sql`${table.billingPeriod} in ('MONTH', 'YEAR')`,

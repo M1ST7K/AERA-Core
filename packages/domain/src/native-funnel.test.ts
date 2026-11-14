@@ -13,7 +13,7 @@ let seq = 0
 const ctx = (minute: number): NativeCommandContext => ({
   now: `2026-11-13T10:${String(minute).padStart(2, '0')}:00.000Z`,
   actorId: 'usr_1',
-  origin: 'USER',
+  origin: 'user',
   confirmed: false,
   correlationId: null,
   idempotencyKey: null,
@@ -38,7 +38,12 @@ describe('import from amoCRM creates won and lost stages from the file', () => {
       ['Реклама', 'Закрыто и не реализовано'],
       ['Логотип', 'Неуспешно'],
     ].map(([name, stage]) => ({ name: name!, stage: stage! }))
-    const { state } = run(emptyNativeRecordsState(), { type: 'import', object: 'deal', rows, dryRun: false })
+    const { state } = run(emptyNativeRecordsState(), {
+      type: 'import',
+      object: 'deal',
+      rows,
+      dryRun: false,
+    })
     const kinds = state.stages
       .slice()
       .sort((a, b) => a.position - b.position)
@@ -51,7 +56,12 @@ describe('import from amoCRM creates won and lost stages from the file', () => {
       ['Неуспешно', 'lost'],
     ])
     const [funnel] = nativeFunnel(state, QUERY).pipelines
-    expect(funnel).toMatchObject({ entered: 5, winRate: 0.3333, won: { count: 1 }, lost: { count: 2 } })
+    expect(funnel).toMatchObject({
+      entered: 5,
+      winRate: 0.3333,
+      won: { count: 1 },
+      lost: { count: 2 },
+    })
   })
 
   it('adds the won and lost stages when the file has none', () => {

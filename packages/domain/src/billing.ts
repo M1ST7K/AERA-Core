@@ -88,6 +88,8 @@ export type Plan = {
 export type PlanPrice = {
   id: string
   planId: string
+  /** Which price list the row belongs to; terms (credits, sources, seats) follow it. */
+  catalogVersion?: CatalogVersion
   currency: BillingCurrency
   amountMinor: number
   billingPeriod: BillingPeriod
@@ -339,8 +341,12 @@ export function addonsWithinPlan(
   return addons.crm <= limit.crm && addons.aiRequestPacks <= limit.aiRequestPacks
 }
 
-export function planConnectionLimit(planCode: PlanCode, extraCrm: number): number {
-  return PLAN_TERMS[planCode].crm + extraCrm
+export function planConnectionLimit(
+  planCode: PlanCode,
+  extraCrm: number,
+  catalog: CatalogVersion = LEGACY_CATALOG,
+): number {
+  return planSourceAllowance(catalog, planCode) + extraCrm
 }
 
 export function aiRequestLimit(input: {
@@ -349,10 +355,12 @@ export function aiRequestLimit(input: {
   /** Requests in each bought pack, from its price. Packs sold before 2026-10-20 hold 500. */
   requestsPerPack?: number
   operatorUnlimited: boolean
+  /** The price list the base plan was bought from; 2026-10 when unknown. */
+  catalog?: CatalogVersion
 }): number {
   if (input.operatorUnlimited) return OPERATOR_UNLIMITED
   return (
-    PLAN_TERMS[input.planCode ?? 'START'].aiRequests +
+    planAiAllowance(input.catalog ?? LEGACY_CATALOG, input.planCode ?? 'START') +
     input.aiRequestPacks * (input.requestsPerPack ?? AI_REQUEST_PACK_SIZE)
   )
 }
@@ -641,4 +649,164 @@ export const CALL_CREDIT_MINUTE_MS = 60_000
 export function callCredits(durationMs: number | null | undefined): number {
   if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) return 1
   return Math.max(1, Math.ceil(durationMs / CALL_CREDIT_MINUTE_MS))
+}
+
+/**
+ * Price lists. Every price row names its list; a subscription keeps the terms of the list it was
+ * bought from, so moving new sales to AERA 2.0 never changes what existing subscribers have.
+ * 2026-10 is the list sold until AERA 2.0; 2026-11 is AERA 2.0 (Free / Start / Business / Pro).
+ */
+export const CATALOG_VERSIONS = ['2026-10', '2026-11'] as const
+export type CatalogVersion = (typeof CATALOG_VERSIONS)[number]
+export const LEGACY_CATALOG: CatalogVersion = '2026-10'
+export const AERA2_CATALOG: CatalogVersion = '2026-11'
+
+export function isCatalogVersion(value: unknown): value is CatalogVersion {
+  return typeof value === 'string' && (CATALOG_VERSIONS as readonly string[]).includes(value)
+}
+
+export const AERA2_PLAN_CODES = ['FREE', ...PLAN_CODES] as const
+export type Aera2PlanCode = (typeof AERA2_PLAN_CODES)[number]
+
+export type Aera2PlanTerms = {
+  /** People who can sign in to the workspace; no charge per seat inside the limit. */
+  seats: number
+  /** AI credits a month. Free gets its credits once, not every month. */
+  aiCredits: number
+  aiCreditsOnce: boolean
+  /** External business sources; AERA's own CRM never takes one of these. */
+  externalSources: number
+  contacts: number
+  openDeals: number
+  deepAnalytics: boolean
+}
+
+/** AERA 2.0 terms (strategy of 2026-11-13). Data limits still need a load check before the offer. */
+export const AERA2_PLAN_TERMS = {
+  FREE: {
+    seats: 2,
+    aiCredits: 15,
+    aiCreditsOnce: true,
+    externalSources: 0,
+    contacts: 1_000,
+    openDeals: 100,
+    deepAnalytics: false,
+  },
+  START: {
+    seats: 5,
+    aiCredits: 500,
+    aiCreditsOnce: false,
+    externalSources: 2,
+    contacts: 30_000,
+    openDeals: 3_000,
+    deepAnalytics: true,
+  },
+  BUSINESS: {
+    seats: 50,
+    aiCredits: 2_000,
+    aiCreditsOnce: false,
+    externalSources: 5,
+    contacts: 100_000,
+    openDeals: 20_000,
+    deepAnalytics: true,
+  },
+  PRO: {
+    seats: 100,
+    aiCredits: 6_000,
+    aiCreditsOnce: false,
+    externalSources: 15,
+    contacts: 300_000,
+    openDeals: 60_000,
+    deepAnalytics: true,
+  },
+} as const satisfies Record<Aera2PlanCode, Aera2PlanTerms>
+
+export const AERA2_YEARLY_DISCOUNT = 0.2
+
+export const AERA2_MONTHLY_PLAN_PRICES_RUB = {
+  START: 149_000,
+  BUSINESS: 499_000,
+  PRO: 1_199_000,
+} as const satisfies Record<PlanCode, number>
+
+export const AERA2_YEARLY_PLAN_PRICES_RUB = {
+  START: Math.round(AERA2_MONTHLY_PLAN_PRICES_RUB.START * 12 * (1 - AERA2_YEARLY_DISCOUNT)),
+  BUSINESS: Math.round(AERA2_MONTHLY_PLAN_PRICES_RUB.BUSINESS * 12 * (1 - AERA2_YEARLY_DISCOUNT)),
+  PRO: Math.round(AERA2_MONTHLY_PLAN_PRICES_RUB.PRO * 12 * (1 - AERA2_YEARLY_DISCOUNT)),
+} as const satisfies Record<PlanCode, number>
+
+/** Extra AI credits a month, bought on top of a plan. */
+export const AERA2_CREDIT_PACKS = [
+  { credits: 500, amountMinor: 99_000 },
+  { credits: 2_000, amountMinor: 299_000 },
+  { credits: 5_000, amountMinor: 699_000 },
+] as const
+
+export const AI_PACK_UNITS = [500, 1_000, 2_000, 5_000] as const
+
+/** AI requests (2026-10) or AI credits (2026-11) a paid plan includes each month. */
+export function planAiAllowance(catalog: CatalogVersion, planCode: PlanCode): number {
+  return catalog === AERA2_CATALOG
+    ? AERA2_PLAN_TERMS[planCode].aiCredits
+    : PLAN_TERMS[planCode].aiRequests
+}
+
+/** External sources a paid plan includes before extra slots. */
+export function planSourceAllowance(catalog: CatalogVersion, planCode: PlanCode): number {
+  return catalog === AERA2_CATALOG
+    ? AERA2_PLAN_TERMS[planCode].externalSources
+    : PLAN_TERMS[planCode].crm
+}
+
+export type CatalogPriceRows = {
+  planPrices: Array<{
+    id: string
+    planCode: PlanCode
+    currency: 'RUB'
+    amountMinor: number
+    billingPeriod: BillingPeriod
+    activeFrom: string
+    catalogVersion: CatalogVersion
+  }>
+  aiPackPrices: Array<{
+    id: string
+    unitRequests: number
+    currency: 'RUB'
+    amountMinor: number
+    billingPeriod: 'MONTH'
+    activeFrom: string
+    catalogVersion: CatalogVersion
+  }>
+}
+
+/**
+ * The AERA 2.0 rows an operator adds to start selling it from `activeFrom`. Nothing adds them on
+ * deploy: new public prices go live only on the owner's explicit decision.
+ */
+export function aera2CatalogPriceRows(activeFrom: string): CatalogPriceRows {
+  const stamp = activeFrom.slice(0, 10).replaceAll('-', '_')
+  const planPrices = PLAN_CODES.flatMap((plan) =>
+    BILLING_PERIODS.map((period) => ({
+      id: `price_${plan.toLowerCase()}_${period.toLowerCase()}_rub_${stamp}`,
+      planCode: plan,
+      currency: 'RUB' as const,
+      amountMinor:
+        period === 'MONTH'
+          ? AERA2_MONTHLY_PLAN_PRICES_RUB[plan]
+          : AERA2_YEARLY_PLAN_PRICES_RUB[plan],
+      billingPeriod: period,
+      activeFrom,
+      catalogVersion: AERA2_CATALOG,
+    })),
+  )
+  const aiPackPrices = AERA2_CREDIT_PACKS.map((pack) => ({
+    id: `ai_credit_pack_${pack.credits}_month_rub_${stamp}`,
+    unitRequests: pack.credits,
+    currency: 'RUB' as const,
+    amountMinor: pack.amountMinor,
+    billingPeriod: 'MONTH' as const,
+    activeFrom,
+    catalogVersion: AERA2_CATALOG,
+  }))
+  return { planPrices, aiPackPrices }
 }

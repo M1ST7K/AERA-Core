@@ -8,7 +8,9 @@ import {
   isBillingCurrency,
   OPERATOR_UNLIMITED,
   PLAN_CODES,
-  PLAN_TERMS,
+  LEGACY_CATALOG,
+  isCatalogVersion,
+  planAiAllowance,
   type AiConsumeOptions,
   type AiRequestMeter,
   type AiRequestUsage,
@@ -190,6 +192,8 @@ export class DrizzleBillingReader implements BillingReader {
 }
 
 const meterAiPackItems = alias(subscriptionItems, 'meter_ai_pack_items')
+const meterBaseItems = alias(subscriptionItems, 'meter_base_items')
+const meterPlanPrices = alias(planPrices, 'meter_plan_prices')
 
 type MeteringTerms = {
   limit: number
@@ -338,12 +342,21 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
         currentPeriodStart: subscriptions.currentPeriodStart,
         currentPeriodEnd: subscriptions.currentPeriodEnd,
         planCode: plans.code,
+        catalogVersion: meterPlanPrices.catalogVersion,
         aiRequestPacks: meterAiPackItems.quantity,
         requestsPerPack: aiRequestPackPrices.unitRequests,
       })
       .from(workspaces)
       .leftJoin(subscriptions, eq(subscriptions.workspaceId, workspaces.id))
       .leftJoin(plans, eq(plans.id, subscriptions.planId))
+      .leftJoin(
+        meterBaseItems,
+        and(
+          eq(meterBaseItems.subscriptionId, subscriptions.id),
+          eq(meterBaseItems.type, 'BASE_PLAN'),
+        ),
+      )
+      .leftJoin(meterPlanPrices, eq(meterPlanPrices.id, meterBaseItems.planPriceId))
       .leftJoin(
         meterAiPackItems,
         and(
@@ -382,10 +395,12 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       at,
     )
     const planCode = row.planCode as PlanCode
-    const planAllowance = PLAN_TERMS[planCode].aiRequests
+    const catalog = isCatalogVersion(row.catalogVersion) ? row.catalogVersion : LEGACY_CATALOG
+    const planAllowance = planAiAllowance(catalog, planCode)
     return {
       limit: aiRequestLimit({
         planCode,
+        catalog,
         aiRequestPacks: row.aiRequestPacks ?? 0,
         ...(row.requestsPerPack ? { requestsPerPack: row.requestsPerPack } : {}),
         operatorUnlimited,
