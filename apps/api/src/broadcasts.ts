@@ -30,9 +30,60 @@ const QUEUE_COLLECTION = 'broadcast_queue'
 const QUEUE_ID = 'active'
 export const OPTOUT_COLLECTION = 'broadcast_optout'
 const UNSUB_COLLECTION = 'broadcast_unsub'
+export const CONSENT_COLLECTION = 'broadcast_consent'
+const CONSENT_EVIDENCE = /^[A-Za-z0-9._:/-]{8,256}$/
 
 export const BROADCAST_CHANNELS = ['email', 'whatsapp', 'telegram', 'any_chat'] as const
 export type BroadcastChannel = (typeof BROADCAST_CHANNELS)[number]
+
+type MarketingConsent = {
+  contactId: string
+  channel: BroadcastChannel
+  scope: 'marketing'
+  addressHash: string | null
+  evidenceRef: string
+  grantedAt: string
+  recordedAt: string
+  recordedBy: string
+}
+
+const consentId = (contactId: string, channel: BroadcastChannel) => `${contactId}_${channel}`
+
+/** A verified server record is required; past contact or an existing chat is not consent. */
+function validMarketingConsent(
+  value: unknown,
+  contactId: string,
+  channel: BroadcastChannel,
+  address: string | null,
+  at: Date,
+): boolean {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Partial<MarketingConsent>
+  if (
+    row.contactId !== contactId ||
+    row.channel !== channel ||
+    row.scope !== 'marketing' ||
+    typeof row.evidenceRef !== 'string' ||
+    !CONSENT_EVIDENCE.test(row.evidenceRef) ||
+    typeof row.grantedAt !== 'string'
+  ) return false
+  const grantedAt = Date.parse(row.grantedAt)
+  if (!Number.isFinite(grantedAt) || grantedAt > at.getTime()) return false
+  const normalizedAddress = address?.trim().toLowerCase() ?? null
+  if (channel === 'email' && (!normalizedAddress || !EMAIL.test(normalizedAddress))) return false
+  return row.addressHash === (channel === 'email' ? hashToken(normalizedAddress!) : null)
+}
+
+async function hasMarketingConsent(
+  repo: WorkspaceRepository,
+  contactId: string,
+  channel: BroadcastChannel,
+  address: string | null,
+  at: Date,
+): Promise<boolean> {
+  const stored = await repo.getWorkspaceDocument(CONSENT_COLLECTION, consentId(contactId, channel))
+  return validMarketingConsent(stored?.doc, contactId, channel, address, at)
+}
 
 export const BROADCAST_LIMITS = {
   recipients: 2000,
@@ -292,6 +343,7 @@ const EMAIL = /^[^\s@<>()",;:]{1,64}@[^\s@<>()",;:]{1,253}\.[a-z]{2,24}$/i
 type Audience = {
   reachable: BroadcastRecipient[]
   noAddress: number
+  noConsent: number
   optedOut: number
   total: number
   capped: boolean
@@ -317,6 +369,7 @@ async function buildAudience(
   }
   const reachable: BroadcastRecipient[] = []
   let noAddress = 0
+  let noConsent = 0
   let optedOutCount = 0
   const emails = new Set<string>()
   for (const contact of contacts) {
@@ -337,6 +390,10 @@ async function buildAudience(
       noAddress += 1
       continue
     }
+    if (!(await hasMarketingConsent(repo, contact.id, channel, address, (deps.now ?? (() => new Date()))()))) {
+      noConsent += 1
+      continue
+    }
     reachable.push({
       contactId: contact.id,
       name: crmDisplayName(contact),
@@ -354,6 +411,7 @@ async function buildAudience(
   return {
     reachable,
     noAddress,
+    noConsent,
     optedOut: optedOutCount,
     total: contacts.length,
     capped: contacts.length >= BROADCAST_LIMITS.recipients,
@@ -461,6 +519,17 @@ async function sendSome(
       continue
     }
     const person = contact.objectType === 'contact' ? contact : null
+    // A campaign queue is not authorization: recheck consent and the current address
+    // immediately before each send, after any unsubscribe or CRM address change.
+    const currentAddress = item.channel === 'email' ? (person?.email?.trim().toLowerCase() ?? null) : null
+    if (
+      (await repo.getWorkspaceDocument(OPTOUT_COLLECTION, row.contactId)) ||
+      (item.channel === 'email' && currentAddress !== row.address) ||
+      !(await hasMarketingConsent(repo, row.contactId, item.channel, currentAddress, at))
+    ) {
+      Object.assign(row, { state: 'skipped', reason: 'NO_MARKETING_CONSENT', at: stamp })
+      continue
+    }
     const values = {
       first_name: person?.firstName ?? null,
       last_name: person?.lastName ?? null,
@@ -717,6 +786,7 @@ export function registerBroadcastRoutes(app: Hono<Env>, deps: BroadcastDeps) {
       preview: {
         reachable: audience.reachable.length,
         noAddress: audience.noAddress,
+        noConsent: audience.noConsent,
         optedOut: audience.optedOut,
         total: audience.total,
         capped: audience.capped,
@@ -817,6 +887,57 @@ export function registerBroadcastRoutes(app: Hono<Env>, deps: BroadcastDeps) {
     Object.assign(item, { status: 'cancelled', finishedAt: at, updatedAt: at })
     await writeBroadcast(repo, item)
     return c.json({ broadcast: summary(item) })
+  })
+
+  // An authorized user records a reference to prior customer consent (never inferred
+  // from a CRM record or existing messenger chat). Without this proof, delivery fails closed.
+  app.put(`${base}/consents/:contactId`, async (c) => {
+    const { repo, userId } = await access(c, 'customerLifecycle.message')
+    const contactId = c.req.param('contactId')
+    if (!ID.test(contactId)) throw invalid({ contactId: 'INVALID' })
+    const body = await jsonObject(c)
+    const channel = body['channel']
+    const evidenceRef = body['evidenceRef']
+    const grantedAt = body['grantedAt']
+    if (!BROADCAST_CHANNELS.includes(channel as BroadcastChannel))
+      throw invalid({ channel: 'INVALID' })
+    if (typeof evidenceRef !== 'string' || !CONSENT_EVIDENCE.test(evidenceRef))
+      throw invalid({ evidenceRef: 'REQUIRED' })
+    if (
+      typeof grantedAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(grantedAt) ||
+      !Number.isFinite(Date.parse(grantedAt)) ||
+      Date.parse(grantedAt) > now().getTime()
+    ) throw invalid({ grantedAt: 'INVALID' })
+    const contact = await deps.crm.store.getRecord(repo.workspaceId, 'contact', contactId)
+    if (!contact || contact.deletedAt || contact.objectType !== 'contact') throw notFound()
+    if (await repo.getWorkspaceDocument(OPTOUT_COLLECTION, contactId))
+      throw new HttpError(409, 'BROADCAST_CONTACT_OPTED_OUT', 'errors.conflict')
+    const address = channel === 'email' ? (contact.email?.trim().toLowerCase() ?? null) : null
+    if (channel === 'email' && (!address || !EMAIL.test(address)))
+      throw invalid({ address: 'INVALID' })
+    const at = now().toISOString()
+    const id = consentId(contactId, channel as BroadcastChannel)
+    const previous = await repo.getWorkspaceDocument(CONSENT_COLLECTION, id)
+    const consent: MarketingConsent = {
+      contactId,
+      channel: channel as BroadcastChannel,
+      scope: 'marketing',
+      addressHash: channel === 'email' ? hashToken(address!) : null,
+      evidenceRef,
+      grantedAt,
+      recordedAt: at,
+      recordedBy: userId,
+    }
+    await repo.putWorkspaceDocument({
+      workspaceId: repo.workspaceId,
+      collection: CONSENT_COLLECTION,
+      id,
+      doc: consent as unknown as Record<string, unknown>,
+      createdAt: previous?.createdAt ?? at,
+      updatedAt: at,
+    })
+    return c.json({ consented: true, channel })
   })
 
   // A manager marks a client «не писать» by hand (asked on the phone, complained).

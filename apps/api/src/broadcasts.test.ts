@@ -100,13 +100,23 @@ describe('broadcasts', () => {
     const olga = (
       await call('POST', '/crm/contacts', { firstName: 'Ольга', email: 'olga@client.ru' })
     ).body.record as Json
-    await call('POST', '/crm/contacts', { firstName: 'Иван', email: 'ivan@client.ru' })
+    const ivan = (await call('POST', '/crm/contacts', { firstName: 'Иван', email: 'ivan@client.ru' })).body.record as Json
     await call('POST', '/crm/contacts', { firstName: 'Без почты', phone: '+79990001122' })
     const stopped = (
       await call('POST', '/crm/contacts', { firstName: 'Пётр', email: 'p@client.ru' })
     ).body.record as Json
     expect((await call('PUT', `/broadcast-optout/${stopped.id}`)).status).toBe(200)
 
+    const unconsented = await call('POST', '/broadcasts/preview', { channel: 'email', segment: {} })
+    expect(unconsented.body.preview).toMatchObject({ reachable: 0, noConsent: 2, optedOut: 1 })
+    expect((await call('PUT', `/broadcasts/consents/${olga.id}`, {
+      channel: 'email', evidenceRef: 'bad', grantedAt: clock.toISOString(),
+    })).status).toBe(400)
+    for (const id of [olga.id, ivan.id]) {
+      expect((await call('PUT', `/broadcasts/consents/${id}`, {
+        channel: 'email', evidenceRef: 'crm-form-consent-2026', grantedAt: clock.toISOString(),
+      })).status).toBe(200)
+    }
     const options = await call('GET', '/broadcasts/options')
     expect(options.body.pipelines.length).toBeGreaterThan(0)
     const preview = await call('POST', '/broadcasts/preview', { channel: 'email', segment: {} })
@@ -186,7 +196,13 @@ describe('broadcasts', () => {
         }),
       })
     expect((await deliver(1, 'Здравствуйте')).status).toBe(200)
-    await call('POST', '/crm/contacts', { firstName: 'Без чата', email: 'x@client.ru' })
+    const noChat = (await call('POST', '/crm/contacts', { firstName: 'Без чата', email: 'x@client.ru' })).body.record as Json
+    const all = (await call('GET', '/crm/contacts')).body.items as Json[]
+    const chatContact = all.find((item) => item.id !== noChat.id)
+    expect(chatContact?.id).toBeTruthy()
+    expect((await call('PUT', `/broadcasts/consents/${chatContact!.id}`, {
+      channel: 'telegram', evidenceRef: 'telegram-inbound-optin-2026', grantedAt: clock.toISOString(),
+    })).status).toBe(200)
 
     const preview = await call('POST', '/broadcasts/preview', { channel: 'telegram', segment: {} })
     expect(preview.body.preview).toMatchObject({ reachable: 1, noAddress: 1 })
