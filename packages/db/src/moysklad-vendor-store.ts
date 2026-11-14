@@ -245,8 +245,48 @@ export class DrizzleMoyskladVendorStore {
         .where(and(eq(moyskladVendorInstallations.appId, appId),
           eq(moyskladVendorInstallations.accountId, accountId)))
         .limit(1).for('update')
-      if (!install || install.phase !== 'PENDING_OWNER_CLAIM' ||
-          !install.tokenCiphertext || install.workspaceId !== null)
+      if (!install || !install.tokenCiphertext)
+        throw new Error('MOYSKLAD_VENDOR_TICKET_UNAVAILABLE')
+      // A process may die after creating a source but before finalizing the
+      // global owner claim. An expired CLAIMING lease must not permanently
+      // block this account or leave an orphan source holding its Vendor token.
+      // This runs ONLY when an attested provider admin requests another ticket,
+      // under the same per-install advisory lock used by claim/finalize.
+      let phase = install.phase
+      let workspaceId = install.workspaceId
+      if (phase === 'CLAIMING') {
+        if (!workspaceId || !install.claimExpiresAt ||
+            Date.parse(install.claimExpiresAt) > now.getTime())
+          throw new Error('MOYSKLAD_VENDOR_TICKET_UNAVAILABLE')
+        const staleSources = await tx.select({ id: connections.id }).from(connections)
+          .where(and(
+            eq(connections.workspaceId, workspaceId),
+            eq(connections.sourceIdentity, 'rest-api:account:moysklad:' + accountId),
+            sql`${connections.status} <> 'disconnected'`,
+          ))
+        for (const source of staleSources) {
+          await tx.update(connections).set({
+            status: 'disconnected',
+            lastErrorCode: 'MOYSKLAD_VENDOR_CLAIM_EXPIRED',
+          }).where(and(eq(connections.id, source.id),
+            eq(connections.workspaceId, workspaceId)))
+          await tx.delete(connectorCredentials).where(and(
+            eq(connectorCredentials.connectionId, source.id),
+            eq(connectorCredentials.workspaceId, workspaceId),
+          ))
+        }
+        await tx.update(moyskladVendorInstallations).set({
+          phase: 'PENDING_OWNER_CLAIM',
+          workspaceId: null,
+          connectionId: null,
+          claimExpiresAt: null,
+          updatedAt: now.toISOString(),
+        }).where(and(eq(moyskladVendorInstallations.appId, appId),
+          eq(moyskladVendorInstallations.accountId, accountId)))
+        phase = 'PENDING_OWNER_CLAIM'
+        workspaceId = null
+      }
+      if (phase !== 'PENDING_OWNER_CLAIM' || workspaceId !== null)
         throw new Error('MOYSKLAD_VENDOR_TICKET_UNAVAILABLE')
       // Issuance by a second admin invalidates any previous outstanding link.
       await tx.delete(moyskladVendorClaimTickets).where(and(
