@@ -810,3 +810,22 @@ export function aera2CatalogPriceRows(activeFrom: string): CatalogPriceRows {
   }))
   return { planPrices, aiPackPrices }
 }
+
+/**
+ * Record limits for a workspace, or null when none apply. Only the AERA 2.0 list has them: a plan
+ * bought on it, or a workspace without a paid plan once AERA 2.0 is on sale (it is then on Free).
+ * Operator-granted workspaces and everyone on the 2026-10 list keep working without them.
+ */
+export function aera2WorkspaceTerms(input: {
+  paid: boolean
+  planCode: PlanCode | null
+  catalog: CatalogVersion
+  aera2OnSale: boolean
+  operatorUnlimited: boolean
+}): (Aera2PlanTerms & { plan: Aera2PlanCode }) | null {
+  if (input.operatorUnlimited) return null
+  if (input.paid && input.planCode && input.catalog === AERA2_CATALOG)
+    return { plan: input.planCode, ...AERA2_PLAN_TERMS[input.planCode] }
+  if (!input.paid && input.aera2OnSale) return { plan: 'FREE', ...AERA2_PLAN_TERMS.FREE }
+  return null
+}

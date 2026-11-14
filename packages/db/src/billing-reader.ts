@@ -8,6 +8,8 @@ import {
   isBillingCurrency,
   OPERATOR_UNLIMITED,
   PLAN_CODES,
+  AERA2_CATALOG,
+  aera2WorkspaceTerms,
   LEGACY_CATALOG,
   isCatalogVersion,
   planAiAllowance,
@@ -20,7 +22,7 @@ import {
   type SubscriptionAccessState,
   type SubscriptionStatus,
 } from '@aera/domain'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import {
   aiRequestPackPrices,
@@ -331,6 +333,57 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
         planAllowance: terms.planAllowance,
         usedAfterConsume: Math.max(used, 1),
       }),
+    })
+  }
+
+  /** AERA 2.0 terms of the workspace (seats, records), or null while it is on the 2026-10 list. */
+  async planTerms(workspaceId: string, at: Date): Promise<ReturnType<typeof aera2WorkspaceTerms>> {
+    const [row] = await this.db
+      .select({
+        maxBusinessConnections: workspaces.maxBusinessConnections,
+        status: subscriptions.status,
+        currentPeriodEnd: subscriptions.currentPeriodEnd,
+        planCode: plans.code,
+        catalogVersion: meterPlanPrices.catalogVersion,
+      })
+      .from(workspaces)
+      .leftJoin(subscriptions, eq(subscriptions.workspaceId, workspaces.id))
+      .leftJoin(plans, eq(plans.id, subscriptions.planId))
+      .leftJoin(
+        meterBaseItems,
+        and(
+          eq(meterBaseItems.subscriptionId, subscriptions.id),
+          eq(meterBaseItems.type, 'BASE_PLAN'),
+        ),
+      )
+      .leftJoin(meterPlanPrices, eq(meterPlanPrices.id, meterBaseItems.planPriceId))
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1)
+    if (!row) return null
+    const iso = at.toISOString()
+    const [onSale] = await this.db
+      .select({ id: planPrices.id })
+      .from(planPrices)
+      .where(
+        and(
+          eq(planPrices.catalogVersion, AERA2_CATALOG),
+          lte(planPrices.activeFrom, iso),
+          or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, iso)),
+        ),
+      )
+      .limit(1)
+    const paid = hasActivePaidPeriod({
+      status: row.status,
+      currentPeriodEnd: row.currentPeriodEnd,
+      planCode: row.planCode,
+      at,
+    })
+    return aera2WorkspaceTerms({
+      paid,
+      planCode: paid ? (row.planCode as PlanCode) : null,
+      catalog: isCatalogVersion(row.catalogVersion) ? row.catalogVersion : LEGACY_CATALOG,
+      aera2OnSale: Boolean(onSale),
+      operatorUnlimited: row.maxBusinessConnections === OPERATOR_UNLIMITED,
     })
   }
 

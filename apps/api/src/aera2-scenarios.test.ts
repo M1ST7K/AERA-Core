@@ -7,7 +7,13 @@
  * suite stays green while the gap is visible; when the gap is closed, `it.fails` turns red and
  * must be switched to `it`. Nothing here talks to a real provider or to production.
  */
-import { createPgliteDb, createPostgresDb, migrateDatabaseUrl } from '@aera/db'
+import {
+  activateAera2Catalog,
+  createPgliteDb,
+  createPostgresDb,
+  migrateDatabaseUrl,
+  type AeraDatabase,
+} from '@aera/db'
 import type { AuthSessionDto, WorkspaceSummaryDto } from '@aera/contracts'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { bootstrapProductionApi, type ProductionApiConfig } from './bootstrap'
@@ -781,5 +787,59 @@ describe(
           .status,
       ).toBe(400)
     })
+
+    it('S16 AERA 2.0 Free: limits hold on the server once the new list is on sale', async () => {
+      const free = await register('free@g0.example')
+      const own = await call<WorkspaceSummaryDto>(
+        'POST',
+        '/workspaces',
+        {
+          name: 'Free',
+          baseCurrency: 'RUB',
+          timezone: 'Europe/Moscow',
+          expectedBusinessSources: 1,
+        },
+        free.accessToken,
+      )
+      const at = (path: string) => `/workspaces/${own.body.id}${path}`
+      const seats = async () =>
+        (await call<{ seats: { max: number } }>('GET', at('/members'), undefined, free.accessToken))
+          .body.seats.max
+      // Before the owner starts AERA 2.0 nothing changes.
+      expect(await seats()).toBe(5)
+
+      await activateAera2Catalog(
+        pg!.db as unknown as AeraDatabase,
+        new Date(Date.now() - 60_000).toISOString(),
+      )
+      expect(await seats()).toBe(2)
+      const invite = (email: string) =>
+        call('POST', at('/members'), { email, role: 'member' }, free.accessToken)
+      await register('free-mate@g0.example')
+      await register('free-third@g0.example')
+      expect((await invite('free-mate@g0.example')).status).toBeLessThan(300)
+      const third = await invite('free-third@g0.example')
+      expect(third.status).toBe(409)
+      expect(third.body).toMatchObject({ error: { code: 'PLAN_LIMIT_SEATS' } })
+
+      const pipe = await call<{ id: string; stages: Array<{ id: string }> }>(
+        'POST',
+        at('/records/pipelines'),
+        { name: 'Free', stages: [{ name: 'Новая', position: 0 }] },
+        free.accessToken,
+      )
+      const deal = (name: string) =>
+        call(
+          'POST',
+          at('/records/deals'),
+          { name, pipelineId: pipe.body.id, stageId: pipe.body.stages[0]!.id },
+          free.accessToken,
+        )
+      for (let index = 0; index < 100; index += 1)
+        expect((await deal(`Сделка ${index}`)).status).toBe(201)
+      const over = await deal('Сто первая')
+      expect(over.status).toBe(409)
+      expect(over.body).toMatchObject({ error: { code: 'PLAN_LIMIT_OPEN_DEALS' } })
+    }, 240_000)
   },
 )

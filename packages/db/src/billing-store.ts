@@ -10,6 +10,8 @@ import {
   OPERATOR_UNLIMITED,
   PLAN_CODES,
   planConnectionLimit,
+  AERA2_CATALOG,
+  AERA2_PLAN_TERMS,
   proratedAddonMinor,
   type BillingCurrency,
   type BillingPeriod,
@@ -1132,6 +1134,10 @@ export class DrizzleBillingStore {
             .update(workspaces)
             .set({
               maxBusinessConnections,
+              // AERA 2.0 plans include their seats; the 2026-10 list keeps the workspace's own.
+              ...(planPrice.catalogVersion === AERA2_CATALOG
+                ? { maxUsers: AERA2_PLAN_TERMS[plan.code as PlanCode].seats }
+                : {}),
               expectedBusinessSources:
                 workspace.expectedBusinessSources === null
                   ? null

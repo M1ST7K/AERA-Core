@@ -6,6 +6,7 @@ import {
   NATIVE_IMPORT_FIELDS,
   NATIVE_ORIGINS,
   NativeRecordFailure,
+  type NativeRecordLimits,
   nativeBulkAction,
   normalizePhone,
   workspaceRoleHasPermission,
@@ -60,6 +61,8 @@ export type NativeRecordRoutesDeps = {
   store: TeamTenantStore
   records: NativeRecordsStore
   now?: () => Date
+  /** The plan's record limits (AERA 2.0 list), or null when none apply. */
+  recordLimits?: (workspaceId: string, at: Date) => Promise<NativeRecordLimits | null>
   /** Starts deal workflows after a person or an integration changes a deal. */
   dealEvents?: () => ((workspaceId: string, event: DealAutomationEvent) => Promise<unknown>) | null
   /** «Неразобранное»: letters and calls from people who are not clients yet. */
@@ -229,7 +232,11 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     const members = (await repo.listTeamMemberships())
       .filter((item) => item.status === 'active')
       .map((item) => item.userId)
-    return { actorId, workspaceId, role: membership.role as WorkspaceRole, members }
+    const limits =
+      permission !== 'records.read' && deps.recordLimits
+        ? await deps.recordLimits(workspaceId, now())
+        : null
+    return { actorId, workspaceId, role: membership.role as WorkspaceRole, members, limits }
   }
 
   const run = async (
@@ -272,6 +279,7 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
         .digest('hex'),
       activeMemberIds: access.members,
       allocateId: (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`,
+      limits: access.limits,
     }
   }
 
@@ -1062,6 +1070,8 @@ function httpFailure(error: NativeRecordFailure): HttpError {
     return new HttpError(409, 'VERSION_CONFLICT', 'records.versionConflict')
   }
   if (error.kind === 'conflict') return new HttpError(409, error.code, 'records.conflict')
+  if (error.kind === 'limit')
+    return new HttpError(409, error.code, 'errors.limitReached', error.fields)
   return new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', error.fields)
 }
 

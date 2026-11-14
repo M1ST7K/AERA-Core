@@ -866,6 +866,10 @@ export async function bootstrapProductionApi(
     store,
     records: nativeRecords,
     now,
+    recordLimits: async (workspaceId, at) => {
+      const terms = await aiRequests.planTerms(workspaceId, at)
+      return terms ? { contacts: terms.contacts, openDeals: terms.openDeals } : null
+    },
     dealEvents: () => dealEvents,
     unsorted: { mail: new DrizzleMailStore(pg.db), findContact: crmContactFinder(pg.db) },
   })
@@ -874,6 +878,10 @@ export async function bootstrapProductionApi(
     store,
     profiles,
     now,
+    seatCap: async (workspaceId, at) => {
+      const terms = await aiRequests.planTerms(workspaceId, at)
+      return terms?.plan === 'FREE' ? terms.seats : null
+    },
     ...(inviteTransport
       ? {
           invites: {

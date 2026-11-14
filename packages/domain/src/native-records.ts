@@ -55,7 +55,7 @@ const MAX_MINOR = 9_000_000_000_000_000
 
 export class NativeRecordFailure extends Error {
   constructor(
-    readonly kind: 'validation' | 'not_found' | 'conflict' | 'unconfirmed',
+    readonly kind: 'validation' | 'not_found' | 'conflict' | 'unconfirmed' | 'limit',
     readonly code: string,
     readonly fields: Record<string, string> = {},
   ) {
@@ -431,6 +431,43 @@ export type NativeCommandContext = {
   bodyHash: string
   activeMemberIds: readonly string[]
   allocateId: (prefix: string) => string
+  /**
+   * The plan's record limits (AERA 2.0 list only). A change may not push contacts + companies or
+   * open deals over them; records already over a limit stay readable and editable.
+   */
+  limits?: NativeRecordLimits | null
+}
+
+export type NativeRecordLimits = { contacts: number; openDeals: number }
+
+/** Live contacts + companies and open (not won, not lost) deals. */
+export function nativeRecordCounts(state: NativeRecordsState): {
+  contacts: number
+  openDeals: number
+} {
+  const live = (row: { archived: boolean; deletedAt: string | null }) =>
+    !row.archived && row.deletedAt === null
+  const closed = new Set(
+    state.stages.filter((stage) => stage.kind === 'won' || stage.kind === 'lost').map((s) => s.id),
+  )
+  return {
+    contacts: state.contacts.filter(live).length + state.companies.filter(live).length,
+    openDeals: state.deals.filter((deal) => live(deal) && !closed.has(deal.stageId)).length,
+  }
+}
+
+function checkLimits(
+  before: NativeRecordsState,
+  after: NativeRecordsState,
+  limits: NativeRecordLimits | null | undefined,
+) {
+  if (!limits) return
+  const was = nativeRecordCounts(before)
+  const now = nativeRecordCounts(after)
+  if (now.contacts > limits.contacts && now.contacts > was.contacts)
+    fail('limit', 'PLAN_LIMIT_CONTACTS', { limit: String(limits.contacts) })
+  if (now.openDeals > limits.openDeals && now.openDeals > was.openDeals)
+    fail('limit', 'PLAN_LIMIT_OPEN_DEALS', { limit: String(limits.openDeals) })
 }
 
 export type NativeRecordsResult =
@@ -504,6 +541,7 @@ export function reduceNativeRecords(
   if (replay) return { state: input, result: replay }
   const state = clone(input)
   const result = dispatch(state, command, ctx)
+  checkLimits(input, state, ctx.limits)
   // A dry run reports what would happen; the state it worked on is thrown away.
   if (command.type === 'import' && command.dryRun) return { state: input, result }
   remember(state, ctx, result)
