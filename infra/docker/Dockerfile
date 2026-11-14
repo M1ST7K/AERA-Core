@@ -10,13 +10,17 @@ RUN mkdir -p "$COREPACK_HOME" \
     && corepack prepare pnpm@10.33.3 --activate
 
 WORKDIR /app
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
-COPY packages ./packages
-COPY apps/api ./apps/api
-COPY apps/worker ./apps/worker
+# Deployment checkout may use owner-only umask (0600). Docker COPY preserves
+# mode bits, so root-owned sources would be unreadable after USER node.
+# Explicit ownership keeps private checkout permissions while allowing the
+# unprivileged runtime/migration process to read its application code.
+COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY --chown=node:node packages ./packages
+COPY --chown=node:node apps/api ./apps/api
+COPY --chown=node:node apps/worker ./apps/worker
 # Public Russian Trusted root CA, verified against the official government certificate.
 # Only the API service enables this additional Node.js trust anchor for MAX.
-COPY infra/certs/russian_trusted_root_ca.pem /opt/aera/certs/russian_trusted_root_ca.pem
+COPY --chown=node:node infra/certs/russian_trusted_root_ca.pem /opt/aera/certs/russian_trusted_root_ca.pem
 
 RUN pnpm install --prod --frozen-lockfile --filter @aera/api... --filter @aera/worker...
 
