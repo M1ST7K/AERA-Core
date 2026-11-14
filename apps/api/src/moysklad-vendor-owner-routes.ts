@@ -16,6 +16,7 @@ import { bearer, HttpError, jsonObject, type Env } from './http'
 import { RateLimiter } from './rate-limit'
 import {
   moyskladAdminFromUserContext,
+  isMoyskladSdkToken,
   type MoyskladVendorAdminContext,
 } from './moysklad-vendor-context'
 import {
@@ -79,7 +80,7 @@ export function registerMoyskladVendorOwnerRoutes(
       throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const body = await jsonObject(c)
     const sdkToken = body['token']
-    if (typeof sdkToken !== 'string' || sdkToken.length > MAX_SDK_TOKEN)
+    if (!isMoyskladSdkToken(sdkToken))
       throw new HttpError(400, 'VENDOR_CONTEXT_INVALID', 'errors.invalidBody')
     let admin: MoyskladVendorAdminContext
     try {
