@@ -74,7 +74,9 @@ export function registerMoyskladVendorIngress(
     const reqId = officialReqId ?? normalizedReqId
     const type = c.req.header('content-type')
     if (!type || !CONTENT_TYPE.test(type)) return error(400, 'VENDOR_CONTENT_TYPE_INVALID')
-    if (reqId !== undefined && !REQUEST_ID.test(reqId))
+    // Official Vendor API always supplies an ID; without it we cannot safely
+    // acknowledge an HTTP retry after an upstream response is lost.
+    if (!reqId || !REQUEST_ID.test(reqId))
       return error(400, 'VENDOR_REQUEST_ID_INVALID')
 
     // bodyLimit guards streams; reject claimed-size violations before materialization.
