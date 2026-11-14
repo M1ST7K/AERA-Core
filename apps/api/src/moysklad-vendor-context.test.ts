@@ -4,6 +4,7 @@ import {
   MOYSKLAD_VENDOR_USER_CONTEXT_URL,
   moyskladVendorServiceJwt,
   moyskladAdminFromUserContext,
+  isMoyskladSdkToken,
 } from './moysklad-vendor-context'
 
 const config = {
@@ -21,6 +22,21 @@ const json = (body: unknown, status = 200) =>
   })
 
 describe('MoySklad Vendor official admin SDK context', () => {
+  it('accepts provider-owned opaque token alphabets but rejects control characters', async () => {
+    const opaque = 'opaque.token+issued/by=zeus:12345'
+    expect(isMoyskladSdkToken(opaque)).toBe(true)
+    expect(isMoyskladSdkToken('short')).toBe(false)
+    expect(isMoyskladSdkToken('valid-secret\n')).toBe(false)
+    expect(isMoyskladSdkToken('x'.repeat(4097))).toBe(false)
+    const fetched = vi.fn<typeof fetch>(async (_url, init) => {
+      expect(JSON.parse(String(init?.body))).toEqual({ token: opaque })
+      return json(approved)
+    })
+    expect(await moyskladAdminFromUserContext(opaque, config, fetched, now))
+      .toMatchObject({ accountId, role: 'admin' })
+    expect(fetched).toHaveBeenCalledOnce()
+  })
+
   it('signs provider service JWT with appUid, 300s expiry, random per-request JTI', () => {
     const jwt1 = moyskladVendorServiceJwt(config, now)
     const jwt2 = moyskladVendorServiceJwt(config, now)
