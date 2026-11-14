@@ -172,7 +172,7 @@ function sameSecret(a: string, b: string): boolean {
  * Official installation attestation:
  * https://apidocs.bitrix24.ru/settings/app-installation/mass-market-apps/installation-callback.html
  * Existing application_token equality is sufficient; a missing or CHANGED token
- * (e.g. reinstall/update) requires an app.info request to the *fixed* OAuth server.
+ * (e.g. reinstall/update) requires app.info on the verified Bitrix24 portal.
  * NEVER call an auth/client_endpoint supplied by the callback.
  *
  * The caller must derive expectedClientId from its own protected server config and
@@ -199,7 +199,7 @@ export async function attestBitrixInstall(
 
   let verified = false
   try {
-    const response = await verifier(new Request('https://oauth.bitrix24.tech/rest/app.info', {
+    const response = await verifier(new Request(`https://${input.portal}/rest/app.info`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
       body: new URLSearchParams({ auth: input.installerAccessToken }).toString(),
@@ -210,7 +210,7 @@ export async function attestBitrixInstall(
       const raw: unknown = await response.json()
       // Official app.info returns { result: { CODE, INSTALLED, STATUS, ... } }.
       // It does not return { client_id, install: { installed, member_id } }.
-      // The installer token is validated by Bitrix at the fixed OAuth origin.
+      // The installer token is validated by Bitrix at the allowlisted portal origin.
       const result = object(object(raw)?.['result'])
       verified =
         result?.['CODE'] === expectedClientId &&
