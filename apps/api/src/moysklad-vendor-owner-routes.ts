@@ -19,10 +19,7 @@ import {
   isMoyskladSdkToken,
   type MoyskladVendorAdminContext,
 } from './moysklad-vendor-context'
-import {
-  probeMoyskladVendorRead,
-  type MoyskladVendorReadError,
-} from './moysklad-vendor-first-read'
+import { probeMoyskladVendorRead } from './moysklad-vendor-first-read'
 import type { MoyskladVendorConfig } from './moysklad-vendor-auth'
 
 const TICKET = /^[A-Za-z0-9_-]{43}$/
@@ -173,7 +170,7 @@ export function registerMoyskladVendorOwnerRoutes(
         kind: 'business',
         displayName: 'МойСклад',
         accountDescriptor: 'МойСклад · официальное приложение',
-        category: 'ecommerce',
+        category: 'erp',
         sourceIdentity: identity,
         credentials: { token: claim.accessToken },
         actorId: userId,
