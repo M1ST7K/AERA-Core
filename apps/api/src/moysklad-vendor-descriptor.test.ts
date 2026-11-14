@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 // XSD and app publication are separate external acceptance gates. These tests
 // prevent accidental descriptor drift within the Core/Website integration.
 const xml = readFileSync(
-  new URL('../../docs/integrations/moysklad-vendor-descriptor.xml', import.meta.url),
+  new URL('../../../docs/integrations/moysklad-vendor-descriptor.xml', import.meta.url),
   'utf8',
 )
 
