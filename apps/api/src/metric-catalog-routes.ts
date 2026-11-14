@@ -61,6 +61,8 @@ export type MetricWidget = {
   days?: (typeof WIDGET_DAYS)[number]
   /** Goal for the period in the metric's unit (money in minor units); absent = no goal. */
   goal?: number
+  /** CRM numbers only: shown split by owner, pipeline, stage, month or lost reason. */
+  by?: BreakdownDimension
 }
 
 export type MetricBoard = {
@@ -113,7 +115,7 @@ export function parseWidgets(value: unknown): MetricWidget[] {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid(field)
     const widget = raw as Record<string, unknown>
     for (const key of Object.keys(widget))
-      if (!['id', 'metricId', 'size', 'view', 'days', 'goal'].includes(key))
+      if (!['id', 'metricId', 'size', 'view', 'days', 'goal', 'by'].includes(key))
         invalid(field, 'UNSUPPORTED')
     const id = widget['id']
     const metricId = widget['metricId']
@@ -139,6 +141,14 @@ export function parseWidgets(value: unknown): MetricWidget[] {
       (typeof goal !== 'number' || !Number.isFinite(goal) || goal <= 0 || goal > MAX_GOAL)
     )
       invalid(`${field}.goal`)
+    const by = widget['by']
+    if (
+      by !== undefined &&
+      (typeof by !== 'string' ||
+        !(BREAKDOWN_DIMENSIONS as readonly string[]).includes(by) ||
+        !metricId.startsWith('crm.'))
+    )
+      invalid(`${field}.by`)
     return {
       id,
       metricId,
@@ -146,6 +156,7 @@ export function parseWidgets(value: unknown): MetricWidget[] {
       view: view as MetricWidget['view'],
       ...(days !== undefined ? { days: days as NonNullable<MetricWidget['days']> } : {}),
       ...(goal !== undefined ? { goal: goal as number } : {}),
+      ...(by !== undefined ? { by: by as BreakdownDimension } : {}),
     }
   })
 }

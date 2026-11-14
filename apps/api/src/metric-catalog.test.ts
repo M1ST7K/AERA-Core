@@ -489,4 +489,29 @@ describe('CRM report grouping', () => {
     })
     expect(bad.status).toBe(400)
   })
+
+  it('keeps a grouping on CRM widgets only', async () => {
+    const home = (await (await get(`${base}/metric-boards/home`)).json()) as {
+      personal: { version: number } | null
+    }
+    const version = home.personal?.version ?? 0
+    const ok = await send(`${base}/metric-boards/home/personal`, 'PUT', {
+      version,
+      widgets: [{ id: 'w_rank', metricId: 'crm.won_amount', size: 'w', view: 'bar', by: 'owner' }],
+    })
+    expect(ok.status).toBe(200)
+    expect(
+      ((await ok.json()) as { board: { widgets: Array<{ by?: string }> } }).board.widgets[0]!.by,
+    ).toBe('owner')
+    for (const widget of [
+      { id: 'w1', metricId: 'a.verified_paid_revenue', size: 'm', view: 'bar', by: 'owner' },
+      { id: 'w2', metricId: 'crm.won_amount', size: 'm', view: 'bar', by: 'planet' },
+    ]) {
+      const res = await send(`${base}/metric-boards/home/personal`, 'PUT', {
+        version: version + 1,
+        widgets: [widget],
+      })
+      expect(res.status).toBe(400)
+    }
+  })
 })
