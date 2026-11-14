@@ -208,12 +208,13 @@ export async function attestBitrixInstall(
     }))
     if (response.status === 200 && Number(response.headers.get('content-length') ?? '0') <= 32_768) {
       const raw: unknown = await response.json()
+      // Official app.info returns { result: { CODE, INSTALLED, STATUS, ... } }.
+      // It does not return { client_id, install: { installed, member_id } }.
+      // The installer token is validated by Bitrix at the fixed OAuth origin.
       const result = object(object(raw)?.['result'])
-      const install = object(result?.['install'])
       verified =
-        result?.['client_id'] === expectedClientId &&
-        install?.['installed'] === true &&
-        install?.['member_id'] === input.memberId
+        result?.['CODE'] === expectedClientId &&
+        result?.['INSTALLED'] === true
     }
   } catch {
     // No exception payload, tokens or app identifiers in logs.
