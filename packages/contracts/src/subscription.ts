@@ -26,6 +26,8 @@ export type WorkspaceSubscriptionDto = {
       amountMinor: number
       currency: 'RUB' | 'USD'
       billingPeriod: BillingPeriod
+      /** Price list the plan was bought from; terms (credits, sources, seats) follow it. */
+      catalogVersion?: '2026-10' | '2026-11'
     } | null
     integrationSlotQuantity: number
     aiRequestPackQuantity: number

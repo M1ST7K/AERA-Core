@@ -58,6 +58,8 @@ export type SubscriptionOverviewState = {
     amountMinor: number
     currency: 'RUB' | 'USD'
     billingPeriod: BillingPeriod
+    /** Price list the plan was bought from; terms (credits, sources, seats) follow it. */
+    catalogVersion?: '2026-10' | '2026-11'
   } | null
   integrationSlotQuantity: number
   aiRequestPackQuantity: number
@@ -116,6 +118,7 @@ export class DrizzleBillingReader implements BillingReader {
         baseAmountMinor: basePlanPrices.amountMinor,
         baseCurrency: basePlanPrices.currency,
         baseBillingPeriod: basePlanPrices.billingPeriod,
+        baseCatalogVersion: basePlanPrices.catalogVersion,
         slotQuantity: slotItems.quantity,
         aiPackQuantity: aiPackItems.quantity,
       })
@@ -170,6 +173,7 @@ export class DrizzleBillingReader implements BillingReader {
             amountMinor: baseAmountMinor,
             currency: baseCurrency,
             billingPeriod: baseBillingPeriod,
+            ...(row.baseCatalogVersion ? { catalogVersion: row.baseCatalogVersion } : {}),
           }
         : null
     if (
