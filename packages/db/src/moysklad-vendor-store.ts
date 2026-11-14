@@ -257,6 +257,8 @@ export class DrizzleMoyskladVendorStore {
         .limit(1).for('update')
       if (!install || !install.tokenCiphertext)
         throw new Error('MOYSKLAD_VENDOR_TICKET_UNAVAILABLE')
+      if (install.phase === 'ACTIVE')
+        throw new Error('MOYSKLAD_VENDOR_ALREADY_CONNECTED')
       // A process may die after creating a source but before finalizing the
       // global owner claim. An expired CLAIMING lease must not permanently
       // block this account or leave an orphan source holding its Vendor token.
@@ -409,10 +411,40 @@ export class DrizzleMoyskladVendorStore {
   async abortOwnerClaim(
     claim: Readonly<{ appId: string; accountId: string; workspaceId: string; claimExpiresAt: string }>,
     now = new Date(),
+    /** Exact candidate source created by this claim; never revoke an unrelated connection. */
+    createdConnectionId?: string,
   ) {
     await this.db.transaction(async (tx) => {
       const lockKey = `aera:moysklad:vendor:${claim.appId}:${claim.accountId}`
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lockKey}))`)
+      const [install] = await tx.select().from(moyskladVendorInstallations)
+        .where(and(
+          eq(moyskladVendorInstallations.appId, claim.appId),
+          eq(moyskladVendorInstallations.accountId, claim.accountId),
+        )).limit(1).for('update')
+      // A concurrent signed uninstall/suspend/reinstall must not be undone.
+      if (!install || install.phase !== 'CLAIMING' ||
+          install.workspaceId !== claim.workspaceId ||
+          install.claimExpiresAt !== claim.claimExpiresAt) return
+      if (createdConnectionId) {
+        // Compensate in the SAME PostgreSQL transaction as lease rollback, even
+        // if the API runtime's best-effort removeConnection threw.
+        const [candidate] = await tx.select({ id: connections.id }).from(connections)
+          .where(and(eq(connections.id, createdConnectionId),
+            eq(connections.workspaceId, claim.workspaceId),
+            eq(connections.providerKey, 'rest-api'),
+            eq(connections.sourceIdentity, 'rest-api:account:moysklad:' + claim.accountId)))
+          .limit(1)
+        if (candidate) {
+          await tx.update(connections).set({
+            status: 'disconnected', lastErrorCode: 'MOYSKLAD_VENDOR_CLAIM_ABORTED',
+          }).where(eq(connections.id, createdConnectionId))
+          await tx.delete(connectorCredentials).where(and(
+            eq(connectorCredentials.connectionId, createdConnectionId),
+            eq(connectorCredentials.workspaceId, claim.workspaceId),
+          ))
+        }
+      }
       await tx.update(moyskladVendorInstallations).set({
         phase: 'PENDING_OWNER_CLAIM',
         workspaceId: null,
