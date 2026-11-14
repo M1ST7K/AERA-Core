@@ -8,14 +8,15 @@ export type CatalogActivationResult = {
   activeFrom: string
   planPricesAdded: number
   aiPackPricesAdded: number
-  /** RUB 2026-10 rows closed at `activeFrom`; their subscriptions keep their price and terms. */
+  /** RUB 2026-10 plan rows closed at `activeFrom`; their subscriptions keep price and terms. */
   legacyRowsClosed: number
 }
 
 /**
  * Start selling AERA 2.0 from `activeFrom`: adds the 2026-11 RUB rows and closes the 2026-10 RUB
- * rows at the same moment, so new checkouts get the new list and existing subscriptions keep the
- * price row and terms they were bought on. USD stays on its current list. Running it twice is safe.
+ * plan rows at the same moment, so new checkouts get the new list and existing subscriptions keep
+ * the price row and terms they were bought on. Packs follow the plan's list, so 2026-10 packs stay
+ * on sale for 2026-10 subscribers. USD stays on its current list. Running it twice is safe.
  * This is never run by a deploy: new public prices need the owner's explicit decision.
  */
 export async function activateAera2Catalog(
@@ -45,19 +46,6 @@ export async function activateAera2Catalog(
         ),
       )
       .returning({ id: planPrices.id })
-    const closedPacks = await tx
-      .update(aiRequestPackPrices)
-      .set({ activeUntil: rows.planPrices[0]!.activeFrom })
-      .where(
-        and(
-          eq(aiRequestPackPrices.currency, 'RUB'),
-          eq(aiRequestPackPrices.catalogVersion, '2026-10'),
-          isNull(aiRequestPackPrices.activeUntil),
-          lt(aiRequestPackPrices.activeFrom, rows.planPrices[0]!.activeFrom),
-        ),
-      )
-      .returning({ id: aiRequestPackPrices.id })
-
     const addedPlans = await tx
       .insert(planPrices)
       .values(
@@ -82,7 +70,7 @@ export async function activateAera2Catalog(
       activeFrom: rows.planPrices[0]!.activeFrom,
       planPricesAdded: addedPlans.length,
       aiPackPricesAdded: addedPacks.length,
-      legacyRowsClosed: closedPlans.length + closedPacks.length,
+      legacyRowsClosed: closedPlans.length,
     }
   })
 }

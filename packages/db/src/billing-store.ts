@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import {
   addonsWithinPlan,
-  AI_REQUEST_PACK_SIZE,
   assertSubscriptionTransition,
   isAddonQuantity,
   isBillingCurrency,
@@ -12,6 +11,7 @@ import {
   planConnectionLimit,
   AERA2_CATALOG,
   AERA2_PLAN_TERMS,
+  defaultAiPackUnit,
   proratedAddonMinor,
   type BillingCurrency,
   type BillingPeriod,
@@ -78,6 +78,8 @@ export type BillingCheckoutSelection = {
   integrationSlotQuantity: number
   /** Extra historical +500 AI request packs; omitted means none. New Revenue Control checkout does not sell them. */
   aiRequestPackQuantity?: number
+  /** Credits in each pack (AERA 2.0: 500, 2 000 or 5 000); the list's smallest when omitted. */
+  aiPackUnit?: number
   /** MONTH when omitted; YEAR buys 12 months at once at the yearly price. */
   billingPeriod?: BillingPeriod
   /** Explicit for new checkout paths. Omitted only for backward-compatible historical YooKassa callers. */
@@ -93,6 +95,8 @@ export type BillingCheckoutContext = {
   subscription: Subscription
   billingPeriod: BillingPeriod
   planCode: PlanCode
+  /** Credits in each AI pack of this checkout, when it has packs and the size is known. */
+  aiPackUnit?: number
 }
 
 export type BillingAddonSelection = {
@@ -101,6 +105,8 @@ export type BillingAddonSelection = {
   integrationSlotQuantity: number
   /** Extra AI request packs to add on top of what the paid period already has. */
   aiRequestPackQuantity: number
+  /** Credits in each pack; the size the subscription already has, else the list's smallest. */
+  aiPackUnit?: number
   provider: PersistedPaymentProvider
   currency: BillingCurrency
   idempotencyKey: string
@@ -277,14 +283,15 @@ export class DrizzleBillingStore {
     if (!input.idempotencyKey || input.idempotencyKey.length > 128)
       throw new Error('idempotencyKey must be 1-128 characters')
 
-    const fingerprint = checkoutFingerprint(
-      input.planCode,
-      input.integrationSlotQuantity,
-      aiRequestPackQuantity,
-      period,
-      provider,
-      currency,
-    )
+    const fingerprint =
+      checkoutFingerprint(
+        input.planCode,
+        input.integrationSlotQuantity,
+        aiRequestPackQuantity,
+        period,
+        provider,
+        currency,
+      ) + (input.aiPackUnit === undefined ? '' : `:unit${input.aiPackUnit}`)
     await this.releaseStaleCheckouts(input.workspaceId, input.at)
     const [existing] = await this.db
       .select()
@@ -351,7 +358,11 @@ export class DrizzleBillingStore {
         .from(aiRequestPackPrices)
         .where(
           and(
-            eq(aiRequestPackPrices.unitRequests, AI_REQUEST_PACK_SIZE),
+            eq(
+              aiRequestPackPrices.unitRequests,
+              input.aiPackUnit ?? defaultAiPackUnit(planPrice.catalogVersion),
+            ),
+            eq(aiRequestPackPrices.catalogVersion, planPrice.catalogVersion),
             eq(aiRequestPackPrices.currency, currency),
             eq(aiRequestPackPrices.billingPeriod, period),
             lte(aiRequestPackPrices.activeFrom, at),
@@ -399,6 +410,7 @@ export class DrizzleBillingStore {
         subscription,
         planCode: input.planCode,
         billingPeriod: planPrice.billingPeriod,
+        ...(aiPackPrice ? { aiPackUnit: aiPackPrice.unitRequests } : {}),
       }
     } catch (error) {
       const [raced] = await this.db
@@ -476,7 +488,7 @@ export class DrizzleBillingStore {
     )
       throw new Error(`Add-ons exceed what plan ${planCode} allows`)
 
-    const fingerprint = `ADDON:${planCode}:${input.integrationSlotQuantity}:ai${input.aiRequestPackQuantity}:${period}:${input.provider}:${input.currency}:${subscription.currentPeriodEnd}`
+    const fingerprint = `ADDON:${planCode}:${input.integrationSlotQuantity}:ai${input.aiRequestPackQuantity}:${period}:${input.provider}:${input.currency}:${subscription.currentPeriodEnd}${input.aiPackUnit === undefined ? '' : `:unit${input.aiPackUnit}`}`
     await this.releaseStaleCheckouts(input.workspaceId, input.at)
     const [existing] = await this.db
       .select()
@@ -518,12 +530,25 @@ export class DrizzleBillingStore {
     }
     let aiPackPrice: typeof aiRequestPackPrices.$inferSelect | undefined
     if (input.aiRequestPackQuantity > 0) {
+      let unit = input.aiPackUnit
+      if (unit === undefined && aiItem?.aiRequestPackPriceId) {
+        const [held] = await this.db
+          .select({ unitRequests: aiRequestPackPrices.unitRequests })
+          .from(aiRequestPackPrices)
+          .where(eq(aiRequestPackPrices.id, aiItem.aiRequestPackPriceId))
+          .limit(1)
+        unit = held?.unitRequests
+      }
       const rows = await this.db
         .select()
         .from(aiRequestPackPrices)
         .where(
           and(
-            eq(aiRequestPackPrices.unitRequests, AI_REQUEST_PACK_SIZE),
+            eq(
+              aiRequestPackPrices.unitRequests,
+              unit ?? defaultAiPackUnit(planRow.price.catalogVersion),
+            ),
+            eq(aiRequestPackPrices.catalogVersion, planRow.price.catalogVersion),
             eq(aiRequestPackPrices.currency, input.currency),
             eq(aiRequestPackPrices.billingPeriod, period),
             lte(aiRequestPackPrices.activeFrom, at),
@@ -579,7 +604,13 @@ export class DrizzleBillingStore {
           updatedAt: at,
         })
         .returning()
-      return { checkout: checkoutDto(created!), subscription, planCode, billingPeriod: period }
+      return {
+        checkout: checkoutDto(created!),
+        subscription,
+        planCode,
+        billingPeriod: period,
+        ...(aiPackPrice ? { aiPackUnit: aiPackPrice.unitRequests } : {}),
+      }
     } catch (error) {
       const open = await this.openCheckoutRow(input.workspaceId)
       if (open && resumable(open, fingerprint))

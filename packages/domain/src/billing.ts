@@ -773,10 +773,15 @@ export type CatalogPriceRows = {
     unitRequests: number
     currency: 'RUB'
     amountMinor: number
-    billingPeriod: 'MONTH'
+    billingPeriod: BillingPeriod
     activeFrom: string
     catalogVersion: CatalogVersion
   }>
+}
+
+/** Pack size sold when the buyer does not name one: 1 000 on 2026-10, 500 on AERA 2.0. */
+export function defaultAiPackUnit(catalog: CatalogVersion): number {
+  return catalog === AERA2_CATALOG ? AERA2_CREDIT_PACKS[0].credits : AI_REQUEST_PACK_SIZE
 }
 
 /**
@@ -799,15 +804,18 @@ export function aera2CatalogPriceRows(activeFrom: string): CatalogPriceRows {
       catalogVersion: AERA2_CATALOG,
     })),
   )
-  const aiPackPrices = AERA2_CREDIT_PACKS.map((pack) => ({
-    id: `ai_credit_pack_${pack.credits}_month_rub_${stamp}`,
-    unitRequests: pack.credits,
-    currency: 'RUB' as const,
-    amountMinor: pack.amountMinor,
-    billingPeriod: 'MONTH' as const,
-    activeFrom,
-    catalogVersion: AERA2_CATALOG,
-  }))
+  // A yearly plan pays for its packs for twelve months at once, without a discount.
+  const aiPackPrices = AERA2_CREDIT_PACKS.flatMap((pack) =>
+    BILLING_PERIODS.map((period) => ({
+      id: `ai_credit_pack_${pack.credits}_${period.toLowerCase()}_rub_${stamp}`,
+      unitRequests: pack.credits,
+      currency: 'RUB' as const,
+      amountMinor: period === 'MONTH' ? pack.amountMinor : pack.amountMinor * 12,
+      billingPeriod: period,
+      activeFrom,
+      catalogVersion: AERA2_CATALOG,
+    })),
+  )
   return { planPrices, aiPackPrices }
 }
 

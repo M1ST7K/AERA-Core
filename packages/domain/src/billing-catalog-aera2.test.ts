@@ -53,10 +53,15 @@ describe('AERA 2.0 price list', () => {
     expect(
       rows.planPrices.find((row) => row.planCode === 'START' && row.billingPeriod === 'MONTH'),
     ).toMatchObject({ amountMinor: 149_000, id: 'price_start_month_rub_2026_12_01' })
-    expect(rows.aiPackPrices.map((row) => [row.unitRequests, row.amountMinor])).toEqual([
-      [500, 99_000],
-      [2_000, 299_000],
-      [5_000, 699_000],
+    expect(
+      rows.aiPackPrices.map((row) => [row.unitRequests, row.billingPeriod, row.amountMinor]),
+    ).toEqual([
+      [500, 'MONTH', 99_000],
+      [500, 'YEAR', 1_188_000],
+      [2_000, 'MONTH', 299_000],
+      [2_000, 'YEAR', 3_588_000],
+      [5_000, 'MONTH', 699_000],
+      [5_000, 'YEAR', 8_388_000],
     ])
   })
 })
