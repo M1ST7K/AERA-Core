@@ -783,22 +783,91 @@ function leadFrom(row: LeadDb): LeadRow {
   }
 }
 
+/**
+ * Keeps lock waiters off the connection pool. A locked section holds one pooled connection for its
+ * transaction and its body reads and writes deals through the CRM store, which takes a second one.
+ * Without this gate, events for one workspace each grab a connection just to wait on the advisory
+ * lock, and the holder can then never get the second connection it needs: the API stops. Here a
+ * waiter queues in memory per workspace, and at most `limit` sections hold a connection at once,
+ * which leaves the rest of the pool to their bodies and to ordinary requests.
+ */
+export class AutomationLockGate {
+  private readonly tails = new Map<string, Promise<void>>()
+  private readonly waiting: Array<() => void> = []
+  private active = 0
+
+  constructor(private readonly limit = 4) {}
+
+  /** True while a section of this workspace runs or waits in this process. */
+  busy(workspaceId: string) {
+    return this.tails.has(workspaceId)
+  }
+
+  async run<T>(workspaceId: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.tails.get(workspaceId) ?? Promise.resolve()
+    let release!: () => void
+    const mine = new Promise<void>((resolve) => (release = resolve))
+    const tail = previous.then(() => mine)
+    this.tails.set(workspaceId, tail)
+    try {
+      await previous
+      await this.acquire()
+      try {
+        return await fn()
+      } finally {
+        this.active -= 1
+        this.waiting.shift()?.()
+      }
+    } finally {
+      release()
+      if (this.tails.get(workspaceId) === tail) this.tails.delete(workspaceId)
+    }
+  }
+
+  private acquire() {
+    if (this.active < this.limit) {
+      this.active += 1
+      return Promise.resolve()
+    }
+    return new Promise<void>((resolve) =>
+      this.waiting.push(() => {
+        this.active += 1
+        resolve()
+      }),
+    )
+  }
+}
+
 export class DrizzleAutomationRepository implements AutomationRepository {
   private readonly tx = new AsyncLocalStorage<AeraDatabase>()
+  private readonly held = new AsyncLocalStorage<string>()
 
-  constructor(private readonly db: AeraDatabase) {}
+  constructor(
+    private readonly db: AeraDatabase,
+    private readonly gate = new AutomationLockGate(),
+  ) {}
 
   private orm() {
     return this.tx.getStore() ?? this.db
   }
 
   async lock<T>(workspaceId: string, fn: () => Promise<T>): Promise<T> {
-    return this.db.transaction(async (transaction) => {
-      await transaction.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`)
-      return this.tx.run(transaction as unknown as AeraDatabase, fn)
-    })
+    // Already inside a locked section of this call chain: the advisory lock is held, reuse it.
+    if (this.held.getStore() === workspaceId) return fn()
+    return this.gate.run(workspaceId, () =>
+      this.db.transaction(async (transaction) => {
+        await transaction.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`)
+        return this.held.run(workspaceId, () =>
+          this.tx.run(transaction as unknown as AeraDatabase, fn),
+        )
+      }),
+    )
   }
   async tryLock<T>(workspaceId: string, fn: () => Promise<T>) {
+    if (this.gate.busy(workspaceId)) return { acquired: false as const }
+    return this.gate.run(workspaceId, () => this.tryLockOnce(workspaceId, fn))
+  }
+  private async tryLockOnce<T>(workspaceId: string, fn: () => Promise<T>) {
     return this.db.transaction(async (transaction) => {
       const result = await transaction.execute(
         sql`select pg_try_advisory_xact_lock(hashtext(${workspaceId})) as locked`,
@@ -809,7 +878,9 @@ export class DrizzleAutomationRepository implements AutomationRepository {
       if (rows[0]?.locked !== true) return { acquired: false as const }
       return {
         acquired: true as const,
-        value: await this.tx.run(transaction as unknown as AeraDatabase, fn),
+        value: await this.held.run(workspaceId, () =>
+          this.tx.run(transaction as unknown as AeraDatabase, fn),
+        ),
       }
     })
   }

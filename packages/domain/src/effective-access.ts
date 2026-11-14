@@ -39,6 +39,8 @@ export type SubscriptionAccessState = {
   /** Registration trial instants. Absent on demo/legacy workspaces without a calendar grant. */
   trialStartedAt?: string | null
   trialEndsAt?: string | null
+  /** AERA 2.0 is on sale: an ended registration trial continues on the permanent Free plan. */
+  aera2OnSale?: boolean
 }
 
 /** Read-only billing authority. It intentionally exposes no provider/payment identifiers or writes. */
@@ -137,6 +139,7 @@ export function resolveEffectiveAccess(input: EffectiveAccessInput): EffectiveAc
         subscriptionStatus: 'TRIALING',
       }
     }
+    if (subscription?.aera2OnSale) return freeAccess(status)
     return {
       mode: 'BLOCKED',
       reason: 'TRIAL_EXPIRED',

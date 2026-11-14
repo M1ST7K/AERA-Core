@@ -30,15 +30,18 @@ let pg: { db: PgliteDb; close: () => Promise<void> }
 let spend: DrizzleAiSpendStore
 let calls: CallAnalysisStore
 
-/** A quota with a fixed limit that counts what was taken. */
+/** A quota with a fixed limit that counts the credits taken, once per key, like the real meter. */
 function meter(limit: number, used = 0) {
-  const state = { used }
+  const state = { used, keys: new Set<string>() }
   const usage = (): AiRequestUsage => aiRequestUsage({ limit, used: state.used, ...PERIOD })
   const quota: AiRequestMeter = {
     getUsage: async () => usage(),
-    consume: async () => {
-      if (state.used >= limit) return { allowed: false, usage: usage() }
-      state.used += 1
+    consume: async (_workspaceId, _at, options = {}) => {
+      if (options.key && state.keys.has(options.key)) return { allowed: true, usage: usage() }
+      const units = options.units ?? 1
+      if (!options.force && state.used + units > limit) return { allowed: false, usage: usage() }
+      state.used += units
+      if (options.key) state.keys.add(options.key)
       return { allowed: true, usage: usage() }
     },
   }
@@ -175,7 +178,7 @@ describe('call analysis inside the plan limit', () => {
       now: NOW,
     })
 
-  it('takes one request per call and records audio and every paid analysis attempt', async () => {
+  it('charges a call one credit per started minute and records every paid analysis attempt', async () => {
     analyses = 0
     const { quota, state } = meter(10)
     await queue()
@@ -185,7 +188,8 @@ describe('call analysis inside the plan limit', () => {
     await run(quota, 1)
     const [job] = await calls.list('ws_ai')
     expect(job).toMatchObject({ state: 'succeeded' })
-    expect(state.used).toBe(1)
+    // The mp3 length is unknown up front: 1 credit, then the 95 s the provider heard add 1 more.
+    expect(state.used).toBe(2)
     const totals = await spend.totals('ws_ai', new Date('2026-10-01'), new Date('2026-11-01'))
     expect(totals.find((item) => item.kind === 'call_transcription')).toMatchObject({
       count: 1,
@@ -235,6 +239,37 @@ describe('call analysis inside the plan limit', () => {
       audioMs: null,
       unmeasured: 1,
     })
+  })
+
+  it('charges a reported 30-minute call 30 credits before recognition, and refuses it when they do not fit', async () => {
+    const long = () =>
+      calls.insertPending({
+        id: 'call_ai_long',
+        workspaceId: 'ws_ai',
+        ownerUserId: 'user_ai',
+        externalCallId: 'pbx-ai-long',
+        dealId: null,
+        recordingUrl: 'https://pbx.example/rec/long.mp3',
+        legalBasis: 'consent',
+        noticeConfirmedAt: NOW.toISOString(),
+        retentionDays: 30,
+        durationMs: 30 * 60_000,
+        now: NOW,
+      })
+    const tight = meter(29)
+    await long()
+    await run(tight.quota, 3)
+    expect((await calls.list('ws_ai'))[0]).toMatchObject({
+      state: 'failed',
+      error_code: 'AI_REQUEST_LIMIT_REACHED',
+    })
+    expect(tight.state.used).toBe(0)
+    await pg.db.execute(sql`delete from call_analysis_jobs`)
+    const roomy = meter(100)
+    await long()
+    await run(roomy.quota, 2)
+    // 30 credits up front; the provider heard 95 s, less than reported, so nothing is added.
+    expect(roomy.state.used).toBe(30)
   })
 
   it('stops before recognition when the plan has no requests left', async () => {
