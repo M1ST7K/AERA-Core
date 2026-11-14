@@ -100,7 +100,7 @@ describe('Bitrix24 mass-market REST-only callback — no implicit AERA customer'
     expect((await send(base, 'application/json')).status).toBe(415)
     expect((await send({ ...base, ts: 'not-a-timestamp' })).status).toBe(400)
     expect((await send({ ...base, 'auth[domain]': '127.0.0.1' })).status).toBe(403)
-    expect(accepted).toHaveBeenCalledTimes(1)
+    expect(accepted).not.toHaveBeenCalled()
   })
 
   it('acknowledges unrelated events but never stores them; enforces a 32 KiB HTTP budget', async () => {
