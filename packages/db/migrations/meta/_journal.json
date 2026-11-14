@@ -771,6 +771,27 @@
       "when": 1794560000000,
       "tag": "0109_moysklad_vendor_ingress",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1794999000000,
+      "tag": "0110_service_sla_hours",
+      "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1794999100000,
+      "tag": "0111_service_knowledge_base",
+      "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "7",
+      "when": 1794999200000,
+      "tag": "0112_service_surveys",
+      "breakpoints": true
     }
   ]
 }

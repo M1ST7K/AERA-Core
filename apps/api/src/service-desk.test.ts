@@ -160,7 +160,7 @@ describe('service desk API', () => {
     policyId = created.body.policy.id
     const listed = await desk('member', '/sla-policies')
     expect(listed.body.items).toHaveLength(1)
-    expect(listed.body.limitations).toEqual(['calendar_hours', 'no_pause_on_pending'])
+    expect(listed.body.limitations).toEqual([])
   })
 
   it('creates tickets with SLA deadlines, numbers and idempotency', async () => {

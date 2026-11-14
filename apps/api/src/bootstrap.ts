@@ -86,6 +86,10 @@ import {
   DrizzleAiSpendStore,
   type AeraDatabase,
   type WebhookTransport,
+  DrizzleServiceKnowledgeStore,
+  DrizzleServiceSurveyStore,
+  MemoryServiceKnowledgeStore,
+  MemoryServiceSurveyStore,
 } from '@aera/db'
 import type { AmoTransport } from '@aera/connector-amocrm'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
@@ -144,6 +148,7 @@ import type { MailTransport } from './mail-transport'
 import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
 import { registerServiceDeskRoutes, type ServiceDeskRouteDeps } from './service-desk'
+import { registerServiceKnowledgeRoutes } from './service-knowledge'
 import { cloudRuFoundationModelsConfigFromEnv } from './gigachat'
 import type { AskChannelModel } from './ask-aera-channel'
 import { cloudRuTicketClassifier } from './service-desk-classify'
@@ -484,12 +489,21 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerDealCycleRoutes(app, { auth, store, now })
   registerChainAuditRoutes(app, { auth, store, now })
   registerRecordAccessRoutes(app, { auth, store, policies: recordAccess, now })
+  const serviceExtras = registerServiceKnowledgeRoutes(app, {
+    auth,
+    store,
+    desk: serviceDesk,
+    kb: new MemoryServiceKnowledgeStore(),
+    surveys: new MemoryServiceSurveyStore(),
+    now,
+  })
   registerServiceDeskRoutes(app, {
     auth,
     store,
     profiles,
     desk: serviceDesk,
     now,
+    onSolved: serviceExtras.onSolved,
     ...(options.classifyTopic ? { classifyTopic: options.classifyTopic } : {}),
   })
   registerPlatformRoutes(app, { auth, store, profiles, now })
@@ -1022,12 +1036,21 @@ export async function bootstrapProductionApi(
           now,
         })
       : undefined)
+  const serviceExtras = registerServiceKnowledgeRoutes(app, {
+    auth,
+    store,
+    desk: serviceDesk,
+    kb: new DrizzleServiceKnowledgeStore(pg.db),
+    surveys: new DrizzleServiceSurveyStore(pg.db),
+    now,
+  })
   registerServiceDeskRoutes(app, {
     auth,
     store,
     profiles,
     desk: serviceDesk,
     now,
+    onSolved: serviceExtras.onSolved,
     ...(classifyTopic ? { classifyTopic } : {}),
   })
   registerEmailVerificationRoutes(app, { auth, now })
