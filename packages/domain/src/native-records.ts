@@ -55,7 +55,7 @@ const MAX_MINOR = 9_000_000_000_000_000
 
 export class NativeRecordFailure extends Error {
   constructor(
-    readonly kind: 'validation' | 'not_found' | 'conflict' | 'unconfirmed',
+    readonly kind: 'validation' | 'not_found' | 'conflict' | 'unconfirmed' | 'limit',
     readonly code: string,
     readonly fields: Record<string, string> = {},
   ) {
@@ -107,8 +107,10 @@ export type NativeDeal = {
   closeDate: string | null
   /** Why the deal was lost; kept only while it sits on a lost stage. */
   lostReason?: string | null
-  /** When the deal entered its current stage: the board flags deals idle longer than the rule. */
+  /** When the deal entered its current stage. */
   stageChangedAt?: string | null
+  /** Where the deal came from (сайт, Авито, рекомендация); null = unknown. */
+  source?: string | null
   /** Products or services in the deal. While there are any, the amount is their total. */
   lineItems?: NativeLineItem[]
   amountSource?: 'manual' | 'line_items'
@@ -413,6 +415,8 @@ export type NativeListQuery = {
   companyId: string | null
   contactId: string | null
   tag: string | null
+  /** Deals only: exact source, case-insensitive. */
+  source?: string | null
   archived: boolean | null
   deleted: boolean
   viewId: string | null
@@ -429,6 +433,43 @@ export type NativeCommandContext = {
   bodyHash: string
   activeMemberIds: readonly string[]
   allocateId: (prefix: string) => string
+  /**
+   * The plan's record limits (AERA 2.0 list only). A change may not push contacts + companies or
+   * open deals over them; records already over a limit stay readable and editable.
+   */
+  limits?: NativeRecordLimits | null
+}
+
+export type NativeRecordLimits = { contacts: number; openDeals: number }
+
+/** Live contacts + companies and open (not won, not lost) deals. */
+export function nativeRecordCounts(state: NativeRecordsState): {
+  contacts: number
+  openDeals: number
+} {
+  const live = (row: { archived: boolean; deletedAt: string | null }) =>
+    !row.archived && row.deletedAt === null
+  const closed = new Set(
+    state.stages.filter((stage) => stage.kind === 'won' || stage.kind === 'lost').map((s) => s.id),
+  )
+  return {
+    contacts: state.contacts.filter(live).length + state.companies.filter(live).length,
+    openDeals: state.deals.filter((deal) => live(deal) && !closed.has(deal.stageId)).length,
+  }
+}
+
+function checkLimits(
+  before: NativeRecordsState,
+  after: NativeRecordsState,
+  limits: NativeRecordLimits | null | undefined,
+) {
+  if (!limits) return
+  const was = nativeRecordCounts(before)
+  const now = nativeRecordCounts(after)
+  if (now.contacts > limits.contacts && now.contacts > was.contacts)
+    fail('limit', 'PLAN_LIMIT_CONTACTS', { limit: String(limits.contacts) })
+  if (now.openDeals > limits.openDeals && now.openDeals > was.openDeals)
+    fail('limit', 'PLAN_LIMIT_OPEN_DEALS', { limit: String(limits.openDeals) })
 }
 
 export type NativeRecordsResult =
@@ -502,6 +543,9 @@ export function reduceNativeRecords(
   if (replay) return { state: input, result: replay }
   const state = clone(input)
   const result = dispatch(state, command, ctx)
+  checkLimits(input, state, ctx.limits)
+  // A dry run reports what would happen; the state it worked on is thrown away.
+  if (command.type === 'import' && command.dryRun) return { state: input, result }
   remember(state, ctx, result)
   return { state, result }
 }
@@ -538,6 +582,15 @@ export type NativeCommand =
     }
   | { type: 'audit'; object: NativeObject; id: string; query: NativeListQuery }
   | { type: 'bulk'; object: NativeRelated; body: Record<string, unknown> }
+  | { type: 'export'; object: NativeRelated }
+  | { type: 'funnel'; query: NativeFunnelQuery }
+  | {
+      type: 'import'
+      object: NativeRelated
+      /** Spreadsheet rows already mapped to NATIVE_IMPORT_FIELDS (or `prop:<key>`); raw text. */
+      rows: Array<Record<string, string>>
+      dryRun: boolean
+    }
 
 function dispatch(
   state: NativeRecordsState,
@@ -549,6 +602,9 @@ function dispatch(
     command.type !== 'get' &&
     command.type !== 'audit' &&
     command.type !== 'duplicates' &&
+    command.type !== 'export' &&
+    command.type !== 'funnel' &&
+    !(command.type === 'import' && command.dryRun) &&
     !(command.type === 'views' && (command.op === 'list' || command.op === 'get')) &&
     !(command.type === 'associate' && command.op === 'list')
   ) {
@@ -574,6 +630,11 @@ function dispatch(
     return mergeObjects(state, command.object, command.targetId, command.body, ctx)
   if (command.type === 'views') return viewCommand(state, command, ctx)
   if (command.type === 'bulk') return bulkCommand(state, command.object, command.body, ctx)
+  if (command.type === 'export')
+    return { kind: 'entity', status: 200, body: nativeExportTable(state, command.object) }
+  if (command.type === 'import') return importCommand(state, command, ctx)
+  if (command.type === 'funnel')
+    return { kind: 'entity', status: 200, body: nativeFunnel(state, command.query) }
   return listAudit(state, command.object, command.id, command.query)
 }
 
@@ -846,9 +907,12 @@ function filterRows(
   query: NativeListQuery,
 ): Array<{ id: string; updatedAt: string }> {
   const q = query.q.trim().toLowerCase()
-  const match = (parts: Array<string | null | undefined>, tags: string[]) => {
+  // Custom field values are searched too (amoCRM finds a company by its ИНН); built only for a query.
+  const fieldText = q ? valueTextIndex(state) : null
+  const match = (parts: Array<string | null | undefined>, tags: string[], id?: string) => {
     if (!q) return true
-    return [...parts, ...tags].join(' ').toLowerCase().includes(q)
+    const extra = id ? (fieldText?.get(id) ?? '') : ''
+    return [...parts, ...tags, extra].join(' ').toLowerCase().includes(q)
   }
   const owned = (ownerId: string | null) => !query.ownerId || ownerId === query.ownerId
   const tagged = (tags: string[]) => !query.tag || tags.includes(query.tag)
@@ -860,7 +924,7 @@ function filterRows(
         tagged(row.tags) &&
         archived(row.archived) &&
         (!query.companyId || row.companyId === query.companyId) &&
-        match([row.displayName, row.email, row.phone], row.tags),
+        match([row.displayName, row.email, row.phone], row.tags, row.id),
     )
   }
   if (object === 'company') {
@@ -869,7 +933,7 @@ function filterRows(
         owned(row.ownerId) &&
         tagged(row.tags) &&
         archived(row.archived) &&
-        match([row.name, row.domain], row.tags),
+        match([row.name, row.domain], row.tags, row.id),
     )
   }
   if (object === 'deal') {
@@ -882,7 +946,8 @@ function filterRows(
         (!query.stageId || row.stageId === query.stageId) &&
         (!query.companyId || row.companyId === query.companyId) &&
         (!query.contactId || row.contactId === query.contactId) &&
-        match([row.name], row.tags),
+        (!query.source || (row.source ?? '').toLowerCase() === query.source.toLowerCase()) &&
+        match([row.name, row.source], row.tags, row.id),
     )
   }
   if (object === 'pipeline')
@@ -1026,6 +1091,7 @@ function dealSummary(row: NativeDeal) {
     closeDate: row.closeDate,
     lostReason: row.lostReason ?? null,
     stageChangedAt: row.stageChangedAt ?? null,
+    source: row.source ?? null,
     amountSource: row.amountSource ?? 'manual',
     tags: row.tags,
     archived: row.archived,
@@ -1145,6 +1211,150 @@ function dealLinks(state: NativeRecordsState, id: string) {
           companyId: contact.companyId,
         }
       : null,
+  }
+}
+
+/** Searchable text of every record's custom field values, by record id. */
+/** A deal's source: trimmed free text up to 120 characters; empty or null clears it. */
+function dealSource(value: unknown, fields: Record<string, string>): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') {
+    fields.source = 'INVALID'
+    return null
+  }
+  const text = value.trim()
+  if (text.length > 120) fields.source = 'TOO_LONG'
+  return text ? text.slice(0, 120) : null
+}
+
+function valueTextIndex(state: NativeRecordsState) {
+  const out = new Map<string, string>()
+  for (const value of state.values) {
+    const text = valueCell(value)
+    if (!text) continue
+    out.set(value.recordId, `${out.get(value.recordId) ?? ''} ${text}`)
+  }
+  return out
+}
+
+/** One custom field value as plain text, the way a spreadsheet cell shows it. */
+function valueCell(value: NativePropertyValue): string {
+  if (value.type === 'multi_enum') return multiValues(value.valueText).join(', ')
+  if (value.type === 'money')
+    return value.amountMinor === null
+      ? ''
+      : `${(value.amountMinor / 100).toFixed(2)}${value.currency ? ` ${value.currency}` : ''}`
+  if (value.valueBoolean !== null) return value.valueBoolean ? 'да' : 'нет'
+  if (value.valueNumber !== null) return String(value.valueNumber)
+  return value.valueText ?? ''
+}
+
+/**
+ * The whole CRM table of one object for a CSV/XLSX file: every live record (not deleted, not
+ * merged away), linked names, and one column per custom field. Unknown stays an empty cell.
+ */
+/** Stage names that mean the deal is over: checked lost first («Неуспешно» is not a win). */
+const IMPORT_LOST_STAGE = /не\s*реализ|неусп|отказ|проигр|провал|\blost\b|закрыт[а-я]*\s+(и\s+)?не/i
+const IMPORT_WON_STAGE = /успе|выигр|\bwon\b|реализовано/i
+
+export function nativeExportTable(
+  state: NativeRecordsState,
+  object: NativeRelated,
+): { columns: string[]; rows: string[][] } {
+  const definitions = state.properties.filter((row) => row.appliesTo === object && !row.archived)
+  const values = new Map<string, NativePropertyValue>()
+  for (const value of state.values)
+    if (value.recordObject === object) values.set(`${value.recordId}:${value.definitionId}`, value)
+  const custom = (id: string) =>
+    definitions.map((definition) => {
+      const value = values.get(`${id}:${definition.id}`)
+      return value ? valueCell(value) : ''
+    })
+  const live = <T extends { deletedAt: string | null; mergedIntoId: string | null }>(rows: T[]) =>
+    rows.filter((row) => !row.deletedAt && !row.mergedIntoId)
+  const companyName = new Map(state.companies.map((row) => [row.id, row.name]))
+  const contactName = new Map(state.contacts.map((row) => [row.id, row.displayName]))
+  const tail = definitions.map((definition) => definition.label)
+  if (object === 'contact')
+    return {
+      columns: [
+        'id',
+        'Имя',
+        'Email',
+        'Телефон',
+        'Компания',
+        'Ответственный',
+        'Теги',
+        'Создан',
+        'Изменён',
+        ...tail,
+      ],
+      rows: live(state.contacts).map((row) => [
+        row.id,
+        row.displayName,
+        row.email ?? '',
+        row.phone ?? '',
+        row.companyId ? (companyName.get(row.companyId) ?? '') : '',
+        row.ownerId ?? '',
+        row.tags.join(', '),
+        row.createdAt,
+        row.updatedAt,
+        ...custom(row.id),
+      ]),
+    }
+  if (object === 'company')
+    return {
+      columns: ['id', 'Название', 'Домен', 'Ответственный', 'Теги', 'Создана', 'Изменена', ...tail],
+      rows: live(state.companies).map((row) => [
+        row.id,
+        row.name,
+        row.domain ?? '',
+        row.ownerId ?? '',
+        row.tags.join(', '),
+        row.createdAt,
+        row.updatedAt,
+        ...custom(row.id),
+      ]),
+    }
+  const pipelineName = new Map(state.pipelines.map((row) => [row.id, row.name]))
+  const stageName = new Map(state.stages.map((row) => [row.id, row.name]))
+  return {
+    columns: [
+      'id',
+      'Название',
+      'Сумма',
+      'Валюта',
+      'Воронка',
+      'Этап',
+      'Источник',
+      'Компания',
+      'Контакт',
+      'Ответственный',
+      'Дата закрытия',
+      'Причина отказа',
+      'Теги',
+      'Создана',
+      'Изменена',
+      ...tail,
+    ],
+    rows: live(state.deals).map((row) => [
+      row.id,
+      row.name,
+      row.amountMinor === null ? '' : (row.amountMinor / 100).toFixed(2),
+      row.currency ?? '',
+      pipelineName.get(row.pipelineId) ?? '',
+      stageName.get(row.stageId) ?? '',
+      row.source ?? '',
+      row.companyId ? (companyName.get(row.companyId) ?? '') : '',
+      row.contactId ? (contactName.get(row.contactId) ?? '') : '',
+      row.ownerId ?? '',
+      row.closeDate ?? '',
+      row.lostReason ?? '',
+      row.tags.join(', '),
+      row.createdAt,
+      row.updatedAt,
+      ...custom(row.id),
+    ]),
   }
 }
 
@@ -1310,6 +1520,7 @@ function createObject(
       companyId,
       contactId,
       closeDate,
+      source: dealSource(body.source, fields),
       ...(lineItems.length > 0 ? { lineItems, amountSource: 'line_items' as const } : {}),
       tags,
       archived: false,
@@ -1778,6 +1989,7 @@ function updateDeal(
     fields.contactId = 'INVALID_ID'
   if (body.closeDate !== undefined) row.closeDate = dateOf(body.closeDate, fields, 'closeDate')
   if (body.tags !== undefined) row.tags = tagsOf(body, fields)
+  if (body.source !== undefined) row.source = dealSource(body.source, fields)
   if (body.archived !== undefined) row.archived = body.archived === true
   const lost = state.stages.find((stage) => stage.id === row.stageId)?.kind === 'lost'
   if (body.lostReason !== undefined) {
@@ -1889,6 +2101,281 @@ export function nativeBulkAction(body: Record<string, unknown>): NativeBulkActio
  * record is saved on its own: a record that refuses the change (a stage's required fields, a
  * deleted row) is reported and the rest still go through.
  */
+/** Fields a spreadsheet column can be mapped to, per object; `prop:<key>` maps a custom field. */
+export const NATIVE_IMPORT_FIELDS = {
+  contact: ['displayName', 'email', 'phone', 'company', 'tags'],
+  company: ['name', 'domain', 'tags'],
+  deal: [
+    'name',
+    'amount',
+    'currency',
+    'pipeline',
+    'stage',
+    'source',
+    'company',
+    'contact',
+    'closeDate',
+    'tags',
+  ],
+} as const satisfies Record<NativeRelated, readonly string[]>
+
+export const NATIVE_IMPORT_ROW_LIMIT = 5_000
+
+const digitsKey = (phone: string | null | undefined) => {
+  const digits = (phone ?? '').replace(/\D/g, '')
+  return digits.length >= 7 ? digits.slice(-10) : null
+}
+
+/**
+ * «Импорт из файла» straight into AERA's own CRM, in one pass: every row is created now (or
+ * found as a duplicate and skipped), so re-running the same amoCRM/Битрикс24 export adds nothing.
+ * Contacts match by email or phone, companies by domain or name, deals by name + company.
+ * A company or contact named in a row is linked, and created when missing. Dry run changes nothing.
+ */
+function importCommand(
+  state: NativeRecordsState,
+  command: Extract<NativeCommand, { type: 'import' }>,
+  ctx: NativeCommandContext,
+): NativeRecordsResult {
+  const { object, rows, dryRun } = command
+  if (rows.length === 0 || rows.length > NATIVE_IMPORT_ROW_LIMIT)
+    fail('validation', 'VALIDATION_FAILED', { rows: rows.length ? 'TOO_MANY' : 'REQUIRED' })
+  const lower = (value: string | null | undefined) => (value ?? '').trim().toLowerCase()
+  const contactsByEmail = new Map<string, string>()
+  const contactsByPhone = new Map<string, string>()
+  const contactsByName = new Map<string, string>()
+  for (const row of state.contacts) {
+    if (row.deletedAt || row.mergedIntoId) continue
+    if (row.email) contactsByEmail.set(lower(row.email), row.id)
+    const phone = digitsKey(row.phone)
+    if (phone) contactsByPhone.set(phone, row.id)
+    contactsByName.set(lower(row.displayName), row.id)
+  }
+  const companiesByName = new Map<string, string>()
+  const companiesByDomain = new Map<string, string>()
+  for (const row of state.companies) {
+    if (row.deletedAt || row.mergedIntoId) continue
+    companiesByName.set(lower(row.name), row.id)
+    if (row.domain) companiesByDomain.set(lower(row.domain), row.id)
+  }
+  const dealKey = (name: string, companyId: string | null) => `${lower(name)}\0${companyId ?? ''}`
+  const deals = new Set(
+    state.deals
+      .filter((row) => !row.deletedAt && !row.mergedIntoId)
+      .map((row) => dealKey(row.name, row.companyId)),
+  )
+  const created = { contact: 0, company: 0, deal: 0, pipeline: 0 }
+  // A workspace without a pipeline gets one, with the file's stages in the order they appear
+  // (amoCRM and Битрикс24 exports carry stage names), plus won and lost at the end.
+  if (object === 'deal' && !state.pipelines.some((row) => !row.deletedAt)) {
+    const names = [...new Set(rows.map((row) => row.stage?.trim() ?? '').filter(Boolean))].slice(
+      0,
+      30,
+    )
+    // «Успешно реализовано» / «Закрыто и не реализовано» in an amoCRM file are outcomes, not steps:
+    // they become the won and lost stages, so the funnel can count a win rate.
+    const kindOf = (name: string): NativeStageKind =>
+      IMPORT_LOST_STAGE.test(name) ? 'lost' : IMPORT_WON_STAGE.test(name) ? 'won' : 'open'
+    const open = names.filter((name) => kindOf(name) === 'open')
+    const won = names.filter((name) => kindOf(name) === 'won')
+    const lost = names.filter((name) => kindOf(name) === 'lost')
+    if (!names.length) open.push('Новая', 'В работе')
+    if (!won.length) won.push('Успешно')
+    if (!lost.length) lost.push('Закрыто и не реализовано')
+    createObject(
+      state,
+      'pipeline',
+      {
+        name: 'Продажи',
+        stages: [
+          ...open.map((name) => ({ name, kind: 'open' })),
+          ...won.map((name) => ({ name, kind: 'won' })),
+          ...lost.map((name) => ({ name, kind: 'lost' })),
+        ].map((stage, position) => ({ ...stage, position })),
+      },
+      ctx,
+    )
+    created.pipeline = 1
+  }
+  const livePipelines = state.pipelines.filter((row) => !row.deletedAt)
+  let skipped = 0
+  const failed: Array<{ row: number; code: string; fields: Record<string, string> }> = []
+  let failedCount = 0
+  let undo: Array<() => void> = []
+  const keep = <V>(map: Map<string, V> | Set<string>, key: string, value?: V) => {
+    if (map instanceof Set) {
+      if (map.has(key)) return
+      map.add(key)
+      undo.push(() => map.delete(key))
+    } else {
+      const previous = map.get(key)
+      map.set(key, value as V)
+      undo.push(() => (previous === undefined ? map.delete(key) : map.set(key, previous)))
+    }
+  }
+  const create = (target: NativeRelated, body: Record<string, unknown>) => {
+    const result = createObject(state, target, body, ctx)
+    created[target] += 1
+    return (result.body as { id: string }).id
+  }
+  const companyFor = (name: string) => {
+    const key = lower(name)
+    if (!key) return null
+    const found = companiesByName.get(key)
+    if (found) return found
+    const id = create('company', { name: name.trim() })
+    keep(companiesByName, key, id)
+    return id
+  }
+  const tagsFrom = (raw: string | undefined) =>
+    (raw ?? '')
+      .split(/[,;]/)
+      .map((tag) => tag.trim())
+      .filter(Boolean)
+  const propsFrom = (raw: Record<string, string>) =>
+    Object.entries(raw)
+      .filter(([key, value]) => key.startsWith('prop:') && value.trim() !== '')
+      .map(([key, value]) => ({ key: key.slice(5), value: value.trim() }))
+
+  rows.forEach((raw, index) => {
+    const auditBefore = state.audit.length
+    const lengths = [
+      state.contacts.length,
+      state.companies.length,
+      state.deals.length,
+      state.values.length,
+      state.associations.length,
+    ] as const
+    const before = { ...created }
+    undo = []
+    try {
+      const properties = propsFrom(raw)
+      const tags = tagsFrom(raw.tags)
+      if (object === 'contact') {
+        const email = lower(raw.email) || null
+        const phone = raw.phone?.trim() || null
+        const name = raw.displayName?.trim() || email || phone || ''
+        const existing =
+          (email && contactsByEmail.get(email)) ||
+          (digitsKey(phone) && contactsByPhone.get(digitsKey(phone)!)) ||
+          null
+        if (existing) {
+          skipped += 1
+          return
+        }
+        const companyId = raw.company ? companyFor(raw.company) : null
+        const id = create('contact', {
+          displayName: name,
+          ...(email ? { email } : {}),
+          ...(phone ? { phone } : {}),
+          ...(companyId ? { companyId } : {}),
+          ...(tags.length ? { tags } : {}),
+          ...(properties.length ? { properties } : {}),
+        })
+        if (email) keep(contactsByEmail, email, id)
+        if (digitsKey(phone)) keep(contactsByPhone, digitsKey(phone)!, id)
+        keep(contactsByName, lower(name), id)
+        return
+      }
+      if (object === 'company') {
+        const name = raw.name?.trim() || raw.domain?.trim() || ''
+        const domain = lower(raw.domain) || null
+        const existing =
+          (domain && companiesByDomain.get(domain)) || companiesByName.get(lower(name)) || null
+        if (existing) {
+          skipped += 1
+          return
+        }
+        const id = create('company', {
+          name,
+          ...(domain ? { domain } : {}),
+          ...(tags.length ? { tags } : {}),
+          ...(properties.length ? { properties } : {}),
+        })
+        keep(companiesByName, lower(name), id)
+        if (domain) keep(companiesByDomain, domain, id)
+        return
+      }
+      const name = raw.name?.trim() ?? ''
+      const pipeline =
+        (raw.pipeline && livePipelines.find((row) => lower(row.name) === lower(raw.pipeline))) ||
+        livePipelines[0]
+      if (!pipeline) fail('validation', 'VALIDATION_FAILED', { pipeline: 'REQUIRED' })
+      const stages = state.stages
+        .filter((row) => row.pipelineId === pipeline.id)
+        .sort((a, b) => a.position - b.position)
+      const stage =
+        (raw.stage && stages.find((row) => lower(row.name) === lower(raw.stage))) || stages[0]
+      if (raw.stage && stage && lower(stage.name) !== lower(raw.stage))
+        fail('validation', 'VALIDATION_FAILED', { stage: 'UNKNOWN_STAGE' })
+      const companyId = raw.company ? companyFor(raw.company) : null
+      if (deals.has(dealKey(name, companyId))) {
+        skipped += 1
+        return
+      }
+      let contactId: string | null = null
+      if (raw.contact?.trim()) {
+        const key = lower(raw.contact)
+        contactId = contactsByEmail.get(key) ?? contactsByName.get(key) ?? null
+        if (!contactId) {
+          contactId = create('contact', {
+            displayName: raw.contact.trim(),
+            ...(key.includes('@') ? { email: key } : {}),
+            ...(companyId ? { companyId } : {}),
+          })
+          keep(contactsByName, key, contactId)
+        }
+      }
+      const amountText = (raw.amount ?? '').replace(/\s/g, '').replace(',', '.')
+      const amount = amountText ? Number(amountText) : null
+      if (amount !== null && (!Number.isFinite(amount) || amount < 0))
+        fail('validation', 'VALIDATION_FAILED', { amount: 'INVALID' })
+      create('deal', {
+        name,
+        pipelineId: pipeline.id,
+        ...(stage ? { stageId: stage.id } : {}),
+        ...(amount !== null
+          ? { amountMinor: Math.round(amount * 100), currency: (raw.currency || 'RUB').trim() }
+          : {}),
+        ...(raw.source?.trim() ? { source: raw.source.trim() } : {}),
+        ...(companyId ? { companyId } : {}),
+        ...(contactId ? { contactId } : {}),
+        ...(raw.closeDate?.trim() ? { closeDate: raw.closeDate.trim().slice(0, 10) } : {}),
+        ...(tags.length ? { tags } : {}),
+        ...(properties.length ? { properties } : {}),
+      })
+      keep(deals, dealKey(name, companyId))
+    } catch (error) {
+      if (!(error instanceof NativeRecordFailure)) throw error
+      // Undo whatever this row had added before it failed: a row lands whole or not at all.
+      state.contacts.length = lengths[0]
+      state.companies.length = lengths[1]
+      state.deals.length = lengths[2]
+      state.values.length = lengths[3]
+      state.associations.length = lengths[4]
+      state.audit.length = auditBefore
+      Object.assign(created, before)
+      for (const step of undo.reverse()) step()
+      failedCount += 1
+      if (failed.length < 100)
+        failed.push({ row: index + 2, code: error.code, fields: error.fields })
+    }
+  })
+  return {
+    kind: 'entity',
+    status: dryRun ? 200 : 201,
+    body: {
+      object,
+      dryRun,
+      rows: rows.length,
+      created,
+      skipped,
+      failed: failedCount,
+      issues: failed,
+    },
+  }
+}
+
 function bulkCommand(
   state: NativeRecordsState,
   object: NativeRelated,
@@ -2603,4 +3090,186 @@ function listAudit(
 /** Deal amounts are never revenue. This helper exists so a caller cannot accidentally add them. */
 export function dealAmountIsRevenue(): false {
   return false
+}
+
+export type NativeFunnelQuery = {
+  /** One pipeline, or every live pipeline when null. */
+  pipelineId: string | null
+  /** Deals created in [from, to); null = no bound. ISO timestamps. */
+  from: string | null
+  to: string | null
+  ownerId: string | null
+  source: string | null
+}
+
+type MoneyByCurrency = Array<{ currency: string; amountMinor: number }>
+
+export type NativeFunnelStage = {
+  stageId: string
+  name: string
+  kind: NativeStageKind
+  /** Deals sitting on this stage now. */
+  current: { count: number; amounts: MoneyByCurrency }
+  /** Deals that got to this stage or further (open stages only; won/lost are outcomes). */
+  reached: number | null
+  /** reached / reached on the previous open stage; null when the previous one had none. */
+  conversionFromPrevious: number | null
+  /** reached / deals that entered the pipeline; null when none entered. */
+  conversionFromStart: number | null
+}
+
+export type NativeFunnelPipeline = {
+  pipelineId: string
+  name: string
+  entered: number
+  stages: NativeFunnelStage[]
+  won: { count: number; amounts: MoneyByCurrency }
+  lost: {
+    count: number
+    amounts: MoneyByCurrency
+    reasons: Array<{ reason: string; count: number }>
+  }
+  open: { count: number; amounts: MoneyByCurrency }
+  /** won / (won + lost); null while nothing is closed. */
+  winRate: number | null
+}
+
+const ratio = (part: number, whole: number) =>
+  whole > 0 ? Math.round((part / whole) * 10_000) / 10_000 : null
+
+function addMoney(target: Map<string, number>, deal: NativeDeal) {
+  if (deal.amountMinor === null || !deal.currency) return
+  target.set(deal.currency, (target.get(deal.currency) ?? 0) + deal.amountMinor)
+}
+
+function money(map: Map<string, number>): MoneyByCurrency {
+  return [...map]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([currency, amountMinor]) => ({ currency, amountMinor }))
+}
+
+/**
+ * The sales funnel of AERA's own CRM. A deal has reached every open stage it was ever on (from the
+ * deal history) and every open stage before the furthest of them: deals often skip a step. A won
+ * deal has passed all open stages. Amounts are deal values, never payments.
+ */
+export function nativeFunnel(
+  state: NativeRecordsState,
+  query: NativeFunnelQuery,
+): { pipelines: NativeFunnelPipeline[] } {
+  const seen = new Map<string, Set<string>>()
+  for (const event of state.audit) {
+    if (event.object !== 'deal') continue
+    const set = seen.get(event.objectId) ?? new Set<string>()
+    for (const side of [event.before, event.after]) {
+      const stageId = (side as { stageId?: unknown } | null)?.stageId
+      if (typeof stageId === 'string') set.add(stageId)
+    }
+    seen.set(event.objectId, set)
+  }
+  const source = query.source?.trim().toLowerCase() || null
+  const deals = state.deals.filter(
+    (deal) =>
+      !deal.deletedAt &&
+      !deal.mergedIntoId &&
+      (!query.from || deal.createdAt >= query.from) &&
+      (!query.to || deal.createdAt < query.to) &&
+      (!query.ownerId || deal.ownerId === query.ownerId) &&
+      (!source || (deal.source ?? '').trim().toLowerCase() === source),
+  )
+  const pipelines = state.pipelines.filter(
+    (pipeline) =>
+      !pipeline.deletedAt &&
+      (query.pipelineId ? pipeline.id === query.pipelineId : !pipeline.archived),
+  )
+  return {
+    pipelines: pipelines.map((pipeline) => {
+      const stages = state.stages
+        .filter((stage) => stage.pipelineId === pipeline.id)
+        .sort((a, b) => a.position - b.position)
+      const kindOf = new Map(stages.map((stage) => [stage.id, stage.kind ?? 'open']))
+      const openStages = stages.filter((stage) => (stage.kind ?? 'open') === 'open')
+      const openIndex = new Map(openStages.map((stage, index) => [stage.id, index]))
+      const inPipeline = deals.filter((deal) => deal.pipelineId === pipeline.id)
+      const reached = openStages.map(() => 0)
+      const current = new Map(
+        stages.map((stage) => [stage.id, { count: 0, money: new Map<string, number>() }]),
+      )
+      const won = { count: 0, money: new Map<string, number>() }
+      const lost = {
+        count: 0,
+        money: new Map<string, number>(),
+        reasons: new Map<string, number>(),
+      }
+      const open = { count: 0, money: new Map<string, number>() }
+      for (const deal of inPipeline) {
+        const kind = kindOf.get(deal.stageId) ?? 'open'
+        const slot = current.get(deal.stageId)
+        if (slot) {
+          slot.count += 1
+          addMoney(slot.money, deal)
+        }
+        if (kind === 'won') {
+          won.count += 1
+          addMoney(won.money, deal)
+        } else if (kind === 'lost') {
+          lost.count += 1
+          addMoney(lost.money, deal)
+          const reason = deal.lostReason?.trim()
+          if (reason) lost.reasons.set(reason, (lost.reasons.get(reason) ?? 0) + 1)
+        } else {
+          open.count += 1
+          addMoney(open.money, deal)
+        }
+        let furthest = -1
+        if (kind === 'won') furthest = openStages.length - 1
+        for (const stageId of [deal.stageId, ...(seen.get(deal.id) ?? [])]) {
+          const index = openIndex.get(stageId)
+          if (index !== undefined && index > furthest) furthest = index
+        }
+        // A deal lost or won without any recorded open stage still entered at the first one.
+        if (furthest < 0) furthest = 0
+        for (let index = 0; index <= furthest && index < reached.length; index += 1)
+          reached[index] = (reached[index] ?? 0) + 1
+      }
+      const entered = inPipeline.length
+      return {
+        pipelineId: pipeline.id,
+        name: pipeline.name,
+        entered,
+        stages: stages.map((stage) => {
+          const kind = stage.kind ?? 'open'
+          const index = openIndex.get(stage.id)
+          const here = current.get(stage.id)!
+          const reach = index === undefined ? null : reached[index]!
+          const previous = index === undefined || index === 0 ? null : reached[index - 1]!
+          return {
+            stageId: stage.id,
+            name: stage.name,
+            kind,
+            current: { count: here.count, amounts: money(here.money) },
+            reached: reach,
+            conversionFromPrevious:
+              reach === null
+                ? null
+                : index === 0
+                  ? ratio(reach, entered)
+                  : ratio(reach, previous ?? 0),
+            conversionFromStart: reach === null ? null : ratio(reach, entered),
+          }
+        }),
+        won: { count: won.count, amounts: money(won.money) },
+        lost: {
+          count: lost.count,
+          amounts: money(lost.money),
+          reasons: [...lost.reasons]
+            .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+            .slice(0, 10)
+            .map(([reason, count]) => ({ reason, count })),
+        },
+        open: { count: open.count, amounts: money(open.money) },
+        winRate: ratio(won.count, won.count + lost.count),
+      }
+    }),
+  }
 }

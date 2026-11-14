@@ -35,6 +35,7 @@ import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
 import { historyTextWithAttachments, parseAskAttachments } from './ask-aera-attachments'
 import { isExternalWriteRequest } from './external-write-policy'
+import { ASK_CRM_ACTIONS, ASK_CRM_PROPOSAL_TTL_MS } from './ask-crm-actions'
 import type { AskProductFactsReader } from './ask-aera-product-facts'
 import {
   canRunAskReadTool,
@@ -351,6 +352,11 @@ export function registerEffectiveEntitlementRoutes(
       workspaceId: repo.workspaceId,
       version: 1,
       tools: permittedAskReadTools(actorRole),
+      // Own-CRM changes Ask may propose; each runs only after the person confirms it.
+      actions: workspaceRoleHasPermission(actorRole, 'records.write')
+        ? ASK_CRM_ACTIONS.map((type) => ({ type, object: 'deal', confirmation: 'required' }))
+        : [],
+      proposalMinutes: ASK_CRM_PROPOSAL_TTL_MS / 60_000,
     })
   })
 

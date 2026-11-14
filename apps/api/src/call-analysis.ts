@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type { AeraDatabase } from '@aera/db'
 import {
+  callCredits,
   classifyEmptyCall,
   emptyShare,
   wavDurationMs,
@@ -672,8 +673,14 @@ export function startCallAnalysisScheduler(i: {
         }
         // Keyed by the job: a retry after a crash between here and `startTranscribing` does not
         // take a second request for the same call.
+        // One credit per started minute: a one-hour call costs 60, not the same as a question.
         if (r.state === 'recording_available' && i.quota) {
-          const quota = await i.quota.consume(r.workspace_id, now(), { key: `call:${r.id}` })
+          const known =
+            (r.recording_bytes ? wavDurationMs(r.recording_bytes) : null) ?? r.reported_duration_ms
+          const quota = await i.quota.consume(r.workspace_id, now(), {
+            key: `call:${r.id}`,
+            units: callCredits(known),
+          })
           if (!quota.allowed) return i.store.fail(r.id, o, now(), 'AI_REQUEST_LIMIT_REACHED')
         }
         await i.store.startTranscribing(r.id, o, now())
@@ -697,6 +704,20 @@ export function startCallAnalysisScheduler(i: {
               completionTokens: null,
               audioMs: b.durationMs,
               at: now().toISOString(),
+            })
+        }
+        // The provider's length is the real one. When the call was longer than charged up front
+        // (unknown or under-reported length), the rest is taken now: the work is already done.
+        const heard = (billed as { durationMs: number | null } | null)?.durationMs ?? null
+        if (i.quota && heard !== null) {
+          const known =
+            (r.recording_bytes ? wavDurationMs(r.recording_bytes) : null) ?? r.reported_duration_ms
+          const extra = callCredits(heard) - callCredits(known)
+          if (extra > 0)
+            await i.quota.consume(r.workspace_id, now(), {
+              key: `call:${r.id}:rest`,
+              units: extra,
+              force: true,
             })
         }
         await i.store.transcript(r.id, o, now(), t.text, t.language, t.segments)
