@@ -88,12 +88,15 @@ export class DrizzleBillingReader implements BillingReader {
 
     if (!row) return undefined
     if (row.status === null && row.trialStartedAt === null) return undefined
+    // Only a registration trial needs to know: once AERA 2.0 is on sale it ends in Free, not a lock.
+    const onSale = row.trialStartedAt !== null && (await aera2OnSale(this.db, new Date()))
     return {
       workspaceId: row.workspaceId,
       status: row.status ?? 'NONE',
       currentPeriodEnd: isoOrNull(row.currentPeriodEnd),
       trialStartedAt: isoOrNull(row.trialStartedAt),
       trialEndsAt: isoOrNull(row.trialEndsAt),
+      ...(onSale ? { aera2OnSale: true } : {}),
     }
   }
 
@@ -203,6 +206,23 @@ type MeteringTerms = {
   periodEnd: string
   paid: boolean
   planAllowance: number
+}
+
+/** True while an AERA 2.0 plan price is on sale. */
+async function aera2OnSale(db: AeraDatabase, at: Date): Promise<boolean> {
+  const iso = at.toISOString()
+  const [row] = await db
+    .select({ id: planPrices.id })
+    .from(planPrices)
+    .where(
+      and(
+        eq(planPrices.catalogVersion, AERA2_CATALOG),
+        lte(planPrices.activeFrom, iso),
+        or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, iso)),
+      ),
+    )
+    .limit(1)
+  return row !== undefined
 }
 
 function hasActivePaidPeriod(input: {
@@ -360,18 +380,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       .where(eq(workspaces.id, workspaceId))
       .limit(1)
     if (!row) return null
-    const iso = at.toISOString()
-    const [onSale] = await this.db
-      .select({ id: planPrices.id })
-      .from(planPrices)
-      .where(
-        and(
-          eq(planPrices.catalogVersion, AERA2_CATALOG),
-          lte(planPrices.activeFrom, iso),
-          or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, iso)),
-        ),
-      )
-      .limit(1)
+    const onSale = await aera2OnSale(this.db, at)
     const paid = hasActivePaidPeriod({
       status: row.status,
       currentPeriodEnd: row.currentPeriodEnd,
@@ -382,7 +391,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       paid,
       planCode: paid ? (row.planCode as PlanCode) : null,
       catalog: isCatalogVersion(row.catalogVersion) ? row.catalogVersion : LEGACY_CATALOG,
-      aera2OnSale: Boolean(onSale),
+      aera2OnSale: onSale,
       operatorUnlimited: row.maxBusinessConnections === OPERATOR_UNLIMITED,
     })
   }
