@@ -41,6 +41,27 @@ describe('MoySklad Vendor Activated delivery — API only', () => {
     expect(fetcher).toHaveBeenCalledOnce()
   })
 
+  it('never treats HTTP 200 SettingsRequired, malformed or oversize responses as Activated', async () => {
+    const caller = (response: Response) => notifyMoyskladVendorActivated(
+      config, config.appId, accountId, async () => response, now,
+    )
+    expect(await caller(Response.json({ status: 'Activated' }))).toBe(true)
+    expect(await caller(Response.json({ status: 'SettingsRequired' }))).toBe(false)
+    expect(await caller(Response.json({ status: 'Suspended' }))).toBe(false)
+    expect(await caller(Response.json({ success: true }))).toBe(false)
+    expect(await caller(new Response('not-json', {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }))).toBe(false)
+    expect(await caller(new Response('x'.repeat(2_049) + '{"status":"Activated"}', {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }))).toBe(false)
+    expect(await caller(new Response('{"status":"Activated"}', {
+      status: 200, headers: {
+        'content-type': 'application/json', 'content-length': '999999',
+      },
+    }))).toBe(false)
+  })
+
   it('fails closed for foreign identities, provider error and transport failure', async () => {
     const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { status: 403 }))
     expect(await notifyMoyskladVendorActivated(config, 'a3d44964-cc2d-4000-a3b5-33914bfb0dc7', accountId, fetcher, now)).toBe(false)
