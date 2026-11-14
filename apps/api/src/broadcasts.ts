@@ -137,7 +137,7 @@ export type BroadcastDeps = {
   store: Pick<TenantStore, 'listMemberships' | 'forWorkspace'>
   crm: CrmService
   mailSend?: MailSend
-  mail?: Pick<MailStore, 'listMessages'>
+  mail?: Pick<MailStore, 'listMessages' | 'listAccounts'>
   messenger?: MessengerSend
   inbox?: Pick<InboxStore, 'listConversations' | 'getConversation'>
   /** The public site, for unsubscribe links (https://aera-platform.ru). */
@@ -670,7 +670,11 @@ export function registerBroadcastRoutes(app: Hono<Env>, deps: BroadcastDeps) {
   const base = '/workspaces/:workspaceId/broadcasts'
 
   app.get(base, async (c) => {
-    const { repo } = await access(c, 'crm.read')
+    const { repo, userId } = await access(c, 'crm.read')
+    // Emails go from the sender's own mailbox, so «email ready» means this person has one.
+    const mailbox = deps.mail
+      ? (await deps.mail.listAccounts(repo.workspaceId)).some((item) => item.userId === userId)
+      : false
     const items = (await repo.listWorkspaceDocuments(BROADCAST_COLLECTION))
       .map((doc) => doc.doc as unknown as Broadcast)
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
@@ -678,7 +682,7 @@ export function registerBroadcastRoutes(app: Hono<Env>, deps: BroadcastDeps) {
       broadcasts: items.map(summary),
       optedOut: (await optedOut(repo)).size,
       channels: {
-        email: Boolean(deps.mailSend),
+        email: Boolean(deps.mailSend) && mailbox,
         chats: Boolean(deps.messenger),
         unsubscribeLinks: Boolean(deps.siteOrigin),
       },
