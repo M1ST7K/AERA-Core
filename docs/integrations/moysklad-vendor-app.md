@@ -43,11 +43,18 @@ The former `/v1/vendor/moysklad/apps/*` was an incorrect assumption about the su
 3. Separately authenticated **AERA workspace owner** confirms ticket in `/connect`. Core checks account and app identity, first actual JSON API read, creates scoped encrypted REST source + durable initial worker sync.
 4. Only **after** recorded initial job `succeeded` and exact source is healthy may API-only reconciler (migration 0114) send official `PUT https://apps-api.moysklad.ru/api/vendor/1.0/apps/{appId}/{accountId}/status` with `{ "status": "Activated" }`. Provider ACK saved; failures retried; no Vendor service secret in worker. Signed Suspend/Uninstall/Resume revoke source credentials and block late activation.
 
+## Retries and reverse-proxy contract
+
+- Official Vendor API sends `X_Lognex_RequestId` (with underscores) for **every** lifecycle event. A successful PUT/DELETE retry has the same ID. Missing/invalid/conflicting ID is a `400`, not a best-effort non-idempotent install.
+- Database migration **0115** adds a SHA-256 request fingerprint and response status to the existing `moysklad_vendor_requests` replay journal. Only an unexpired, correctly HS256-signed request with the identical method, app, account and raw JSON body can receive the original successful `200/204` response. Replayed JWTs may have a repeated or new JTI. A different grant, modified body or invalid signature never receives a cached result.
+- **Critical production proxy detail:** the active `api.aera-platform.ru` server uses `/etc/nginx/sites-enabled/aera-platform.conf`, NOT the example `infra/nginx/aera.conf`. Authorized release must set `underscores_in_headers on;` in that API TLS server and verify `nginx -t`, then test header transport against the exact public HTTPS endpoint. The example config has the directive, but editing it alone does not modify production. Do not touch Website nginx or other application projects as part of this change.
+- Provider activation/deactivation retries for 3 minutes every 10 seconds; other Vendor events can retry for 24 hours. Receipts are retained 25 hours and a successful callback never reissues the encrypted grant on the same request ID.
+
 ## QA and release blockers
 
 - Source branches: Core draft [#536](https://github.com/M1ST7K/AERA-Core/pull/536), Website draft [#429](https://github.com/M1ST7K/AERA-Website/pull/429), not merged/deployed.
 - A live signed install, owner admin claim, first data import and provider Activated ACK have **not** been observed. The last read-only production DB snapshot had 0 Vendor installations.
-- Run manual exact-head tests/typecheck, migration 0113+0114 on DB copy, HTTPS probe, real test-tenant iframe/owner/first-sync E2E. The 2 GiB VPS is insufficient for unrestricted full Core TypeScript build.
+- Run manual exact-head tests/typecheck, migrations 0113–0115 on DB copy, HTTPS probe, real test-tenant iframe/owner/first-sync E2E. The 2 GiB VPS is insufficient for unrestricted full Core TypeScript build.
 - The draft descriptor currently points to a placeholder. Only replace it after authorized deployment and successful route probe. No production deploy without separate owner approval; CI is not a release gate.
 
 Official: https://dev.moysklad.ru/doc/api/vendor/1.0/ ; https://github.com/moysklad/node-js-demo-app
