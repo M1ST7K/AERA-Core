@@ -2257,6 +2257,10 @@ export const moyskladVendorRequests = pgTable(
   {
     requestId: text('request_id').primaryKey(),
     expiresAt: tstz('expires_at').notNull(),
+    /** SHA-256 of canonical method/app/account/raw body. No tokens stored here. */
+    requestFingerprint: text('request_fingerprint'),
+    /** Provider response after a fully committed installation transaction. */
+    responseStatus: text('response_status'),
   },
   (t) => [index('moysklad_vendor_requests_expiry').on(t.expiresAt)],
 )

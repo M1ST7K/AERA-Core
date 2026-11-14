@@ -14,7 +14,11 @@ export type VendorInstallationState = Readonly<{
 
 export interface VendorAtomicTransaction {
   consumeUniqueJti(jti: string, validUntilSeconds: number): Promise<boolean>
-  consumeUniqueRequestId(requestId: string): Promise<boolean>
+  getCommittedRequest(requestId: string): Promise<Readonly<{
+    fingerprint: string | null
+    status: string | null
+  }> | null>
+  recordCommittedRequest(requestId: string, fingerprint: string, status: string): Promise<boolean>
   get(appId: string, accountId: string): Promise<VendorInstallationState | null>
   write(state: VendorInstallationState, tokens?: readonly string[]): Promise<void>
 }
@@ -98,11 +102,22 @@ export class DrizzleMoyskladVendorStore {
             .returning({ jti: moyskladVendorJti.jti })
           return rows.length === 1
         },
-        consumeUniqueRequestId: async (requestId) => {
-          const expiresAt = new Date(Date.now() + 24 * 60 * 60_000).toISOString()
-          const rows = await tx
-            .insert(moyskladVendorRequests)
-            .values({ requestId, expiresAt })
+        getCommittedRequest: async (requestId) => {
+          const [row] = await tx.select({
+            fingerprint: moyskladVendorRequests.requestFingerprint,
+            status: moyskladVendorRequests.responseStatus,
+          }).from(moyskladVendorRequests)
+            .where(eq(moyskladVendorRequests.requestId, requestId))
+            .limit(1)
+          return row ?? null
+        },
+        recordCommittedRequest: async (requestId, fingerprint, status) => {
+          if (!/^[a-f0-9]{64}$/.test(fingerprint) ||
+              !['SettingsRequired', 'Activated', 'Suspended', 'Uninstalled'].includes(status))
+            throw new Error('Invalid Vendor replay receipt')
+          const expiresAt = new Date(Date.now() + 25 * 60 * 60_000).toISOString()
+          const rows = await tx.insert(moyskladVendorRequests)
+            .values({ requestId, expiresAt, requestFingerprint: fingerprint, responseStatus: status })
             .onConflictDoNothing()
             .returning({ requestId: moyskladVendorRequests.requestId })
           return rows.length === 1

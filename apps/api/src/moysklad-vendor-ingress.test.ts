@@ -52,12 +52,12 @@ function setup() {
     }
   >()
   const jtis = new Set<string>()
-  const requestIds = new Set<string>()
+  const requestIds = new Map<string, { fingerprint: string; status: string }>()
   const store: MoyskladVendorIngressStore = {
     async atomic<T>(work: (transaction: VendorAtomicTransaction) => Promise<T>): Promise<T> {
       // Simulate the single PostgreSQL atomic replay + lifecycle transaction.
       const pendingJtis = new Set(jtis)
-      const pendingRequests = new Set(requestIds)
+      const pendingRequests = new Map(requestIds)
       const pendingStates = new Map(states)
       const tx: VendorAtomicTransaction = {
         async consumeUniqueJti(jti) {
@@ -65,9 +65,12 @@ function setup() {
           pendingJtis.add(jti)
           return true
         },
-        async consumeUniqueRequestId(requestId) {
+        async getCommittedRequest(requestId) {
+          return pendingRequests.get(requestId) ?? null
+        },
+        async recordCommittedRequest(requestId, fingerprint, status) {
           if (pendingRequests.has(requestId)) return false
-          pendingRequests.add(requestId)
+          pendingRequests.set(requestId, { fingerprint, status })
           return true
         },
         async get(appId, accountId) {
@@ -88,7 +91,7 @@ function setup() {
       jtis.clear()
       for (const jti of pendingJtis) jtis.add(jti)
       requestIds.clear()
-      for (const id of pendingRequests) requestIds.add(id)
+      for (const [id, result] of pendingRequests) requestIds.set(id, result)
       states.clear()
       for (const [key, state] of pendingStates) states.set(key, state)
       return result
@@ -105,6 +108,7 @@ function setup() {
       fields?: Record<string, unknown>
       jwt?: string
       requestId?: string
+      officialHeader?: boolean
       contentType?: string
     } = {},
   ) =>
@@ -113,7 +117,7 @@ function setup() {
       headers: {
         authorization: opts.jwt ?? 'Bearer ' + sign(jti),
         'content-type': opts.contentType ?? 'application/json',
-        ...(opts.requestId ? { 'x-lognex-requestid': opts.requestId } : {}),
+        ...(opts.requestId ? { [opts.officialHeader ? 'X_Lognex_RequestId' : 'x-lognex-requestid']: opts.requestId } : {}),
       },
       body: JSON.stringify(opts.fields ?? { ...payload, cause }),
     })
@@ -131,8 +135,9 @@ describe('MoySklad official Vendor install ingress', () => {
       workspaceId: null,
     })
     const duplicate = await request('Install', 'install-1', { requestId: 'req-00000001' })
-    expect(duplicate.status).toBe(409)
-    expect(await duplicate.text()).not.toContain(token)
+    expect(duplicate.status).toBe(200)
+    expect(await duplicate.json()).toEqual({ status: 'SettingsRequired' })
+    expect(states.get(appId + ':' + account)).toMatchObject({ phase: 'PENDING_OWNER_CLAIM' })
   })
 
   it('rejects incorrect JWT and never consumes its one-time id', async () => {
@@ -157,14 +162,38 @@ describe('MoySklad official Vendor install ingress', () => {
     expect(states.size).toBe(0)
   })
 
-  it('blocks request-id replay with a different signed JWT', async () => {
-    const { request } = setup()
-    expect((await request('Install', 'jwt-first', { requestId: 'vendor-request-99' })).status).toBe(
-      200,
-    )
-    expect(
-      (await request('Install', 'jwt-second', { requestId: 'vendor-request-99' })).status,
-    ).toBe(409)
+  it('replays identical signed retries but refuses a changed grant or forged signature', async () => {
+    const { request, states } = setup()
+    const requestId = 'vendor-request-99'
+    expect((await request('Install', 'jwt-first', { requestId, officialHeader: true })).status)
+      .toBe(200)
+    // Retry can reuse the original JTI or be freshly signed: neither is a new install.
+    expect((await request('Install', 'jwt-first', { requestId, officialHeader: true })).status)
+      .toBe(200)
+    expect((await request('Install', 'jwt-second', { requestId, officialHeader: true })).status)
+      .toBe(200)
+    expect((await request('Install', 'jwt-forged', {
+      requestId, jwt: 'Bearer ' + sign('jwt-forged', 'untrusted-secret'),
+    })).status).toBe(401)
+    expect((await request('Resume', 'jwt-other', {
+      requestId, officialHeader: true,
+    })).status).toBe(409)
+    expect((await request('Install', 'jwt-modified', {
+      requestId, fields: { ...payload, access: [
+        { ...payload.access[0], access_token: 'different-signed-token' },
+      ] },
+    })).status).toBe(409)
+    expect(states.get(appId + ':' + account)?.phase).toBe('PENDING_OWNER_CLAIM')
+  })
+
+  it('returns original 204 to repeated official DELETE without resurrecting revoked accounts', async () => {
+    const { request, states } = setup()
+    const opts = { method: 'DELETE' as const,
+      requestId: 'vendor-delete-immutable', officialHeader: true,
+      fields: { appUid: config.appUid, cause: 'Uninstall' } }
+    expect((await request('Uninstall', 'once', opts)).status).toBe(204)
+    expect((await request('Uninstall', 'once', opts)).status).toBe(204)
+    expect(states.size).toBe(0)
   })
 
   it('suspend and uninstall erase claim state and respond with provider 204', async () => {
