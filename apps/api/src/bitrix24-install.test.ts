@@ -138,7 +138,7 @@ describe('Bitrix24 REST-only installation attestation', () => {
       .rejects.toMatchObject({ code: 'BITRIX_INSTALL_UNVERIFIED' })
   })
 
-  it('attests first install only through fixed OAuth server app.info with trusted identity', async () => {
+  it('attests first install only through the validated portal REST app.info with trusted identity', async () => {
     let called = 0
     const proof = {
       portal,
@@ -148,7 +148,7 @@ describe('Bitrix24 REST-only installation attestation', () => {
     }
     await expect(attestBitrixInstall(proof, clientId, null, async request => {
       called += 1
-      expect(request.url).toBe('https://oauth.bitrix24.tech/rest/app.info')
+      expect(request.url).toBe(`https://${portal}/rest/app.info`)
       expect(request.method).toBe('POST')
       expect(request.redirect).toBe('error')
       expect(await request.text()).toBe(new URLSearchParams({ auth: installerAccessToken }).toString())
