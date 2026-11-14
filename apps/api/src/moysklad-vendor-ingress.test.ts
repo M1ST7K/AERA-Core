@@ -84,7 +84,7 @@ function setup() {
           }
         },
         async write(state, tokens) {
-          pendingStates.set(state.appId + ':' + state.accountId, { ...state, tokens })
+          pendingStates.set(state.appId + ':' + state.accountId, { ...state, ...(tokens === undefined ? {} : { tokens }) })
         },
       }
       const result = await work(tx)
