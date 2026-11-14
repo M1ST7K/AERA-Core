@@ -118,7 +118,7 @@ class WazzupPartnerProvisionTest(unittest.TestCase):
             valid + 'EXTRA_FIELD=unexpected\n',
             valid + 'WAZZUP_LABEL_PARTNER_PASSWORD=duplicate\n',
             'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\n',
-            'WAZZUP_LABEL_PARTNER_EMAIL=\\"quoted\\"\nWAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\n',
+            'WAZZUP_LABEL_PARTNER_EMAIL="quoted"\nWAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\n',
         ]:
             pending.write_text(body, encoding='utf-8')
             pending.chmod(0o600)
