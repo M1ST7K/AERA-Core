@@ -813,6 +813,13 @@
       "when": 1794999500000,
       "tag": "0115_moysklad_vendor_retry_receipt",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1794999600000,
+      "tag": "0116_bitrix24_install_store",
+      "breakpoints": true
     }
   ]
 }
