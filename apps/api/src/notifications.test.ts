@@ -104,6 +104,7 @@ describe('cabinet notifications and web push', () => {
       dataProblems: true,
       trial: true,
       taskReminders: true,
+      mentions: true,
       channelMax: true,
       channelEmail: false,
     })

@@ -16,16 +16,17 @@ import type { NotificationCenter } from './notifications'
 
 const KIND_SETTING: Record<
   NotificationKind,
-  'digest' | 'signals' | 'dataProblems' | 'trial' | 'taskReminders'
+  'digest' | 'signals' | 'dataProblems' | 'trial' | 'taskReminders' | 'mentions'
 > = {
   digest: 'digest',
   signal: 'signals',
   data_problem: 'dataProblems',
   trial: 'trial',
   task_reminder: 'taskReminders',
+  mention: 'mentions',
 }
 /** Telegram digests and signals have their own scheduler; only these kinds are copied there. */
-const TELEGRAM_KINDS: ReadonlySet<NotificationKind> = new Set(['trial', 'task_reminder'])
+const TELEGRAM_KINDS: ReadonlySet<NotificationKind> = new Set(['trial', 'task_reminder', 'mention'])
 const CHANNEL_SETTING: Record<NoticeCopyChannel, 'channelMax' | 'channelEmail' | 'trial'> = {
   max: 'channelMax',
   email: 'channelEmail',

@@ -107,6 +107,8 @@ export type NativeDeal = {
   closeDate: string | null
   /** Why the deal was lost; kept only while it sits on a lost stage. */
   lostReason?: string | null
+  /** When the deal entered its current stage. */
+  stageChangedAt?: string | null
   /** Where the deal came from (сайт, Авито, рекомендация); null = unknown. */
   source?: string | null
   /** Products or services in the deal. While there are any, the amount is their total. */
@@ -1088,6 +1090,7 @@ function dealSummary(row: NativeDeal) {
     contactId: row.contactId,
     closeDate: row.closeDate,
     lostReason: row.lostReason ?? null,
+    stageChangedAt: row.stageChangedAt ?? null,
     source: row.source ?? null,
     amountSource: row.amountSource ?? 'manual',
     tags: row.tags,

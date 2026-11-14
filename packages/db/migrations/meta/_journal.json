@@ -757,6 +757,13 @@
       "when": 1794398923000,
       "tag": "0107_metric_report_slice",
       "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1794399323000,
+      "tag": "0108_note_mentions",
+      "breakpoints": true
     }
   ]
 }

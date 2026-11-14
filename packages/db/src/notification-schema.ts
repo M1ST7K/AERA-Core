@@ -20,6 +20,7 @@ export const NOTIFICATION_KINDS = [
   'data_problem',
   'trial',
   'task_reminder',
+  'mention',
 ] as const
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number]
 
@@ -47,7 +48,7 @@ export const userNotifications = pgTable(
     index('user_notifications_feed_idx').on(table.userId, table.createdAt),
     check(
       'user_notifications_kind_check',
-      sql`${table.kind} in ('digest', 'signal', 'data_problem', 'trial', 'task_reminder')`,
+      sql`${table.kind} in ('digest', 'signal', 'data_problem', 'trial', 'task_reminder', 'mention')`,
     ),
   ],
 )
@@ -63,6 +64,8 @@ export const userNotificationSettings = pgTable('user_notification_settings', {
   trial: boolean('trial').notNull().default(true),
   /** Reminders before a task is due, for the task's owner. */
   taskReminders: boolean('task_reminders').notNull().default(true),
+  /** A colleague @mentioned you in a note or comment on a deal, client or company. */
+  mentions: boolean('mentions').notNull().default(true),
   /** Copy notices to the linked MAX chat. Linking MAX is itself the opt-in. */
   channelMax: boolean('channel_max').notNull().default(true),
   /** Copy notices to the account email. Off until the user turns it on. */
