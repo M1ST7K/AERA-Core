@@ -2,11 +2,18 @@ import { createCipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:c
 import { eq, sql } from 'drizzle-orm'
 import type { AeraDatabase } from './store'
 import { bitrix24Installations } from './schema'
-import {
-  attestBitrixInstall,
-  type BitrixInstallGrant,
-  type BitrixInstallVerifier,
-} from '../../../apps/api/src/bitrix24-install'
+/** The DB package must never import API implementation modules. */
+type BitrixInstallGrant = Readonly<{
+  memberId: string
+  portal: string
+  applicationToken: string
+  installerAccessToken: string | null
+  kind: 'installer' | 'system'
+  accessToken: string | null
+  refreshToken: string | null
+  expiresIn: number | null
+  scope: readonly string[]
+}>
 
 /**
  * An installation is NOT a workspace consent. Only the member_id owns this
@@ -59,8 +66,7 @@ export class DrizzleBitrix24InstallStore {
   async accept(
     grant: BitrixInstallGrant,
     eventSeconds: number,
-    expectedClientId: string,
-    verifier?: BitrixInstallVerifier,
+    attestFresh: () => Promise<void>,
   ): Promise<void> {
     if (!Number.isSafeInteger(eventSeconds) || eventSeconds < 1_577_836_800 ||
         eventSeconds > Math.floor(Date.now() / 1000) + 300)
@@ -71,12 +77,7 @@ export class DrizzleBitrix24InstallStore {
     const needsProof = !before || before.portal !== grant.portal ||
       !this.sameDigest(before.appTokenDigest, fingerprint)
     if (needsProof) {
-      await attestBitrixInstall({
-        portal: grant.portal,
-        memberId: grant.memberId,
-        applicationToken: grant.applicationToken,
-        installerAccessToken: grant.installerAccessToken,
-      }, expectedClientId, null, verifier)
+      await attestFresh()
     }
     await this.db.transaction(async (tx) => {
       // Multi-replica-safe even if this is the first ever callback for member_id.
