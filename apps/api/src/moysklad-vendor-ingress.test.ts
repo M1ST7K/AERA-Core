@@ -46,7 +46,7 @@ function setup() {
     {
       appId: string
       accountId: string
-      phase: 'PENDING_OWNER_CLAIM' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
+      phase: 'PENDING_OWNER_CLAIM' | 'CLAIMING' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
       workspaceId: string | null
       tokens?: readonly string[]
     }
