@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { parseBitrixInstallForm, attestBitrixInstall, type BitrixInstallGrant, type BitrixInstallVerifier } from './bitrix24-install'
+import { parseBitrixInstallForm, attestBitrixInstall, BitrixInstallError, type BitrixInstallGrant, type BitrixInstallVerifier } from './bitrix24-install'
 import type { Env } from './http'
 
 const LIMIT = 32 * 1024
@@ -50,10 +50,13 @@ export function registerBitrix24InstallRoutes(
           installerAccessToken: grant.installerAccessToken,
         }, deps.clientId, null, deps.verifier))
       return c.body('OK', 200, { 'Cache-Control': 'no-store' })
-    } catch {
-      // Never disclose the submitted application token, OAuth grant or
-      // provider endpoint; invalid events must not affect customer status.
-      return c.body(null, 403)
+    } catch (error) {
+      // Unverified/malformed events are permanent 403. DB outages and
+      // serialized callback races are retriable 503, not false auth failures.
+      // Do not include the error or any provider grant in the response/logs.
+      const invalid = error instanceof BitrixInstallError ||
+        (error instanceof Error && error.message === 'BITRIX_INSTALL_INVALID')
+      return c.body(null, invalid ? 403 : 503)
     }
   })
 }
