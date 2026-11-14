@@ -43,7 +43,7 @@ import { registerAskAeraVoiceRoutes } from './ask-aera-voice'
 import { WorkspaceApiKeyService } from './api-keys'
 import type { AskChannelModel } from './ask-aera-channel'
 import { bootstrapDemoApi, bootstrapProductionApi } from './bootstrap'
-import { inboxWebhookOrigin } from './inbox-config'
+import { inboxMetaConfig, inboxWebhookOrigin } from './inbox-config'
 import {
   CallAnalysisStore,
   CloudRuCallAi,
@@ -112,6 +112,7 @@ const inboxPublicBaseUrl = inboxWebhookOrigin([
   process.env['TELEGRAM_PUBLIC_BASE_URL'],
   maxConfig?.publicBaseUrl,
 ])
+const inboxMeta = inboxMetaConfig(process.env)
 let close: (() => Promise<void>) | undefined
 let closeMachineDb: (() => Promise<void>) | undefined
 let stopPolling: (() => Promise<void>) | undefined
@@ -141,6 +142,7 @@ if (config.mode === 'production') {
     ...(config.telegram ? { telegram: config.telegram } : {}),
     ...(maxConfig ? { max: maxConfig } : {}),
     ...(inboxPublicBaseUrl ? { inboxPublicBaseUrl } : {}),
+    ...(inboxMeta ? { inboxMeta } : {}),
     ...(config.oauth ? { oauth: config.oauth } : {}),
     ...(yookassa ? { yookassa } : {}),
     ...(revenuePayments.tbank ? { tbank: revenuePayments.tbank } : {}),

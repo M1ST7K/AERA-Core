@@ -134,6 +134,12 @@ import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
+import {
+  optOutContact,
+  registerBroadcastRoutes,
+  runBroadcastBatch,
+  startBroadcastScheduler,
+} from './broadcasts'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
 import { registerSalesPlanRoutes } from './sales-plans'
 import { registerCalendarRoutes } from './calendar'
@@ -144,6 +150,12 @@ import { registerSequenceRoutes, startSequenceScheduler } from './sequences'
 import { LiveHub, registerLiveRoutes } from './live-events'
 import { LiveCallRegistry, registerTelephonyRoutes } from './telephony'
 import { registerSellerProfileRoutes } from './commerce-seller'
+import {
+  registerRepeatSalesRoutes,
+  startRepeatSalesScheduler,
+  sweepRepeatSales,
+} from './repeat-sales'
+import { quoteNoticeText, registerQuoteSignRoutes, type QuoteSignNotice } from './quote-sign'
 import type { MailTransport } from './mail-transport'
 import type { InboxAdapter, InboxProviderKey } from './inbox-providers'
 import { registerRecordAccessRoutes } from './record-access'
@@ -223,6 +235,7 @@ export type BootstrapOptions = {
   inbox?: {
     publicBaseUrl?: string
     adapters?: Partial<Record<InboxProviderKey, InboxAdapter>>
+    meta?: { appSecret: string; verifyToken: string }
   }
   /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
   mailTransport?: MailTransport
@@ -405,16 +418,20 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   const liveHub = new LiveHub()
   registerLiveRoutes(app, { auth, store, hub: liveHub })
-  registerInboxRoutes(app, {
+  const demoInboxStore = new MemoryInboxStore()
+  const demoInbox = registerInboxRoutes(app, {
     live: liveHub,
     auth,
     store,
-    inbox: new MemoryInboxStore(),
+    inbox: demoInboxStore,
+    onStopWord: async (workspaceId, contactId) =>
+      optOutContact(await store.forWorkspace(workspaceId), contactId, 'chat', now().toISOString()),
     vault,
     crm: crmService,
     now,
     ...(options.inbox?.publicBaseUrl ? { publicBaseUrl: options.inbox.publicBaseUrl } : {}),
     ...(options.inbox?.adapters ? { adapters: options.inbox.adapters } : {}),
+    ...(options.inbox?.meta ? { meta: options.inbox.meta } : {}),
   })
   registerSalesPlanRoutes(app, {
     auth,
@@ -482,7 +499,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     now,
     ...(options.telephonyFetch ? { fetcher: options.telephonyFetch } : {}),
   })
-  registerSellerProfileRoutes(app, { auth, store, sellers: new MemorySellerProfileStore(), now })
+  const demoSellers = new MemorySellerProfileStore()
+  registerSellerProfileRoutes(app, { auth, store, sellers: demoSellers, now })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
   registerStaleDealRoutes(app, { auth, store, now })
   registerMailSlaRoutes(app, { auth, store, now })
@@ -510,15 +528,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
-  registerNotificationRoutes(app, {
-    auth,
-    center: new NotificationCenter(
-      new MemoryNotificationStore(),
-      options.credentialsKeyBase64,
-      now,
-    ),
+  const demoNotifications = new NotificationCenter(
+    new MemoryNotificationStore(),
+    options.credentialsKeyBase64,
     now,
-  })
+  )
+  registerNotificationRoutes(app, { auth, center: demoNotifications, now })
   registerAutomationRoutes(app, {
     auth,
     store: runtime.store,
@@ -590,6 +605,28 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     commerce: commerceBook,
     now,
     crm: commerceCrm(crm, nativeRecords, now),
+  })
+  registerRepeatSalesRoutes(app, { auth, store, crm: crmService, now })
+  const demoBroadcastDeps = {
+    auth,
+    store,
+    crm: crmService,
+    mailSend: demoMail.send,
+    mail: demoMailStore,
+    messenger: demoInbox.sendToContact,
+    inbox: demoInboxStore,
+    siteOrigin: 'https://aera-platform.ru',
+    now,
+  }
+  registerBroadcastRoutes(app, demoBroadcastDeps)
+  registerQuoteSignRoutes(app, {
+    auth,
+    store,
+    commerce: commerceBook,
+    sellers: demoSellers,
+    crm: commerceCrm(crm, nativeRecords, now),
+    notify: quoteNotifier(demoNotifications),
+    now,
   })
   const clientRiskDeps = {
     commerce: commerceBook,
@@ -676,6 +713,15 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     telegramStore,
     liveCalls,
     runSequences: demoSequences.runDue,
+    /** One repeat-sales sweep of a workspace (the scheduler runs only in production). */
+    runBroadcasts: async (workspaceId: string) =>
+      runBroadcastBatch(demoBroadcastDeps, await store.forWorkspace(workspaceId), now()),
+    runRepeatSales: async (workspaceId: string) =>
+      sweepRepeatSales({
+        repo: await store.forWorkspace(workspaceId),
+        crm: crmService,
+        now: now(),
+      }),
     syncIdle: () => drain,
   }
 }
@@ -709,6 +755,7 @@ export async function bootstrapProductionApi(
     max?: MaxRuntimeConfig
     /** Public API origin for shared-inbox messenger webhooks. */
     inboxPublicBaseUrl?: string
+    inboxMeta?: { appSecret: string; verifyToken: string }
     oauth?: OAuthRuntimeConfig
     yookassa?: YooKassaConfig
     tbank?: TBankConfig
@@ -921,15 +968,19 @@ export async function bootstrapProductionApi(
   })
   const liveHub = new LiveHub()
   registerLiveRoutes(app, { auth, store, hub: liveHub })
-  registerInboxRoutes(app, {
+  const prodInboxStore = new DrizzleInboxStore(pg.db)
+  const prodInbox = registerInboxRoutes(app, {
     live: liveHub,
     auth,
     store,
-    inbox: new DrizzleInboxStore(pg.db),
+    inbox: prodInboxStore,
+    onStopWord: async (workspaceId, contactId) =>
+      optOutContact(await store.forWorkspace(workspaceId), contactId, 'chat', now().toISOString()),
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
     crm: crmService,
     now,
     ...(options.inboxPublicBaseUrl ? { publicBaseUrl: options.inboxPublicBaseUrl } : {}),
+    ...(options.inboxMeta ? { meta: options.inboxMeta } : {}),
   })
   registerSalesPlanRoutes(app, {
     auth,
@@ -1014,10 +1065,11 @@ export async function bootstrapProductionApi(
     crm: crmService,
     now,
   })
+  const sellerProfiles = new DrizzleSellerProfileStore(pg.db)
   registerSellerProfileRoutes(app, {
     auth,
     store,
-    sellers: new DrizzleSellerProfileStore(pg.db),
+    sellers: sellerProfiles,
     now,
   })
   registerCallFollowupRoutes(app, { auth, store, crm, now })
@@ -1204,6 +1256,36 @@ export async function bootstrapProductionApi(
     now,
     crm: commerceCrm(crm, nativeRecords, now),
   })
+  registerRepeatSalesRoutes(app, { auth, store: runtime.store, crm: crmService, now })
+  const prodBroadcastDeps = {
+    auth,
+    store: runtime.store,
+    crm: crmService,
+    mailSend: prodMail.send,
+    mail: prodMailStore,
+    messenger: prodInbox.sendToContact,
+    inbox: prodInboxStore,
+    siteOrigin: new URL(config.email?.verifyUrl ?? 'https://aera-platform.ru/').origin,
+    now,
+    log: (message: string, fields: Record<string, unknown>) => console.warn(message, fields),
+  }
+  registerBroadcastRoutes(app, prodBroadcastDeps)
+  const stopBroadcasts = startBroadcastScheduler({ ...prodBroadcastDeps, tenants: runtime.store })
+  const stopRepeatSales = startRepeatSalesScheduler({
+    tenants: runtime.store,
+    crm: crmService,
+    now,
+    log: (message, fields) => console.warn(message, fields),
+  })
+  registerQuoteSignRoutes(app, {
+    auth,
+    store: runtime.store,
+    commerce: commerceBook,
+    sellers: sellerProfiles,
+    crm: commerceCrm(crm, nativeRecords, now),
+    notify: quoteNotifier(notifications),
+    now,
+  })
   const clientRiskDeps = {
     commerce: commerceBook,
     crm,
@@ -1358,6 +1440,8 @@ export async function bootstrapProductionApi(
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()
       stopClientRisk()
+      stopRepeatSales()
+      stopBroadcasts()
       stopTaskReminders()
       configureNoteMentionNotifier(null)
       stopMailSync()
@@ -1370,6 +1454,23 @@ export async function bootstrapProductionApi(
       await nativeImportProjectionScheduler.stop()
       await pg.close()
     },
+  }
+}
+
+/** Tells the quote owner that the client opened, signed or declined a quote sent by link. */
+function quoteNotifier(center: NotificationCenter) {
+  return async (notice: QuoteSignNotice) => {
+    const text = quoteNoticeText(notice)
+    await center.notify({
+      userId: notice.userId,
+      workspaceId: notice.workspaceId,
+      kind: 'signal',
+      title: text.title,
+      body: text.body,
+      link: notice.dealId ? `/records/deals/${notice.dealId}` : '/money',
+      dedupKey: `quote:${notice.quoteId}:${notice.kind}`,
+      urgent: notice.kind !== 'opened',
+    })
   }
 }
 

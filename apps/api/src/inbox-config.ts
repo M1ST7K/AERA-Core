@@ -18,3 +18,14 @@ export function inboxWebhookOrigin(
   }
   return undefined
 }
+
+/** AERA's Meta app for Instagram Direct and Facebook chats; both values or nothing. */
+export function inboxMetaConfig(
+  env: Record<string, string | undefined>,
+): { appSecret: string; verifyToken: string } | undefined {
+  const appSecret = env['AERA_META_APP_SECRET']?.trim()
+  const verifyToken = env['AERA_META_WEBHOOK_VERIFY_TOKEN']?.trim()
+  if (!appSecret || !verifyToken || appSecret.length < 16 || verifyToken.length < 16)
+    return undefined
+  return { appSecret, verifyToken }
+}

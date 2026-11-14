@@ -113,6 +113,11 @@ export interface InboxStore {
   listChannels(workspaceId: string): Promise<InboxChannel[]>
   /** Webhooks know only the channel id; the caller must verify the secret before trusting it. */
   getChannel(channelId: string): Promise<InboxChannel | null>
+  /**
+   * Channels of one provider account across workspaces, for app-level webhooks that name only
+   * the provider's page/account id (Facebook, Instagram). The caller verifies the signature.
+   */
+  findChannelsByExternalId(provider: string, externalId: string): Promise<InboxChannel[]>
   updateChannel(channelId: string, patch: InboxChannelPatch): Promise<void>
   deleteChannel(workspaceId: string, channelId: string): Promise<boolean>
   /** Finds the chat by (channel, external channel, external chat) or inserts `candidate`. */
@@ -170,6 +175,12 @@ export class MemoryInboxStore implements InboxStore {
   async getChannel(channelId: string): Promise<InboxChannel | null> {
     const value = this.channels.get(channelId)
     return value ? clone(value) : null
+  }
+
+  async findChannelsByExternalId(provider: string, externalId: string): Promise<InboxChannel[]> {
+    return [...this.channels.values()]
+      .filter((item) => item.provider === provider && item.externalId === externalId)
+      .map(clone)
   }
 
   async updateChannel(channelId: string, patch: InboxChannelPatch): Promise<void> {
@@ -362,6 +373,15 @@ export class DrizzleInboxStore implements InboxStore {
       .where(eq(inboxChannels.id, channelId))
       .limit(1)
     return row ? channelFromRow(row) : null
+  }
+
+  async findChannelsByExternalId(provider: string, externalId: string): Promise<InboxChannel[]> {
+    const rows = await this.db
+      .select()
+      .from(inboxChannels)
+      .where(and(eq(inboxChannels.provider, provider), eq(inboxChannels.externalId, externalId)))
+      .limit(20)
+    return rows.map(channelFromRow)
   }
 
   async updateChannel(channelId: string, patch: InboxChannelPatch): Promise<void> {

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type {
   InboxChannel,
@@ -17,6 +17,7 @@ import {
 } from '@aera/domain'
 import type { CredentialVault } from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
+import { isBroadcastStopWord, type MessengerSend } from './broadcasts'
 import { cors } from 'hono/cors'
 import type { CrmService } from './crm-service'
 import { bearer, HttpError, jsonObject, type Env } from './http'
@@ -58,8 +59,15 @@ export type InboxDeps = {
   /** Public API origin for provider webhooks, e.g. https://api.aera-platform.ru (no path). */
   publicBaseUrl?: string
   adapters?: Partial<Record<InboxProviderKey, InboxAdapter>>
+  /**
+   * AERA's own Meta app for Instagram Direct and Facebook Page chats: the app secret signs
+   * webhooks, the verify token answers Meta's subscription check. Absent → those two are off.
+   */
+  meta?: { appSecret: string; verifyToken: string }
   now?: () => Date
   log?: (message: string, fields: Record<string, unknown>) => void
+  /** A client wrote «СТОП» in a chat: called with the linked CRM contact (рассылки opt-out). */
+  onStopWord?: (workspaceId: string, contactId: string) => Promise<void>
 }
 
 const MAX_CHANNELS = 10
@@ -84,8 +92,10 @@ const providerKey = (provider: InboxProviderKey) => `inbox:${provider}`
 
 function webhookUrl(base: string, channel: { id: string; provider: string }, secret: string) {
   const root = `${base}/v1/inbox/hooks/${channel.provider}/${channel.id}`
-  // Wazzup cannot send a custom header, so its secret travels in the path.
-  return channel.provider === 'wazzup' ? `${root}/${secret}` : root
+  // Wazzup and VK cannot send a custom header, so their secret travels in the path.
+  return channel.provider === 'wazzup' || channel.provider === 'vk_group'
+    ? `${root}/${secret}`
+    : root
 }
 
 function preview(text: string, attachments: InboxMessage['attachments']): string {
@@ -139,6 +149,7 @@ export function registerInboxRoutes(
   deps: InboxDeps,
 ): {
   ingest: (channel: InboxChannel, items: InboxInbound[]) => Promise<number>
+  sendToContact: MessengerSend
 } {
   const now = deps.now ?? (() => new Date())
   const adapters = { ...inboxAdapters(), ...deps.adapters }
@@ -162,6 +173,9 @@ export function registerInboxRoutes(
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     return { repo, workspaceId, userId, locale: workspace.locale }
   }
+
+  const META_PROVIDERS = new Set<string>(['instagram', 'facebook'])
+  const metaReady = Boolean(deps.meta?.appSecret && deps.meta.verifyToken)
 
   const tokenOf = (channel: InboxChannel): string => {
     const token = deps.vault.unseal(channel.credential)['token']
@@ -456,6 +470,13 @@ export function registerInboxRoutes(
           })
         }
     }
+    if (deps.onStopWord)
+      for (const message of answer.values()) {
+        if (!isBroadcastStopWord(message.body)) continue
+        const chat = await deps.inbox.getConversation(channel.workspaceId, message.conversationId)
+        if (chat?.contactId)
+          await deps.onStopWord(channel.workspaceId, chat.contactId).catch(() => undefined)
+      }
     if (answer.size) await runBot(channel, [...answer.values()])
     if (stored > 0)
       await deps.inbox.updateChannel(channel.id, {
@@ -500,6 +521,92 @@ export function registerInboxRoutes(
   app.post('/inbox/hooks/wazzup/:channelId/:secret', (c) =>
     hook(c, 'wazzup', c.req.param('secret')),
   )
+
+  // VK Callback API: answers «confirmation» with the community's code and every event with
+  // plain «ok», otherwise VK keeps retrying.
+  app.post('/inbox/hooks/vk_group/:channelId/:secret', async (c) => {
+    const channel = await deps.inbox.getChannel(c.req.param('channelId') ?? '')
+    if (
+      !channel ||
+      channel.provider !== 'vk_group' ||
+      !secretMatches(channel.webhookSecretDigest, c.req.param('secret'))
+    )
+      return c.text('not found', 404)
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null
+    if (!body || typeof body !== 'object') return c.text('bad request', 400)
+    if (body['type'] === 'confirmation') {
+      const code = deps.vault.unseal(channel.credential)['confirmation']
+      return c.text(code ?? '', code ? 200 : 404)
+    }
+    if (channel.externalId && String(body['group_id'] ?? '') !== channel.externalId)
+      return c.text('ok')
+    try {
+      await ingest(channel, adapters.vk_group.parse(body, now().toISOString()))
+    } catch (error) {
+      log('inbox.ingest_failed', {
+        channelId: channel.id,
+        error: error instanceof Error ? error.message : 'unknown',
+      })
+      return c.text('retry', 503)
+    }
+    return c.text('ok')
+  })
+
+  // Meta (Instagram Direct, Facebook Page): one app-level address for every workspace.
+  app.get('/inbox/hooks/meta', (c) => {
+    const expected = deps.meta?.verifyToken
+    const given = c.req.query('hub.verify_token') ?? ''
+    if (
+      !metaReady ||
+      !expected ||
+      c.req.query('hub.mode') !== 'subscribe' ||
+      given.length !== expected.length ||
+      !timingSafeEqual(Buffer.from(given), Buffer.from(expected))
+    )
+      return c.text('forbidden', 403)
+    return c.text(c.req.query('hub.challenge') ?? '')
+  })
+
+  app.post('/inbox/hooks/meta', async (c) => {
+    if (!metaReady || !deps.meta) return c.json({ error: 'NOT_FOUND' }, 404)
+    const raw = await c.req.text()
+    if (raw.length > 1_000_000) return c.json({ error: 'VALIDATION_FAILED' }, 413)
+    const signature = c.req.header('x-hub-signature-256') ?? ''
+    const expected = `sha256=${createHmac('sha256', deps.meta.appSecret).update(raw, 'utf8').digest('hex')}`
+    if (
+      signature.length !== expected.length ||
+      !timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+    )
+      return c.json({ error: 'SIGNATURE_INVALID' }, 401)
+    let body: unknown
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      return c.json({ error: 'VALIDATION_FAILED' }, 400)
+    }
+    const object = (body as { object?: unknown } | null)?.object
+    const provider = object === 'instagram' ? 'instagram' : object === 'page' ? 'facebook' : null
+    if (!provider) return c.json({ ok: true })
+    const items = adapters[provider].parse(body, now().toISOString())
+    const byAccount = new Map<string, InboxInbound[]>()
+    for (const item of items)
+      byAccount.set(item.externalChannelId, [
+        ...(byAccount.get(item.externalChannelId) ?? []),
+        item,
+      ])
+    try {
+      for (const [accountId, batch] of byAccount)
+        for (const channel of await deps.inbox.findChannelsByExternalId(provider, accountId))
+          await ingest(channel, batch)
+    } catch (error) {
+      log('inbox.ingest_failed', {
+        provider,
+        error: error instanceof Error ? error.message : 'unknown',
+      })
+      return c.json({ error: 'INBOX_RETRY' }, 503)
+    }
+    return c.json({ ok: true })
+  })
 
   // --- Chat on the client's website -----------------------------------------------------------
 
@@ -609,6 +716,8 @@ export function registerInboxRoutes(
     return c.json({
       channels: channels.map((item) => channelDto(item, deps.publicBaseUrl)),
       connectable: Boolean(deps.publicBaseUrl),
+      /** Instagram and Facebook need AERA's Meta app; off until it is configured. */
+      metaConnectable: Boolean(deps.publicBaseUrl) && metaReady,
     })
   })
 
@@ -634,6 +743,8 @@ export function registerInboxRoutes(
     if (Object.keys(problems).length || !isInboxProvider(provider)) throw invalid(problems)
     if (!deps.publicBaseUrl)
       throw new HttpError(503, 'INBOX_NOT_CONFIGURED', 'errors.serviceUnavailable')
+    if (META_PROVIDERS.has(provider) && !metaReady)
+      throw new HttpError(503, 'INBOX_META_NOT_CONFIGURED', 'errors.serviceUnavailable')
     const existing = await deps.inbox.listChannels(workspaceId)
     if (existing.length >= MAX_CHANNELS)
       throw new HttpError(409, 'INBOX_CHANNEL_LIMIT', 'errors.conflict', {
@@ -673,7 +784,7 @@ export function registerInboxRoutes(
       externalId: account.externalId,
       credential: deps.vault.seal(
         { workspaceId, connectionId: id, providerKey: providerKey(provider) },
-        { token },
+        { ...(account.extra ?? {}), token },
         at,
       ),
       webhookSecretDigest: digest(secret),
@@ -688,8 +799,11 @@ export function registerInboxRoutes(
     await deps.inbox.insertChannel(channel)
     try {
       await adapter.connectWebhook(token, {
-        url: webhookUrl(deps.publicBaseUrl, channel, secret),
+        url: META_PROVIDERS.has(provider)
+          ? `${deps.publicBaseUrl}/v1/inbox/hooks/meta`
+          : webhookUrl(deps.publicBaseUrl, channel, secret),
         secret,
+        accountId: account.externalId,
       })
     } catch {
       await deps.inbox.deleteChannel(workspaceId, id)
@@ -735,6 +849,7 @@ export function registerInboxRoutes(
         await adapters[channel.provider].disconnectWebhook(tokenOf(channel), {
           url: webhookUrl(deps.publicBaseUrl, channel, ''),
           secret: '',
+          accountId: channel.externalId,
         })
       } catch {
         // The stored secret is deleted below, so a leftover webhook can no longer deliver.
@@ -901,5 +1016,34 @@ export function registerInboxRoutes(
     return c.json({ bot: settings })
   })
 
-  return { ingest }
+  /** A broadcast to one client: into their newest chat on one of `transports`. */
+  const sendToContact: MessengerSend = async ({
+    workspaceId,
+    contactId,
+    transports,
+    text,
+    userId,
+  }) => {
+    const chats = (await deps.inbox.listConversations(workspaceId, { contactId, limit: 20 }))
+      .filter((item) => transports.includes(item.transport))
+      .sort((left, right) => right.lastMessageAt.localeCompare(left.lastMessageAt))
+    for (const chat of chats) {
+      const channel = await deps.inbox.getChannel(chat.channelId)
+      if (!channel || channel.workspaceId !== workspaceId || !isInboxProvider(channel.provider))
+        continue
+      const message = await sendOut(channel, chat, text, { userId, name: null })
+      const address = chat.username ? `@${chat.username}` : (chat.phone ?? chat.title)
+      return message.status === 'failed'
+        ? {
+            state: 'failed',
+            conversationId: chat.id,
+            address,
+            error: message.error ?? 'SEND_FAILED',
+          }
+        : { state: 'sent', conversationId: chat.id, address }
+    }
+    return { state: 'no_chat' }
+  }
+
+  return { ingest, sendToContact }
 }
