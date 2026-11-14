@@ -17,6 +17,7 @@ import {
 } from '@aera/domain'
 import type { CredentialVault } from '@aera/integration-runtime'
 import type { Context, Hono } from 'hono'
+import { isBroadcastStopWord, type MessengerSend } from './broadcasts'
 import { cors } from 'hono/cors'
 import type { CrmService } from './crm-service'
 import { bearer, HttpError, jsonObject, type Env } from './http'
@@ -65,6 +66,8 @@ export type InboxDeps = {
   meta?: { appSecret: string; verifyToken: string }
   now?: () => Date
   log?: (message: string, fields: Record<string, unknown>) => void
+  /** A client wrote «СТОП» in a chat: called with the linked CRM contact (рассылки opt-out). */
+  onStopWord?: (workspaceId: string, contactId: string) => Promise<void>
 }
 
 const MAX_CHANNELS = 10
@@ -146,6 +149,7 @@ export function registerInboxRoutes(
   deps: InboxDeps,
 ): {
   ingest: (channel: InboxChannel, items: InboxInbound[]) => Promise<number>
+  sendToContact: MessengerSend
 } {
   const now = deps.now ?? (() => new Date())
   const adapters = { ...inboxAdapters(), ...deps.adapters }
@@ -466,6 +470,13 @@ export function registerInboxRoutes(
           })
         }
     }
+    if (deps.onStopWord)
+      for (const message of answer.values()) {
+        if (!isBroadcastStopWord(message.body)) continue
+        const chat = await deps.inbox.getConversation(channel.workspaceId, message.conversationId)
+        if (chat?.contactId)
+          await deps.onStopWord(channel.workspaceId, chat.contactId).catch(() => undefined)
+      }
     if (answer.size) await runBot(channel, [...answer.values()])
     if (stored > 0)
       await deps.inbox.updateChannel(channel.id, {
@@ -1005,5 +1016,34 @@ export function registerInboxRoutes(
     return c.json({ bot: settings })
   })
 
-  return { ingest }
+  /** A broadcast to one client: into their newest chat on one of `transports`. */
+  const sendToContact: MessengerSend = async ({
+    workspaceId,
+    contactId,
+    transports,
+    text,
+    userId,
+  }) => {
+    const chats = (await deps.inbox.listConversations(workspaceId, { contactId, limit: 20 }))
+      .filter((item) => transports.includes(item.transport))
+      .sort((left, right) => right.lastMessageAt.localeCompare(left.lastMessageAt))
+    for (const chat of chats) {
+      const channel = await deps.inbox.getChannel(chat.channelId)
+      if (!channel || channel.workspaceId !== workspaceId || !isInboxProvider(channel.provider))
+        continue
+      const message = await sendOut(channel, chat, text, { userId, name: null })
+      const address = chat.username ? `@${chat.username}` : (chat.phone ?? chat.title)
+      return message.status === 'failed'
+        ? {
+            state: 'failed',
+            conversationId: chat.id,
+            address,
+            error: message.error ?? 'SEND_FAILED',
+          }
+        : { state: 'sent', conversationId: chat.id, address }
+    }
+    return { state: 'no_chat' }
+  }
+
+  return { ingest, sendToContact }
 }

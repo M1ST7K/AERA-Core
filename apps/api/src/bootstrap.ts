@@ -127,6 +127,12 @@ import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
+import {
+  optOutContact,
+  registerBroadcastRoutes,
+  runBroadcastBatch,
+  startBroadcastScheduler,
+} from './broadcasts'
 import { registerMailRoutes, startMailSyncScheduler } from './mail'
 import { registerSalesPlanRoutes } from './sales-plans'
 import { registerCalendarRoutes } from './calendar'
@@ -403,11 +409,14 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
   })
   const liveHub = new LiveHub()
   registerLiveRoutes(app, { auth, store, hub: liveHub })
-  registerInboxRoutes(app, {
+  const demoInboxStore = new MemoryInboxStore()
+  const demoInbox = registerInboxRoutes(app, {
     live: liveHub,
     auth,
     store,
-    inbox: new MemoryInboxStore(),
+    inbox: demoInboxStore,
+    onStopWord: async (workspaceId, contactId) =>
+      optOutContact(await store.forWorkspace(workspaceId), contactId, 'chat', now().toISOString()),
     vault,
     crm: crmService,
     now,
@@ -580,6 +589,18 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     crm: commerceCrm(crm, nativeRecords, now),
   })
   registerRepeatSalesRoutes(app, { auth, store, crm: crmService, now })
+  const demoBroadcastDeps = {
+    auth,
+    store,
+    crm: crmService,
+    mailSend: demoMail.send,
+    mail: demoMailStore,
+    messenger: demoInbox.sendToContact,
+    inbox: demoInboxStore,
+    siteOrigin: 'https://aera-platform.ru',
+    now,
+  }
+  registerBroadcastRoutes(app, demoBroadcastDeps)
   registerQuoteSignRoutes(app, {
     auth,
     store,
@@ -675,6 +696,8 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     liveCalls,
     runSequences: demoSequences.runDue,
     /** One repeat-sales sweep of a workspace (the scheduler runs only in production). */
+    runBroadcasts: async (workspaceId: string) =>
+      runBroadcastBatch(demoBroadcastDeps, await store.forWorkspace(workspaceId), now()),
     runRepeatSales: async (workspaceId: string) =>
       sweepRepeatSales({
         repo: await store.forWorkspace(workspaceId),
@@ -918,11 +941,14 @@ export async function bootstrapProductionApi(
   })
   const liveHub = new LiveHub()
   registerLiveRoutes(app, { auth, store, hub: liveHub })
-  registerInboxRoutes(app, {
+  const prodInboxStore = new DrizzleInboxStore(pg.db)
+  const prodInbox = registerInboxRoutes(app, {
     live: liveHub,
     auth,
     store,
-    inbox: new DrizzleInboxStore(pg.db),
+    inbox: prodInboxStore,
+    onStopWord: async (workspaceId, contactId) =>
+      optOutContact(await store.forWorkspace(workspaceId), contactId, 'chat', now().toISOString()),
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
     crm: crmService,
     now,
@@ -1191,6 +1217,20 @@ export async function bootstrapProductionApi(
     crm: commerceCrm(crm, nativeRecords, now),
   })
   registerRepeatSalesRoutes(app, { auth, store: runtime.store, crm: crmService, now })
+  const prodBroadcastDeps = {
+    auth,
+    store: runtime.store,
+    crm: crmService,
+    mailSend: prodMail.send,
+    mail: prodMailStore,
+    messenger: prodInbox.sendToContact,
+    inbox: prodInboxStore,
+    siteOrigin: new URL(config.email?.verifyUrl ?? 'https://aera-platform.ru/').origin,
+    now,
+    log: (message: string, fields: Record<string, unknown>) => console.warn(message, fields),
+  }
+  registerBroadcastRoutes(app, prodBroadcastDeps)
+  const stopBroadcasts = startBroadcastScheduler({ ...prodBroadcastDeps, tenants: runtime.store })
   const stopRepeatSales = startRepeatSalesScheduler({
     tenants: runtime.store,
     crm: crmService,
@@ -1358,6 +1398,7 @@ export async function bootstrapProductionApi(
       stopMaxCallFollowup?.()
       stopClientRisk()
       stopRepeatSales()
+      stopBroadcasts()
       stopTaskReminders()
       stopMailSync()
       stopSequences()
