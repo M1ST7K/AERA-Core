@@ -129,9 +129,22 @@ def provision_from_protected_pending(
         entries[key] = value
     if set(entries) != expected:
         raise ValueError('Protected partner pending file is incomplete')
-    if any(CONTROL.search(value) or value.startswith(('"', "'"))
-           for value in entries.values()):
-        raise ValueError('Protected partner pending contains ambiguous quoting')
+    def decode_pending(value: str) -> str:
+        # The established secure handoff may use simple shell-style single
+        # quotes around a password. Treat exactly one balanced pair as an
+        # encoding wrapper, not part of the authentication secret. Never eval,
+        # expand variables, interpret backslashes or accept nested quoting.
+        if value.startswith("'"):
+            if len(value) < 3 or not value.endswith("'") or "'" in value[1:-1]:
+                raise ValueError('Protected partner pending contains ambiguous quoting')
+            value = value[1:-1]
+        elif value.startswith('"') or value.endswith(('"', "'")):
+            raise ValueError('Protected partner pending contains ambiguous quoting')
+        if not value or CONTROL.search(value):
+            raise ValueError('Protected partner pending contains ambiguous content')
+        return value
+
+    entries = {key: decode_pending(value) for key, value in entries.items()}
     provision(
         client_id,
         path=path,
