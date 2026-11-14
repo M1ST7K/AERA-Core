@@ -110,6 +110,23 @@ class WazzupPartnerProvisionTest(unittest.TestCase):
         self.assertNotIn(CLIENT_ID, output.getvalue())
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+    def test_pre_staged_provision_decodes_balanced_single_quoted_password(self):
+        pending = Path(self.temp.name, 'partner.pending')
+        pending.write_text(
+            'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\n'
+            "WAZZUP_LABEL_PARTNER_PASSWORD='" + PASSWORD + "'\n",
+            encoding='utf-8',
+        )
+        pending.chmod(0o600)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            provision_from_protected_pending(CLIENT_ID, path=self.path, pending=pending)
+        raw = self.path.read_text(encoding='utf-8')
+        self.assertFalse(pending.exists())
+        self.assertIn('WAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\n', raw)
+        self.assertNotIn("WAZZUP_LABEL_PARTNER_PASSWORD='" + PASSWORD + "'", raw)
+        self.assertNotIn(PASSWORD, output.getvalue())
+
     def test_pre_staged_provision_rejects_unsafe_file_without_mutation(self):
         pending = Path(self.temp.name, 'partner.pending')
         valid = ('WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\n'
@@ -119,6 +136,8 @@ class WazzupPartnerProvisionTest(unittest.TestCase):
             valid + 'WAZZUP_LABEL_PARTNER_PASSWORD=duplicate\n',
             'WAZZUP_LABEL_PARTNER_EMAIL=' + EMAIL + '\n',
             'WAZZUP_LABEL_PARTNER_EMAIL="quoted"\nWAZZUP_LABEL_PARTNER_PASSWORD=' + PASSWORD + '\n',
+            "WAZZUP_LABEL_PARTNER_EMAIL=" + EMAIL + "\nWAZZUP_LABEL_PARTNER_PASSWORD='unclosed\n",
+            "WAZZUP_LABEL_PARTNER_EMAIL=" + EMAIL + "\nWAZZUP_LABEL_PARTNER_PASSWORD='nested'quote'\n",
         ]:
             pending.write_text(body, encoding='utf-8')
             pending.chmod(0o600)
