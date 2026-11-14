@@ -168,11 +168,43 @@ function sameSecret(a: string, b: string): boolean {
   return first.length === second.length && timingSafeEqual(first, second)
 }
 
+/** app.info may be chunked; Content-Length alone is not a response size limit. */
+async function readBoundedAppInfo(response: Response): Promise<unknown> {
+  const maxBytes = 32_768
+  const size = response.headers.get('content-length')
+  if (size !== null && (!/^\\d+$/.test(size) || Number(size) > maxBytes))
+    throw new Error('BITRIX_INSTALL_RESPONSE_INVALID')
+  if (!response.body) throw new Error('BITRIX_INSTALL_RESPONSE_INVALID')
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) throw new Error('BITRIX_INSTALL_RESPONSE_INVALID')
+      chunks.push(value)
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+  const bytes = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown
+}
+
 /**
  * Official installation attestation:
  * https://apidocs.bitrix24.ru/settings/app-installation/mass-market-apps/installation-callback.html
  * Existing application_token equality is sufficient; a missing or CHANGED token
- * (e.g. reinstall/update) requires an app.info request to the *fixed* OAuth server.
+ * (e.g. reinstall/update) requires the auth-server app.info attestation.
+ * The auth-server response binds BOTH expected client_id and event member_id.
  * NEVER call an auth/client_endpoint supplied by the callback.
  *
  * The caller must derive expectedClientId from its own protected server config and
@@ -206,8 +238,12 @@ export async function attestBitrixInstall(
       signal: AbortSignal.timeout(10_000),
       redirect: 'error',
     }))
-    if (response.status === 200 && Number(response.headers.get('content-length') ?? '0') <= 32_768) {
-      const raw: unknown = await response.json()
+    if (response.status === 200) {
+      const raw = await readBoundedAppInfo(response)
+      // The OAuth-server app.info has a DIFFERENT shape from the portal
+      // REST method: {result:{client_id,install:{installed,member_id}}}.
+      // Verify the app AND the member; otherwise a valid token for another
+      // portal could attest this callback. Never use a callback-supplied host.
       const result = object(object(raw)?.['result'])
       const install = object(result?.['install'])
       verified =

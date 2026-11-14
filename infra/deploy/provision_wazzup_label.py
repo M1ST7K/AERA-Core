@@ -19,6 +19,7 @@ import tempfile
 from typing import Callable
 
 RUNTIME_ENV = Path('/home/aera-deploy/.config/aera/runtime.env')
+PROTECTED_PENDING = RUNTIME_ENV.with_name('wazzup-label-partner.pending')
 CALLBACK = 'https://aera-platform.ru/api/connect/callback/wazzup'
 UUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 EMAIL = re.compile(r'[^\s@:]+@[^\s@:]+')
@@ -94,7 +95,67 @@ def provision(
     print('Wazzup Label partner config securely staged for API; no deploy performed.')
 
 
+def provision_from_protected_pending(
+    client_id: str,
+    path: Path = RUNTIME_ENV,
+    pending: Path = PROTECTED_PENDING,
+) -> None:
+    """Stage the pre-existing 0600 partner pair, without prompting or logging secrets.
+
+    The pending file is an approved one-time server-only handoff and must hold
+    precisely the two documented KEY=value lines. Deleting it after the atomic
+    runtime replacement avoids retaining two plaintext copies of the password.
+    """
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_CLOEXEC', 0)
+    fd = os.open(pending, flags)
+    with os.fdopen(fd, 'rb') as source:
+        meta = os.fstat(source.fileno())
+        if (not stat.S_ISREG(meta.st_mode) or stat.S_IMODE(meta.st_mode) != 0o600
+                or meta.st_uid != os.geteuid() or meta.st_size > 2048):
+            raise ValueError('Protected partner pending file is not trusted')
+        raw = source.read(2049)
+    if len(raw) > 2048:
+        raise ValueError('Protected partner pending file is oversized')
+    try:
+        lines = raw.decode('utf-8', errors='strict').splitlines()
+    except UnicodeError as exc:
+        raise ValueError('Protected partner pending file encoding is invalid') from exc
+    expected = {'WAZZUP_LABEL_PARTNER_EMAIL', 'WAZZUP_LABEL_PARTNER_PASSWORD'}
+    entries: dict[str, str] = {}
+    for line in lines:
+        key, separator, value = line.partition('=')
+        if not separator or key not in expected or key in entries or not value:
+            raise ValueError('Protected partner pending file structure is invalid')
+        entries[key] = value
+    if set(entries) != expected:
+        raise ValueError('Protected partner pending file is incomplete')
+    if any(CONTROL.search(value) or value.startswith(('"', "'"))
+           for value in entries.values()):
+        raise ValueError('Protected partner pending contains ambiguous quoting')
+    provision(
+        client_id,
+        path=path,
+        read_email=lambda _: entries['WAZZUP_LABEL_PARTNER_EMAIL'],
+        read_secret=lambda _: entries['WAZZUP_LABEL_PARTNER_PASSWORD'],
+    )
+    # Only delete the original pending handoff after a verified atomic replace.
+    if pending.is_symlink() or pending.stat().st_ino != meta.st_ino:
+        raise ValueError('Protected pending file changed during provisioning')
+    pending.unlink()
+    print('Protected Wazzup partner pending consumed. No API restart or deploy performed.')
+
+
 def main() -> int:
+    if len(sys.argv) == 3 and sys.argv[1] == '--from-protected-pending':
+        try:
+            provision_from_protected_pending(sys.argv[2])
+        except (OSError, ValueError) as error:
+            print(f'Wazzup provisioning refused: {error}', file=sys.stderr)
+            return 1
+        return 0
+    if len(sys.argv) != 1:
+        print('Usage: provision_wazzup_label.py [--from-protected-pending CLIENT_UUID]', file=sys.stderr)
+        return 1
     if not (sys.stdin.isatty() and sys.stderr.isatty()):
         print('Use a trusted interactive SSH terminal; no piped secrets.', file=sys.stderr)
         return 1
