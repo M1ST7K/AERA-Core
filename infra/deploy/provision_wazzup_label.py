@@ -133,9 +133,9 @@ def provision_from_protected_pending(
         # The established secure handoff may use simple shell-style single
         # quotes around a password. Treat exactly one balanced pair as an
         # encoding wrapper, not part of the authentication secret. Never eval,
-        # expand variables, interpret backslashes or accept nested quoting.
+        # expand variables, interpret backslashes or any inner apostrophes as syntax.
         if value.startswith("'"):
-            if len(value) < 3 or not value.endswith("'") or "'" in value[1:-1]:
+            if len(value) < 3 or not value.endswith("'"):
                 raise ValueError('Protected partner pending contains ambiguous quoting')
             value = value[1:-1]
         elif value.startswith('"') or value.endswith(('"', "'")):
