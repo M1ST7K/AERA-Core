@@ -97,6 +97,7 @@ import { configureTelegramExtraAlerts } from './telegram-notifications'
 import { loadCallScript } from './call-script'
 import { loadMoyskladVendorConfig } from './moysklad-vendor-auth'
 import { registerMoyskladVendorIngress } from './moysklad-vendor-ingress'
+import { registerMoyskladVendorOwnerRoutes } from './moysklad-vendor-owner-routes'
 import { sendTelegramWithLink, startFollowupScheduler } from './followups'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
@@ -162,14 +163,20 @@ if (config.mode === 'production') {
   // Provider-signed Vendor lifecycle; no workspace claim or worker scope is
   // granted by this route. Disabled unless the exact 3/3 server-only config is present.
   const moyskladVendor = loadMoyskladVendorConfig(process.env)
-  if (moyskladVendor)
-    registerMoyskladVendorIngress(app, {
+  if (moyskladVendor) {
+    const store = new DrizzleMoyskladVendorStore(
+      machineDb.db,
+      new MoyskladVendorTokenCipher(config.production.credentialsKeyBase64),
+    )
+    registerMoyskladVendorIngress(app, { config: moyskladVendor, store })
+    registerMoyskladVendorOwnerRoutes(app, {
       config: moyskladVendor,
-      store: new DrizzleMoyskladVendorStore(
-        machineDb.db,
-        new MoyskladVendorTokenCipher(config.production.credentialsKeyBase64),
-      ),
+      store,
+      auth,
+      runtime,
+      restEgress: config.production.restEgress,
     })
+  }
   // Official Wazzup Label customer OAuth; no White Label /accounts or /channels.
   // Fail closed on partially staged partner runtime. API-only secrets; no worker mount.
   const wazzupLabel = wazzupLabelConfigFromEnv(process.env)
