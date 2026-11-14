@@ -805,14 +805,34 @@ describe(
       const seats = async () =>
         (await call<{ seats: { max: number } }>('GET', at('/members'), undefined, free.accessToken))
           .body.seats.max
-      // Before the owner starts AERA 2.0 nothing changes.
+      type Catalog = {
+        version: string
+        plans: Array<{ code: string; monthlyMinor: number }>
+        free: { seats: number } | null
+        packs: Array<{ credits: number }>
+      }
+      const catalog = async () =>
+        (await call<Catalog>('GET', '/billing/catalog', undefined, null)).body
+      // Before the owner starts AERA 2.0 nothing changes: the site shows what checkout sells today.
       expect(await seats()).toBe(5)
+      expect(await catalog()).toMatchObject({
+        version: '2026-10',
+        free: null,
+        plans: [{ code: 'START', monthlyMinor: 299_000 }, { code: 'BUSINESS' }, { code: 'PRO' }],
+      })
 
       await activateAera2Catalog(
         pg!.db as unknown as AeraDatabase,
         new Date(Date.now() - 60_000).toISOString(),
       )
       expect(await seats()).toBe(2)
+      const live = await catalog()
+      expect(live).toMatchObject({
+        version: '2026-11',
+        free: { seats: 2 },
+        plans: [{ code: 'START', monthlyMinor: 149_000 }, { code: 'BUSINESS' }, { code: 'PRO' }],
+      })
+      expect(live.packs.map((pack) => pack.credits)).toEqual([500, 2_000, 5_000])
       const invite = (email: string) =>
         call('POST', at('/members'), { email, role: 'member' }, free.accessToken)
       await register('free-mate@g0.example')

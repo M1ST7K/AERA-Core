@@ -1,5 +1,13 @@
-import { aera2CatalogPriceRows, PLAN_CODES, type PlanCode } from '@aera/domain'
-import { and, eq, inArray, isNull, lt } from 'drizzle-orm'
+import {
+  AERA2_CATALOG,
+  aera2CatalogPriceRows,
+  LEGACY_CATALOG,
+  PLAN_CODES,
+  type BillingCurrency,
+  type CatalogVersion,
+  type PlanCode,
+} from '@aera/domain'
+import { and, eq, gt, inArray, isNull, lt, lte, or } from 'drizzle-orm'
 
 import { aiRequestPackPrices, planPrices, plans } from './billing-schema'
 import type { AeraDatabase } from './store'
@@ -73,4 +81,81 @@ export async function activateAera2Catalog(
       legacyRowsClosed: closedPlans.length,
     }
   })
+}
+
+export type OnSaleCatalog = {
+  version: CatalogVersion
+  currency: BillingCurrency
+  plans: Array<{ code: PlanCode; monthlyMinor: number | null; yearlyMinor: number | null }>
+  packs: Array<{ credits: number; monthlyMinor: number | null; yearlyMinor: number | null }>
+}
+
+/**
+ * The price list on sale now in one currency: the plans' current rows, and the packs of the same
+ * list. While AERA 2.0 is not started this is the 2026-10 list, exactly as checkout sells it.
+ */
+export async function readOnSaleCatalog(
+  db: AeraDatabase,
+  at: Date,
+  currency: BillingCurrency,
+): Promise<OnSaleCatalog | null> {
+  const iso = at.toISOString()
+  const rows = await db
+    .select({
+      code: plans.code,
+      amountMinor: planPrices.amountMinor,
+      period: planPrices.billingPeriod,
+      catalogVersion: planPrices.catalogVersion,
+    })
+    .from(planPrices)
+    .innerJoin(plans, eq(plans.id, planPrices.planId))
+    .where(
+      and(
+        eq(planPrices.currency, currency),
+        eq(plans.active, true),
+        lte(planPrices.activeFrom, iso),
+        or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, iso)),
+      ),
+    )
+  if (rows.length === 0) return null
+  const version = rows.some((row) => row.catalogVersion === AERA2_CATALOG)
+    ? AERA2_CATALOG
+    : LEGACY_CATALOG
+  const own = rows.filter((row) => row.catalogVersion === version)
+  const packRows = await db
+    .select({
+      credits: aiRequestPackPrices.unitRequests,
+      amountMinor: aiRequestPackPrices.amountMinor,
+      period: aiRequestPackPrices.billingPeriod,
+    })
+    .from(aiRequestPackPrices)
+    .where(
+      and(
+        eq(aiRequestPackPrices.currency, currency),
+        eq(aiRequestPackPrices.catalogVersion, version),
+        lte(aiRequestPackPrices.activeFrom, iso),
+        or(isNull(aiRequestPackPrices.activeUntil), gt(aiRequestPackPrices.activeUntil, iso)),
+      ),
+    )
+  const amount = <T extends { period: string; amountMinor: number }>(list: T[], period: string) =>
+    list.find((row) => row.period === period)?.amountMinor ?? null
+  const credits = [...new Set(packRows.map((row) => row.credits))].sort((a, b) => a - b)
+  return {
+    version,
+    currency,
+    plans: PLAN_CODES.flatMap((code) => {
+      const mine = own.filter((row) => row.code === code)
+      return mine.length
+        ? [{ code, monthlyMinor: amount(mine, 'MONTH'), yearlyMinor: amount(mine, 'YEAR') }]
+        : []
+    }),
+    packs: credits.map((value) => {
+      const mine = packRows.filter((row) => row.credits === value)
+      return {
+        credits: value,
+        monthlyMinor: amount(mine, 'MONTH'),
+        yearlyMinor: amount(mine, 'YEAR'),
+      }
+    }),
+  }
 }
