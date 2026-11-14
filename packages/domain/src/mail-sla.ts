@@ -127,6 +127,65 @@ export function businessMinutesBetween(
   return Math.round(total / 60_000)
 }
 
+/**
+ * The instant `minutes` business minutes after `from`. With `hours` null the clock runs 24/7.
+ * Walks the same quarter-hour grid as {@link businessMinutesBetween}, so the two agree:
+ * businessMinutesBetween(from, addBusinessMinutes(from, m, …), …) === m.
+ */
+export function addBusinessMinutes(
+  from: number,
+  minutes: number,
+  hours: BusinessHours | null,
+  timeZone: string,
+): number {
+  if (!(minutes > 0)) return from
+  if (!hours) return from + minutes * 60_000
+  const clock = localClock(timeZone)
+  const open = hours.startHour * 60
+  const close = hours.endHour * 60
+  const days = new Set(hours.days)
+  if (!days.size || close <= open) return from + minutes * 60_000
+  let left = minutes * 60_000
+  let cursor = from
+  // A full year of quarter-hours bounds the walk even for a sparse schedule.
+  for (let guard = 0; guard < 366 * 96 + 8; guard += 1) {
+    const next = (Math.floor(cursor / STEP) + 1) * STEP
+    const local = clock(cursor)
+    if (days.has(local.day) && local.minute >= open && local.minute < close) {
+      const span = next - cursor
+      if (span >= left) return cursor + left
+      left -= span
+    }
+    cursor = next
+  }
+  return cursor + left
+}
+
+/** Parses business hours shared by mail SLA and service SLA; null when the shape is wrong. */
+export function parseBusinessHours(value: unknown): BusinessHours | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const raw = value as Record<string, unknown>
+  const days = raw['days']
+  const start = raw['startHour']
+  const end = raw['endHour']
+  const hour = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 24
+  if (
+    !Array.isArray(days) ||
+    days.length === 0 ||
+    days.some((day) => typeof day !== 'number' || !Number.isInteger(day) || day < 1 || day > 7) ||
+    !hour(start) ||
+    !hour(end) ||
+    start >= end
+  )
+    return null
+  return {
+    days: [...new Set(days as number[])].sort((a, b) => a - b),
+    startHour: start,
+    endHour: end,
+  }
+}
+
 export type MailThreadStatus = 'answered' | 'waiting' | 'excluded'
 
 /**

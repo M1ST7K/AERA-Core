@@ -472,7 +472,9 @@ export function createApp(options: ApiOptions) {
     if (
       c.req.path.startsWith('/v1/tracking/') ||
       c.req.path.startsWith('/v1/public/forms/') ||
-      c.req.path.startsWith('/v1/public/chat/')
+      c.req.path.startsWith('/v1/public/chat/') ||
+      c.req.path.startsWith('/v1/public/help/') ||
+      c.req.path.startsWith('/v1/public/surveys/')
     )
       return next()
     return cors({

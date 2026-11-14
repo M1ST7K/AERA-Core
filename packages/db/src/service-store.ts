@@ -53,6 +53,10 @@ export type StoredTicket = {
   firstRespondedAt: string | null
   solvedAt: string | null
   closedAt: string | null
+  /** Set while the policy keeps the clock stopped for «Ждём клиента» / «Отложено». */
+  slaPausedAt: string | null
+  /** Business minutes the clock stood still in earlier pauses; deadlines move by this much. */
+  slaPausedMinutes: number
   createdBy: string | null
   createdAt: string
   updatedAt: string
@@ -105,8 +109,18 @@ export type TicketPatch = Partial<
     | 'firstRespondedAt'
     | 'solvedAt'
     | 'closedAt'
+    | 'slaPausedAt'
+    | 'slaPausedMinutes'
   >
 >
+
+export type PolicyPatch = {
+  name?: string
+  targets?: SlaTargets
+  isDefault?: boolean
+  hours?: SlaPolicy['hours']
+  pauseOnPending?: boolean
+}
 
 export type TicketCounts = { open: number; unassigned: number; breached: number; atRisk: number }
 
@@ -143,6 +157,12 @@ export interface ServiceDeskStore {
   countTickets(workspaceId: string, now: string): Promise<TicketCounts>
   /** Minutes to first response for tickets created since `since`. */
   firstResponseMinutes(workspaceId: string, since: string): Promise<number[]>
+  /** Tickets created since `since`, newest first, at most `limit` (reports). */
+  listTicketsCreatedSince(
+    workspaceId: string,
+    since: string,
+    limit: number,
+  ): Promise<StoredTicket[]>
   listPolicies(workspaceId: string): Promise<SlaPolicy[]>
   getPolicy(workspaceId: string, policyId: string): Promise<SlaPolicy | undefined>
   /** A new default policy takes the default flag from the previous one. */
@@ -151,7 +171,7 @@ export interface ServiceDeskStore {
     workspaceId: string,
     policyId: string,
     expectedVersion: number,
-    patch: { name?: string; targets?: SlaTargets; isDefault?: boolean },
+    patch: PolicyPatch,
     at: string,
   ): Promise<PolicyUpdateResult>
   getTopicCatalog(workspaceId: string): Promise<ServiceTopic[] | undefined>
@@ -196,13 +216,26 @@ const isoOrNull = (value: string | null) => (value === null ? null : iso(value))
 
 // In-memory implementation (demo and unit tests)
 
+/** A pause that began before the deadline freezes that clock (see slaClock in the domain). */
+function frozen(ticket: StoredTicket, dueAt: string | null): boolean {
+  return (
+    ticket.slaPausedAt !== null &&
+    dueAt !== null &&
+    Date.parse(ticket.slaPausedAt) <= Date.parse(dueAt)
+  )
+}
+
 function slaBreached(ticket: StoredTicket, now: number): boolean {
   if (!OPEN_STATUSES.includes(ticket.status)) return false
   const first =
     !ticket.firstRespondedAt &&
     ticket.firstResponseDueAt !== null &&
+    !frozen(ticket, ticket.firstResponseDueAt) &&
     Date.parse(ticket.firstResponseDueAt) < now
-  const resolution = ticket.resolutionDueAt !== null && Date.parse(ticket.resolutionDueAt) < now
+  const resolution =
+    ticket.resolutionDueAt !== null &&
+    !frozen(ticket, ticket.resolutionDueAt) &&
+    Date.parse(ticket.resolutionDueAt) < now
   return first || resolution
 }
 
@@ -215,6 +248,7 @@ function clockAtRisk(startedAt: string, dueAt: string | null, now: number): bool
 
 function slaAtRisk(ticket: StoredTicket, now: number): boolean {
   if (!OPEN_STATUSES.includes(ticket.status) || slaBreached(ticket, now)) return false
+  if (ticket.slaPausedAt) return false
   return (
     (!ticket.firstRespondedAt && clockAtRisk(ticket.createdAt, ticket.firstResponseDueAt, now)) ||
     clockAtRisk(ticket.createdAt, ticket.resolutionDueAt, now)
@@ -381,6 +415,14 @@ export class MemoryServiceDeskStore implements ServiceDeskStore {
       )
   }
 
+  async listTicketsCreatedSince(workspaceId: string, since: string, limit: number) {
+    return [...this.tickets.values()]
+      .filter((ticket) => ticket.workspaceId === workspaceId && ticket.createdAt >= since)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit)
+      .map((ticket) => ({ ...ticket, tags: [...ticket.tags] }))
+  }
+
   async listPolicies(workspaceId: string) {
     return [...this.policies.values()]
       .filter((policy) => policy.workspaceId === workspaceId)
@@ -404,7 +446,7 @@ export class MemoryServiceDeskStore implements ServiceDeskStore {
     workspaceId: string,
     policyId: string,
     expectedVersion: number,
-    patch: { name?: string; targets?: SlaTargets; isDefault?: boolean },
+    patch: PolicyPatch,
     at: string,
   ): Promise<PolicyUpdateResult> {
     const policy = this.policies.get(policyId)
@@ -473,6 +515,8 @@ function toTicket(row: TicketRow): StoredTicket {
     firstRespondedAt: isoOrNull(row.firstRespondedAt),
     solvedAt: isoOrNull(row.solvedAt),
     closedAt: isoOrNull(row.closedAt),
+    slaPausedAt: isoOrNull(row.slaPausedAt),
+    slaPausedMinutes: row.slaPausedMinutes,
     createdBy: row.createdBy,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
@@ -502,21 +546,37 @@ function toPolicy(row: PolicyRow): SlaPolicy {
     name: row.name,
     isDefault: row.isDefault,
     targets: structuredClone(row.targets),
+    hours: row.businessHours ? structuredClone(row.businessHours) : null,
+    pauseOnPending: row.pauseOnPending,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
     version: row.version,
   }
 }
 
+/** The domain calls the schedule `hours`; the column is `business_hours`. */
+function policyColumns<T extends { hours?: SlaPolicy['hours'] }>(value: T) {
+  const { hours, ...rest } = value
+  return { ...rest, ...(hours !== undefined ? { businessHours: hours } : {}) }
+}
+
 const t = serviceTickets
 const openStatus = inArray(t.status, [...OPEN_STATUSES])
+
+function runningSql(due: typeof t.resolutionDueAt): SQL {
+  return sql`(${t.slaPausedAt} is null or ${t.slaPausedAt} > ${due})`
+}
 
 function breachedSql(now: string): SQL {
   return and(
     openStatus,
     or(
-      and(isNull(t.firstRespondedAt), sql`${t.firstResponseDueAt} < ${now}::timestamptz`),
-      sql`${t.resolutionDueAt} < ${now}::timestamptz`,
+      and(
+        isNull(t.firstRespondedAt),
+        sql`${t.firstResponseDueAt} < ${now}::timestamptz`,
+        runningSql(t.firstResponseDueAt),
+      ),
+      and(sql`${t.resolutionDueAt} < ${now}::timestamptz`, runningSql(t.resolutionDueAt)),
     ),
   )!
 }
@@ -529,6 +589,7 @@ function atRiskSql(now: string): SQL {
   return and(
     openStatus,
     sql`not (${breachedSql(now)})`,
+    isNull(t.slaPausedAt),
     or(
       and(isNull(t.firstRespondedAt), riskSql(t.firstResponseDueAt, now)),
       riskSql(t.resolutionDueAt, now),
@@ -735,6 +796,16 @@ export class DrizzleServiceDeskStore implements ServiceDeskStore {
     )
   }
 
+  async listTicketsCreatedSince(workspaceId: string, since: string, limit: number) {
+    const rows = await this.db
+      .select()
+      .from(t)
+      .where(and(eq(t.workspaceId, workspaceId), gte(t.createdAt, since)))
+      .orderBy(desc(t.createdAt))
+      .limit(limit)
+    return rows.map(toTicket)
+  }
+
   async listPolicies(workspaceId: string) {
     const rows = await this.db
       .select()
@@ -759,7 +830,7 @@ export class DrizzleServiceDeskStore implements ServiceDeskStore {
       if (policy.isDefault) await this.clearDefault(tx, policy.workspaceId)
       const [row] = await tx
         .insert(serviceSlaPolicies)
-        .values({ ...policy, version: 1 })
+        .values({ ...policyColumns(policy), version: 1 })
         .returning()
       return toPolicy(row!)
     })
@@ -769,7 +840,7 @@ export class DrizzleServiceDeskStore implements ServiceDeskStore {
     workspaceId: string,
     policyId: string,
     expectedVersion: number,
-    patch: { name?: string; targets?: SlaTargets; isDefault?: boolean },
+    patch: PolicyPatch,
     at: string,
   ): Promise<PolicyUpdateResult> {
     return this.db.transaction(async (tx) => {
@@ -784,7 +855,7 @@ export class DrizzleServiceDeskStore implements ServiceDeskStore {
       if (patch.isDefault) await this.clearDefault(tx, workspaceId)
       const [row] = await tx
         .update(serviceSlaPolicies)
-        .set({ ...patch, updatedAt: at, version: current.version + 1 })
+        .set({ ...policyColumns(patch), updatedAt: at, version: current.version + 1 })
         .where(and(scope, eq(serviceSlaPolicies.version, expectedVersion)))
         .returning()
       if (!row) return { kind: 'conflict', policy: toPolicy(current) } as const

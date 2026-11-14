@@ -46,6 +46,8 @@ function ticket(id: string, minutes: number, extra: Partial<StoredTicket> = {}) 
     firstRespondedAt: null,
     solvedAt: null,
     closedAt: null,
+    slaPausedAt: null,
+    slaPausedMinutes: 0,
     createdBy: null,
     createdAt: at(minutes),
     updatedAt: at(minutes),
@@ -107,6 +109,8 @@ async function scenario(store: ServiceDeskStore, prefix: string) {
     name: 'A',
     isDefault: true,
     targets: DEFAULT_SLA_TARGETS,
+    hours: null,
+    pauseOnPending: false,
     createdAt: at(0),
     updatedAt: at(0),
   })
@@ -116,6 +120,8 @@ async function scenario(store: ServiceDeskStore, prefix: string) {
     name: 'B',
     isDefault: true,
     targets: DEFAULT_SLA_TARGETS,
+    hours: null,
+    pauseOnPending: false,
     createdAt: at(1),
     updatedAt: at(1),
   })
