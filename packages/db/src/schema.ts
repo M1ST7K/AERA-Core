@@ -2283,3 +2283,21 @@ export const moyskladVendorInstallations = pgTable(
     `),
   ],
 )
+
+/**
+ * Bitrix24 mass-market installation events are unattached to any AERA tenant.
+ * OAuth grants are sealed with a provider-specific key, NOT exposed to the
+ * customer or treated as workspace owner authorization.
+ */
+export const bitrix24Installations = pgTable('bitrix24_app_installations', {
+  memberId: text('member_id').primaryKey(),
+  portal: text('portal').notNull(),
+  appTokenDigest: text('application_token_digest').notNull(),
+  installerGrantCipher: text('installer_grant_ciphertext'),
+  systemGrantCipher: text('system_grant_ciphertext'),
+  installerEventAt: tstz('installer_event_at'),
+  systemEventAt: tstz('system_event_at'),
+  updatedAt: tstz('updated_at').notNull(),
+}, (t) => [
+  check('bitrix24_app_token_digest_format', sql`${t.appTokenDigest} ~ '^[a-f0-9]{64}$'`),
+])

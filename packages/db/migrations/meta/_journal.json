@@ -792,6 +792,13 @@
       "when": 1794999200000,
       "tag": "0112_service_surveys",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1794999500000,
+      "tag": "0115_bitrix24_install_store",
+      "breakpoints": true
     }
   ]
 }

@@ -17,6 +17,7 @@ import {
   DrizzleMcpOAuthStore,
   DrizzleMoyskladReadStore,
   DrizzleMoyskladVendorStore,
+  DrizzleBitrix24InstallStore,
   MoyskladReadCipher,
   MoyskladVendorTokenCipher,
   type McpOAuthStore,
@@ -97,6 +98,7 @@ import { configureTelegramExtraAlerts } from './telegram-notifications'
 import { loadCallScript } from './call-script'
 import { loadMoyskladVendorConfig } from './moysklad-vendor-auth'
 import { registerMoyskladVendorIngress } from './moysklad-vendor-ingress'
+import { registerBitrix24InstallRoutes } from './bitrix24-install-routes'
 import { sendTelegramWithLink, startFollowupScheduler } from './followups'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
@@ -159,6 +161,18 @@ if (config.mode === 'production') {
   machineKeys = new WorkspaceApiKeyService(new PostgresWorkspaceApiKeyStore(machineDb.db))
   mcpPii = new DrizzleMcpPiiSettingsStore(machineDb.db)
   mcpOAuthStore = new DrizzleMcpOAuthStore(machineDb.db)
+  // Only the configured mass-market client can accept Bitrix installation
+  // callbacks. These events are NOT tenant OAuth consent; the API persists
+  // per-member grants encrypted but creates NO AERA connection or workspace.
+  const bitrixMarketApp = config.oauth?.clients.bitrix24
+  if (bitrixMarketApp) {
+    registerBitrix24InstallRoutes(app, {
+      clientId: bitrixMarketApp.clientId,
+      store: new DrizzleBitrix24InstallStore(
+        machineDb.db, config.production.credentialsKeyBase64,
+      ),
+    })
+  }
   // Provider-signed Vendor lifecycle; no workspace claim or worker scope is
   // granted by this route. Disabled unless the exact 3/3 server-only config is present.
   const moyskladVendor = loadMoyskladVendorConfig(process.env)
