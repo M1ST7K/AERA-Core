@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { parseBitrixInstallForm, type BitrixInstallGrant, type BitrixInstallVerifier } from './bitrix24-install'
+import { parseBitrixInstallForm, attestBitrixInstall, type BitrixInstallGrant, type BitrixInstallVerifier } from './bitrix24-install'
 import type { Env } from './http'
 
 const LIMIT = 32 * 1024
@@ -8,8 +8,8 @@ const CONTENT_TYPE = /^application\/x-www-form-urlencoded(?:;\s*charset=(?:UTF-8
 export const BITRIX24_INSTALL_PATH = '/vendor/bitrix24/install'
 
 export type Bitrix24InstallReceiver = {
-  accept(grant: BitrixInstallGrant, eventSeconds: number, clientId: string,
-    verifier?: BitrixInstallVerifier): Promise<void>
+  accept(grant: BitrixInstallGrant, eventSeconds: number,
+    attestFresh: () => Promise<void>): Promise<void>
 }
 
 /**
@@ -42,7 +42,13 @@ export function registerBitrix24InstallRoutes(
     try {
       const portal = form.get('auth[domain]') ?? ''
       const grant = parseBitrixInstallForm(form, portal)
-      await deps.store.accept(grant, Number(ts), deps.clientId, deps.verifier)
+      await deps.store.accept(grant, Number(ts), () =>
+        attestBitrixInstall({
+          portal: grant.portal,
+          memberId: grant.memberId,
+          applicationToken: grant.applicationToken,
+          installerAccessToken: grant.installerAccessToken,
+        }, deps.clientId, null, deps.verifier))
       return c.body('OK', 200, { 'Cache-Control': 'no-store' })
     } catch {
       // Never disclose the submitted application token, OAuth grant or
