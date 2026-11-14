@@ -47,6 +47,7 @@ import { METRIC_KEYS, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
 import type { Context, Hono } from 'hono'
 import type { CallAnalysisStats } from './call-analysis'
+import { metricReportSource, REPORT_COLLECTION } from './metric-catalog-routes'
 import { MailAddressError, SmtpReplyError, SmtpUnconfirmedDeliveryError } from './email'
 import { bearer, HttpError, type Env, type HttpStatus } from './http'
 import type { SalesMail } from './sales-routes'
@@ -147,6 +148,7 @@ const SLICE_PERMISSION: Record<ReportSliceType, WorkspacePermission> = {
   saved_dataset: 'analytics.read',
   native_saved_view: 'records.read',
   call_analysis: 'records.read',
+  metric_report: 'analytics.read',
 }
 
 const CALL_SLICE_NAME = { ru: 'Разбор звонков', en: 'Call analysis' } as const
@@ -167,6 +169,23 @@ export async function resolveReportSlice(
       id: CALL_ANALYSIS_SLICE_ID,
       name: CALL_SLICE_NAME.ru,
       periodDays: null,
+      metricKeys: [],
+      filters: null,
+      nativeObject: null,
+    }
+  }
+  if (sliceType === 'metric_report') {
+    const source = metricReportSource()
+    if (!source) return { ok: false, reason: 'SLICE_UNSUPPORTED' }
+    const report = await source.resolve(repo, sliceId, viewerUserId)
+    if (report === 'deleted') return { ok: false, reason: 'SLICE_DELETED' }
+    if (report === 'forbidden') return { ok: false, reason: 'SLICE_FORBIDDEN' }
+    return {
+      ok: true,
+      type: sliceType,
+      id: sliceId,
+      name: report.name,
+      periodDays: report.days,
       metricKeys: [],
       filters: null,
       nativeObject: null,
@@ -382,6 +401,34 @@ export async function renderReport(
           `${escapeHtml(pick(lang, 'Период', 'Period'))}: ${escapeHtml(formatDate(period.from, zone, lang))} – ${escapeHtml(formatDate(period.to, zone, lang))} (${escapeHtml(zone)})`,
           '',
           ...callReportLines(stats, lang),
+        ].join('\n'),
+      ),
+    }
+  }
+  if (slice.type === 'metric_report') {
+    const source = metricReportSource()
+    if (!source) throw new Error('METRIC_REPORTS_UNAVAILABLE')
+    const window = reportAnalysisWindow(
+      subscription,
+      new Date(slot),
+      slice.periodDays,
+      workspace.entitlements.historyDays,
+    )
+    const lines = (await source.render(repo, slice.id, window, lang)) ?? [
+      `<i>${escapeHtml(pick(lang, 'Отчёт удалён.', 'The report was deleted.'))}</i>`,
+    ]
+    return {
+      text: truncate(
+        [
+          ...header,
+          `${escapeHtml(pick(lang, 'Период', 'Period'))}: ${escapeHtml(formatDate(window.period.from, zone, lang))} – ${escapeHtml(formatDate(window.period.to, zone, lang))} (${escapeHtml(zone)})`,
+          `${escapeHtml(pick(lang, 'Сравнение', 'Compared with'))}: ${escapeHtml(formatDate(window.comparison.from, zone, lang))} – ${escapeHtml(formatDate(window.comparison.to, zone, lang))}`,
+          '',
+          ...(lines.length
+            ? lines
+            : [
+                `<i>${escapeHtml(pick(lang, 'В отчёте нет показателей.', 'The report has no metrics.'))}</i>`,
+              ]),
         ].join('\n'),
       ),
     }
@@ -1109,6 +1156,16 @@ export function registerReportSubscriptionRoutes(
         name: dataset.name,
         supported: dataset.source.kind === 'metrics',
       })
+    for (const document of await ctx.repo.listWorkspaceDocuments(REPORT_COLLECTION)) {
+      const report = document.doc as { name?: string; visibility?: string; ownerUserId?: string }
+      if (report.visibility === 'shared' || report.ownerUserId === ctx.userId)
+        items.push({
+          sliceType: 'metric_report',
+          sliceId: document.id,
+          name: report.name ?? document.id,
+          supported: Boolean(metricReportSource()),
+        })
+    }
     if (callStatsProvider(deps)) {
       const workspace = await ctx.repo.getWorkspace()
       items.push({

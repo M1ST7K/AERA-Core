@@ -9,7 +9,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "generate": "drizzle-kit generate",
-    "migrate": "tsx src/migrate.ts"
+    "migrate": "tsx src/migrate.ts",
+    "billing:activate-aera2": "tsx src/activate-aera2-catalog.ts"
   },
   "dependencies": {
     "@aera/auth": "workspace:*",

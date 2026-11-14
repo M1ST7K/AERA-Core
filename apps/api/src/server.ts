@@ -100,6 +100,8 @@ import { registerMoyskladVendorIngress } from './moysklad-vendor-ingress'
 import { sendTelegramWithLink, startFollowupScheduler } from './followups'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
+import { wazzupLabelConfigFromEnv } from './wazzup-label-oauth'
+import { registerWazzupLabelRoutes } from './wazzup-label-routes'
 
 const config = loadApiConfig(process.env)
 const maxConfig = loadMaxRuntimeConfig(process.env, config.mode === 'production')
@@ -166,6 +168,21 @@ if (config.mode === 'production') {
         new MoyskladVendorTokenCipher(config.production.credentialsKeyBase64),
       ),
     })
+  // Official Wazzup Label customer OAuth; no White Label /accounts or /channels.
+  // Fail closed on partially staged partner runtime. API-only secrets; no worker mount.
+  const wazzupLabel = wazzupLabelConfigFromEnv(process.env)
+  if (wazzupLabel) {
+    if (!config.oauth?.stateSecret)
+      throw new Error('Wazzup Label requires AERA OAuth state signing secret')
+    registerWazzupLabelRoutes(app, {
+      auth,
+      runtime,
+      config: wazzupLabel,
+      stateSecret: config.oauth.stateSecret,
+      credentialsKeyBase64: config.production.credentialsKeyBase64,
+    })
+  }
+
   if (process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true')
     machineMoyskladScopeReader = new DrizzleMoyskladReadStore(
       machineDb.db,

@@ -19,7 +19,15 @@ export class WorkError extends Error {
 export const WORK_ORIGINS = ['user', 'workflow', 'integration', 'system', 'AI'] as const
 export type WorkOrigin = (typeof WORK_ORIGINS)[number]
 
-export const TASK_TYPES = ['todo', 'call', 'email', 'meeting'] as const
+export const TASK_TYPES = [
+  'todo',
+  'call',
+  'email',
+  'meeting',
+  'message',
+  'proposal',
+  'deadline',
+] as const
 export type TaskType = (typeof TASK_TYPES)[number]
 export const TASK_STATUSES = ['open', 'completed', 'cancelled'] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]

@@ -14,6 +14,7 @@ import {
 } from '@aera/db'
 import {
   addonsWithinPlan,
+  AI_PACK_UNITS,
   AI_REQUEST_PACK_SIZE,
   isAddonQuantity,
   isBillingPeriod,
@@ -149,6 +150,8 @@ export class RevenueControlPaymentService {
     integrationSlotQuantity: number
     /** Monthly packs of AI_REQUEST_PACK_SIZE requests, billed with the plan. */
     aiRequestPackQuantity?: number
+    /** Credits in each pack (AERA 2.0: 500, 2 000 or 5 000). */
+    aiPackUnit?: number
     billingPeriod: BillingPeriod
     idempotencyKey: string
     /** Receipt recipient (54-FZ). Required only when the T-Bank terminal sends receipts. */
@@ -173,6 +176,7 @@ export class RevenueControlPaymentService {
       planCode: input.planCode,
       integrationSlotQuantity: input.integrationSlotQuantity,
       aiRequestPackQuantity: input.aiRequestPackQuantity ?? 0,
+      ...(input.aiPackUnit === undefined ? {} : { aiPackUnit: input.aiPackUnit }),
       billingPeriod: input.billingPeriod,
       provider: authority.provider,
       currency: input.baseCurrency as 'RUB' | 'USD',
@@ -202,7 +206,7 @@ export class RevenueControlPaymentService {
     const addons = [
       checkout.integrationSlotQuantity > 0 ? `+${checkout.integrationSlotQuantity} CRM` : null,
       checkout.aiRequestPackQuantity > 0
-        ? `+${checkout.aiRequestPackQuantity * AI_REQUEST_PACK_SIZE} AI`
+        ? `+${checkout.aiRequestPackQuantity * (context.aiPackUnit ?? AI_REQUEST_PACK_SIZE)} AI`
         : null,
     ].filter(Boolean)
     const description = [
@@ -234,6 +238,7 @@ export class RevenueControlPaymentService {
     baseCurrency: string
     integrationSlotQuantity: number
     aiRequestPackQuantity: number
+    aiPackUnit?: number
     idempotencyKey: string
     customerEmail?: string
   }): Promise<RevenueControlCheckoutSessionDto> {
@@ -246,6 +251,7 @@ export class RevenueControlPaymentService {
         workspaceId: input.workspaceId,
         integrationSlotQuantity: input.integrationSlotQuantity,
         aiRequestPackQuantity: input.aiRequestPackQuantity,
+        ...(input.aiPackUnit === undefined ? {} : { aiPackUnit: input.aiPackUnit }),
         provider,
         currency: input.baseCurrency as 'RUB' | 'USD',
         idempotencyKey: input.idempotencyKey,
@@ -258,7 +264,7 @@ export class RevenueControlPaymentService {
       `AERA ${context.planCode} add-on`,
       checkout.integrationSlotQuantity > 0 ? `+${checkout.integrationSlotQuantity} CRM` : null,
       checkout.aiRequestPackQuantity > 0
-        ? `+${checkout.aiRequestPackQuantity * AI_REQUEST_PACK_SIZE} AI`
+        ? `+${checkout.aiRequestPackQuantity * (context.aiPackUnit ?? AI_REQUEST_PACK_SIZE)} AI`
         : null,
       until ? `until ${until}` : null,
     ]
@@ -886,6 +892,7 @@ export function registerRevenueControlPaymentRoutes(
     const billingPeriod = body['billingPeriod'] ?? 'MONTH'
     const integrationSlotQuantity = body['integrationSlotQuantity'] ?? 0
     const aiRequestPackQuantity = body['aiRequestPackQuantity'] ?? 0
+    const aiPackUnit = packUnitField(body)
     if (typeof planCode !== 'string' || !PLAN_CODES.includes(planCode as PlanCode))
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { planCode: 'INVALID' })
     if (!isBillingPeriod(billingPeriod))
@@ -923,6 +930,7 @@ export function registerRevenueControlPaymentRoutes(
           planCode: planCode as PlanCode,
           integrationSlotQuantity,
           aiRequestPackQuantity,
+          ...(aiPackUnit === undefined ? {} : { aiPackUnit }),
           billingPeriod,
           idempotencyKey,
           ...(customerEmail ? { customerEmail } : {}),
@@ -941,6 +949,7 @@ export function registerRevenueControlPaymentRoutes(
     const body = await jsonObject(c)
     const integrationSlotQuantity = body['integrationSlotQuantity'] ?? 0
     const aiRequestPackQuantity = body['aiRequestPackQuantity'] ?? 0
+    const aiPackUnit = packUnitField(body)
     if (
       !isAddonQuantity(integrationSlotQuantity) ||
       !isAddonQuantity(aiRequestPackQuantity) ||
@@ -962,6 +971,7 @@ export function registerRevenueControlPaymentRoutes(
           baseCurrency: workspace.baseCurrency,
           integrationSlotQuantity,
           aiRequestPackQuantity,
+          ...(aiPackUnit === undefined ? {} : { aiPackUnit }),
           idempotencyKey,
           ...(customerEmail ? { customerEmail } : {}),
         }),
@@ -1017,4 +1027,13 @@ export function registerRevenueControlPaymentRoutes(
       paymentError(error)
     }
   })
+}
+
+/** Optional pack size from a checkout body; only sizes some price list sells are accepted. */
+function packUnitField(body: Record<string, unknown>): number | undefined {
+  const raw = body['aiPackUnit']
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw !== 'number' || !(AI_PACK_UNITS as readonly number[]).includes(raw))
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { aiPackUnit: 'INVALID' })
+  return raw
 }

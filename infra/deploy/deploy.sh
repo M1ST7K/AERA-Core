@@ -48,14 +48,16 @@ prepare_runtime_env() {
   local payment_keys=(AERA_TBANK_CHECKOUT_ENABLED AERA_TBANK_TERMINAL_KEY AERA_TBANK_PASSWORD AERA_TBANK_NOTIFICATION_URL AERA_TBANK_SUCCESS_URL AERA_TBANK_FAIL_URL AERA_TBANK_RECEIPTS_ENABLED AERA_TBANK_RECEIPT_TAXATION AERA_TBANK_RECEIPT_VAT AERA_CLOUDPAYMENTS_CHECKOUT_ENABLED AERA_CLOUDPAYMENTS_PUBLIC_ID AERA_CLOUDPAYMENTS_API_SECRET AERA_CLOUDPAYMENTS_SUCCESS_URL AERA_CLOUDPAYMENTS_FAIL_URL AERA_PRODAMUS_CHECKOUT_ENABLED AERA_PRODAMUS_FORM_URL AERA_PRODAMUS_SECRET_KEY AERA_PRODAMUS_NOTIFICATION_URL AERA_PRODAMUS_SUCCESS_URL AERA_PRODAMUS_RETURN_URL)
   local oauth_prefixes=(AMOCRM KOMMO BITRIX24 YANDEX_DIRECT YANDEX_METRICA VK_ADS GOOGLE_ADS HUBSPOT PIPEDRIVE ZENDESK_SELL KEAP ECWID META_ADS AIRTABLE SHOPIFY PLANFIX INTERCOM)
   local sandbox_keys=(BITRIX24_TEST_PORTAL BITRIX24_TEST_WORKSPACE_ID)
-  # Vendor secret is API-only, never inherited by worker containers.
+  # Vendor signing secret is confined to API-only runtime.
   local moysklad_vendor_keys=(AERA_MOYSKLAD_VENDOR_APP_ID AERA_MOYSKLAD_VENDOR_APP_UID AERA_MOYSKLAD_VENDOR_SECRET_KEY)
   local woocommerce_keys=(WOOCOMMERCE_CALLBACK_URL WOOCOMMERCE_RETURN_URL)
+  # Wazzup Label uses a partner Basic account, not CLIENT_SECRET OAuth and not shared worker credentials.
+  local wazzup_label_keys=(WAZZUP_LABEL_CLIENT_ID WAZZUP_LABEL_REDIRECT_URI WAZZUP_LABEL_PARTNER_EMAIL WAZZUP_LABEL_PARTNER_PASSWORD)
   local mcp_oauth_keys=(AERA_MCP_OAUTH_ISSUER AERA_MCP_OAUTH_CONSENT_URL)
   # Owner-approved feature flags (CRM actions #348, MoySklad archive #368). Off unless set to true.
   local flag_keys=(AERA_CRM_WRITES_ENABLED AERA_MOYSKLAD_ARCHIVE_ENABLED AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED AERA_ASK_VOICE_STT_ENABLED)
   local ai_spend_keys=(AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_STT_PER_MINUTE_KOPECKS AERA_OPERATOR_USER_IDS)
-  local oauth_keys=() oauth_names=() prefix suffix present woocommerce_count=0 mcp_oauth_count=0
+  local oauth_keys=() oauth_names=() prefix suffix present woocommerce_count=0 mcp_oauth_count=0 wazzup_label_count=0
   local key count cloudru_count model_count payment_count=0 max_count=0 ai_spend_count=0 vendor_count=0
 
   for key in "${shared_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" == "1" ]] || fail "runtime env must contain exactly one $key"; done
@@ -95,6 +97,18 @@ prepare_runtime_env() {
   if [[ " ${oauth_names[*]} " == *" GOOGLE_ADS "* ]]; then [[ "$count" == "1" ]] || fail "runtime env must contain exactly one GOOGLE_ADS_DEVELOPER_TOKEN"; oauth_keys+=(GOOGLE_ADS_DEVELOPER_TOKEN); else [[ "$count" == "0" ]] || fail "GOOGLE_ADS_DEVELOPER_TOKEN requires the GOOGLE_ADS OAuth client"; fi
   for key in "${woocommerce_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"; count="$(grep -c "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"; woocommerce_count="$(( woocommerce_count + count ))"; done
   [[ "$woocommerce_count" == "0" || "$woocommerce_count" == "2" ]] || fail "runtime env must set WOOCOMMERCE_CALLBACK_URL and WOOCOMMERCE_RETURN_URL together"
+  for key in "${wazzup_label_keys[@]}"; do
+    count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"
+    [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"
+    count="$(grep -c "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"
+    wazzup_label_count="$((wazzup_label_count + count))"
+  done
+  [[ "$wazzup_label_count" == "0" || "$wazzup_label_count" == "4" ]] ||
+    fail "Wazzup Label requires client ID, exact redirect URI, partner email and partner password together"
+  if [[ "$wazzup_label_count" == "4" ]]; then
+    grep -Fxq 'WAZZUP_LABEL_REDIRECT_URI=https://aera-platform.ru/api/connect/callback/wazzup' "$RUNTIME_ENV_FILE" ||
+      fail "Wazzup Label redirect URI must be the exact registered website callback"
+  fi
   for key in "${mcp_oauth_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"; count="$(grep -c "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"; mcp_oauth_count="$(( mcp_oauth_count + count ))"; done
   [[ "$mcp_oauth_count" == "0" || "$mcp_oauth_count" == "2" ]] || fail "runtime env must set AERA_MCP_OAUTH_ISSUER and AERA_MCP_OAUTH_CONSENT_URL together"
   for key in "${ai_spend_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"; count="$(grep -c "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" || true)"; ai_spend_count="$(( ai_spend_count + count ))"; done
@@ -127,15 +141,17 @@ prepare_runtime_env() {
     [[ -n "$voice_workspaces" ]] || fail "voice STT requires a workspace allowlist"
     [[ "$cloudru_count" == "1" ]] || fail "voice STT requires Cloud.ru API key"
   fi
-  if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 || "$vendor_count" == 3 ]]; then
+  if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$wazzup_label_count" == "4" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 || "$vendor_count" == 3 ]]; then
     RUNTIME_API_ENV_FILE="$(mktemp "$RUNTIME_TEMP_DIR/aera-runtime-api.XXXXXX.env")"; chmod 600 "$RUNTIME_API_ENV_FILE"
     if [[ "$cloudru_count" == "1" ]]; then for key in "${api_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done; fi
     if [[ -n "$voice_workspaces" ]]; then printf '%s\n' "$voice_workspaces" >> "$RUNTIME_API_ENV_FILE"; fi
     if [[ "$max_count" == "4" ]]; then for key in "${max_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
     for key in "${payment_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
     if [[ "$woocommerce_count" == "2" ]]; then for key in "${woocommerce_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
-    # Vendor API signed callbacks stay in API; never expose the vendor secret to worker.
+    # Vendor signed ingress secrets are API-only.
     if [[ "$vendor_count" == 3 ]]; then for key in "${moysklad_vendor_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
+    # Partner Basic secret belongs to API token exchange only. NEVER forward it to worker.
+    if [[ "$wazzup_label_count" == "4" ]]; then for key in "${wazzup_label_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
     # Sign-in through AERA for MCP clients (ADR-021): API only.
     if [[ "$mcp_oauth_count" == "2" ]]; then for key in "${mcp_oauth_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
     # AI unit prices and operator ids: only set values reach the API, the worker never needs them.
@@ -144,6 +160,7 @@ prepare_runtime_env() {
 
   RUNTIME_COMPOSE_FILE="$(mktemp "$RUNTIME_TEMP_DIR/aera-runtime.XXXXXX.yml")"; chmod 600 "$RUNTIME_COMPOSE_FILE"
   { printf 'services:\n'; printf '  api:\n'; printf '    env_file:\n'; printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"; [[ -z "$RUNTIME_API_ENV_FILE" ]] || printf '      - %s\n' "$RUNTIME_API_ENV_FILE"; printf '  worker:\n'; printf '    env_file:\n'; printf '      - %s\n' "$RUNTIME_SHARED_ENV_FILE"; } > "$RUNTIME_COMPOSE_FILE"
+  printf 'deploy: Wazzup Label partner credentials staged for API only: %s\n' "$([[ "$wazzup_label_count" == "4" ]] && printf yes || printf no)"
   printf 'deploy: MCP sign-in through AERA: %s\n' "$([[ "$mcp_oauth_count" == "2" ]] && printf enabled || printf disabled)"
   printf 'deploy: AI spend settings: %s\n' "$([[ "$ai_spend_count" -gt 0 ]] && printf "$ai_spend_count" || printf none)"
   printf 'deploy: MoySklad Vendor API-only credentials: %s\n' "$([[ "$vendor_count" == 3 ]] && printf configured || printf disabled)"

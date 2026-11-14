@@ -167,3 +167,40 @@ describe('Bitrix24 unpublished-app sandbox config', () => {
       .toThrow('requires a configured client')
   })
 })
+
+describe('Wazzup Label protected partner runtime config', () => {
+  const clientId = '39046f76-9d3e-4295-830b-6bd426b52b23'
+  const partner = {
+    AERA_OAUTH_STATE_SECRET: 's'.repeat(40),
+    WAZZUP_LABEL_CLIENT_ID: clientId,
+    WAZZUP_LABEL_REDIRECT_URI: 'https://aera-platform.ru/api/connect/callback/wazzup',
+    WAZZUP_LABEL_PARTNER_EMAIL: 'partner@example.invalid',
+    WAZZUP_LABEL_PARTNER_PASSWORD: 'fixture-only-secret-do-not-use',
+  }
+
+  it('loads the complete partner Basic config without publishing customer connection', () => {
+    const configured = loadApiConfig({ ...BASE, ...partner })
+    expect(configured.oauth?.wazzupLabel).toEqual({
+      clientId,
+      redirectUri: partner.WAZZUP_LABEL_REDIRECT_URI,
+      partnerEmail: partner.WAZZUP_LABEL_PARTNER_EMAIL,
+      partnerPassword: partner.WAZZUP_LABEL_PARTNER_PASSWORD,
+    })
+    expect(configured.oauth?.clients).toEqual({})
+    expect(loadApiConfig(BASE).oauth).toBeUndefined()
+  })
+
+  it('rejects incomplete, mismatched and unsigned configurations before startup', () => {
+    const invalid = [
+      { ...BASE, WAZZUP_LABEL_CLIENT_ID: clientId },
+      { ...BASE, ...partner, WAZZUP_LABEL_REDIRECT_URI: 'https://attacker.invalid/callback' },
+      { ...BASE, ...partner, WAZZUP_LABEL_PARTNER_PASSWORD: '' },
+      { ...BASE, ...partner, WAZZUP_LABEL_CLIENT_ID: 'not-a-uuid' },
+    ]
+    for (const value of invalid)
+      expect(() => loadApiConfig(value))
+        .toThrow('WAZZUP_LABEL_* partner configuration is incomplete or invalid')
+    expect(() => loadApiConfig({ ...BASE, ...partner, AERA_OAUTH_STATE_SECRET: undefined }))
+      .toThrow('AERA_OAUTH_STATE_SECRET must be at least 32 characters')
+  })
+})
