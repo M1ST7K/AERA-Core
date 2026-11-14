@@ -21,7 +21,7 @@ export type MoyskladLifecycleEvent = Readonly<{
 }>
 
 export type MoyskladInstallationPhase =
-  'PENDING_OWNER_CLAIM' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
+  'PENDING_OWNER_CLAIM' | 'CLAIMING' | 'ACTIVE' | 'SUSPENDED' | 'UNINSTALLED'
 
 export type MoyskladInstallation = Readonly<{
   appId: string
@@ -219,6 +219,7 @@ export function moyskladInstallationVendorStatus(
     case 'ACTIVE':
       return 'Activated'
     case 'PENDING_OWNER_CLAIM':
+    case 'CLAIMING':
       return 'SettingsRequired'
     case 'SUSPENDED':
       return 'Suspended'
