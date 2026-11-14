@@ -107,6 +107,8 @@ describe('broadcasts', () => {
     ).body.record as Json
     expect((await call('PUT', `/broadcast-optout/${stopped.id}`)).status).toBe(200)
 
+    const options = await call('GET', '/broadcasts/options')
+    expect(options.body.pipelines.length).toBeGreaterThan(0)
     const preview = await call('POST', '/broadcasts/preview', { channel: 'email', segment: {} })
     expect(preview.body.preview).toMatchObject({ reachable: 2, noAddress: 1, optedOut: 1 })
 

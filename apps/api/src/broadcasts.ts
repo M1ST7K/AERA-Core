@@ -685,6 +685,23 @@ export function registerBroadcastRoutes(app: Hono<Env>, deps: BroadcastDeps) {
     })
   })
 
+  // What a segment can be built from: tags and deal stages.
+  app.get(`${base}/options`, async (c) => {
+    const { repo } = await access(c, 'crm.read')
+    const [tags, pipelines] = await Promise.all([
+      deps.crm.store.listTags(repo.workspaceId),
+      deps.crm.listPipelines(repo.workspaceId),
+    ])
+    return c.json({
+      tags: tags.map((tag) => ({ id: tag.id, name: tag.name })),
+      pipelines: pipelines.map((pipeline) => ({
+        id: pipeline.id,
+        name: pipeline.name,
+        stages: pipeline.stages.map((stage) => ({ id: stage.id, name: stage.name })),
+      })),
+    })
+  })
+
   // How many clients a segment reaches on a channel, before anything is saved or sent.
   app.post(`${base}/preview`, async (c) => {
     const { repo } = await access(c, 'crm.read')
