@@ -1,9 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import {
   listAll,
+  NATIVE_IMPORT_ROW_LIMIT,
+  NATIVE_IMPORT_FIELDS,
   NATIVE_ORIGINS,
   NativeRecordFailure,
+  type NativeRecordLimits,
   nativeBulkAction,
   normalizePhone,
   workspaceRoleHasPermission,
@@ -26,7 +29,22 @@ import type {
 } from '@aera/db'
 import { sql } from 'drizzle-orm'
 import type { Context, Hono } from 'hono'
+import {
+  AskCrmActionError,
+  createAskCrmActions,
+  parseAskCrmIntent,
+  type AskCrmContext,
+  type AskCrmProposal,
+} from './ask-crm-actions'
 import { bearer, HttpError, jsonObject, type Env } from './http'
+import {
+  decodeImportBase64,
+  encodeTable,
+  isLegacyXls,
+  mapRows,
+  parseCsv,
+  parseXlsx,
+} from './work-bytes'
 import type { TeamTenantStore } from './team'
 
 const IDEMPOTENCY = /^[A-Za-z0-9_-]{8,200}$/
@@ -43,6 +61,8 @@ export type NativeRecordRoutesDeps = {
   store: TeamTenantStore
   records: NativeRecordsStore
   now?: () => Date
+  /** The plan's record limits (AERA 2.0 list), or null when none apply. */
+  recordLimits?: (workspaceId: string, at: Date) => Promise<NativeRecordLimits | null>
   /** Starts deal workflows after a person or an integration changes a deal. */
   dealEvents?: () => ((workspaceId: string, event: DealAutomationEvent) => Promise<unknown>) | null
   /** «Неразобранное»: letters and calls from people who are not clients yet. */
@@ -212,7 +232,11 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     const members = (await repo.listTeamMemberships())
       .filter((item) => item.status === 'active')
       .map((item) => item.userId)
-    return { actorId, workspaceId, role: membership.role as WorkspaceRole, members }
+    const limits =
+      permission !== 'records.read' && deps.recordLimits
+        ? await deps.recordLimits(workspaceId, now())
+        : null
+    return { actorId, workspaceId, role: membership.role as WorkspaceRole, members, limits }
   }
 
   const run = async (
@@ -255,6 +279,7 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
         .digest('hex'),
       activeMemberIds: access.members,
       allocateId: (prefix) => `${prefix}_${randomBytes(9).toString('base64url')}`,
+      limits: access.limits,
     }
   }
 
@@ -584,6 +609,85 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
     })
   }
 
+  /**
+   * «Выгрузить»: the whole CRM table as CSV (Excel-friendly, with BOM) or XLSX, with linked names
+   * and custom fields. Registered before `/:id` so `export` is never read as a record id.
+   */
+  for (const [collection, object] of [
+    ['contacts', 'contact'],
+    ['companies', 'company'],
+    ['deals', 'deal'],
+  ] as const) {
+    app.get(`/workspaces/:workspaceId/records/${collection}/export`, async (c) => {
+      const format = c.req.query('format') ?? 'csv'
+      if (format !== 'csv' && format !== 'xlsx')
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          format: 'UNSUPPORTED',
+        })
+      const access = await gate(c, 'records.read')
+      if (!workspaceRoleHasPermission(access.role, 'exports.create'))
+        throw new HttpError(
+          403,
+          'PERMISSION_DENIED',
+          'errors.forbidden',
+          undefined,
+          'exports.create',
+        )
+      const result = await deps.records.run(
+        access.workspaceId,
+        { type: 'export', object },
+        contextFor(c, access, { idempotent: false, body: null }),
+      )
+      const table = result.body as { columns: string[]; rows: string[][] }
+      const file = encodeTable(format, table.columns, table.rows)
+      const bytes =
+        format === 'csv' ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), file.bytes]) : file.bytes
+      const day = now().toISOString().slice(0, 10)
+      return c.body(new Uint8Array(bytes), 200, {
+        'content-type': file.contentType,
+        'content-disposition': `attachment; filename="aera-${collection}-${day}.${file.extension}"`,
+        'cache-control': 'no-store',
+        'x-aera-rows': String(table.rows.length),
+      })
+    })
+  }
+
+  /**
+   * «Импорт из файла» into the own CRM in one request: CSV (UTF-8 or Windows-1251, as amoCRM and
+   * Битрикс24 export it) or XLSX, mapped column by column. `dryRun: true` shows what would happen
+   * and changes nothing. Duplicates are skipped, so the same file can be uploaded again safely.
+   */
+  for (const [collection, object] of [
+    ['contacts', 'contact'],
+    ['companies', 'company'],
+    ['deals', 'deal'],
+  ] as const) {
+    app.post(`/workspaces/:workspaceId/records/${collection}/import`, async (c) => {
+      const body = await jsonObject(c)
+      const dryRun = body.dryRun === true
+      const access = await gate(c, 'records.write')
+      if (!workspaceRoleHasPermission(access.role, 'imports.create'))
+        throw new HttpError(
+          403,
+          'PERMISSION_DENIED',
+          'errors.forbidden',
+          undefined,
+          'imports.create',
+        )
+      const file = importRows(object, body)
+      const response = await run(
+        c,
+        'records.write',
+        { type: 'import', object, rows: file.rows, dryRun },
+        { idempotent: !dryRun, body },
+      )
+      if (!dryRun) return response
+      // The preview also says which column went where, so the owner can correct the mapping.
+      const preview = (await response.json()) as Record<string, unknown>
+      return c.json({ ...preview, headers: file.headers, mapping: file.mapping }, 200)
+    })
+  }
+
   for (const [collection, object] of Object.entries(OBJECTS) as Array<
     [keyof typeof OBJECTS, NativeObject]
   >) {
@@ -704,6 +808,129 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
       )
     })
   }
+
+  // Ask AERA → own CRM: a proposal first, the person's confirmation second (see ask-crm-actions).
+  const askCrm = createAskCrmActions({
+    records: deps.records,
+    documents: (workspaceId) => deps.store.forWorkspace(workspaceId),
+    now,
+    newId: () => randomUUID(),
+  })
+  const askContext =
+    (c: Context<Env>, access: Awaited<ReturnType<typeof gate>>): AskCrmContext =>
+    (options) => ({
+      ...contextFor(c, access, { idempotent: false, body: null }),
+      ...options,
+    })
+  const askFailure = (error: unknown) => {
+    if (error instanceof AskCrmActionError)
+      return new HttpError(error.status, error.code, 'errors.validation')
+    if (error instanceof NativeRecordFailure) return httpFailure(error)
+    return error
+  }
+  const proposalDto = (proposal: AskCrmProposal) => ({
+    id: proposal.id,
+    type: proposal.type,
+    status: proposal.status,
+    summary: proposal.summary,
+    expiresAt: proposal.expiresAt,
+    failure: proposal.failure,
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera/crm-actions', async (c) => {
+    const access = await gate(c, 'records.write')
+    const body = await jsonObject(c)
+    const message = typeof body.message === 'string' ? body.message : ''
+    const intent = parseAskCrmIntent(message)
+    if (!intent) throw new HttpError(400, 'ACTION_NOT_UNDERSTOOD', 'errors.validation')
+    try {
+      const proposal = await askCrm.propose(
+        access.workspaceId,
+        access.actorId,
+        intent,
+        askContext(c, access),
+      )
+      return c.json(proposalDto(proposal), 201)
+    } catch (error) {
+      throw askFailure(error)
+    }
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera/crm-actions/:proposalId/confirm', async (c) => {
+    const access = await gate(c, 'records.write')
+    try {
+      const { proposal, result } = await askCrm.confirm(
+        access.workspaceId,
+        access.actorId,
+        c.req.param('proposalId'),
+        askContext(c, access),
+      )
+      if (
+        result &&
+        proposal.type !== 'create_deal' &&
+        proposal.summary.dealId &&
+        proposal.summary.toStage
+      ) {
+        const stageId = (result as { stageId?: unknown }).stageId
+        if (typeof stageId === 'string')
+          await dealEvent(c, null, {
+            dealId: proposal.summary.dealId,
+            triggers: ['stage_changed'],
+            stageId,
+            correlationId: proposal.id,
+          })
+      }
+      return c.json({ ...proposalDto(proposal), record: result })
+    } catch (error) {
+      throw askFailure(error)
+    }
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera/crm-actions/:proposalId/reject', async (c) => {
+    const access = await gate(c, 'records.write')
+    try {
+      return c.json(
+        proposalDto(
+          await askCrm.reject(access.workspaceId, access.actorId, c.req.param('proposalId')),
+        ),
+      )
+    } catch (error) {
+      throw askFailure(error)
+    }
+  })
+
+  /** «Воронка продаж» over AERA's own deals: reached stages, conversion, win rate, loss reasons. */
+  app.get('/workspaces/:workspaceId/records/funnel', async (c) => {
+    const bound = (name: 'from' | 'to') => {
+      const raw = c.req.query(name)?.trim()
+      if (!raw) return null
+      const parsed = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+        ? new Date(`${raw}T00:00:00.000Z`)
+        : new Date(raw)
+      if (Number.isNaN(parsed.getTime()))
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [name]: 'INVALID' })
+      return parsed.toISOString()
+    }
+    const text = (name: string, max: number) => {
+      const raw = c.req.query(name)?.trim()
+      return raw ? raw.slice(0, max) : null
+    }
+    return run(
+      c,
+      'records.read',
+      {
+        type: 'funnel',
+        query: {
+          pipelineId: text('pipelineId', 120),
+          from: bound('from'),
+          to: bound('to'),
+          ownerId: text('ownerId', 120),
+          source: text('source', 120),
+        },
+      },
+      { idempotent: false, body: null },
+    )
+  })
 
   app.get('/workspaces/:workspaceId/records/duplicates', async (c) => {
     const object = c.req.query('object')
@@ -843,6 +1070,8 @@ function httpFailure(error: NativeRecordFailure): HttpError {
     return new HttpError(409, 'VERSION_CONFLICT', 'records.versionConflict')
   }
   if (error.kind === 'conflict') return new HttpError(409, error.code, 'records.conflict')
+  if (error.kind === 'limit')
+    return new HttpError(409, error.code, 'errors.limitReached', error.fields)
   return new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', error.fields)
 }
 
@@ -876,6 +1105,7 @@ function listQuery(c: Context<Env>): NativeListQuery {
     companyId: c.req.query('companyId') ?? null,
     contactId: c.req.query('contactId') ?? null,
     tag: c.req.query('tag') ?? null,
+    source: c.req.query('source') ?? null,
     archived: archived === 'true' ? true : archived === 'false' ? false : null,
     deleted: c.req.query('deleted') === 'true',
     viewId: c.req.query('viewId') ?? null,
@@ -911,3 +1141,103 @@ async function optionalBody(c: Context<Env>) {
 }
 
 export type { NativeRelated }
+
+/** The file's rows mapped to import fields; a readable 400 for anything the importer cannot use. */
+const IMPORT_HEADER_HINTS: Record<string, string[]> = {
+  displayName: ['имя', 'фио', 'полное имя', 'контакт', 'name', 'full name'],
+  email: ['email', 'e-mail', 'эл. почта', 'почта', 'рабочий email'],
+  phone: ['телефон', 'рабочий телефон', 'мобильный телефон', 'phone', 'mobile'],
+  company: ['компания', 'название компании', 'организация', 'company'],
+  tags: ['теги', 'тег', 'tags'],
+  name: ['название сделки', 'сделка', 'название', 'наименование', 'name', 'deal'],
+  domain: ['сайт', 'домен', 'web', 'website', 'domain'],
+  amount: ['бюджет', 'сумма', 'стоимость', 'amount', 'budget'],
+  currency: ['валюта', 'currency'],
+  pipeline: ['воронка', 'направление', 'pipeline'],
+  stage: ['этап', 'этап сделки', 'статус', 'стадия', 'stage', 'status'],
+  source: ['источник', 'источник сделки', 'utm_source', 'source'],
+  contact: ['основной контакт', 'контакт', 'contact'],
+  closeDate: ['дата закрытия', 'закрыта', 'close date'],
+}
+
+/** Column guesses by header name (amoCRM and Битрикс24 export headers in Russian). */
+function guessMapping(object: 'contact' | 'company' | 'deal', headers: string[]) {
+  const fields: string[] = [...NATIVE_IMPORT_FIELDS[object]]
+  const hints = (field: string) =>
+    object === 'company' && field === 'name'
+      ? ['название', 'компания', 'наименование', 'name', 'company']
+      : (IMPORT_HEADER_HINTS[field] ?? [])
+  const taken = new Set<string>()
+  const mapping: Record<string, string> = {}
+  for (const exact of [true, false])
+    for (const field of fields) {
+      if (mapping[field]) continue
+      const header = headers.find((candidate) => {
+        if (taken.has(candidate)) return false
+        const lower = candidate.trim().toLowerCase()
+        return hints(field).some((hint) => (exact ? lower === hint : lower.includes(hint)))
+      })
+      if (header) {
+        mapping[field] = header
+        taken.add(header)
+      }
+    }
+  return mapping
+}
+
+function importRows(
+  object: 'contact' | 'company' | 'deal',
+  body: Record<string, unknown>,
+): { rows: Array<Record<string, string>>; headers: string[]; mapping: Record<string, string> } {
+  const invalid = (field: string, code = 'INVALID') =>
+    new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [field]: code })
+  const format = body.format
+  if (format !== 'csv' && format !== 'xlsx') throw invalid('format', 'UNSUPPORTED')
+  let bytes: Buffer
+  try {
+    bytes = decodeImportBase64(body.contentBase64)
+  } catch {
+    throw invalid('contentBase64')
+  }
+  if (isLegacyXls(bytes)) throw invalid('format', 'XLS_UNSUPPORTED')
+  let table
+  try {
+    table = format === 'xlsx' ? parseXlsx(bytes) : parseCsv(decodeText(bytes))
+  } catch (error) {
+    throw invalid('contentBase64', error instanceof Error ? error.message : 'FILE_UNREADABLE')
+  }
+  let mapping: Record<string, string> = {}
+  const allowed = new Set<string>(NATIVE_IMPORT_FIELDS[object])
+  if (
+    body.mapping !== undefined &&
+    body.mapping !== null &&
+    (typeof body.mapping !== 'object' || Array.isArray(body.mapping))
+  )
+    throw invalid('mapping')
+  for (const [field, header] of Object.entries((body.mapping ?? {}) as Record<string, unknown>)) {
+    if (typeof header !== 'string' || !header.trim()) continue
+    if (!allowed.has(field) && !/^prop:[a-z][a-z0-9_]{0,63}$/.test(field))
+      throw invalid(`mapping.${field}`, 'UNKNOWN_FIELD')
+    mapping[field] = header
+  }
+  if (Object.keys(mapping).length === 0) mapping = guessMapping(object, table.headers)
+  const key = object === 'contact' ? null : 'name'
+  if (key && !mapping[key]) throw invalid(`mapping.${key}`, 'REQUIRED')
+  if (object === 'contact' && !mapping.displayName && !mapping.email && !mapping.phone)
+    throw invalid('mapping.displayName', 'REQUIRED')
+  for (const header of Object.values(mapping))
+    if (!table.headers.includes(header)) throw invalid('mapping', 'HEADER_NOT_FOUND')
+  const rows = mapRows(table, mapping)
+  if (rows.length === 0) throw invalid('contentBase64', 'EMPTY')
+  if (rows.length > NATIVE_IMPORT_ROW_LIMIT) throw invalid('contentBase64', 'TOO_MANY_ROWS')
+  return { rows, headers: table.headers, mapping }
+}
+
+/** UTF-8 when the file is valid UTF-8, otherwise Windows-1251 (amoCRM and 1С exports). */
+function decodeText(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1251').decode(bytes)
+  }
+}

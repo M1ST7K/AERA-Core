@@ -731,24 +731,66 @@
       "breakpoints": true
     },
     {
-      "idx": 115,
+      "idx": 104,
+      "version": "7",
+      "when": 1794398624000,
+      "tag": "0104_crm_deal_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1794398625000,
+      "tag": "0105_ai_usage_units",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1794398685000,
+      "tag": "0106_billing_catalog_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1794398923000,
+      "tag": "0107_metric_report_slice",
+      "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1794399323000,
+      "tag": "0108_note_mentions",
+      "breakpoints": true
+    },
+    {
+      "idx": 109,
+      "version": "7",
+      "when": 1794560000000,
+      "tag": "0109_moysklad_vendor_ingress",
+      "breakpoints": true
+    },
+    {
+      "idx": 110,
       "version": "7",
       "when": 1794999000000,
-      "tag": "0115_service_sla_hours",
+      "tag": "0110_service_sla_hours",
       "breakpoints": true
     },
     {
-      "idx": 116,
+      "idx": 111,
       "version": "7",
       "when": 1794999100000,
-      "tag": "0116_service_knowledge_base",
+      "tag": "0111_service_knowledge_base",
       "breakpoints": true
     },
     {
-      "idx": 117,
+      "idx": 112,
       "version": "7",
       "when": 1794999200000,
-      "tag": "0117_service_surveys",
+      "tag": "0112_service_surveys",
       "breakpoints": true
     }
   ]

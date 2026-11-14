@@ -82,6 +82,8 @@ import {
 } from './dashboard-layout'
 import { registerAnalyticsExplorerRoutes, parseDimensionFilter } from './analytics-explorer'
 import { registerSavedChartRoutes } from './saved-charts'
+import { registerMetricCatalogRoutes } from './metric-catalog-routes'
+import type { AskCrmReader } from './ask-aera-crm-facts'
 import type { LoginEvent } from './login-alerts'
 import { parsePeriods, PeriodError } from './period'
 import { assertProductAccess, productAccessRequirementForMethod } from './product-access'
@@ -306,6 +308,8 @@ export type ApiOptions = {
   restTransport?: RestTransport
   /** Owner-approved encrypted MoySklad archive; absent means every archive route is disabled. */
   moyskladArchive?: import('@aera/db').DrizzleMoyskladReadStore
+  /** Native CRM totals for the metric catalog (home widgets, reports, exports). */
+  metricCrm?: AskCrmReader
   /** Separate owner consent for first-party reads of encrypted MoySklad native fields. */
   askMoyskladNative?: import('@aera/db').DrizzleAskMoyskladNativeStore
   /**
@@ -453,6 +457,17 @@ export function createApp(options: ApiOptions) {
   )
   app.use('*', async (c, next) => {
     if (c.req.method === 'POST' && /\/(imports|attachments)$/.test(c.req.path)) return next()
+    // A CRM file import carries the file as base64 (up to 5 000 rows); the route sets its own limit.
+    if (
+      c.req.method === 'POST' &&
+      /\/records\/(contacts|companies|deals)\/import$/.test(c.req.path)
+    )
+      return bodyLimit({
+        maxSize: 6 * 1024 * 1024,
+        onError: () => {
+          throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge')
+        },
+      })(c, next)
     return bodyLimit({
       maxSize:
         c.req.method === 'POST' && /\/ask-aera\/voice\/transcribe$/.test(c.req.path)
@@ -1376,6 +1391,13 @@ export function createApp(options: ApiOptions) {
 
   registerAnalyticsExplorerRoutes(app, { access, now, analysisFor })
   registerSavedChartRoutes(app, { access, now })
+  registerMetricCatalogRoutes(app, {
+    access,
+    now,
+    analysisFor,
+    ...(options.metricCrm ? { crm: options.metricCrm } : {}),
+    ...(options.moyskladArchive ? { products: options.moyskladArchive } : {}),
+  })
 
   // Provider webhooks: authenticated by signature, never by session.
   app.post('/webhooks/:workspaceId/:connectionId', async (c) => {

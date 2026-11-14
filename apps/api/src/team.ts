@@ -176,6 +176,8 @@ type TeamRouteDeps = {
   profiles: ProfileDirectory
   invites?: TeamInviteDeps
   now?: () => Date
+  /** Seats the plan allows when it is lower than the workspace's own (AERA 2.0 Free: 2). */
+  seatCap?: (workspaceId: string, at: Date) => Promise<number | null>
 }
 
 type WorkspaceAccess = {
@@ -279,10 +281,18 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
     const invites = (await repo.listInvites())
       .filter((invite) => isInvitePending(invite, at))
       .map(inviteDto)
+    const cap = deps.seatCap ? await deps.seatCap(workspace.id, at) : null
     return c.json({
       members,
       invites,
-      seats: { used, pending: invites.length, max: workspace.entitlements.maxUsers },
+      seats: {
+        used,
+        pending: invites.length,
+        max:
+          cap === null
+            ? workspace.entitlements.maxUsers
+            : Math.min(cap, workspace.entitlements.maxUsers),
+      },
     })
   })
 
@@ -291,6 +301,14 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
     const body = await jsonObject(c)
     const email = normalizeEmail(stringField(body, 'email', { max: 254 })!)
     const role = roleField(body)
+    const cap = deps.seatCap ? await deps.seatCap(workspace.id, now()) : null
+    if (cap !== null) {
+      const at = now()
+      const active = (await repo.listTeamMemberships()).filter((item) => item.status === 'active')
+      const pending = (await repo.listInvites()).filter((invite) => isInvitePending(invite, at))
+      if (active.length + pending.length >= cap)
+        throw new HttpError(409, 'PLAN_LIMIT_SEATS', 'errors.limitReached', { limit: String(cap) })
+    }
     const user = await deps.profiles.findUserByEmail(email)
     // A disabled account hides from the lookup but still owns its address: no invite for it.
     if (!user && deps.invites && !(await deps.profiles.emailRegistered(email))) {

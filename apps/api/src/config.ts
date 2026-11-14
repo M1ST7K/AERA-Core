@@ -2,6 +2,7 @@ import { parseEgressAllowlist, type EgressPolicy } from '@aera/connector-rest'
 import { isValidCredentialsKey, oauthClientsFromEnv } from '@aera/integration-runtime'
 import type { ProductionApiConfig } from './bootstrap'
 import { parseBitrixPortal, type OAuthRuntimeConfig } from './oauth'
+import { wazzupLabelConfigFromEnv } from './wazzup-label-oauth'
 import type { TelegramRuntimeConfig } from './telegram'
 
 export const LOCAL_DESKTOP_ORIGINS = [
@@ -164,6 +165,15 @@ function oauthConfig(env: Env, production: boolean): OAuthRuntimeConfig | undefi
       )
   }
   const woocommerce = wooCommerceConfig(env)
+  let wazzupLabel: OAuthRuntimeConfig['wazzupLabel']
+  try {
+    // A Label grant is partner Basic + PKCE, NEVER a generic client-secret OAuth pair.
+    // This only stages server-side credentials. The user-visible connect plan remains
+    // disabled until a tenant-bound grant, vault persistence and first read exist.
+    wazzupLabel = wazzupLabelConfigFromEnv(env)
+  } catch {
+    throw new ConfigError('WAZZUP_LABEL_* partner configuration is incomplete or invalid')
+  }
   const sandboxPortal = env['BITRIX24_TEST_PORTAL']?.trim() ?? ''
   const sandboxWorkspaceId = env['BITRIX24_TEST_WORKSPACE_ID']?.trim() ?? ''
   if (Boolean(sandboxPortal) !== Boolean(sandboxWorkspaceId))
@@ -172,13 +182,14 @@ function oauthConfig(env: Env, production: boolean): OAuthRuntimeConfig | undefi
       !/^(?:ws_)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(sandboxWorkspaceId) ||
       !clients.bitrix24))
     throw new ConfigError('Bitrix24 sandbox requires a configured client, valid portal and ws_-prefixed workspace UUID')
-  if (Object.keys(clients).length === 0 && !woocommerce) return undefined
+  if (Object.keys(clients).length === 0 && !woocommerce && !wazzupLabel) return undefined
   const stateSecret = env['AERA_OAUTH_STATE_SECRET']?.trim() ?? ''
   if (stateSecret.length < 32)
     throw new ConfigError('AERA_OAUTH_STATE_SECRET must be at least 32 characters')
   return {
     stateSecret,
     clients,
+    ...(wazzupLabel ? { wazzupLabel } : {}),
     ...(woocommerce ? { woocommerce } : {}),
     ...(sandboxPortal ? { bitrix24Sandbox: { portal: sandboxPortal, workspaceId: sandboxWorkspaceId } } : {}),
   }
