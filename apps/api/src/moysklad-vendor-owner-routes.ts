@@ -92,7 +92,9 @@ export function registerMoyskladVendorOwnerRoutes(
       ticket = await deps.store.issueAdminTicket(
         deps.config.appId, admin.accountId, admin.userUid, now(),
       )
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'MOYSKLAD_VENDOR_ALREADY_CONNECTED')
+        throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
       throw new HttpError(409, 'VENDOR_INSTALL_NOT_READY', 'errors.conflict')
     }
     c.header('Cache-Control', 'no-store')
@@ -220,7 +222,7 @@ export function registerMoyskladVendorOwnerRoutes(
               health: { ...current.health, status: 'disconnected' } }).catch(() => undefined)
         }
       }
-      await deps.store.abortOwnerClaim(claim, now()).catch(() => undefined)
+      await deps.store.abortOwnerClaim(claim, now(), created?.id).catch(() => undefined)
       if (error instanceof HttpError) throw error
       throw new HttpError(502, 'MOYSKLAD_VENDOR_CLAIM_FAILED', 'errors.oauthExchangeFailed')
     }
