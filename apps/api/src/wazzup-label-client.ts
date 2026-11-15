@@ -78,7 +78,7 @@ function parseChannels(value: unknown): WazzupLabelProviderChannel[] {
     if (!c) return invalid('response_invalid')
     const id = c['channel_id']
     const transport = c['transport']
-    const status = c['status']
+    const status = c['status'] ?? c['state']
     if (typeof id !== 'string' || !UUID.test(id) ||
         typeof transport !== 'string' || transport.length > 24 ||
         (status !== 'active' && status !== 'init' && status !== 'disabled') ||
@@ -183,7 +183,8 @@ export class WazzupLabelClient {
   async channels(workspaceId: string, connectionId: string, fresh = false): Promise<WazzupLabelProviderChannel[]> {
     const key = JSON.stringify([workspaceId, connectionId])
     const cached = this.cache.get(key)
-    if (!fresh && cached && cached.expires > this.now().getTime()) return cached.rows
+    if (!fresh && cached && cached.expires > this.now().getTime())
+      return this.withToken(workspaceId, connectionId, async () => cached.rows)
     const rows = await this.withToken(workspaceId, connectionId, (token) => this.remoteChannels(token))
     if (this.cache.size >= 256) this.cache.clear()
     this.cache.set(key, { rows, expires: this.now().getTime() + RECHECK_MS })

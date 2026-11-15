@@ -170,6 +170,8 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     const chat = snapshot.conversations[0]!
     expect(chat.readOnly).toBe(false)
     expect(snapshot.channels[0]?.transports).toEqual(['telegram', 'whatsapp'])
+    expect(snapshot.channels[0]?.availableTransports).toEqual(['telegram'])
+    expect(snapshot.channels[0]?.pendingTransports).toEqual(['whatsapp'])
     expect(snapshot.channels[0]?.accounts?.map((x) => x.status)).toEqual(['active', 'disabled'])
     expect(JSON.stringify(snapshot.channels)).not.toContain('79990001122')
     expect(JSON.stringify(snapshot.channels)).not.toContain('5f3f029a-8e76-4203-9434-fd490f8db848')

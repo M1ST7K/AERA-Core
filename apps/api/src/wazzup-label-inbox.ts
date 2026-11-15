@@ -48,6 +48,8 @@ export type LabelInboxChannel = {
   name: 'Wazzup Label'
   status: 'active' | 'error'
   transports: string[]
+  availableTransports: string[]
+  pendingTransports: string[]
   accounts?: ReadonlyArray<{ id: string; transport: string; name: string; status: 'active' | 'init' | 'disabled' }>
   autoCreateDeal: false
   lastInboundAt: string | null
@@ -195,6 +197,8 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
         name: 'Wazzup Label',
         status: source.health.status === 'healthy' ? 'active' : 'error',
         transports: [...transports],
+        availableTransports: [...new Set(configured.filter((entry) => entry.status === 'active').map((entry) => entry.transport))],
+        pendingTransports: [...new Set(configured.filter((entry) => entry.status !== 'active').map((entry) => entry.transport))],
         accounts: configured.map((account) => ({
           id: this.opaque([workspaceId, source.id, account.id], 'wla_'),
           transport: account.transport, name: account.name, status: account.status,
