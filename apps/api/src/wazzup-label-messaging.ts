@@ -144,11 +144,16 @@ export class WazzupLabelMessaging {
 
   async channels(workspaceId: string, sourceId: string, fresh = false): Promise<LabelProviderChannel[]> {
     // Never trust a cached list without first verifying the tenant/source.
-    const repo = await this.runtime.store.forWorkspace(workspaceId)
-    if (!(await repo.listConnections()).some((source) =>
-      source.id === sourceId && source.workspaceId === workspaceId &&
-      source.providerKey === 'wazzup_label' && source.health.status !== 'disconnected'))
+    // A foreign workspace must never disclose tenant lookup errors or channels.
+    try {
+      const repo = await this.runtime.store.forWorkspace(workspaceId)
+      if (!(await repo.listConnections()).some((source) =>
+        source.id === sourceId && source.workspaceId === workspaceId &&
+        source.providerKey === 'wazzup_label' && source.health.status !== 'disconnected'))
+        throw new WazzupLabelMessagingError()
+    } catch {
       throw new WazzupLabelMessagingError()
+    }
     const key = workspaceId + ':' + sourceId
     const hit = this.cached.get(key)
     if (!fresh && hit && hit.until > this.now().getTime()) return hit.channels
