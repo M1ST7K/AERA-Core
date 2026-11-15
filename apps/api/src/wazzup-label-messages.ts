@@ -4,13 +4,23 @@ import type { WorkspaceRepository } from '@aera/ingestion'
 const COLLECTION = 'wazzup-label.messages.v1'
 const MAX_STORED = 10_000
 const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i
-const CHAT = /^(?:whatsapp|whatsgroup)$/
+/** The recipient.chat_type allowlist from the official Wazzup Label message.add
+ * webhook contract. Unknown/future values are ignored, not taken as proof of a
+ * live channel. Channel identity and content stay encrypted per tenant.
+ * https://wazzup24.com/help/api/webhooks/
+ */
+const CHAT_TYPES = [
+  'whatsapp', 'whatsgroup', 'viber', 'instagram', 'telegram',
+  'telegroup', 'vk', 'avito', 'max', 'maxgroup',
+] as const
+export type WazzupLabelChatType = (typeof CHAT_TYPES)[number]
+const CHAT = new Set<string>(CHAT_TYPES)
 
 export type WazzupInboundMessage = Readonly<{
   messageId: string
   channelId: string
   chatId: string
-  chatType: 'whatsapp' | 'whatsgroup'
+  chatType: WazzupLabelChatType
   direction: 'inbound' | 'outbound'
   text: string | null
   timestamp: number
@@ -52,20 +62,20 @@ export function parseWazzupLabelMessageAdd(
   for (const event of events) {
     const entry = record(event)
     const recipient = record(entry?.['recipient'])
-    // Wazzup Label may also send Telegram, MAX etc. Those are valid but NOT
-    // evidence that a WhatsApp channel works. Do not import other channels.
+    // A provider can emit other/future chat types: ignore unsupported
+    // channels without treating them as an operational channel or grant.
     const chatType = recipient?.['chat_type']
-    if (typeof chatType === 'string' && !CHAT.test(chatType)) continue
+    if (typeof chatType === 'string' && !CHAT.has(chatType)) continue
     const messageId = entry?.['message_id']
     const channelId = entry?.['channel_id']
     const chatId = recipient?.['chat_id'] ?? entry?.['chat_id']
     const direction = entry?.['direction']
     const text = entry?.['text']
     const sentAt = entry?.['timestamp']
-    if (chatType !== 'whatsapp' && chatType !== 'whatsgroup' ||
+    if (typeof chatType !== 'string' || !CHAT.has(chatType) ||
         typeof messageId !== 'string' || !UUID.test(messageId) ||
         typeof channelId !== 'string' || !UUID.test(channelId) ||
-        typeof chatId !== 'string' || !/^[0-9A-Za-z_.:@-]{4,128}$/.test(chatId) ||
+        typeof chatId !== 'string' || !/^[0-9A-Za-z_.:@-]{1,256}$/.test(chatId) ||
         (direction !== 'inbound' && direction !== 'outbound') ||
         (text !== undefined && (typeof text !== 'string' || text.length > 20_000)) ||
         typeof sentAt !== 'number' || !Number.isSafeInteger(sentAt) ||
@@ -73,7 +83,7 @@ export function parseWazzupLabelMessageAdd(
       return fail()
     seen.add(messageId)
     result.push({
-      messageId, channelId, chatId, chatType, direction,
+      messageId, channelId, chatId, chatType: chatType as WazzupLabelChatType, direction,
       text: typeof text === 'string' ? text : null,
       timestamp: sentAt,
       webhookId: idempotencyKey,
