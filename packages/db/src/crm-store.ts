@@ -47,6 +47,8 @@ export type CrmSortKey = (typeof CRM_SORT_KEYS)[number]
 
 export type CrmListQuery = {
   q?: string
+  /** Digits-only phone match for contacts; ignores punctuation and country trunk prefix. */
+  phoneDigits?: string
   /** null = unassigned only. */
   ownerUserId?: string | null
   tagId?: string
@@ -551,6 +553,15 @@ export class DrizzleCrmStore implements CrmStore {
       if (type === 'contact') searchable.push(c.crmContacts.email, c.crmContacts.phone)
       if (type === 'company') searchable.push(c.crmCompanies.domain, c.crmCompanies.phone)
       filters.push(or(...searchable.map((column) => sql`lower(${column}) like ${pattern}`))!)
+    }
+    if (query.phoneDigits !== undefined) {
+      const digits = query.phoneDigits.replace(/\D/g, '')
+      if (type !== 'contact' || digits.length < 10 || digits.length > 16) {
+        filters.push(sql`false`)
+      } else {
+        const normalized = sql`regexp_replace(coalesce(${c.crmContacts.phone}, ''), '[^0-9]', '', 'g')`
+        filters.push(sql`char_length(${normalized}) >= 10 and right(${normalized}, 10) = ${digits.slice(-10)}`)
+      }
     }
     if (query.tagId)
       filters.push(
@@ -1218,6 +1229,14 @@ export class MemoryCrmStore implements CrmStore {
         if (record.objectType === 'contact') fields.push(record.email ?? '', record.phone ?? '')
         if (record.objectType === 'company') fields.push(record.domain ?? '', record.phone ?? '')
         return fields.some((field) => field.toLowerCase().includes(q))
+      })
+      .filter((record) => {
+        if (query.phoneDigits === undefined) return true
+        const digits = query.phoneDigits.replace(/\D/g, '')
+        if (type !== 'contact' || digits.length < 10 || digits.length > 16 ||
+            record.objectType !== 'contact' || !record.phone) return false
+        const candidate = record.phone.replace(/\D/g, '')
+        return candidate.length >= 10 && candidate.slice(-10) === digits.slice(-10)
       })
       .filter((record) => !query.tagId || record.tagIds.includes(query.tagId))
       .filter(
