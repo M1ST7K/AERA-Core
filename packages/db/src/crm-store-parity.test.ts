@@ -13,8 +13,8 @@ beforeAll(async () => {
     await db
       .insert(workspaces)
       .values({ id, name: id, baseCurrency: 'RUB', timezone: 'UTC', locale: 'ru-RU' })
-})
-afterAll(() => close())
+}, 180_000)
+afterAll(() => close(), 60_000)
 
 const at = (n: number) => new Date(Date.UTC(2026, 9, 22, 12, 0, n)).toISOString()
 
@@ -296,6 +296,31 @@ describe('CRM store parity (PostgreSQL vs memory)', () => {
     expect(pg.since).toContain('dl_2')
     expect(pg.since).not.toContain('dl_1')
     expect(pg.foreignVisible).toBe(false)
+  })
+
+  it('finds formatted contact phones with the same digits and does not hide duplicates', async () => {
+    for (const [store, prefix] of [
+      [new DrizzleCrmStore(db), 'p_phone_'],
+      [new MemoryCrmStore(), 'm_phone_'],
+    ] as const) {
+      const first = { ...contact('ws_a', prefix + 'first', 'First', 1), phone: '+7 (999) 000-11-22' }
+      const otherTenant = { ...contact('ws_b', prefix + 'other', 'Other', 2), phone: '+7 999 000 11 22' }
+      await store.insertRecord(first, [])
+      await store.insertRecord(otherTenant, [])
+      // Same last ten digits, different international prefix: must NOT cross-link.
+      const foreignPrefix = { ...contact('ws_a', prefix + 'international', 'Intl', 4), phone: '+44 7999 000 11 22' }
+      await store.insertRecord(foreignPrefix, [])
+      const query = { sort: 'updatedAt' as const, direction: 'desc' as const,
+        limit: 2, phoneDigits: '79990001122' }
+      const unique = await store.listRecords('ws_a', 'contact', query)
+      expect(unique.items.map((record) => record.id)).toEqual([first.id])
+      const duplicate = { ...contact('ws_a', prefix + 'second', 'Second', 3), phone: '8-999-000-11-22' }
+      await store.insertRecord(duplicate, [])
+      const ambiguous = await store.listRecords('ws_a', 'contact', query)
+      expect(ambiguous.items.map((record) => record.id).sort()).toEqual([first.id, duplicate.id].sort())
+      const short = await store.listRecords('ws_a', 'contact', { ...query, phoneDigits: '1122' })
+      expect(short.items).toHaveLength(0)
+    }
   })
 
   it('keeps the CRM audit trail append-only', async () => {

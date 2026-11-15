@@ -94,17 +94,20 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
     if (!this.crm || !chat.phone) return
     const digits = phoneDigits(chat.phone)
     // Never guess identities for group/short phone numbers or use data from other tenants.
-    if (digits.length < 7) return
+    if (digits.length < 10 || digits.length > 16) return
     try {
       const records = await this.crm.store.listRecords(workspaceId, 'contact', {
-        q: digits.slice(-4), sort: 'updatedAt', direction: 'desc', limit: 100,
+        phoneDigits: digits, sort: 'updatedAt', direction: 'desc', limit: 2,
       })
       const matching = records.items.filter((record) => {
         if (record.objectType !== 'contact' || !record.phone) return false
         const candidate = phoneDigits(record.phone)
-        return candidate.length >= 7 && candidate.slice(-10) === digits.slice(-10)
+        return candidate === digits ||
+          (candidate.length === 11 && digits.length === 11 &&
+            /^[78]/.test(candidate) && /^[78]/.test(digits) &&
+            candidate.slice(1) === digits.slice(1))
       })
-      if (matching.length !== 1) return
+      if (records.nextCursor || matching.length !== 1) return
       const contact = matching[0]!
       chat.contactId = contact.id
       const deals = await this.crm.store.listRecords(workspaceId, 'deal', {

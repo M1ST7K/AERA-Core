@@ -95,8 +95,8 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
       t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'whatsapp'),
     ], NOW)
     const calls: string[] = []
-    const crm = { store: { listRecords: async (_workspace: string, type: string) => {
-      calls.push(type)
+    const crm = { store: { listRecords: async (_workspace: string, type: string, query: { phoneDigits?: string; limit: number }) => {
+      calls.push(type + ':' + String(query.phoneDigits ?? '-') + ':' + query.limit)
       return { items: type === 'contact'
         ? [{ id: 'contact_existing', objectType: 'contact', phone: '+7 999 000 11 22' }]
         : [{ id: 'deal_existing', objectType: 'deal' }] }
@@ -106,7 +106,7 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     expect(snap.conversations[0]).toMatchObject({
       contactId: 'contact_existing', dealId: 'deal_existing',
     })
-    expect(calls).toEqual(['contact', 'deal'])
+    expect(calls).toEqual(['contact:79990001122:2', 'deal:-:20'])
   })
 
   it('exposes authorized chat history via the shared Inbox but blocks legacy OAuth send', async () => {

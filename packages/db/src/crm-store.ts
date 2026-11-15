@@ -47,6 +47,8 @@ export type CrmSortKey = (typeof CRM_SORT_KEYS)[number]
 
 export type CrmListQuery = {
   q?: string
+  /** Digits-only contact phone match; exact except Russian +7/8 trunk equivalence. */
+  phoneDigits?: string
   /** null = unassigned only. */
   ownerUserId?: string | null
   tagId?: string
@@ -551,6 +553,18 @@ export class DrizzleCrmStore implements CrmStore {
       if (type === 'contact') searchable.push(c.crmContacts.email, c.crmContacts.phone)
       if (type === 'company') searchable.push(c.crmCompanies.domain, c.crmCompanies.phone)
       filters.push(or(...searchable.map((column) => sql`lower(${column}) like ${pattern}`))!)
+    }
+    if (query.phoneDigits !== undefined) {
+      const digits = query.phoneDigits.replace(/\D/g, '')
+      if (type !== 'contact' || digits.length < 10 || digits.length > 16) {
+        filters.push(sql`false`)
+      } else {
+        const normalized = sql`regexp_replace(coalesce(${c.crmContacts.phone}, ''), '[^0-9]', '', 'g')`
+        const russianTrunk = digits.length === 11 && /^[78]/.test(digits)
+        filters.push(russianTrunk
+          ? sql`(${normalized} = ${digits} or (char_length(${normalized}) = 11 and left(${normalized}, 1) in ('7', '8') and right(${normalized}, 10) = ${digits.slice(1)}))`
+          : sql`${normalized} = ${digits}`)
+      }
     }
     if (query.tagId)
       filters.push(
@@ -1218,6 +1232,17 @@ export class MemoryCrmStore implements CrmStore {
         if (record.objectType === 'contact') fields.push(record.email ?? '', record.phone ?? '')
         if (record.objectType === 'company') fields.push(record.domain ?? '', record.phone ?? '')
         return fields.some((field) => field.toLowerCase().includes(q))
+      })
+      .filter((record) => {
+        if (query.phoneDigits === undefined) return true
+        const digits = query.phoneDigits.replace(/\D/g, '')
+        if (type !== 'contact' || digits.length < 10 || digits.length > 16 ||
+            record.objectType !== 'contact' || !record.phone) return false
+        const candidate = record.phone.replace(/\D/g, '')
+        return candidate === digits ||
+          (candidate.length === 11 && digits.length === 11 &&
+            /^[78]/.test(candidate) && /^[78]/.test(digits) &&
+            candidate.slice(1) === digits.slice(1))
       })
       .filter((record) => !query.tagId || record.tagIds.includes(query.tagId))
       .filter(
