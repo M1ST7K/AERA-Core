@@ -2,7 +2,8 @@ import { createHmac } from 'node:crypto'
 import type { CrmService } from './crm-service'
 import type { TeamTenantStore } from './team'
 import { WazzupLabelMessageStore, type WazzupInboundMessage } from './wazzup-label-messages'
-import { WazzupLabelClient, WazzupLabelClientError, providerChannelMatchesChat, type WazzupLabelProviderChannel } from './wazzup-label-client'
+import { WazzupLabelClientError, providerChannelMatchesChat } from './wazzup-label-client'
+import type { WazzupLabelClient, WazzupLabelProviderChannel } from './wazzup-label-client'
 
 /**
  * Read-only virtual Inbox over the *original encrypted* Wazzup Label documents.

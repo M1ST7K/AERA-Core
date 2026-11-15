@@ -7,6 +7,7 @@ import { bootstrapDemoApi } from './bootstrap'
 import type { TeamTenantStore } from './team'
 import { WazzupLabelInboxProjection } from './wazzup-label-inbox'
 import { WazzupLabelMessageStore, type WazzupInboundMessage } from './wazzup-label-messages'
+import type { WazzupLabelClient } from './wazzup-label-client'
 
 const KEY = Buffer.alloc(32, 13).toString('base64')
 const W = 'ws_test_owner'
@@ -164,7 +165,7 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
         expect(clientMessageId).toBe('d043bc4c-62c5-4ca3-b581-9b35e7f9a200')
         return '0b1f7601-1e21-4ae8-b105-51d028182a'
       },
-    } as unknown as import('./wazzup-label-client').WazzupLabelClient
+    } as unknown as WazzupLabelClient
     const reader = new WazzupLabelInboxProjection(t.store, KEY, undefined, gateway)
     const snapshot = await reader.read(W)
     const chat = snapshot.conversations[0]!
@@ -185,11 +186,11 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     await t.archive.append(t.repo, CONN, [t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'telegram')], NOW)
     const offline = new WazzupLabelInboxProjection(t.store, KEY, undefined, {
       channels: async () => [{ id: '5f3f029a-8e76-4203-9434-fd490f8db848', transport: 'telegram', status: 'disabled', name: 'Offline' }],
-    } as unknown as import('./wazzup-label-client').WazzupLabelClient)
+    } as unknown as WazzupLabelClient)
     expect((await offline.read(W)).conversations[0]?.readOnly).toBe(true)
     const unavailable = new WazzupLabelInboxProjection(t.store, KEY, undefined, {
       channels: async () => { throw Error('OAuth revoked') },
-    } as unknown as import('./wazzup-label-client').WazzupLabelClient)
+    } as unknown as WazzupLabelClient)
     expect((await unavailable.read(W)).conversations[0]?.readOnly).toBe(true)
   })
 
