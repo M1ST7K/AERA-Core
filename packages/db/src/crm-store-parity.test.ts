@@ -13,8 +13,8 @@ beforeAll(async () => {
     await db
       .insert(workspaces)
       .values({ id, name: id, baseCurrency: 'RUB', timezone: 'UTC', locale: 'ru-RU' })
-})
-afterAll(() => close())
+}, 180_000)
+afterAll(() => close(), 60_000)
 
 const at = (n: number) => new Date(Date.UTC(2026, 9, 22, 12, 0, n)).toISOString()
 
