@@ -190,6 +190,29 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     expect(t.subscribe).not.toHaveBeenCalled()
   })
 
+  it('maps only bounded response errors through authenticated owner route', async () => {
+    const cases = [
+      ['unexpected_status', 'WAZZUP_LABEL_HTTP_UNEXPECTED'],
+      ['invalid_media_type', 'WAZZUP_LABEL_MEDIA_INVALID'],
+      ['invalid_json', 'WAZZUP_LABEL_JSON_INVALID'],
+      ['invalid_grant', 'WAZZUP_LABEL_GRANT_INVALID'],
+      ['response_too_large', 'WAZZUP_LABEL_RESPONSE_TOO_LARGE'],
+    ] as const
+    for (const [reason, code] of cases) {
+      const t = setup()
+      const started = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+      const state = new URL(started.authorizeUrl).searchParams.get('state')!
+      t.exchange.mockRejectedValueOnce(new WazzupLabelExchangeError(reason))
+      const reply = await t.complete('one-use', state, started.nonce)
+      expect(reply.status).toBe(502)
+      expect(await reply.json()).toEqual({ error: { code } })
+      expect(t.connections.size).toBe(0)
+      expect(t.vault.size).toBe(0)
+      expect(t.contacts).not.toHaveBeenCalled()
+      expect(t.subscribe).not.toHaveBeenCalled()
+    }
+  })
+
   it('rejects spoofed webhook authorization and activates WhatsApp only on authenticated inbound delivery', async () => {
     const t = setup()
     const start = await (await t.start()).json() as any
