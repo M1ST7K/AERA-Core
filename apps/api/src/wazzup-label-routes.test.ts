@@ -268,6 +268,51 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     expect(data.items[0].text).toBe('PRIVATE WHATSAPP TEXT')
   })
 
+  it.each(['telegram', 'max', 'viber', 'vk'] as const)(
+    'accepts a verified %s inbound as proof of one working channel, without exposing message data',
+    async (chatType) => {
+      const t = setup()
+      const started = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+      const state = new URL(started.authorizeUrl).searchParams.get('state')!
+      const response = await t.complete('one-use-code', state, started.nonce)
+      expect(response.status).toBe(201)
+      const { connectionId } = await response.json() as { connectionId: string }
+      const authSecret = t.vault.get(connectionId).credentials.webhookSecret
+      const url = `/v1/webhooks/wazzup-label/${WORKSPACE}/${connectionId}`
+      const incoming = {
+        event: 'message.add',
+        data: [{
+          message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+          channel_id: '5f3f029a-8e76-4203-9434-fd490f8db848',
+          direction: 'inbound',
+          timestamp: NOW.getTime(),
+          text: 'SENSITIVE-MULTICHANNEL-MESSAGE',
+          recipient: { chat_type: chatType, chat_id: 'channel-chat_1' },
+        }],
+        meta: {
+          idempotency_key: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
+          timestamp: Math.floor(NOW.getTime() / 1000),
+        },
+      }
+      const deliver = async () => t.app.request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + authSecret },
+        body: JSON.stringify(incoming),
+      })
+      expect((await deliver()).status).toBe(200)
+      expect((await deliver()).status).toBe(200)
+      expect([...t.connections.values()][0].health.status).toBe('healthy')
+      const encrypted = JSON.stringify([...t.docs.values()])
+      expect(encrypted).not.toContain('SENSITIVE-MULTICHANNEL-MESSAGE')
+      expect(encrypted).not.toContain('channel-chat_1')
+      const status = await t.app.request(
+        `/v1/workspaces/${WORKSPACE}/sources/wazzup-label/status`,
+        { headers: { authorization: 'Bearer owner-token' } },
+      )
+      expect(await status.json()).toMatchObject({ connected: true, phase: 'connected' })
+    },
+  )
+
   it('owner can retrieve encrypted contacts and locally revoke all access', async () => {
     const t = setup()
     const start = await (await t.start()).json() as any
