@@ -1,0 +1,122 @@
+import type { AuthSessionDto } from '@aera/contracts'
+import type { WorkspaceRepository } from '@aera/ingestion'
+import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { describe, expect, it } from 'vitest'
+import { bootstrapDemoApi } from './bootstrap'
+import type { TeamTenantStore } from './team'
+import { WazzupLabelInboxProjection } from './wazzup-label-inbox'
+import { WazzupLabelMessageStore, type WazzupInboundMessage } from './wazzup-label-messages'
+
+const KEY = Buffer.alloc(32, 13).toString('base64')
+const W = 'ws_test_owner'
+const CONN = 'conn_label_test'
+const NOW = new Date('2026-11-15T17:00:00Z')
+
+function fake() {
+  const docs = new Map<string, { collection: string; id: string; doc: Record<string, unknown> }>()
+  const connections = [{ id: CONN, workspaceId: W, providerKey: 'wazzup_label',
+    health: { status: 'healthy', lastWebhookAt: NOW.toISOString() } }]
+  const repo = {
+    workspaceId: W,
+    listConnections: async () => connections,
+    listWorkspaceDocuments: async (collection: string) =>
+      [...docs.values()].filter((doc) => doc.collection === collection),
+    getWorkspaceDocument: async (collection: string, id: string) =>
+      docs.get(collection + ':' + id),
+    putWorkspaceDocument: async (doc: { collection: string; id: string; doc: Record<string, unknown> }) => {
+      docs.set(doc.collection + ':' + doc.id, doc)
+    },
+  } as unknown as WorkspaceRepository
+  const store = { forWorkspace: async (id: string) => {
+    if (id !== W) throw new Error('WORKSPACE_NOT_FOUND')
+    return repo
+  } } as unknown as TeamTenantStore
+  const archive = new WazzupLabelMessageStore(KEY)
+  const projection = new WazzupLabelInboxProjection(store, KEY)
+  const event = (id: string, type: 'whatsapp' | 'telegram'): WazzupInboundMessage => ({
+    messageId: id, channelId: '5f3f029a-8e76-4203-9434-fd490f8db848',
+    chatId: '79990001122', chatType: type, direction: 'inbound',
+    text: 'PRIVATE CUSTOMER TEXT', timestamp: NOW.getTime(),
+    webhookId: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
+  })
+  return { docs, connections, repo, archive, projection, event }
+}
+
+describe('encrypted Wazzup Label virtual Inbox', () => {
+  it('preserves encrypted originals while exposing opaque, stable conversation IDs', async () => {
+    const t = fake()
+    const e = t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'whatsapp')
+    expect((await t.archive.append(t.repo, CONN, [e], NOW)).imported).toBe(1)
+    expect((await t.archive.append(t.repo, CONN, [e], NOW)).duplicates).toBe(1)
+    expect(JSON.stringify([...t.docs.values()])).not.toContain('PRIVATE CUSTOMER TEXT')
+    expect(JSON.stringify([...t.docs.values()])).not.toContain('79990001122')
+    const first = await t.projection.read(W)
+    expect(first.channels).toMatchObject([{ source: 'wazzup_label', transports: ['whatsapp'] }])
+    expect(first.conversations).toHaveLength(1)
+    expect(first.conversations[0]).toMatchObject({ readOnly: true, phone: '79990001122', unreadCount: 0 })
+    const chat = first.conversations[0]!
+    expect(chat.id).toMatch(/^wlchat_[A-Za-z0-9_-]{36}$/)
+    expect(chat.id).not.toContain(e.chatId)
+    expect(first.messages.get(chat.id)).toMatchObject([{ body: 'PRIVATE CUSTOMER TEXT' }])
+    expect((await t.projection.read(W)).conversations[0]!.id).toBe(chat.id)
+    await expect(t.projection.read('ws_other')).rejects.toThrow('WORKSPACE_NOT_FOUND')
+  })
+
+  it('separates types, excludes disconnected sources, and never invents CRM links', async () => {
+    const t = fake()
+    await t.archive.append(t.repo, CONN, [
+      t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'whatsapp'),
+      t.event('f14325c0-97c0-43dd-917e-f0ad7460b6a9', 'telegram'),
+    ], NOW)
+    const snap = await t.projection.read(W)
+    expect(snap.conversations).toHaveLength(2)
+    expect(new Set(snap.conversations.map((x) => x.id)).size).toBe(2)
+    expect(snap.channels[0]!.transports).toEqual(['whatsapp', 'telegram'])
+    expect(snap.conversations.every((x) => x.contactId === null && x.dealId === null)).toBe(true)
+    t.connections[0]!.health.status = 'disconnected'
+    expect((await t.projection.read(W)).conversations).toEqual([])
+    expect(t.docs.size).toBe(2)
+  })
+
+  it('exposes authorized chat history via the shared Inbox but blocks legacy OAuth send', async () => {
+    const id = 'wlchat_123456789012345678901234567890123456'
+    const when = NOW.toISOString()
+    const chat = {
+      id, channelId: 'wlchannel_123', provider: 'wazzup' as const,
+      channelName: 'Wazzup Label' as const, transport: 'whatsapp',
+      title: 'Client', phone: null, username: null, contactId: null, dealId: null,
+      assigneeUserId: null, status: 'open' as const, unreadCount: 0 as const,
+      lastMessageAt: when, lastMessagePreview: 'Hi', lastDirection: 'in' as const,
+      readOnly: true as const,
+    }
+    const fakeProjection = { read: async () => ({
+      channels: [{ id: chat.channelId, provider: 'wazzup' as const, source: 'wazzup_label' as const,
+        name: 'Wazzup Label' as const, status: 'active' as const, transports: ['whatsapp'],
+        autoCreateDeal: false as const, lastInboundAt: when, widgetUrl: null }],
+      conversations: [chat],
+      messages: new Map([[id, [{ id: 'wlmsg_fixture', direction: 'in' as const, body: 'Hi',
+        attachments: [] as [], authorUserId: null, authorName: null,
+        status: 'received' as const, sentAt: when }]]]),
+    }) }
+    const ctx = await bootstrapDemoApi({ inbox: { wazzupLabel: fakeProjection } })
+    const login = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
+    const bearer = (await login.json() as AuthSessionDto).accessToken
+    const send = (method: string, url: string, key = bearer) =>
+      ctx.app.request('/v1/workspaces/' + DEMO_WORKSPACE_ID + '/inbox/' + url, {
+        method,
+        headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json' },
+        ...(method === 'POST' || method === 'PATCH' ? { body: JSON.stringify({ text: 'NEVER SENT' }) } : {}),
+      })
+    const channels = await send('GET', 'channels')
+    expect(channels.status).toBe(200)
+    expect((await channels.json() as { channels: unknown[] }).channels).toHaveLength(1)
+    const conversations = await send('GET', 'conversations')
+    expect((await conversations.json() as { conversations: Array<{ id: string; readOnly: boolean }> })
+      .conversations).toMatchObject([{ id, readOnly: true }])
+    expect((await send('GET', 'conversations/' + id)).status).toBe(200)
+    expect((await send('POST', 'conversations/' + id + '/read')).status).toBe(200)
+    expect((await send('POST', 'conversations/' + id + '/messages')).status).toBe(409)
+    expect((await send('PATCH', 'conversations/' + id)).status).toBe(409)
+    expect((await send('GET', 'conversations/' + id, 'bad-token')).status).not.toBe(200)
+  })
+})
