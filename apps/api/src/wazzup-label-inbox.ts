@@ -42,6 +42,8 @@ export type LabelInboxChannel = {
   id: string
   provider: 'wazzup'
   source: 'wazzup_label'
+  /** Safe public connection id to associate confirmed transports with Sources UI. */
+  sourceConnectionId: string
   name: 'Wazzup Label'
   status: 'active' | 'error'
   transports: string[]
@@ -171,6 +173,7 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
       }
       channels.push({
         id: channelId, provider: 'wazzup', source: 'wazzup_label',
+        sourceConnectionId: source.id,
         name: 'Wazzup Label',
         status: source.health.status === 'healthy' ? 'active' : 'error',
         transports: [...transports],
