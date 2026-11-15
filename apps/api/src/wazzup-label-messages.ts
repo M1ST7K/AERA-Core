@@ -188,6 +188,19 @@ export class WazzupLabelMessageStore {
     }
   }
 
+  /** Decrypt a tenant's bounded archive once per read. Never duplicate plaintext
+   * into a second database table just to satisfy the shared Inbox API. */
+  async listAll(
+    repo: WorkspaceRepository,
+    connectionId: string,
+  ): Promise<WazzupInboundMessage[]> {
+    const docs = (await repo.listWorkspaceDocuments(COLLECTION))
+      .filter((doc) => doc.doc['connectionId'] === connectionId)
+    if (docs.length > MAX_STORED) return fail()
+    return docs.map((doc) =>
+      this.unseal(repo.workspaceId, connectionId, doc.id, String(doc.doc['ciphertext'])))
+  }
+
   async clear(repo: WorkspaceRepository, connectionId: string) {
     const docs = (await repo.listWorkspaceDocuments(COLLECTION))
       .filter((doc) => doc.doc['connectionId'] === connectionId)
