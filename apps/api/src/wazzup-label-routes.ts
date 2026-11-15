@@ -57,10 +57,11 @@ export type WazzupLabelRoutesDeps = {
  * must still own the exact signed workspace; state/replay is durable in the
  * existing tenant repository. Wazzup exposes no account introspection API.
  *
- * This flow only imports contacts *already transferred to Wazzup*. A
- * WhatsApp channel is configured by the customer in Wazzup's own account;
- * historical WhatsApp messages need separate dump+webhooks, so status remains
- * pending_channel until a real inbound event proves message delivery.
+ * This flow imports contacts already transferred to Wazzup and subscribes to
+ * verified message events for all documented chat types. The customer configures
+ * channels in Wazzup's own account. Historical conversations need a separate
+ * consented dump; status remains pending_channel until a real inbound event
+ * proves delivery for at least one channel, not for every provider transport.
  */
 export function registerWazzupLabelRoutes(
   app: Hono<Env>,
@@ -198,11 +199,11 @@ export function registerWazzupLabelRoutes(
         position: 100 + (await repo.listConnections()).length,
         providerKey: PROVIDER_KEY,
         providerVersion: '2.0.0',
-        displayName: 'Wazzup Label · WhatsApp',
+        displayName: 'Wazzup Label',
         accountDescriptor: 'Customer OAuth consent',
         category: 'sales',
         capabilities: CAPABILITIES,
-        // A contacts read does not prove an operational WhatsApp channel.
+        // A contacts read does not prove any operational messaging channel.
         health: {
           status: 'degraded',
           errorCount: 0,

@@ -1,6 +1,7 @@
 import { attribute } from '@aera/attribution'
 import {
   buildDataQualityReport,
+  currentDataQualityIssues,
   degradedMetricKeys,
   withAvailableCapabilities,
   type DataQualityReport,
@@ -212,9 +213,10 @@ export async function analyzeWorkspace(
   const removed = new Set(
     allConnections.filter((c) => c.health.status === 'disconnected').map((c) => c.id),
   )
+  const activeIssues = currentDataQualityIssues(persistedIssues, allConnections)
   const activeConnections = withAvailableCapabilities(
     allConnections.filter((c) => !removed.has(c.id)),
-    persistedIssues,
+    activeIssues,
   )
   const activeRecords = allRecords.filter((r) => !removed.has(r.connectionId))
   const filtered =
@@ -241,7 +243,7 @@ export async function analyzeWorkspace(
     records,
     graph,
     attribution,
-    degradedMetricKeys: degradedMetricKeys(persistedIssues),
+    degradedMetricKeys: degradedMetricKeys(activeIssues),
     now: options.now,
   }
   const current = filtered?.conceal
@@ -250,7 +252,7 @@ export async function analyzeWorkspace(
   const comparison = filtered?.conceal
     ? concealAnalysis(analyze(input, options.comparison))
     : analyze(input, options.comparison)
-  const dataQuality = buildDataQualityReport(persistedIssues, {
+  const dataQuality = buildDataQualityReport(activeIssues, {
     workspaceId: workspace.id,
     connections,
     analysis: current,
@@ -267,7 +269,7 @@ export async function analyzeWorkspace(
     current,
     comparison,
     connections,
-    issues: persistedIssues,
+    issues: activeIssues,
     now: options.now,
     reconciliation,
     cacPlan,

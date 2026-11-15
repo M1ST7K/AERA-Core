@@ -339,8 +339,13 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
       })
     }
 
+    // Do not re-notify about diagnostics belonging to disconnected providers.
+    // The persisted rows are history; only currently readable sources are actionable.
+    const activeIds = new Set(analysis.connections.map((connection) => connection.id))
     const issues = (await repo.listDataQualityIssues()).filter(
-      (issue) => issue.severity === 'critical' || issue.severity === 'high',
+      (issue) =>
+        (!issue.connectionId || activeIds.has(issue.connectionId)) &&
+        (issue.severity === 'critical' || issue.severity === 'high'),
     )
     const broken = analysis.connections.filter((connection) =>
       ['action_required', 'rate_limited'].includes(connection.health.status),

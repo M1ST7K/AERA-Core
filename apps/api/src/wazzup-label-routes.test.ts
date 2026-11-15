@@ -213,7 +213,7 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     }
   })
 
-  it('rejects spoofed webhook authorization and activates WhatsApp only on authenticated inbound delivery', async () => {
+  it('rejects spoofed webhook authorization and activates only after an authenticated inbound message', async () => {
     const t = setup()
     const start = await (await t.start()).json() as any
     const state = new URL(start.authorizeUrl).searchParams.get('state')!
@@ -266,6 +266,50 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     const data = await msgs.json() as any
     expect(data.total).toBe(1)
     expect(data.items[0].text).toBe('PRIVATE WHATSAPP TEXT')
+  })
+
+  it('imports all ten documented messaging chat types without mislabeling or exposing PII', async () => {
+    const t = setup()
+    const started = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(started.authorizeUrl).searchParams.get('state')!
+    const connected = await t.complete('multi-channel-code', state, started.nonce)
+    expect(connected.status).toBe(201)
+    const { connectionId } = await connected.json() as { connectionId: string }
+    expect(t.connections.get(connectionId).displayName).toBe('Wazzup Label')
+    const types = ['whatsapp', 'whatsgroup', 'viber', 'instagram', 'telegram', 'telegroup', 'vk', 'avito', 'max', 'maxgroup']
+    const payload = {
+      event: 'message.add',
+      data: types.map((chatType, index) => ({
+        message_id: `a14325c0-97c0-43dd-917e-${String(index + 1).padStart(12, '0')}`,
+        channel_id: '5f3f029a-8e76-4203-9434-fd490f8db848',
+        direction: 'inbound',
+        timestamp: NOW.getTime(),
+        text: 'PRIVATE TEXT ' + chatType,
+        recipient: { chat_type: chatType, chat_id: 'test_' + chatType },
+      })),
+      meta: {
+        idempotency_key: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
+        timestamp: Math.floor(NOW.getTime() / 1000),
+      },
+    }
+    const secret = t.vault.get(connectionId).credentials.webhookSecret
+    const response = await t.app.request(`/v1/webhooks/wazzup-label/${WORKSPACE}/${connectionId}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + secret },
+      body: JSON.stringify(payload),
+    })
+    expect(response.status).toBe(200)
+    const result = await t.app.request(
+      `/v1/workspaces/${WORKSPACE}/sources/wazzup-label/messages`,
+      { headers: { authorization: 'Bearer owner-token' } },
+    )
+    expect(result.status).toBe(200)
+    const data = await result.json() as { total: number; items: Array<{ chatType: string }> }
+    expect(data.total).toBe(types.length)
+    expect(new Set(data.items.map((item) => item.chatType))).toEqual(new Set(types))
+    const raw = JSON.stringify([...t.docs.values()])
+    expect(raw).not.toContain('PRIVATE TEXT')
+    expect(raw).not.toContain('test_telegram')
   })
 
   it('owner can retrieve encrypted contacts and locally revoke all access', async () => {

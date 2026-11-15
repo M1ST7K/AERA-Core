@@ -13,6 +13,19 @@ import { STALE_AFTER_SECONDS, type Analysis } from '@aera/metrics'
 
 const DEGRADING_SEVERITIES: ReadonlySet<DataQualitySeverity> = new Set(['critical', 'high'])
 
+/** Only present problems from live sources. Historical issues remain in tenant storage for
+ * audit and may be examined with the original disconnected connection, but must never
+ * poison present metrics, quality screens, insights or notification sweeps.
+ * Orphaned issue IDs are also not proof of a live connection.
+ */
+export function currentDataQualityIssues(
+  issues: readonly DataQualityIssue[],
+  connections: readonly Connection[],
+): DataQualityIssue[] {
+  const active = new Set(connections.filter((c) => c.health.status !== 'disconnected').map((c) => c.id))
+  return issues.filter((issue) => !issue.connectionId || active.has(issue.connectionId))
+}
+
 /** Metrics explicitly degraded by open high/critical issues (e.g. a mapped field disappeared). */
 export function degradedMetricKeys(issues: readonly DataQualityIssue[]): Set<string> {
   return new Set(
@@ -169,7 +182,7 @@ export function buildDataQualityReport(
     })
   }
 
-  const issues = [...persisted, ...derived].sort(
+  const issues = [...currentDataQualityIssues(persisted, input.connections), ...derived].sort(
     (a, b) =>
       DATA_QUALITY_SEVERITIES.indexOf(a.severity) - DATA_QUALITY_SEVERITIES.indexOf(b.severity) ||
       b.lastSeenAt.localeCompare(a.lastSeenAt),
