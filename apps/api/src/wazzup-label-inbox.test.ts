@@ -1,5 +1,6 @@
 import type { AuthSessionDto } from '@aera/contracts'
 import type { CrmService } from './crm-service'
+import type { WazzupLabelMessaging } from './wazzup-label-messaging'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { describe, expect, it } from 'vitest'
@@ -44,6 +45,20 @@ function fake() {
 }
 
 describe('encrypted Wazzup Label virtual Inbox', () => {
+
+  it('lists a live connected Label source even before the first message', async () => {
+    const t = fake()
+    const empty = await t.projection.read(W)
+    expect(empty.channels).toHaveLength(1)
+    expect(empty.channels[0]).toMatchObject({
+      sourceConnectionId: CONN, source: 'wazzup_label', transports: [],
+    })
+    expect(empty.conversations).toEqual([])
+    expect(empty.messages.size).toBe(0)
+    expect(empty.recipients?.size).toBe(0)
+  })
+
+
   it('preserves encrypted originals while exposing opaque, stable conversation IDs', async () => {
     const t = fake()
     const e = t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'whatsapp')
@@ -87,6 +102,8 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     const archive = await t.projection.read(W)
     expect(archive.conversations).toHaveLength(1)
     expect(archive.channels[0]?.transports).toEqual([])
+    expect(archive.recipients?.has(archive.conversations[0]!.id)).toBe(false)
+    expect(archive.messages.get(archive.conversations[0]!.id)?.[0]?.status).toBe('unknown')
   })
 
   it('links only existing and unambiguous CRM contact/deal without creating new records', async () => {
@@ -149,5 +166,71 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     expect((await send('POST', 'conversations/' + id + '/messages')).status).toBe(409)
     expect((await send('PATCH', 'conversations/' + id)).status).toBe(409)
     expect((await send('GET', 'conversations/' + id, 'bad-token')).status).not.toBe(200)
+  })
+
+  it('enables only verified customer OAuth reply and returns accepted, never delivered', async () => {
+    const id = 'wlchat_123456789012345678901234567890123456'
+    const sourceId = 'conn_label_test'
+    const channelId = '5f3f029a-8e76-4203-9434-fd490f8db848'
+    const recipient = {
+      sourceConnectionId: sourceId, channelId,
+      chatId: '79990001122', chatType: 'whatsapp' as const,
+    }
+    const fakeProjection = { read: async () => ({
+      channels: [{ id: 'wlchannel_123', sourceConnectionId: sourceId,
+        provider: 'wazzup' as const, source: 'wazzup_label' as const,
+        name: 'Wazzup Label' as const, status: 'active' as const,
+        transports: ['whatsapp'], autoCreateDeal: false as const,
+        lastInboundAt: NOW.toISOString(), widgetUrl: null }],
+      conversations: [{ id, channelId: 'wlchannel_123', provider: 'wazzup' as const,
+        channelName: 'Wazzup Label' as const, transport: 'whatsapp',
+        title: 'Client', phone: null, username: null, contactId: null, dealId: null,
+        assigneeUserId: null, status: 'open' as const, unreadCount: 0 as const,
+        lastMessageAt: NOW.toISOString(), lastMessagePreview: 'Hi',
+        lastDirection: 'in' as const, readOnly: true as const }],
+      messages: new Map([[id, [{ id: 'wlmsg_hello', direction: 'in' as const, body: 'Hi',
+        attachments: [] as [], authorUserId: null, authorName: null,
+        status: 'received' as const, sentAt: NOW.toISOString() }]]]),
+      recipients: new Map([[id, recipient]]),
+    }) }
+    const sends: Array<{ workspace: string; text: string; clientMessageId: string }> = []
+    const labelMessaging = {
+      canSend: async (workspace: string, item: typeof recipient) =>
+        workspace === DEMO_WORKSPACE_ID && item.channelId === channelId,
+      channels: async () => [{ id: channelId, transport: 'whatsapp', name: 'Business', active: true }],
+      send: async (workspace: string, item: typeof recipient, text: string, clientMessageId: string) => {
+        if (item.channelId !== channelId) throw new Error('wrong channel')
+        sends.push({ workspace, text, clientMessageId })
+        return '7f3f029a-8e76-4203-9434-fd490f8db850'
+      },
+    } as unknown as WazzupLabelMessaging
+    const ctx = await bootstrapDemoApi({ inbox: { wazzupLabel: fakeProjection, labelMessaging } })
+    const login = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
+    const token = (await login.json() as AuthSessionDto).accessToken
+    const call = (method: string, suffix: string, workspace = DEMO_WORKSPACE_ID) =>
+      ctx.app.request('/v1/workspaces/' + workspace + '/inbox/' + suffix, {
+        method, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        ...(method === 'POST' ? { body: JSON.stringify({
+          text: 'Hello', clientMessageId: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+        }) } : {}),
+      })
+    const inventory = await call('GET', 'channels')
+    expect(inventory.status).toBe(200)
+    const sources = await inventory.json() as { channels: Array<{ availableTransports?: string[] }> }
+    expect(sources.channels[0]?.availableTransports).toEqual(['whatsapp'])
+    const detail = await call('GET', 'conversations/' + id)
+    expect(detail.status).toBe(200)
+    expect((await detail.json() as { conversation: { readOnly: boolean } }).conversation.readOnly).toBe(false)
+    const reply = await call('POST', 'conversations/' + id + '/messages')
+    expect(reply.status).toBe(202)
+    const body = await reply.json() as { queued: boolean; requestId: string; message?: unknown }
+    expect(body).toEqual({ queued: true, requestId: '7f3f029a-8e76-4203-9434-fd490f8db850' })
+    expect(body.message).toBeUndefined()
+    expect(JSON.stringify(body)).not.toContain(recipient.chatId)
+    expect(sends).toEqual([{ workspace: DEMO_WORKSPACE_ID, text: 'Hello',
+      clientMessageId: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9' }])
+    expect((await call('POST', 'conversations/' + id + '/messages', 'ws_other')).status).not.toBe(202)
+    expect((await call('POST', 'conversations/wlchat_doesnotexist/messages')).status).toBe(404)
+    expect(sends).toHaveLength(1)
   })
 })
