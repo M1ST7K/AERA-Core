@@ -1060,27 +1060,29 @@ export function registerInboxRoutes(
       const body = await jsonObject(c)
       const text = typeof body['text'] === 'string' ? body['text'].trim() : ''
       if (!text || text.length > TEXT_MAX) throw invalid({ text: text ? 'TOO_LONG' : 'REQUIRED' })
+      // Browser supplies a stable UUID for retry. Wazzup deduplicates
+      // ext_message_id for 24 hours; a lost HTTP response must not double-send.
+      const clientMessageId = body['clientMessageId']
+      if (typeof clientMessageId !== 'string' ||
+          !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(clientMessageId))
+        throw invalid({ clientMessageId: 'INVALID' })
       const recipient = snapshot.recipients?.get(id)
       if (!recipient || !deps.labelMessaging)
         throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+      let requestId: string
       try {
         // Full tenant/source/channel/recipient validation + active provider
         // channel are enforced again at send, not trusted from the UI.
-        await deps.labelMessaging.send(workspaceId, recipient, text, randomUUID())
+        requestId = await deps.labelMessaging.send(workspaceId, recipient, text, clientMessageId)
       } catch (error) {
         if (error instanceof WazzupLabelMessagingError)
           throw new HttpError(error.reason === 'provider' ? 502 : 409,
             'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
         throw error
       }
-      // Wazzup returns a request_id, NOT delivery. The encrypted message.add
-      // webhook is the only authority for real outgoing message history.
-      return c.json({ message: {
-        id: 'wlmsg_' + randomUUID().replace(/-/g, ''),
-        direction: 'out', body: text, attachments: [],
-        authorUserId: userId, authorName: null, status: 'unknown',
-        sentAt: now().toISOString(),
-      } }, 202)
+      // Wazzup's request_id acknowledges an accepted job, never delivery.
+      // A real outgoing bubble appears only after verified message.add webhook.
+      return c.json({ queued: true, requestId }, 202)
     }
     const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
     const body = await jsonObject(c)

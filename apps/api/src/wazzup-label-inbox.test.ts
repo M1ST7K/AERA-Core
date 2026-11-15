@@ -177,14 +177,14 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
         status: 'received' as const, sentAt: NOW.toISOString() }]]]),
       recipients: new Map([[id, recipient]]),
     }) }
-    const sends: Array<{ workspace: string; text: string }> = []
+    const sends: Array<{ workspace: string; text: string; clientMessageId: string }> = []
     const labelMessaging = {
       canSend: async (workspace: string, item: typeof recipient) =>
         workspace === DEMO_WORKSPACE_ID && item.channelId === channelId,
       channels: async () => [{ id: channelId, transport: 'whatsapp', name: 'Business', active: true }],
-      send: async (workspace: string, item: typeof recipient, text: string) => {
+      send: async (workspace: string, item: typeof recipient, text: string, clientMessageId: string) => {
         if (item.channelId !== channelId) throw new Error('wrong channel')
-        sends.push({ workspace, text })
+        sends.push({ workspace, text, clientMessageId })
         return '7f3f029a-8e76-4203-9434-fd490f8db850'
       },
     } as unknown as WazzupLabelMessaging
@@ -194,7 +194,9 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     const call = (method: string, suffix: string, workspace = DEMO_WORKSPACE_ID) =>
       ctx.app.request('/v1/workspaces/' + workspace + '/inbox/' + suffix, {
         method, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-        ...(method === 'POST' ? { body: JSON.stringify({ text: 'Hello' }) } : {}),
+        ...(method === 'POST' ? { body: JSON.stringify({
+          text: 'Hello', clientMessageId: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+        }) } : {}),
       })
     const inventory = await call('GET', 'channels')
     expect(inventory.status).toBe(200)
@@ -205,10 +207,12 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     expect((await detail.json() as { conversation: { readOnly: boolean } }).conversation.readOnly).toBe(false)
     const reply = await call('POST', 'conversations/' + id + '/messages')
     expect(reply.status).toBe(202)
-    const body = await reply.json() as { message: { status: string; body: string } }
-    expect(body.message).toMatchObject({ status: 'unknown', body: 'Hello' })
+    const body = await reply.json() as { queued: boolean; requestId: string; message?: unknown }
+    expect(body).toEqual({ queued: true, requestId: '7f3f029a-8e76-4203-9434-fd490f8db850' })
+    expect(body.message).toBeUndefined()
     expect(JSON.stringify(body)).not.toContain(recipient.chatId)
-    expect(sends).toEqual([{ workspace: DEMO_WORKSPACE_ID, text: 'Hello' }])
+    expect(sends).toEqual([{ workspace: DEMO_WORKSPACE_ID, text: 'Hello',
+      clientMessageId: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9' }])
     expect((await call('POST', 'conversations/' + id + '/messages', 'ws_other')).status).not.toBe(202)
     expect((await call('POST', 'conversations/wlchat_doesnotexist/messages')).status).toBe(404)
     expect(sends).toHaveLength(1)
