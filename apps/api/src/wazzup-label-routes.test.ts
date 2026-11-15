@@ -276,7 +276,7 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     expect(connected.status).toBe(201)
     const { connectionId } = await connected.json() as { connectionId: string }
     expect(t.connections.get(connectionId).displayName).toBe('Wazzup Label')
-    const types = ['whatsapp', 'whatsgroup', 'viber', 'instagram', 'telegram', 'telegroup', 'vk', 'avito', 'max', 'maxgroup']
+    const types = ['whatsapp', 'whatsgroup', 'viber', 'instagram', 'telegram', 'telegroup', 'vk', 'avito', 'max', 'maxgroup', 'cian']
     const payload = {
       event: 'message.add',
       data: types.map((chatType, index) => ({

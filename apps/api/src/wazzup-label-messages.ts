@@ -10,7 +10,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i
  */
 const CHAT_TYPES = [
   'whatsapp', 'whatsgroup', 'viber', 'instagram', 'telegram',
-  'telegroup', 'vk', 'avito', 'max', 'maxgroup',
+  'telegroup', 'vk', 'avito', 'max', 'maxgroup', 'cian',
 ] as const
 type WazzupChatType = (typeof CHAT_TYPES)[number]
 const CHAT = new Set<string>(CHAT_TYPES)
