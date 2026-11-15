@@ -16,7 +16,7 @@ export type LabelInboxMessage = {
   attachments: []
   authorUserId: null
   authorName: null
-  status: 'received' | 'sent'
+  status: 'received' | 'unknown'
   sentAt: string
 }
 export type LabelInboxConversation = {
@@ -163,7 +163,8 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
           attachments: [],
           authorUserId: null,
           authorName: null,
-          status: direction === 'in' ? 'received' : 'sent',
+          // An outbound message.add event is not a delivery acknowledgement.
+          status: direction === 'in' ? 'received' : 'unknown',
           sentAt: sentAt.toISOString(),
         }
         let group = groups.get(id)
@@ -179,6 +180,10 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
           }
           group = { chat, items: [] }
           groups.set(id, group)
+        }
+        // Never enable replying from an outbound-only archive or an untrusted
+        // address title. Only a verified customer inbound proves the recipient.
+        if (event.direction === 'inbound') {
           recipients.set(id, {
             sourceConnectionId: source.id, channelId: event.channelId,
             chatId: event.chatId, chatType: event.chatType,

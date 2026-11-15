@@ -161,6 +161,7 @@ export function registerInboxRoutes(
   const adapters = { ...inboxAdapters(), ...deps.adapters }
   const log = deps.log ?? ((message, fields) => console.warn(message, fields))
   const system: CrmActor = { userId: null, origin: 'integration' }
+  const labelSendLimiter = new RateLimiter(now, 12, 60_000)
 
   const access = async (c: Context<Env>, permission: WorkspacePermission) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -1063,6 +1064,8 @@ export function registerInboxRoutes(
       const recipient = snapshot.recipients?.get(id)
       if (!recipient || !deps.labelMessaging)
         throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+      if (!labelSendLimiter.allow(workspaceId + ':' + userId))
+        throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
       // Browser supplies a stable UUID for retry. Wazzup deduplicates
       // ext_message_id for 24 hours; a lost HTTP response must not double-send.
       const clientMessageId = body['clientMessageId']

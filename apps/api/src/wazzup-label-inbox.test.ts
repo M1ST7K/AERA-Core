@@ -102,6 +102,8 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     const archive = await t.projection.read(W)
     expect(archive.conversations).toHaveLength(1)
     expect(archive.channels[0]?.transports).toEqual([])
+    expect(archive.recipients?.has(archive.conversations[0]!.id)).toBe(false)
+    expect(archive.messages.get(archive.conversations[0]!.id)?.[0]?.status).toBe('unknown')
   })
 
   it('links only existing and unambiguous CRM contact/deal without creating new records', async () => {

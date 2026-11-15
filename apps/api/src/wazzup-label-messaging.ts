@@ -174,6 +174,7 @@ export class WazzupLabelMessaging {
           (ch['status'] === undefined && ch['state'] === 'active'),
       }]
     })
+    if (this.cached.size >= 256) this.cached.clear()
     this.cached.set(key, { channels, until: this.now().getTime() + CHANNELS_TTL })
     return channels
   }
