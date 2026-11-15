@@ -45,6 +45,20 @@ function fake() {
 }
 
 describe('encrypted Wazzup Label virtual Inbox', () => {
+
+  it('lists a live connected Label source even before the first message', async () => {
+    const t = fake()
+    const empty = await t.projection.read(W)
+    expect(empty.channels).toHaveLength(1)
+    expect(empty.channels[0]).toMatchObject({
+      sourceConnectionId: CONN, source: 'wazzup_label', transports: [],
+    })
+    expect(empty.conversations).toEqual([])
+    expect(empty.messages.size).toBe(0)
+    expect(empty.recipients?.size).toBe(0)
+  })
+
+
   it('preserves encrypted originals while exposing opaque, stable conversation IDs', async () => {
     const t = fake()
     const e = t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'whatsapp')

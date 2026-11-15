@@ -141,8 +141,10 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
     const recipients = new Map<string, LabelInboxRecipient>()
     const groups = new Map<string, { chat: LabelInboxConversation; items: LabelInboxMessage[] }>()
     for (const source of sources) {
+      // A connected source can have zero archived events. Keep its channel row:
+      // /inbox/channels will query customer-authorized /v2/channels to reveal
+      // active messenger accounts without inventing a conversation or inbound.
       const events = await this.documents.listAll(repo, source.id)
-      if (!events.length) continue
       const channelId = this.opaque([workspaceId, source.id], 'wlchannel_')
       const transports = new Set<string>()
       for (const event of events) {
