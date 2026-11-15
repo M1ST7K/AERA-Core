@@ -87,6 +87,35 @@ describe('Wazzup Label partner protocol (no network or real credentials)', () =>
     expect(() => wazzupLabelRefresh(config, 'invalid\nrefresh')).toThrow(/invalid/)
   })
 
+  it('accepts safe documented OAuth encodings without inventing a usable grant', () => {
+    const grant = { data: {
+      access_token: 'a'.repeat(5000),
+      refresh_token: 'r'.repeat(5000),
+      token_type: 'bearer',
+      expires_in: '86400',
+    } }
+    expect(wazzupLabelTokensFromResponse(grant, now)).toEqual({
+      accessToken: grant.data.access_token,
+      refreshToken: grant.data.refresh_token,
+      expiresAt: '2026-11-12T13:00:00.000Z',
+    })
+    expect(wazzupLabelTokensFromResponse({
+      data: { ...grant.data, token_type: 'BEARER', expires_in: undefined },
+    }, now).expiresAt).toBe('2026-11-12T12:05:00.000Z')
+    for (const invalid of [
+      { data: { ...grant.data, access_token: 'a'.repeat(8193) } },
+      { data: { ...grant.data, refresh_token: 'r\nsecret' } },
+      { data: { ...grant.data, token_type: 'Basic' } },
+      { data: { ...grant.data, expires_in: '0' } },
+      { data: { ...grant.data, expires_in: '1e8' } },
+      { data: { ...grant.data, expires_in: 0 } },
+      { data: { ...grant.data, expires_in: 31_536_001 } },
+    ]) {
+      expect(() => wazzupLabelTokensFromResponse(invalid, now))
+        .toThrow('Wazzup Label token response is invalid')
+    }
+  })
+
   it('accepts nested tokens with conservative lifetime and rejects partial grants', () => {
     const grant = { data: { access_token: 'access', refresh_token: 'refresh', token_type: 'Bearer', expires_in: 86400 } }
     expect(wazzupLabelTokensFromResponse(grant, now)).toEqual({

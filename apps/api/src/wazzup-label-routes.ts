@@ -158,6 +158,11 @@ export function registerWazzupLabelRoutes(
           rate_limited: 'WAZZUP_LABEL_RATE_LIMITED',
           upstream_unavailable: 'WAZZUP_LABEL_UPSTREAM_UNAVAILABLE',
           invalid_response: 'WAZZUP_LABEL_RESPONSE_INVALID',
+          unexpected_status: 'WAZZUP_LABEL_HTTP_UNEXPECTED',
+          invalid_media_type: 'WAZZUP_LABEL_MEDIA_INVALID',
+          invalid_json: 'WAZZUP_LABEL_JSON_INVALID',
+          invalid_grant: 'WAZZUP_LABEL_GRANT_INVALID',
+          response_too_large: 'WAZZUP_LABEL_RESPONSE_TOO_LARGE',
           network: 'WAZZUP_LABEL_NETWORK_FAILED',
         } satisfies Record<WazzupLabelExchangeFailure, string>
         throw new HttpError(

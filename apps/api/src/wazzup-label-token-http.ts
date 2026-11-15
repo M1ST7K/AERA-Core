@@ -17,7 +17,7 @@ import {
 export type WazzupLabelTokenRequest = ReturnType<typeof wazzupLabelCodeExchange>
 export type WazzupLabelHttpTransport = (url: string, init: RequestInit) => Promise<Response>
 
-const MAX_RESPONSE_BYTES = 16 * 1024
+const MAX_RESPONSE_BYTES = 32 * 1024
 
 /** Safe, bounded failure categories; never contain provider JSON, tokens or account identities. */
 export type WazzupLabelExchangeFailure =
@@ -26,6 +26,11 @@ export type WazzupLabelExchangeFailure =
   | 'rate_limited'
   | 'upstream_unavailable'
   | 'invalid_response'
+  | 'unexpected_status'
+  | 'invalid_media_type'
+  | 'invalid_json'
+  | 'invalid_grant'
+  | 'response_too_large'
   | 'network'
 
 export class WazzupLabelExchangeError extends Error {
@@ -41,16 +46,19 @@ function failureForHttpStatus(status: number): WazzupLabelExchangeFailure {
   if (status === 400 || status === 422) return 'authorization_rejected'
   if (status === 429) return 'rate_limited'
   if (status >= 500) return 'upstream_unavailable'
-  return 'invalid_response'
+  return 'unexpected_status'
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
+  // JSON suffix media types are legal JSON responses; unrelated MIME types
+  // never qualify as successful grants even if their content resembles JSON.
   const contentType = response.headers.get('content-type') ?? ''
-  if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) throw new Error('INVALID_CONTENT_TYPE')
+  if (!/^application\/(?:json|[a-z0-9!#$&^_.+-]+\+json)(?:\s*;|\s*$)/i.test(contentType))
+    throw new WazzupLabelExchangeError('invalid_media_type')
   const size = response.headers.get('content-length')
   if (size !== null && (!/^\d+$/.test(size) || Number(size) > MAX_RESPONSE_BYTES))
-    throw new Error('RESPONSE_TOO_LARGE')
-  if (!response.body) throw new Error('EMPTY_RESPONSE')
+    throw new WazzupLabelExchangeError('response_too_large')
+  if (!response.body) throw new WazzupLabelExchangeError('invalid_json')
 
   const reader = response.body.getReader()
   const chunks: Buffer[] = []
@@ -62,14 +70,21 @@ async function boundedJson(response: Response): Promise<unknown> {
       total += value.byteLength
       if (total > MAX_RESPONSE_BYTES) {
         await reader.cancel().catch(() => undefined)
-        throw new Error('RESPONSE_TOO_LARGE')
+        throw new WazzupLabelExchangeError('response_too_large')
       }
       chunks.push(Buffer.from(value))
     }
+  } catch (error) {
+    if (error instanceof WazzupLabelExchangeError) throw error
+    throw new WazzupLabelExchangeError('network')
   } finally {
     reader.releaseLock()
   }
-  return JSON.parse(Buffer.concat(chunks, total).toString('utf8')) as unknown
+  try {
+    return JSON.parse(Buffer.concat(chunks, total).toString('utf8')) as unknown
+  } catch {
+    throw new WazzupLabelExchangeError('invalid_json')
+  }
 }
 
 export async function exchangeWazzupLabelTokens(
@@ -100,12 +115,14 @@ export async function exchangeWazzupLabelTokens(
     // A failed fetch or blocked redirect is not a provider HTTP rejection.
     throw new WazzupLabelExchangeError('network')
   }
-  if (response.status !== 200)
+  if (!response.ok)
     throw new WazzupLabelExchangeError(failureForHttpStatus(response.status))
+  const body = await boundedJson(response)
   try {
-    return wazzupLabelTokensFromResponse(await boundedJson(response), now)
+    return wazzupLabelTokensFromResponse(body, now)
   } catch {
-    // Never expose provider-controlled response bodies, headers or parsed fields.
-    throw new WazzupLabelExchangeError('invalid_response')
+    // Only static categories cross the owner boundary; no JSON, token,
+    // response headers, partner Basic or OAuth code is forwarded or logged.
+    throw new WazzupLabelExchangeError('invalid_grant')
   }
 }
