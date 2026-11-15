@@ -150,4 +150,86 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     expect((await send('PATCH', 'conversations/' + id)).status).toBe(409)
     expect((await send('GET', 'conversations/' + id, 'bad-token')).status).not.toBe(200)
   })
+  it('maps confirmed provider accounts into tenant-safe editable conversations', async () => {
+    const t = fake()
+    await t.archive.append(t.repo, CONN, [t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'telegram')], NOW)
+    const gateway = {
+      channels: async () => [
+        { id: '5f3f029a-8e76-4203-9434-fd490f8db848', transport: 'telegram', status: 'active', name: 'Support' },
+        { id: '0b1f7601-1e21-4ae8-b105-51d028182a', transport: 'whatsapp', status: 'disabled', name: 'Sales' },
+      ],
+      send: async (_ws: string, _connection: string, target: { chatId: string }, text: string, clientMessageId: string) => {
+        expect(target.chatId).toBe('79990001122')
+        expect(text).toBe('Thanks')
+        expect(clientMessageId).toBe('d043bc4c-62c5-4ca3-b581-9b35e7f9a200')
+        return '0b1f7601-1e21-4ae8-b105-51d028182a'
+      },
+    } as unknown as import('./wazzup-label-client').WazzupLabelClient
+    const reader = new WazzupLabelInboxProjection(t.store, KEY, undefined, gateway)
+    const snapshot = await reader.read(W)
+    const chat = snapshot.conversations[0]!
+    expect(chat.readOnly).toBe(false)
+    expect(snapshot.channels[0]?.transports).toEqual(['telegram', 'whatsapp'])
+    expect(snapshot.channels[0]?.accounts?.map((x) => x.status)).toEqual(['active', 'disabled'])
+    expect(JSON.stringify(snapshot.channels)).not.toContain('79990001122')
+    expect(JSON.stringify(snapshot.channels)).not.toContain('5f3f029a-8e76-4203-9434-fd490f8db848')
+    await expect(reader.send(W, chat.id, 'Thanks', 'd043bc4c-62c5-4ca3-b581-9b35e7f9a200'))
+      .resolves.toBe('0b1f7601-1e21-4ae8-b105-51d028182a')
+    await expect(reader.send('ws_other', chat.id, 'Thanks', 'd043bc4c-62c5-4ca3-b581-9b35e7f9a200')).rejects.toThrow()
+  })
+
+  it('keeps archived history read-only when provider is inactive or OAuth probe fails', async () => {
+    const t = fake()
+    await t.archive.append(t.repo, CONN, [t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'telegram')], NOW)
+    const offline = new WazzupLabelInboxProjection(t.store, KEY, undefined, {
+      channels: async () => [{ id: '5f3f029a-8e76-4203-9434-fd490f8db848', transport: 'telegram', status: 'disabled', name: 'Offline' }],
+    } as unknown as import('./wazzup-label-client').WazzupLabelClient)
+    expect((await offline.read(W)).conversations[0]?.readOnly).toBe(true)
+    const unavailable = new WazzupLabelInboxProjection(t.store, KEY, undefined, {
+      channels: async () => { throw Error('OAuth revoked') },
+    } as unknown as import('./wazzup-label-client').WazzupLabelClient)
+    expect((await unavailable.read(W)).conversations[0]?.readOnly).toBe(true)
+  })
+
+  it('returns HTTP 202 queued for verified Label outbound, never a fake delivery receipt', async () => {
+    const id = 'wlchat_123456789012345678901234567890123456'
+    const when = NOW.toISOString()
+    const chat = {
+      id, channelId: 'wlchannel_123', provider: 'wazzup' as const,
+      channelName: 'Wazzup Label' as const, transport: 'telegram',
+      title: 'Telegram recipient', phone: null, username: null, contactId: null, dealId: null,
+      assigneeUserId: null, status: 'open' as const, unreadCount: 0 as const,
+      lastMessageAt: when, lastMessagePreview: 'Hi', lastDirection: 'in' as const,
+      readOnly: false,
+    }
+    const sent: string[] = []
+    const fixture = {
+      read: async () => ({
+        channels: [],
+        conversations: [chat],
+        messages: new Map([[id, [{ id: 'wlmsg_fixture', direction: 'in' as const,
+          body: 'Hi', attachments: [] as [], authorUserId: null, authorName: null,
+          status: 'received' as const, sentAt: when }]]]),
+      }),
+      send: async (_workspaceId: string, conversationId: string, text: string, clientMessageId: string) => {
+        sent.push([conversationId, text, clientMessageId].join(':'))
+        return '020e3f61-e5df-447f-8ef9-ce8258e92c7a'
+      },
+    }
+    const ctx = await bootstrapDemoApi({ inbox: { wazzupLabel: fixture } })
+    const login = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
+    const token = (await login.json() as AuthSessionDto).accessToken
+    const base = '/v1/workspaces/' + DEMO_WORKSPACE_ID + '/inbox/conversations/' + id + '/messages'
+    const req = (payload: unknown) => ctx.app.request(base, {
+      method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    expect((await req({ text: 'Hi', clientMessageId: 'bad' })).status).toBe(400)
+    expect(sent).toHaveLength(0)
+    const ok = await req({ text: 'Hello', clientMessageId: 'd043bc4c-62c5-4ca3-b581-9b35e7f9a200' })
+    expect(ok.status).toBe(202)
+    expect(await ok.json()).toMatchObject({ queued: true, requestId: '020e3f61-e5df-447f-8ef9-ce8258e92c7a' })
+    expect(sent).toEqual([id + ':Hello:d043bc4c-62c5-4ca3-b581-9b35e7f9a200'])
+  })
+
 })
