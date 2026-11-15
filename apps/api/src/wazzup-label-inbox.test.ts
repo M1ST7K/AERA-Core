@@ -1,4 +1,5 @@
 import type { AuthSessionDto } from '@aera/contracts'
+import type { CrmService } from './crm-service'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { describe, expect, it } from 'vitest'
@@ -39,7 +40,7 @@ function fake() {
     text: 'PRIVATE CUSTOMER TEXT', timestamp: NOW.getTime(),
     webhookId: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
   })
-  return { docs, connections, repo, archive, projection, event }
+  return { docs, connections, repo, store, archive, projection, event }
 }
 
 describe('encrypted Wazzup Label virtual Inbox', () => {
@@ -51,7 +52,7 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     expect(JSON.stringify([...t.docs.values()])).not.toContain('PRIVATE CUSTOMER TEXT')
     expect(JSON.stringify([...t.docs.values()])).not.toContain('79990001122')
     const first = await t.projection.read(W)
-    expect(first.channels).toMatchObject([{ source: 'wazzup_label', transports: ['whatsapp'] }])
+    expect(first.channels).toMatchObject([{ source: 'wazzup_label', sourceConnectionId: CONN, transports: ['whatsapp'] }])
     expect(first.conversations).toHaveLength(1)
     expect(first.conversations[0]).toMatchObject({ readOnly: true, phone: '79990001122', unreadCount: 0 })
     const chat = first.conversations[0]!
@@ -76,6 +77,36 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     t.connections[0]!.health.status = 'disconnected'
     expect((await t.projection.read(W)).conversations).toEqual([])
     expect(t.docs.size).toBe(2)
+  })
+
+  it('adds only verified inbound channel marks and never marks outbound-only as connected', async () => {
+    const t = fake()
+    const event = { ...t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'whatsapp'),
+      direction: 'outbound' as const }
+    await t.archive.append(t.repo, CONN, [event], NOW)
+    const archive = await t.projection.read(W)
+    expect(archive.conversations).toHaveLength(1)
+    expect(archive.channels[0]?.transports).toEqual([])
+  })
+
+  it('links only existing and unambiguous CRM contact/deal without creating new records', async () => {
+    const t = fake()
+    await t.archive.append(t.repo, CONN, [
+      t.event('a14325c0-97c0-43dd-917e-f0ad7460b6a9', 'whatsapp'),
+    ], NOW)
+    const calls: string[] = []
+    const crm = { store: { listRecords: async (_workspace: string, type: string) => {
+      calls.push(type)
+      return { items: type === 'contact'
+        ? [{ id: 'contact_existing', objectType: 'contact', phone: '+7 999 000 11 22' }]
+        : [{ id: 'deal_existing', objectType: 'deal' }] }
+    } } } as unknown as CrmService
+    const reader = new WazzupLabelInboxProjection(t.store, KEY, crm)
+    const snap = await reader.read(W)
+    expect(snap.conversations[0]).toMatchObject({
+      contactId: 'contact_existing', dealId: 'deal_existing',
+    })
+    expect(calls).toEqual(['contact', 'deal'])
   })
 
   it('exposes authorized chat history via the shared Inbox but blocks legacy OAuth send', async () => {
