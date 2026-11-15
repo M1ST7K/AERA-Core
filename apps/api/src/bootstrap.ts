@@ -135,6 +135,8 @@ import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-bo
 import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
 import { WazzupLabelInboxProjection, type WazzupLabelInboxReader } from './wazzup-label-inbox'
+import { WazzupLabelMessaging } from './wazzup-label-messaging'
+import { wazzupLabelConfigFromEnv } from './wazzup-label-oauth'
 import {
   optOutContact,
   registerBroadcastRoutes,
@@ -979,6 +981,9 @@ export async function bootstrapProductionApi(
     store,
     inbox: prodInboxStore,
     wazzupLabel: new WazzupLabelInboxProjection(store, config.credentialsKeyBase64, crmService),
+    ...(wazzupLabelConfigFromEnv(process.env) ? {
+      labelMessaging: new WazzupLabelMessaging(runtime, wazzupLabelConfigFromEnv(process.env)!),
+    } : {}),
     onStopWord: async (workspaceId, contactId) =>
       optOutContact(await store.forWorkspace(workspaceId), contactId, 'chat', now().toISOString()),
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),

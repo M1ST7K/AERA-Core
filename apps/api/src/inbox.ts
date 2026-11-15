@@ -32,6 +32,7 @@ import {
 } from './inbox-bot'
 import { siteChatWidgetScript } from './site-chat-widget'
 import type { WazzupLabelInboxReader } from './wazzup-label-inbox'
+import { WazzupLabelMessaging, WazzupLabelMessagingError } from './wazzup-label-messaging'
 import type { TeamTenantStore } from './team'
 import {
   inboxAdapters,
@@ -56,6 +57,8 @@ export type InboxDeps = {
   inbox: InboxStore
   /** Read-only views over encrypted OAuth Label events; no plaintext duplication. */
   wazzupLabel?: WazzupLabelInboxReader
+  /** Wazzup Label customer OAuth v2 outbound + live provider channel inventory. */
+  labelMessaging?: WazzupLabelMessaging
   vault: CredentialVault
   /** CRM writer; without it chats are kept but no contact/deal is created. */
   crm?: CrmService
@@ -719,10 +722,24 @@ export function registerInboxRoutes(
       deps.inbox.listChannels(workspaceId),
       deps.wazzupLabel?.read(workspaceId),
     ])
+    const labelChannels = await Promise.all((label?.channels ?? []).map(async (source) => {
+      if (!deps.labelMessaging) return source
+      try {
+        const remote = await deps.labelMessaging.channels(workspaceId, source.sourceConnectionId)
+        return {
+          ...source,
+          availableTransports: [...new Set(remote.filter((ch) => ch.active).map((ch) => ch.transport))],
+          pendingTransports: [...new Set(remote.filter((ch) => !ch.active).map((ch) => ch.transport))],
+        }
+      } catch {
+        // Provider failures must not hide saved history or imply live outbound.
+        return { ...source, availableTransports: [], pendingTransports: [] }
+      }
+    }))
     return c.json({
       channels: [
         ...channels.map((item) => channelDto(item, deps.publicBaseUrl)),
-        ...(label?.channels ?? []),
+        ...labelChannels,
       ],
       connectable: Boolean(deps.publicBaseUrl),
       /** Instagram and Facebook need AERA's Meta app; off until it is configured. */
@@ -948,8 +965,11 @@ export function registerInboxRoutes(
       if (!chat) throw notFound()
       const all = snapshot.messages.get(chat.id) ?? []
       c.header('Cache-Control', 'private, no-store')
+      const recipient = snapshot.recipients?.get(chat.id)
+      const canReply = Boolean(recipient && deps.labelMessaging &&
+        await deps.labelMessaging.canSend(workspaceId, recipient))
       return c.json({
-        conversation: chat,
+        conversation: { ...chat, readOnly: !canReply },
         messages: all.filter((item) => !before || item.sentAt < before).slice(-100),
       })
     }
@@ -1035,10 +1055,32 @@ export function registerInboxRoutes(
     const { workspaceId, userId } = await access(c, 'crm.write')
     if (c.req.param('conversationId').startsWith('wlchat_') && deps.wazzupLabel) {
       const snapshot = await deps.wazzupLabel.read(workspaceId)
-      if (!snapshot.messages.has(c.req.param('conversationId'))) throw notFound()
-      // Legacy Wazzup send uses an unrelated v3 API key. Never substitute the
-      // Label OAuth customer token or claim an unimplemented outbound send.
-      throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+      const id = c.req.param('conversationId')
+      if (!snapshot.messages.has(id)) throw notFound()
+      const body = await jsonObject(c)
+      const text = typeof body['text'] === 'string' ? body['text'].trim() : ''
+      if (!text || text.length > TEXT_MAX) throw invalid({ text: text ? 'TOO_LONG' : 'REQUIRED' })
+      const recipient = snapshot.recipients?.get(id)
+      if (!recipient || !deps.labelMessaging)
+        throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+      try {
+        // Full tenant/source/channel/recipient validation + active provider
+        // channel are enforced again at send, not trusted from the UI.
+        await deps.labelMessaging.send(workspaceId, recipient, text, randomUUID())
+      } catch (error) {
+        if (error instanceof WazzupLabelMessagingError)
+          throw new HttpError(error.reason === 'provider' ? 502 : 409,
+            'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+        throw error
+      }
+      // Wazzup returns a request_id, NOT delivery. The encrypted message.add
+      // webhook is the only authority for real outgoing message history.
+      return c.json({ message: {
+        id: 'wlmsg_' + randomUUID().replace(/-/g, ''),
+        direction: 'out', body: text, attachments: [],
+        authorUserId: userId, authorName: null, status: 'unknown',
+        sentAt: now().toISOString(),
+      } }, 202)
     }
     const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
     const body = await jsonObject(c)

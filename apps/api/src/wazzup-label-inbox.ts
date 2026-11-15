@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
 import type { CrmService } from './crm-service'
 import type { TeamTenantStore } from './team'
-import { WazzupLabelMessageStore, type WazzupInboundMessage } from './wazzup-label-messages'
+import { WazzupLabelMessageStore, type WazzupInboundMessage, type WazzupLabelChatType } from './wazzup-label-messages'
 
 /**
  * Read-only virtual Inbox over the *original encrypted* Wazzup Label documents.
@@ -51,7 +51,16 @@ export type LabelInboxChannel = {
   lastInboundAt: string | null
   widgetUrl: null
 }
+/** Server-only address, reconstructed from tenant-encrypted provider webhook events. */
+export type LabelInboxRecipient = Readonly<{
+  sourceConnectionId: string
+  channelId: string
+  chatId: string
+  chatType: WazzupLabelChatType
+}>
 export type LabelInboxSnapshot = {
+  /** Never serialize raw Wazzup recipient identities into the browser DTO. */
+  recipients?: ReadonlyMap<string, LabelInboxRecipient>
   channels: LabelInboxChannel[]
   conversations: LabelInboxConversation[]
   messages: Map<string, LabelInboxMessage[]>
@@ -129,6 +138,7 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
       source.health.status !== 'disconnected' &&
       source.workspaceId === workspaceId)
     const channels: LabelInboxChannel[] = []
+    const recipients = new Map<string, LabelInboxRecipient>()
     const groups = new Map<string, { chat: LabelInboxConversation; items: LabelInboxMessage[] }>()
     for (const source of sources) {
       const events = await this.documents.listAll(repo, source.id)
@@ -167,6 +177,10 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
           }
           group = { chat, items: [] }
           groups.set(id, group)
+          recipients.set(id, {
+            sourceConnectionId: source.id, channelId: event.channelId,
+            chatId: event.chatId, chatType: event.chatType,
+          })
         }
         group.items.push(msg)
         if (msg.sentAt >= group.chat.lastMessageAt) {
@@ -196,6 +210,6 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
       messages.set(id, group.items)
     }
     conversations.sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
-    return { channels, conversations, messages }
+    return { channels, conversations, messages, recipients }
   }
 }
