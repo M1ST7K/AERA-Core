@@ -93,6 +93,7 @@ describe('Wazzup Label OAuth customer messaging', () => {
       ext_message_id: REQUEST, text: 'Hello',
     })
     expect(t.calls.every((call) => call.url.startsWith('https://tech.wazzup24.com/v2/'))).toBe(true)
+    expect((await t.messaging.channels(W, SRC))[0]?.active).toBe(true)
   })
 
   it('rejects inactive, mismatched, removed, foreign and malformed recipients without sending', async () => {

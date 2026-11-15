@@ -114,7 +114,7 @@ export function wazzupLabelCodeExchange(
 
 /** Refresh uses Wazzup-specific nested JSON; ordinary OAuth refresh requests do not work. */
 export function wazzupLabelRefresh(config: WazzupLabelConfig, refreshToken: string): TokenPost {
-  if (!SAFE_FIELD.test(refreshToken)) throw new Error('Wazzup Label refresh token is invalid')
+  if (!OAUTH_TOKEN.test(refreshToken)) throw new Error('Wazzup Label refresh token is invalid')
   return tokenPost(config, {
     grant_type: 'refresh_token',
     refresh_token_data: { refresh_token: refreshToken, client_id: config.clientId },

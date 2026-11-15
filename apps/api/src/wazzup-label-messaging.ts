@@ -169,7 +169,9 @@ export class WazzupLabelMessaging {
       return [{
         id: ch['channel_id'], transport: ch['transport'],
         name: typeof ch['name'] === 'string' ? ch['name'].slice(0, 100) : '',
-        active: ch['state'] === 'active' && (ch['status'] === undefined || ch['status'] === 'active'),
+        // status replaces deprecated state; fall back only for older responses.
+        active: ch['status'] === 'active' ||
+          (ch['status'] === undefined && ch['state'] === 'active'),
       }]
     })
     this.cached.set(key, { channels, until: this.now().getTime() + CHANNELS_TTL })
