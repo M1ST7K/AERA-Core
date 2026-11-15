@@ -47,7 +47,7 @@ export type CrmSortKey = (typeof CRM_SORT_KEYS)[number]
 
 export type CrmListQuery = {
   q?: string
-  /** Digits-only phone match for contacts; ignores punctuation and country trunk prefix. */
+  /** Digits-only contact phone match; exact except Russian +7/8 trunk equivalence. */
   phoneDigits?: string
   /** null = unassigned only. */
   ownerUserId?: string | null
@@ -560,7 +560,10 @@ export class DrizzleCrmStore implements CrmStore {
         filters.push(sql`false`)
       } else {
         const normalized = sql`regexp_replace(coalesce(${c.crmContacts.phone}, ''), '[^0-9]', '', 'g')`
-        filters.push(sql`char_length(${normalized}) >= 10 and right(${normalized}, 10) = ${digits.slice(-10)}`)
+        const russianTrunk = digits.length === 11 && /^[78]/.test(digits)
+        filters.push(russianTrunk
+          ? sql`(${normalized} = ${digits} or (char_length(${normalized}) = 11 and left(${normalized}, 1) in ('7', '8') and right(${normalized}, 10) = ${digits.slice(1)}))`
+          : sql`${normalized} = ${digits}`)
       }
     }
     if (query.tagId)
@@ -1236,7 +1239,10 @@ export class MemoryCrmStore implements CrmStore {
         if (type !== 'contact' || digits.length < 10 || digits.length > 16 ||
             record.objectType !== 'contact' || !record.phone) return false
         const candidate = record.phone.replace(/\D/g, '')
-        return candidate.length >= 10 && candidate.slice(-10) === digits.slice(-10)
+        return candidate === digits ||
+          (candidate.length === 11 && digits.length === 11 &&
+            /^[78]/.test(candidate) && /^[78]/.test(digits) &&
+            candidate.slice(1) === digits.slice(1))
       })
       .filter((record) => !query.tagId || record.tagIds.includes(query.tagId))
       .filter(

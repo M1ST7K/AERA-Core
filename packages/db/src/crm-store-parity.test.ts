@@ -307,6 +307,9 @@ describe('CRM store parity (PostgreSQL vs memory)', () => {
       const otherTenant = { ...contact('ws_b', prefix + 'other', 'Other', 2), phone: '+7 999 000 11 22' }
       await store.insertRecord(first, [])
       await store.insertRecord(otherTenant, [])
+      // Same last ten digits, different international prefix: must NOT cross-link.
+      const foreignPrefix = { ...contact('ws_a', prefix + 'international', 'Intl', 4), phone: '+44 7999 000 11 22' }
+      await store.insertRecord(foreignPrefix, [])
       const query = { sort: 'updatedAt' as const, direction: 'desc' as const,
         limit: 2, phoneDigits: '79990001122' }
       const unique = await store.listRecords('ws_a', 'contact', query)

@@ -102,7 +102,10 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
       const matching = records.items.filter((record) => {
         if (record.objectType !== 'contact' || !record.phone) return false
         const candidate = phoneDigits(record.phone)
-        return candidate.length >= 10 && candidate.slice(-10) === digits.slice(-10)
+        return candidate === digits ||
+          (candidate.length === 11 && digits.length === 11 &&
+            /^[78]/.test(candidate) && /^[78]/.test(digits) &&
+            candidate.slice(1) === digits.slice(1))
       })
       if (records.nextCursor || matching.length !== 1) return
       const contact = matching[0]!
