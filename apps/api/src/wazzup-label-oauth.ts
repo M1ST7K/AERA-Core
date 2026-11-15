@@ -23,6 +23,8 @@ export type WazzupLabelConfig = Readonly<{
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const PKCE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/
 const SAFE_FIELD = /^[\x21-\x7e]{1,4096}$/
+/** Provider JWTs can exceed 4 KiB; keep strict printable single-line validation. */
+const OAUTH_TOKEN = /^[\x21-\x7e]{1,8192}$/
 const EMAIL = /^[^\s@:]{1,128}@[^\s@:]{1,128}$/
 
 /**
@@ -126,29 +128,44 @@ export type WazzupLabelTokens = Readonly<{
 }>
 
 /**
- * The official example says expires_in=86400 but the same page says access lifetime 1h.
- * Conservatively refresh at most after an hour until the provider confirms live TTL.
- * Do not log error payloads: they may contain issued credentials.
+ * Wazzup documents a {data:{access_token,refresh_token,token_type,expires_in}}
+ * envelope. OAuth token_type is case-insensitive (RFC 6749 section 7.1);
+ * expires_in may be absent under RFC 6749 and can arrive as decimal text.
+ * An omitted expiry gets a short 5-minute TTL. All valid TTLs are capped at
+ * one hour: the Wazzup documentation contradicts itself (86400 vs 3600).
+ * Never accept a partial grant or store provider-controlled metadata.
+ *
+ * https://wazzup24.com/help/api/auth-full/
  */
 export function wazzupLabelTokensFromResponse(body: unknown, now: Date): WazzupLabelTokens {
+  const invalid = (): never => { throw new Error('Wazzup Label token response is invalid') }
   const envelope = body && typeof body === 'object' && !Array.isArray(body)
     ? (body as Readonly<Record<string, unknown>>)['data'] : null
   if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope))
-    throw new Error('Wazzup Label token response is invalid')
+    return invalid()
   const data = envelope as Readonly<Record<string, unknown>>
   const accessToken = data['access_token']
   const refreshToken = data['refresh_token']
-  const expiresIn = data['expires_in']
-  if (!SAFE_FIELD.test(String(accessToken ?? '')) ||
-      !SAFE_FIELD.test(String(refreshToken ?? '')) ||
-      typeof accessToken !== 'string' || typeof refreshToken !== 'string' ||
-      data['token_type'] !== 'Bearer' ||
-      typeof expiresIn !== 'number' || !Number.isFinite(expiresIn) || expiresIn <= 0 ||
-      !Number.isFinite(now.getTime()))
-    throw new Error('Wazzup Label token response is invalid')
-  return {
-    accessToken,
-    refreshToken,
-    expiresAt: new Date(now.getTime() + Math.min(expiresIn, 3600) * 1000).toISOString(),
-  }
+  const tokenType = data['token_type']
+  const rawExpiry = data['expires_in']
+  if (
+    typeof accessToken !== 'string' || !OAUTH_TOKEN.test(accessToken) ||
+    typeof refreshToken !== 'string' || !OAUTH_TOKEN.test(refreshToken) ||
+    typeof tokenType !== 'string' || !/^bearer$/i.test(tokenType) ||
+    !Number.isFinite(now.getTime())
+  ) return invalid()
+
+  // Wazzup's example uses a number; decimal text is an interoperable encoding.
+  // Undefined is allowed by OAuth 2.0 but never means infinite lifetime.
+  let expiresIn: number
+  if (rawExpiry === undefined) expiresIn = 300
+  else if (typeof rawExpiry === 'number' && Number.isSafeInteger(rawExpiry)) expiresIn = rawExpiry
+  else if (typeof rawExpiry === 'string' && /^[1-9][0-9]{0,7}$/.test(rawExpiry))
+    expiresIn = Number(rawExpiry)
+  else return invalid()
+  if (expiresIn < 1 || expiresIn > 31_536_000) return invalid()
+
+  const expiresAt = new Date(now.getTime() + Math.min(expiresIn, 3600) * 1000)
+  if (!Number.isFinite(expiresAt.getTime())) return invalid()
+  return { accessToken, refreshToken, expiresAt: expiresAt.toISOString() }
 }
