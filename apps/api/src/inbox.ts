@@ -1060,15 +1060,15 @@ export function registerInboxRoutes(
       const body = await jsonObject(c)
       const text = typeof body['text'] === 'string' ? body['text'].trim() : ''
       if (!text || text.length > TEXT_MAX) throw invalid({ text: text ? 'TOO_LONG' : 'REQUIRED' })
+      const recipient = snapshot.recipients?.get(id)
+      if (!recipient || !deps.labelMessaging)
+        throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
       // Browser supplies a stable UUID for retry. Wazzup deduplicates
       // ext_message_id for 24 hours; a lost HTTP response must not double-send.
       const clientMessageId = body['clientMessageId']
       if (typeof clientMessageId !== 'string' ||
           !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(clientMessageId))
         throw invalid({ clientMessageId: 'INVALID' })
-      const recipient = snapshot.recipients?.get(id)
-      if (!recipient || !deps.labelMessaging)
-        throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
       let requestId: string
       try {
         // Full tenant/source/channel/recipient validation + active provider
