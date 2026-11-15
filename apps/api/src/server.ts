@@ -142,12 +142,14 @@ let noticeStore: NotificationStore | undefined
 if (config.mode === 'production') {
   const yookassa = loadYooKassaConfig(process.env)
   const revenuePayments = loadRevenueControlPaymentProviderConfig(process.env)
+  const wazzupLabel = wazzupLabelConfigFromEnv(process.env)
   const ctx = await bootstrapProductionApi(config.production, {
     ...(config.buildSha ? { buildSha: config.buildSha } : {}),
     ...(config.telegram ? { telegram: config.telegram } : {}),
     ...(maxConfig ? { max: maxConfig } : {}),
     ...(inboxPublicBaseUrl ? { inboxPublicBaseUrl } : {}),
     ...(inboxMeta ? { inboxMeta } : {}),
+    ...(wazzupLabel ? { wazzupLabelConfig: wazzupLabel } : {}),
     ...(config.oauth ? { oauth: config.oauth } : {}),
     ...(yookassa ? { yookassa } : {}),
     ...(revenuePayments.tbank ? { tbank: revenuePayments.tbank } : {}),
@@ -195,7 +197,6 @@ if (config.mode === 'production') {
   }
   // Official Wazzup Label customer OAuth; no White Label /accounts or /channels.
   // Fail closed on partially staged partner runtime. API-only secrets; no worker mount.
-  const wazzupLabel = wazzupLabelConfigFromEnv(process.env)
   if (wazzupLabel) {
     if (!config.oauth?.stateSecret)
       throw new Error('Wazzup Label requires AERA OAuth state signing secret')

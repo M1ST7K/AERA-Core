@@ -135,6 +135,8 @@ import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-bo
 import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
 import { WazzupLabelInboxProjection, type WazzupLabelInboxReader } from './wazzup-label-inbox'
+import { WazzupLabelClient } from './wazzup-label-client'
+import type { WazzupLabelConfig } from './wazzup-label-oauth'
 import {
   optOutContact,
   registerBroadcastRoutes,
@@ -759,6 +761,7 @@ export async function bootstrapProductionApi(
     max?: MaxRuntimeConfig
     /** Public API origin for shared-inbox messenger webhooks. */
     inboxPublicBaseUrl?: string
+    wazzupLabelConfig?: WazzupLabelConfig
     inboxMeta?: { appSecret: string; verifyToken: string }
     oauth?: OAuthRuntimeConfig
     yookassa?: YooKassaConfig
@@ -978,7 +981,14 @@ export async function bootstrapProductionApi(
     auth,
     store,
     inbox: prodInboxStore,
-    wazzupLabel: new WazzupLabelInboxProjection(store, config.credentialsKeyBase64, crmService),
+    wazzupLabel: new WazzupLabelInboxProjection(
+      store, config.credentialsKeyBase64, crmService,
+      options.wazzupLabelConfig ? new WazzupLabelClient(
+        store,
+        new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
+        options.wazzupLabelConfig, now,
+      ) : undefined,
+    ),
     onStopWord: async (workspaceId, contactId) =>
       optOutContact(await store.forWorkspace(workspaceId), contactId, 'chat', now().toISOString()),
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
