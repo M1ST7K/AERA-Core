@@ -199,7 +199,13 @@ export function connectionDto(
     kind: connection.kind,
     position: connection.position,
     providerKey: connection.providerKey,
-    displayName: connection.displayName,
+    // Legacy Label connections were misleadingly named WhatsApp-only although
+    // their OAuth grant can carry supported channels beyond WhatsApp. Normalize
+    // presentation, not the stored audited connection identity.
+    displayName: connection.providerKey === 'wazzup_label' &&
+      connection.displayName === 'Wazzup Label · WhatsApp'
+      ? 'Wazzup'
+      : connection.displayName,
     accountDescriptor: connection.accountDescriptor,
     category: connection.category,
     capabilities: connection.capabilities,

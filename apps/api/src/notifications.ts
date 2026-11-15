@@ -339,8 +339,12 @@ export async function runNotificationSweep(options: SweepOptions, at: Date): Pro
       })
     }
 
+    // Historical warnings from disconnected connections are not active alerts.
+    // Only current analysis sources belong to this tenant's live notification feed.
+    const liveConnectionIds = new Set(analysis.connections.map((source) => source.id))
     const issues = (await repo.listDataQualityIssues()).filter(
-      (issue) => issue.severity === 'critical' || issue.severity === 'high',
+      (issue) => (issue.severity === 'critical' || issue.severity === 'high') &&
+        (!issue.connectionId || liveConnectionIds.has(issue.connectionId)),
     )
     const broken = analysis.connections.filter((connection) =>
       ['action_required', 'rate_limited'].includes(connection.health.status),

@@ -58,9 +58,10 @@ export type WazzupLabelRoutesDeps = {
  * existing tenant repository. Wazzup exposes no account introspection API.
  *
  * This flow only imports contacts *already transferred to Wazzup*. A
- * WhatsApp channel is configured by the customer in Wazzup's own account;
- * historical WhatsApp messages need separate dump+webhooks, so status remains
- * pending_channel until a real inbound event proves message delivery.
+ * Supported messaging channels are configured by the customer in Wazzup's
+ * own account. Historical data requires separate authorized import, so status
+ * remains pending_channel until an authenticated inbound event proves delivery
+ * for at least one supported channel (not for every configured channel).
  */
 export function registerWazzupLabelRoutes(
   app: Hono<Env>,
@@ -198,7 +199,7 @@ export function registerWazzupLabelRoutes(
         position: 100 + (await repo.listConnections()).length,
         providerKey: PROVIDER_KEY,
         providerVersion: '2.0.0',
-        displayName: 'Wazzup Label · WhatsApp',
+        displayName: 'Wazzup',
         accountDescriptor: 'Customer OAuth consent',
         category: 'sales',
         capabilities: CAPABILITIES,
@@ -362,6 +363,8 @@ export function registerWazzupLabelRoutes(
         throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
       }
       const stored = await messages.append(repo, connectionId, verified, now())
+      // Authenticated, deduplicated inbound for any supported Wazzup channel
+      // proves delivery of at least one channel, not all channels on the account.
       if (stored.imported > 0 && verified.some((m) => m.direction === 'inbound')) {
         await repo.saveConnection({
           ...connection,
