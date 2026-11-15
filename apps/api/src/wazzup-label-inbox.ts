@@ -135,7 +135,8 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
       for (const event of events) {
         const sentAt = new Date(event.timestamp)
         if (!Number.isFinite(sentAt.getTime())) continue
-        transports.add(event.chatType)
+        // Only an authenticated inbound event proves this particular transport.
+        if (event.direction === 'inbound') transports.add(event.chatType)
         const id = this.opaque([
           workspaceId, source.id, event.channelId, event.chatType, event.chatId,
         ], 'wlchat_')
