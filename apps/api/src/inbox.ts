@@ -32,6 +32,7 @@ import {
 } from './inbox-bot'
 import { siteChatWidgetScript } from './site-chat-widget'
 import type { WazzupLabelInboxReader } from './wazzup-label-inbox'
+import { WazzupLabelClientError } from './wazzup-label-client'
 import type { TeamTenantStore } from './team'
 import {
   inboxAdapters,
@@ -157,6 +158,7 @@ export function registerInboxRoutes(
   const now = deps.now ?? (() => new Date())
   const adapters = { ...inboxAdapters(), ...deps.adapters }
   const log = deps.log ?? ((message, fields) => console.warn(message, fields))
+  const labelSendLimiter = new RateLimiter(now, 12, 60_000)
   const system: CrmActor = { userId: null, origin: 'integration' }
 
   const access = async (c: Context<Env>, permission: WorkspacePermission) => {
@@ -1035,10 +1037,30 @@ export function registerInboxRoutes(
     const { workspaceId, userId } = await access(c, 'crm.write')
     if (c.req.param('conversationId').startsWith('wlchat_') && deps.wazzupLabel) {
       const snapshot = await deps.wazzupLabel.read(workspaceId)
-      if (!snapshot.messages.has(c.req.param('conversationId'))) throw notFound()
-      // Legacy Wazzup send uses an unrelated v3 API key. Never substitute the
-      // Label OAuth customer token or claim an unimplemented outbound send.
-      throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+      const chat = snapshot.conversations.find((item) => item.id === c.req.param('conversationId'))
+      if (!chat) throw notFound()
+      if (chat.readOnly || !deps.wazzupLabel.send)
+        throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+      if (!labelSendLimiter.allow(workspaceId + ':' + userId))
+        throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+      const body = await jsonObject(c)
+      const text = typeof body['text'] === 'string' ? body['text'].trim() : ''
+      const clientMessageId = body['clientMessageId']
+      if (!text || text.length > TEXT_MAX) throw invalid({ text: text ? 'TOO_LONG' : 'REQUIRED' })
+      if (typeof clientMessageId !== 'string' ||
+          !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(clientMessageId))
+        throw invalid({ clientMessageId: 'INVALID' })
+      try {
+        const requestId = await deps.wazzupLabel.send(workspaceId, chat.id, text, clientMessageId)
+        // Provider request_id only confirms accepted/queued, never delivered.
+        c.header('Cache-Control', 'private, no-store')
+        return c.json({ queued: true, requestId }, 202)
+      } catch (error) {
+        if (error instanceof WazzupLabelClientError)
+          throw new HttpError(error.reason === 'unavailable' ? 503 : 409,
+            'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+        throw error
+      }
     }
     const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
     const body = await jsonObject(c)
