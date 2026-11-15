@@ -11,6 +11,22 @@ import {
 } from '@aera/domain'
 import { STALE_AFTER_SECONDS, type Analysis } from '@aera/metrics'
 
+/** Current issues must be backed by an active, tenant-owned source.
+ * Persisted diagnostics from disconnected or deleted connections remain in the
+ * audit/history tables, but must never degrade live metrics or appear as active
+ * action items. Workspace-level issues (no connectionId) remain visible.
+ */
+export function activeDataQualityIssues(
+  issues: readonly DataQualityIssue[],
+  connections: readonly Connection[],
+): DataQualityIssue[] {
+  const activeIds = new Set(
+    connections.filter((connection) => connection.health.status !== 'disconnected')
+      .map((connection) => connection.id),
+  )
+  return issues.filter((issue) => !issue.connectionId || activeIds.has(issue.connectionId))
+}
+
 const DEGRADING_SEVERITIES: ReadonlySet<DataQualitySeverity> = new Set(['critical', 'high'])
 
 /** Metrics explicitly degraded by open high/critical issues (e.g. a mapped field disappeared). */
