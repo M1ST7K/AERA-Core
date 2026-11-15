@@ -6,10 +6,10 @@ import type { WazzupLabelConfig } from './wazzup-label-oauth'
 
 const W = 'ws_test'
 const C = 'conn_test'
-const CHANNEL = '0b1f7601-1e21-4ae8-b105-51d028182a'
+const CHANNEL = '0b1f7601-1e21-4ae8-b105-0051d028182a'
 const ID = 'd043bc4c-62c5-4ca3-b581-9b35e7f9a200'
 const NOW = new Date('2026-11-15T19:00:00Z')
-const cfg = { clientId: '0b1f7601-1e21-4ae8-b105-51d028182a', redirectUri: 'https://aera-platform.ru/api/connect/callback/wazzup', partnerEmail: 'partner@example.org', partnerPassword: 'secret' } satisfies WazzupLabelConfig
+const cfg = { clientId: '0b1f7601-1e21-4ae8-b105-0051d028182a', redirectUri: 'https://aera-platform.ru/api/connect/callback/wazzup', partnerEmail: 'partner@example.org', partnerPassword: 'secret' } satisfies WazzupLabelConfig
 const json = (data: unknown, status = 200) => new Response(JSON.stringify({ data }), { status, headers: { 'content-type': 'application/json' } })
 function fake(channelStatus = 'active', expiry = '2026-11-15T20:00:00Z') {
   const calls: Array<{ url: string; method: string; body?: string }> = []
