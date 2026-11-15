@@ -1,5 +1,6 @@
 import { attribute } from '@aera/attribution'
 import {
+  activeDataQualityIssues,
   buildDataQualityReport,
   degradedMetricKeys,
   withAvailableCapabilities,
@@ -212,10 +213,9 @@ export async function analyzeWorkspace(
   const removed = new Set(
     allConnections.filter((c) => c.health.status === 'disconnected').map((c) => c.id),
   )
-  const activeConnections = withAvailableCapabilities(
-    allConnections.filter((c) => !removed.has(c.id)),
-    persistedIssues,
-  )
+  const liveConnections = allConnections.filter((c) => !removed.has(c.id))
+  const liveIssues = activeDataQualityIssues(persistedIssues, liveConnections)
+  const activeConnections = withAvailableCapabilities(liveConnections, liveIssues)
   const activeRecords = allRecords.filter((r) => !removed.has(r.connectionId))
   const filtered =
     options.filters && dimensionFilterActive(options.filters)
@@ -230,6 +230,9 @@ export async function analyzeWorkspace(
       : null
   const connections = filtered?.connections ?? activeConnections
   const records = filtered?.records ?? activeRecords
+  // Source filters may narrow the analysis further: only issues for the exact
+  // selected tenant sources can degrade metrics or appear in the report.
+  const issues = activeDataQualityIssues(liveIssues, connections)
   const limitations = filtered?.limitations ?? []
   const policy = await resolvePolicy(repo, connections)
   const graph = buildIdentityGraph(records, linkRules, options.now.toISOString(), decisions)
@@ -241,7 +244,7 @@ export async function analyzeWorkspace(
     records,
     graph,
     attribution,
-    degradedMetricKeys: degradedMetricKeys(persistedIssues),
+    degradedMetricKeys: degradedMetricKeys(issues),
     now: options.now,
   }
   const current = filtered?.conceal
@@ -250,7 +253,7 @@ export async function analyzeWorkspace(
   const comparison = filtered?.conceal
     ? concealAnalysis(analyze(input, options.comparison))
     : analyze(input, options.comparison)
-  const dataQuality = buildDataQualityReport(persistedIssues, {
+  const dataQuality = buildDataQualityReport(issues, {
     workspaceId: workspace.id,
     connections,
     analysis: current,
@@ -267,7 +270,7 @@ export async function analyzeWorkspace(
     current,
     comparison,
     connections,
-    issues: persistedIssues,
+    issues,
     now: options.now,
     reconciliation,
     cacPlan,
