@@ -48,8 +48,8 @@ export type LabelInboxChannel = {
   name: 'Wazzup Label'
   status: 'active' | 'error'
   transports: string[]
-  availableTransports: string[]
-  pendingTransports: string[]
+  availableTransports?: string[]
+  pendingTransports?: string[]
   accounts?: ReadonlyArray<{ id: string; transport: string; name: string; status: 'active' | 'init' | 'disabled' }>
   autoCreateDeal: false
   lastInboundAt: string | null
