@@ -134,6 +134,7 @@ import { registerClientRiskSettingsRoutes } from './client-risk-settings'
 import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-book'
 import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
+import { WazzupLabelInboxProjection, type WazzupLabelInboxReader } from './wazzup-label-inbox'
 import {
   optOutContact,
   registerBroadcastRoutes,
@@ -236,6 +237,8 @@ export type BootstrapOptions = {
     publicBaseUrl?: string
     adapters?: Partial<Record<InboxProviderKey, InboxAdapter>>
     meta?: { appSecret: string; verifyToken: string }
+    /** Test-only authenticated virtual Label Inbox projection. */
+    wazzupLabel?: WazzupLabelInboxReader
   }
   /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
   mailTransport?: MailTransport
@@ -432,6 +435,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.inbox?.publicBaseUrl ? { publicBaseUrl: options.inbox.publicBaseUrl } : {}),
     ...(options.inbox?.adapters ? { adapters: options.inbox.adapters } : {}),
     ...(options.inbox?.meta ? { meta: options.inbox.meta } : {}),
+    ...(options.inbox?.wazzupLabel ? { wazzupLabel: options.inbox.wazzupLabel } : {}),
   })
   registerSalesPlanRoutes(app, {
     auth,
@@ -974,6 +978,7 @@ export async function bootstrapProductionApi(
     auth,
     store,
     inbox: prodInboxStore,
+    wazzupLabel: new WazzupLabelInboxProjection(store, config.credentialsKeyBase64, crmService),
     onStopWord: async (workspaceId, contactId) =>
       optOutContact(await store.forWorkspace(workspaceId), contactId, 'chat', now().toISOString()),
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),

@@ -31,6 +31,7 @@ import {
   type BotSettings,
 } from './inbox-bot'
 import { siteChatWidgetScript } from './site-chat-widget'
+import type { WazzupLabelInboxReader } from './wazzup-label-inbox'
 import type { TeamTenantStore } from './team'
 import {
   inboxAdapters,
@@ -53,6 +54,8 @@ export type InboxDeps = {
   auth: AuthService
   store: TeamTenantStore
   inbox: InboxStore
+  /** Read-only views over encrypted OAuth Label events; no plaintext duplication. */
+  wazzupLabel?: WazzupLabelInboxReader
   vault: CredentialVault
   /** CRM writer; without it chats are kept but no contact/deal is created. */
   crm?: CrmService
@@ -712,9 +715,15 @@ export function registerInboxRoutes(
 
   app.get(`${base}/channels`, async (c) => {
     const { workspaceId } = await access(c, 'crm.read')
-    const channels = await deps.inbox.listChannels(workspaceId)
+    const [channels, label] = await Promise.all([
+      deps.inbox.listChannels(workspaceId),
+      deps.wazzupLabel?.read(workspaceId),
+    ])
     return c.json({
-      channels: channels.map((item) => channelDto(item, deps.publicBaseUrl)),
+      channels: [
+        ...channels.map((item) => channelDto(item, deps.publicBaseUrl)),
+        ...(label?.channels ?? []),
+      ],
       connectable: Boolean(deps.publicBaseUrl),
       /** Instagram and Facebook need AERA's Meta app; off until it is configured. */
       metaConnectable: Boolean(deps.publicBaseUrl) && metaReady,
@@ -896,15 +905,29 @@ export function registerInboxRoutes(
           ? { assigneeUserId: null }
           : {}),
     }
-    const [conversations, channels, unread] = await Promise.all([
+    const [conversations, channels, unread, label] = await Promise.all([
       deps.inbox.listConversations(workspaceId, query),
       channelMap(workspaceId),
       deps.inbox.countUnread(workspaceId),
+      deps.wazzupLabel?.read(workspaceId),
     ])
+    // Event-driven Wazzup Label is a separate OAuth product from API-key
+    // Wazzup inbox. Present decrypted tenant messages without copying their
+    // plaintext to the legacy inbox database or permitting legacy send.
+    const virtual = (label?.conversations ?? []).filter((chat) =>
+      (!query.status || chat.status === query.status) &&
+      (!query.contactId || chat.contactId === query.contactId) &&
+      (!query.dealId || chat.dealId === query.dealId) &&
+      (!query.channelId || chat.channelId === query.channelId) &&
+      (query.assigneeUserId === undefined || query.assigneeUserId === null))
+    const rows = [
+      ...conversations.map((item) => conversationDto(item, channels)),
+      ...virtual,
+    ].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt)).slice(0, limit)
     return c.json({
-      conversations: conversations.map((item) => conversationDto(item, channels)),
+      conversations: rows,
       unread,
-      channels: channels.size,
+      channels: channels.size + (label?.channels.length ?? 0),
     })
   })
 
@@ -916,9 +939,21 @@ export function registerInboxRoutes(
 
   app.get(`${base}/conversations/:conversationId`, async (c) => {
     const { workspaceId } = await access(c, 'crm.read')
-    const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
+    const conversationId = c.req.param('conversationId')
     const before = c.req.query('before')?.trim()
     if (before && !Number.isFinite(Date.parse(before))) throw invalid({ before: 'INVALID' })
+    if (conversationId.startsWith('wlchat_') && deps.wazzupLabel) {
+      const snapshot = await deps.wazzupLabel.read(workspaceId)
+      const chat = snapshot.conversations.find((item) => item.id === conversationId)
+      if (!chat) throw notFound()
+      const all = snapshot.messages.get(chat.id) ?? []
+      c.header('Cache-Control', 'private, no-store')
+      return c.json({
+        conversation: chat,
+        messages: all.filter((item) => !before || item.sentAt < before).slice(-100),
+      })
+    }
+    const conversation = await loadConversation(workspaceId, conversationId)
     const messages = await deps.inbox.listMessages(workspaceId, conversation.id, {
       limit: 100,
       ...(before ? { before } : {}),
@@ -931,6 +966,13 @@ export function registerInboxRoutes(
 
   app.post(`${base}/conversations/:conversationId/read`, async (c) => {
     const { workspaceId } = await access(c, 'crm.read')
+    if (c.req.param('conversationId').startsWith('wlchat_') && deps.wazzupLabel) {
+      const snapshot = await deps.wazzupLabel.read(workspaceId)
+      if (!snapshot.messages.has(c.req.param('conversationId'))) throw notFound()
+      // Label read projections do not synthesize false unread counters or
+      // mutate Wazzup's encrypted archive.
+      return c.json({ ok: true })
+    }
     const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
     await deps.inbox.updateConversation(workspaceId, conversation.id, { unreadCount: 0 })
     return c.json({ ok: true })
@@ -938,6 +980,11 @@ export function registerInboxRoutes(
 
   app.patch(`${base}/conversations/:conversationId`, async (c) => {
     const { workspaceId, repo } = await access(c, 'crm.write')
+    if (c.req.param('conversationId').startsWith('wlchat_') && deps.wazzupLabel) {
+      const snapshot = await deps.wazzupLabel.read(workspaceId)
+      if (!snapshot.messages.has(c.req.param('conversationId'))) throw notFound()
+      throw new HttpError(409, 'INBOX_LABEL_READ_ONLY', 'errors.conflict')
+    }
     const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
     const body = await jsonObject(c)
     const patch: Partial<
@@ -986,6 +1033,13 @@ export function registerInboxRoutes(
 
   app.post(`${base}/conversations/:conversationId/messages`, async (c) => {
     const { workspaceId, userId } = await access(c, 'crm.write')
+    if (c.req.param('conversationId').startsWith('wlchat_') && deps.wazzupLabel) {
+      const snapshot = await deps.wazzupLabel.read(workspaceId)
+      if (!snapshot.messages.has(c.req.param('conversationId'))) throw notFound()
+      // Legacy Wazzup send uses an unrelated v3 API key. Never substitute the
+      // Label OAuth customer token or claim an unimplemented outbound send.
+      throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+    }
     const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
     const body = await jsonObject(c)
     const text = typeof body['text'] === 'string' ? body['text'].trim() : ''
