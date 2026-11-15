@@ -32,7 +32,7 @@ import {
 } from './inbox-bot'
 import { siteChatWidgetScript } from './site-chat-widget'
 import type { WazzupLabelInboxReader } from './wazzup-label-inbox'
-import { WazzupLabelMessaging, WazzupLabelMessagingError } from './wazzup-label-messaging'
+import { WazzupLabelMessagingError, type WazzupLabelMessaging } from './wazzup-label-messaging'
 import type { TeamTenantStore } from './team'
 import {
   inboxAdapters,
