@@ -241,6 +241,8 @@ export type BootstrapOptions = {
     meta?: { appSecret: string; verifyToken: string }
     /** Test-only authenticated virtual Label Inbox projection. */
     wazzupLabel?: WazzupLabelInboxReader
+    /** Test-only provider channels and OAuth send (no external access). */
+    labelMessaging?: WazzupLabelMessaging
   }
   /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
   mailTransport?: MailTransport
@@ -438,6 +440,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.inbox?.adapters ? { adapters: options.inbox.adapters } : {}),
     ...(options.inbox?.meta ? { meta: options.inbox.meta } : {}),
     ...(options.inbox?.wazzupLabel ? { wazzupLabel: options.inbox.wazzupLabel } : {}),
+    ...(options.inbox?.labelMessaging ? { labelMessaging: options.inbox.labelMessaging } : {}),
   })
   registerSalesPlanRoutes(app, {
     auth,
