@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import type { CrmService } from './crm-service'
 import type { TeamTenantStore } from './team'
 import { WazzupLabelMessageStore, type WazzupInboundMessage } from './wazzup-label-messages'
+import { WazzupLabelClient, WazzupLabelClientError, providerChannelMatchesChat, type WazzupLabelProviderChannel } from './wazzup-label-client'
 
 /**
  * Read-only virtual Inbox over the *original encrypted* Wazzup Label documents.
@@ -16,7 +17,7 @@ export type LabelInboxMessage = {
   attachments: []
   authorUserId: null
   authorName: null
-  status: 'received' | 'sent'
+  status: 'received' | 'unknown'
   sentAt: string
 }
 export type LabelInboxConversation = {
@@ -36,7 +37,7 @@ export type LabelInboxConversation = {
   lastMessageAt: string
   lastMessagePreview: string
   lastDirection: 'in' | 'out'
-  readOnly: true
+  readOnly: boolean
 }
 export type LabelInboxChannel = {
   id: string
@@ -47,6 +48,7 @@ export type LabelInboxChannel = {
   name: 'Wazzup Label'
   status: 'active' | 'error'
   transports: string[]
+  accounts?: ReadonlyArray<{ id: string; transport: string; name: string; status: 'active' | 'init' | 'disabled' }>
   autoCreateDeal: false
   lastInboundAt: string | null
   widgetUrl: null
@@ -58,6 +60,7 @@ export type LabelInboxSnapshot = {
 }
 export type WazzupLabelInboxReader = {
   read(workspaceId: string): Promise<LabelInboxSnapshot>
+  send?(workspaceId: string, conversationId: string, text: string, clientMessageId: string): Promise<string>
 }
 
 const phoneDigits = (value: string) => value.replace(/\D/g, '')
@@ -79,6 +82,7 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
     private readonly store: TeamTenantStore,
     credentialsKeyBase64: string,
     private readonly crm?: CrmService,
+    private readonly gateway?: WazzupLabelClient,
   ) {
     this.documents = new WazzupLabelMessageStore(credentialsKeyBase64)
     this.key = createHmac('sha256', Buffer.from(credentialsKeyBase64, 'base64'))
@@ -132,9 +136,15 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
     const groups = new Map<string, { chat: LabelInboxConversation; items: LabelInboxMessage[] }>()
     for (const source of sources) {
       const events = await this.documents.listAll(repo, source.id)
-      if (!events.length) continue
+      let configured: WazzupLabelProviderChannel[] = []
+      try {
+        if (this.gateway) configured = await this.gateway.channels(workspaceId, source.id)
+      } catch {
+        // Revoked credentials or a provider outage never make a chat writable.
+      }
       const channelId = this.opaque([workspaceId, source.id], 'wlchannel_')
-      const transports = new Set<string>()
+      const transports = new Set(configured.map((account) => account.transport))
+      const live = new Map(configured.map((account) => [account.id, account]))
       for (const event of events) {
         const sentAt = new Date(event.timestamp)
         if (!Number.isFinite(sentAt.getTime())) continue
@@ -151,9 +161,12 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
           attachments: [],
           authorUserId: null,
           authorName: null,
-          status: direction === 'in' ? 'received' : 'sent',
+          status: direction === 'in' ? 'received' : 'unknown',
           sentAt: sentAt.toISOString(),
         }
+        const supported = live.get(event.channelId)
+        const replyAllowed = event.direction === 'inbound' && supported?.status === 'active' &&
+          providerChannelMatchesChat(supported.transport, event.chatType)
         let group = groups.get(id)
         if (!group) {
           const phone = directWhatsAppPhone(event)
@@ -163,12 +176,13 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
             phone, username: null, contactId: null, dealId: null,
             assigneeUserId: null, status: 'open', unreadCount: 0,
             lastMessageAt: msg.sentAt, lastMessagePreview: preview(msg.body),
-            lastDirection: direction, readOnly: true,
+            lastDirection: direction, readOnly: !replyAllowed,
           }
           group = { chat, items: [] }
           groups.set(id, group)
         }
         group.items.push(msg)
+        if (replyAllowed) group.chat.readOnly = false
         if (msg.sentAt >= group.chat.lastMessageAt) {
           group.chat.lastMessageAt = msg.sentAt
           group.chat.lastMessagePreview = preview(msg.body)
@@ -181,6 +195,10 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
         name: 'Wazzup Label',
         status: source.health.status === 'healthy' ? 'active' : 'error',
         transports: [...transports],
+        accounts: configured.map((account) => ({
+          id: this.opaque([workspaceId, source.id, account.id], 'wla_'),
+          transport: account.transport, name: account.name, status: account.status,
+        })),
         autoCreateDeal: false, lastInboundAt: source.health.lastWebhookAt ?? null,
         widgetUrl: null,
       })
@@ -197,5 +215,29 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
     }
     conversations.sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
     return { channels, conversations, messages }
+  }
+
+  /**
+   * Resolve an opaque thread to the original tenant-encrypted inbound event.
+   * The browser never sends a raw provider channel ID, chat ID, or OAuth secret.
+   */
+  async send(workspaceId: string, conversationId: string, text: string, clientMessageId: string): Promise<string> {
+    if (!this.gateway) throw new WazzupLabelClientError('authorization')
+    const repo = await this.store.forWorkspace(workspaceId)
+    const sources = (await repo.listConnections()).filter((source) =>
+      source.providerKey === 'wazzup_label' && source.workspaceId === workspaceId &&
+      source.health.status !== 'disconnected')
+    for (const source of sources) {
+      const events = await this.documents.listAll(repo, source.id)
+      const target = events.find((event) => event.direction === 'inbound' &&
+        this.opaque([workspaceId, source.id, event.channelId, event.chatType, event.chatId], 'wlchat_') === conversationId)
+      if (!target) continue
+      return this.gateway.send(workspaceId, source.id, {
+        channelId: target.channelId,
+        chatType: target.chatType,
+        chatId: target.chatId,
+      }, text, clientMessageId)
+    }
+    throw new WazzupLabelClientError('authorization')
   }
 }
