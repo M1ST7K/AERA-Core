@@ -133,7 +133,8 @@ const BOT_TEXT = {
     defaultSubject: 'Вопрос по AERA',
     newTicket: 'Новый запрос в поддержку',
     languagePrompt: '<b>Язык</b>\n\nВыберите язык бота и приложения.',
-    alertFrequencyPrompt: '<b>Проблемы с данными</b>\n\nКак часто напоминать, пока проблема не исправлена?',
+    alertFrequencyPrompt:
+      '<b>Проблемы с данными</b>\n\nКак часто напоминать, пока проблема не исправлена?',
     alertFrequencySet: (value: string) => `Частота предупреждений сохранена: ${value}.`,
     alertFrequencyNoLink: 'Сначала привяжите Telegram к аккаунту AERA, чтобы настроить уведомления.',
     languageSet: 'Готово: бот и приложение теперь на русском.',
@@ -167,7 +168,8 @@ const BOT_TEXT = {
     defaultSubject: 'Question about AERA',
     newTicket: 'New support request',
     languagePrompt: '<b>Language</b>\n\nChoose the language of the bot and the app.',
-    alertFrequencyPrompt: '<b>Data problems</b>\n\nHow often should I remind you until the issue is resolved?',
+    alertFrequencyPrompt:
+      '<b>Data problems</b>\n\nHow often should I remind you until the issue is resolved?',
     alertFrequencySet: (value: string) => `Alert frequency saved: ${value}.`,
     alertFrequencyNoLink: 'Link your Telegram account to AERA first to manage notifications.',
     languageSet: 'Done: the bot and the app are now in English.',
@@ -938,7 +940,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         if (query.data?.startsWith('data-alert:')) {
           const minutes = Number(query.data.slice('data-alert:'.length))
           if (!isDataAlertIntervalMinutes(minutes)) return c.json({ ok: true })
-          await options.telegramStore.setPreferences(tgId, { dataAlertIntervalMinutes: minutes }, now().toISOString())
+          await options.telegramStore.setPreferences(
+            tgId,
+            { dataAlertIntervalMinutes: minutes },
+            now().toISOString(),
+          )
           await bot.sendMessage(
             query.message.chat.id,
             BOT_TEXT[lang].alertFrequencySet(dataAlertIntervalLabel(minutes, lang)),
@@ -1121,7 +1127,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
 
       if (command === '/alerts' || command === '/frequency') {
         if (!resolved)
-          await bot.sendMessage(message.chat.id, t.alertFrequencyNoLink, mainKeyboard(options.config, lang))
+          await bot.sendMessage(
+            message.chat.id,
+            t.alertFrequencyNoLink,
+            mainKeyboard(options.config, lang),
+          )
         else
           await bot.sendMessage(
             message.chat.id,
