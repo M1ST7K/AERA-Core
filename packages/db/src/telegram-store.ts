@@ -134,7 +134,9 @@ export class DrizzleTelegramStore implements TelegramStore {
           notificationsEnabled: input.notificationsEnabled,
           digestEnabled: input.digestEnabled,
           criticalAlertsEnabled: input.criticalAlertsEnabled,
-          ...(input.dataAlertIntervalMinutes !== undefined ? { dataAlertIntervalMinutes: input.dataAlertIntervalMinutes } : {}),
+          ...(input.dataAlertIntervalMinutes !== undefined
+            ? { dataAlertIntervalMinutes: input.dataAlertIntervalMinutes }
+            : {}),
           language: input.language,
           isPlatformAdmin: input.isPlatformAdmin,
         },
