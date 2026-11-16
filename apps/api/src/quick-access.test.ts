@@ -69,6 +69,8 @@ describe('trusted device quick access, persisted Postgres semantics', () => {
     await expect(quick.enroll(auth, header(), PROOF, '582')).rejects.toMatchObject({
       code: 'INVALID_PIN',
     })
+    for (const weak of ['0000', '1234', '4321'])
+      await expect(quick.enroll(auth, header(), PROOF, weak)).rejects.toMatchObject({ code: 'WEAK_PIN' })
     await quick.enroll(auth, header(), PROOF, '5829')
     const stored = await database.device(userId, quickDeviceHash(PROOF)!)
     expect(stored?.pinHash).toMatch(/^scrypt\$/)
