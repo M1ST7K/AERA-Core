@@ -302,6 +302,24 @@ describe('shared inbox', () => {
     expect(after.body.conversation.lastDirection).toBe('in')
   })
 
+  it('does not declare an unknown network send a reply or clear the unread customer SLA', async () => {
+    const channel = await connect()
+    await deliver(channel.id, telegramUpdate(1, 'Клиент ожидает ответа'))
+    const before = (await call('GET', '/inbox/conversations')).body.conversations[0] as Json
+    expect(before.lastDirection).toBe('in')
+    expect(before.unreadCount).toBe(1)
+    fake.nextSend = { state: 'unknown', error: 'NETWORK_OUTCOME_UNKNOWN' }
+    const result = await call('POST', `/inbox/conversations/${before.id}/messages`, {
+      text: 'Ответ с неподтверждённой доставкой',
+    })
+    expect(result.status).toBe(201)
+    expect(result.body.message.status).toBe('unknown')
+    const after = (await call('GET', '/inbox/conversations')).body.conversations[0] as Json
+    expect(after.lastDirection).toBe('in')
+    expect(after.unreadCount).toBe(1)
+    expect(after.attention.needsReply).toBe(true)
+  })
+
   it('validates assignment, closing and removal; removed channels stop receiving', async () => {
     const channel = await connect()
     await deliver(channel.id, telegramUpdate(1, 'Привет'))

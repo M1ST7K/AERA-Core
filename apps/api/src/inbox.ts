@@ -348,9 +348,11 @@ export function registerInboxRoutes(
         deliveryFailed: true,
         updatedAt: at,
       })
-    if (result.state !== 'failed')
+    // A network-unknown outcome is not a verified reply: preserve the customer's
+    // pending state and the unresolved failure until an explicit send or provider echo.
+    if (result.state === 'sent')
       await deps.inbox.updateConversation(channel.workspaceId, conversation.id, {
-        ...(result.state === 'sent' ? { deliveryFailed: false } : {}),
+        deliveryFailed: false,
         lastMessageAt: at,
         lastMessagePreview: preview(text, []),
         lastDirection: 'out',
