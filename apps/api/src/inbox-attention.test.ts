@@ -34,7 +34,9 @@ describe('explainable Inbox attention', () => {
       priority: null,
       problem: null,
     })
-    expect(inboxAttention({ ...open, lastDirection: 'out', needsHumanReply: false }, { now }).priority).toBeNull()
+    expect(
+      inboxAttention({ ...open, lastDirection: 'out', needsHumanReply: false }, { now }).priority,
+    ).toBeNull()
     expect(inboxAttention({ ...open, readOnly: true }, { now })).toEqual({
       new: true,
       needsReply: false,
@@ -59,7 +61,9 @@ describe('explainable Inbox attention', () => {
     })
     // Reading without a human reply does not resolve the need to answer.
     expect(inboxAttention({ ...botReplied, unreadCount: 0 }, { now }).priority).toBe('high')
-    expect(inboxAttention({ ...botReplied, unreadCount: 0, needsHumanReply: false }, { now }).priority).toBeNull()
+    expect(
+      inboxAttention({ ...botReplied, unreadCount: 0, needsHumanReply: false }, { now }).priority,
+    ).toBeNull()
     // Missing verified original inbound never gets a guessed overdue time.
     expect(inboxAttention({ ...botReplied, lastInboundAt: null }, { now }).priority).toBeNull()
   })
