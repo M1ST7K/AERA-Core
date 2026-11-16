@@ -65,6 +65,7 @@ export const inboxConversations = pgTable(
     status: text('status').notNull().default('open'),
     unreadCount: integer('unread_count').notNull().default(0),
     deliveryFailed: boolean('delivery_failed').notNull().default(false),
+    needsHumanReply: boolean('needs_human_reply').notNull().default(false),
     lastMessageAt: tstz('last_message_at').notNull(),
     lastInboundAt: tstz('last_inbound_at'),
     lastMessagePreview: text('last_message_preview').notNull().default(''),
