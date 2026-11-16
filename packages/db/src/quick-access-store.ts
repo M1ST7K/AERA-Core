@@ -145,7 +145,7 @@ export class DrizzleQuickAccessStore implements QuickAccessStore {
       .onConflictDoUpdate({
         target: quickAccessSessionLocks.sessionId,
         set: { activeAt: sql`greatest(${quickAccessSessionLocks.activeAt}, ${at}::timestamptz)`, lockedAt: null },
-        setWhere: and(eq(quickAccessSessionLocks.userId, userId), eq(quickAccessSessionLocks.deviceHash, deviceHash)),
+        setWhere: sql`${quickAccessSessionLocks.userId} = ${userId} and ${quickAccessSessionLocks.deviceHash} = ${deviceHash}`,
       })
   }
 
@@ -155,7 +155,7 @@ export class DrizzleQuickAccessStore implements QuickAccessStore {
       .onConflictDoUpdate({
         target: quickAccessSessionLocks.sessionId,
         set: { lockedAt: at },
-        setWhere: and(eq(quickAccessSessionLocks.userId, userId), eq(quickAccessSessionLocks.deviceHash, deviceHash)),
+        setWhere: sql`${quickAccessSessionLocks.userId} = ${userId} and ${quickAccessSessionLocks.deviceHash} = ${deviceHash}`,
       })
   }
 
