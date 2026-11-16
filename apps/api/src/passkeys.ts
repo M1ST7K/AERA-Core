@@ -12,7 +12,7 @@ import { AuthError, type AuthService } from '@aera/auth'
 import type { QuickAccessStore } from '@aera/db'
 import type { Hono } from 'hono'
 import { bearer, clientLabel, HttpError, jsonObject, type Env } from './http'
-import { QuickAccessService } from './quick-access'
+import type { QuickAccessService } from './quick-access'
 import { quickDeviceHash } from './quick-device'
 
 const CHALLENGE_TTL_MS = 5 * 60_000
