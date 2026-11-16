@@ -8,6 +8,7 @@ import { quickDeviceHash } from './quick-device'
 const IDLE_LIMIT_MS = 15 * 60_000
 const RECENT_AUTH_MS = 5 * 60_000
 const PIN_PATTERN = /^\d{4}$/
+const weakPin = (pin: string) => /^(\d)\1{3}$/.test(pin) || pin === '1234' || pin === '4321'
 function sameDevice(expected: string | null | undefined, presented: string | null): boolean {
   if (!expected || !presented || expected.length !== presented.length) return false
   return timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(presented, 'utf8'))
@@ -114,6 +115,7 @@ export class QuickAccessService {
 
   async enroll(auth: AuthService, authorization: string | undefined, proof: string | undefined, pin: string): Promise<void> {
     if (!PIN_PATTERN.test(pin)) throw new HttpError(400, 'INVALID_PIN', 'errors.invalidBody')
+    if (weakPin(pin)) throw new HttpError(400, 'WEAK_PIN', 'errors.invalidBody')
     const { session, deviceHash } = await this.current(auth, authorization, proof)
     // A stolen long-lived refresh token cannot silently re-enroll a device.
     if (this.elapsed(session.createdAt, this.now().toISOString()) > RECENT_AUTH_MS)
