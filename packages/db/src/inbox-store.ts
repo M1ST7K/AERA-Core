@@ -51,6 +51,8 @@ export type InboxConversation = {
   unreadCount: number
   /** Durable unresolved outbound provider failure, cleared only on confirmed outbound success. */
   deliveryFailed?: boolean
+  /** Unanswered verified customer inbound, unchanged by read receipts or bot replies. */
+  needsHumanReply?: boolean
   lastMessageAt: string
   /** Last verified customer inbound; a bot reply never resets the human SLA. */
   lastInboundAt?: string | null
@@ -137,6 +139,7 @@ export type InboxConversationPatch = Partial<
     | 'status'
     | 'unreadCount'
     | 'deliveryFailed'
+    | 'needsHumanReply'
     | 'lastMessageAt'
     | 'lastInboundAt'
     | 'lastMessagePreview'
@@ -268,6 +271,7 @@ export class MemoryInboxStore implements InboxStore {
     const persisted = {
       ...clone(candidate),
       deliveryFailed: candidate.deliveryFailed === true,
+      needsHumanReply: candidate.needsHumanReply === true,
       lastInboundAt: candidate.lastInboundAt ?? null,
     }
     this.conversations.set(candidate.id, persisted)
@@ -330,7 +334,7 @@ export class MemoryInboxStore implements InboxStore {
         if (query.attention === 'problems') return this.isInboxProblem(workspaceId, item)
         if (item.status !== 'open') return false
         if (query.attention === 'new') return item.unreadCount > 0
-        if (!(item.lastDirection === 'in' || item.unreadCount > 0)) return false
+        if (item.needsHumanReply !== true) return false
         if (query.attention === 'reply') return true
         const inbound = lastCustomerTime(item)
         return Boolean(query.overdueAt && inbound && inbound <= query.overdueAt)
@@ -351,7 +355,7 @@ export class MemoryInboxStore implements InboxStore {
       return !(hiddenAt && Date.parse(hiddenAt) >= Date.parse(item.lastMessageAt))
     })
     const reply = (chat: InboxConversation) =>
-      chat.status === 'open' && (chat.lastDirection === 'in' || chat.unreadCount > 0)
+      chat.status === 'open' && chat.needsHumanReply === true
     const count = (fn: (chat: InboxConversation) => boolean) => rows.filter(fn).length
     return {
       total: rows.length,
@@ -659,7 +663,7 @@ export class DrizzleInboxStore implements InboxStore {
       if (query.attention === 'new') filters.push(sql`${inboxConversations.unreadCount} > 0`)
       if (query.attention === 'reply' || query.attention === 'high') {
         filters.push(
-          sql`(${inboxConversations.lastDirection} = 'in' or ${inboxConversations.unreadCount} > 0)`,
+          eq(inboxConversations.needsHumanReply, true),
         )
         if (query.attention === 'high' && query.overdueAt)
           filters.push(sql`${lastCustomerTimeExpr} <= ${query.overdueAt}`)
@@ -681,8 +685,7 @@ export class DrizzleInboxStore implements InboxStore {
     userId: string,
     overdueAt: string,
   ): Promise<InboxSummary> {
-    const needsReply = sql`(${inboxConversations.status} = 'open' and
-      (${inboxConversations.lastDirection} = 'in' or ${inboxConversations.unreadCount} > 0))`
+    const needsReply = sql`(${inboxConversations.status} = 'open' and ${inboxConversations.needsHumanReply} = true)`
     const isProblem = sql`(${inboxConversations.status} = 'open' and
       (${channelErrorExpr} or ${inboxConversations.deliveryFailed} = true))`
     const [row] = await this.db
