@@ -204,3 +204,59 @@ describe('MAX verified binding', () => {
     expect(res.status).toBe(422)
   })
 })
+
+
+describe('MAX data warning preferences', () => {
+  it('lets only a linked private recipient change a validated interval', async () => {
+    const sent: string[] = []
+    const ctx = await setup(async (_chatId, message) => {
+      sent.push(message)
+      return acceptedDelivery('reply')
+    })
+    await ctx.store.linkAccount({
+      maxUserId: '9001',
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: DEMO_USER_ID,
+      chatId: '7001',
+      username: null,
+      firstName: 'Owner',
+      lastName: null,
+      language: 'ru',
+      notificationsEnabled: true,
+      digestEnabled: true,
+      criticalAlertsEnabled: true,
+      dataAlertIntervalMinutes: 10,
+      lastDataAlertAt: null,
+      lastAlertFingerprint: null,
+      lastDigestDate: null,
+      linkedAt: '2026-10-27T18:00:00.000Z',
+      lastSeenAt: '2026-10-27T18:00:00.000Z',
+      stoppedAt: null,
+    })
+    const command = (id: string, text: string, secret = config.webhookSecret) =>
+      ctx.app.request('/v1/max/webhook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-max-bot-api-secret': secret },
+        body: JSON.stringify({
+          update_type: 'message_created',
+          user_locale: 'ru',
+          message: {
+            sender: { user_id: 9001, is_bot: false },
+            recipient: { chat_id: 7001, chat_type: 'dialog' },
+            body: { mid: id, text },
+          },
+        }),
+      })
+    expect((await command('one', '/alerts')).status).toBe(200)
+    expect(sent.at(-1)).toContain('10 мин')
+    expect((await command('two', '/alerts 60', 'wrong')).status).toBe(401)
+    expect((await ctx.store.getAccount('9001'))?.dataAlertIntervalMinutes).toBe(10)
+    expect((await command('three', '/alerts 37')).status).toBe(200)
+    expect((await ctx.store.getAccount('9001'))?.dataAlertIntervalMinutes).toBe(10)
+    expect((await command('four', '/alerts 60')).status).toBe(200)
+    expect((await ctx.store.getAccount('9001'))?.dataAlertIntervalMinutes).toBe(60)
+    expect(sent.at(-1)).toContain('1 ч')
+    expect((await command('four', '/alerts 1440')).status).toBe(200)
+    expect((await ctx.store.getAccount('9001'))?.dataAlertIntervalMinutes).toBe(60)
+  })
+})

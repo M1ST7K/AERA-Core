@@ -181,6 +181,9 @@ export function startNoticeChannelRuntime(options: {
         // Telegram digest/signal delivery has its own scheduler. Only trial notices and task
         // reminders belong here.
         if (adapter.channel === 'telegram' && !TELEGRAM_KINDS.has(item.kind)) continue
+        // MAX data warnings are generated from current issues on each recipient's schedule.
+        // Never copy ten-minute cabinet snapshots to MAX as well.
+        if (adapter.channel === 'max' && item.kind === 'data_problem') continue
         const decision = `${item.id}|${adapter.channel}`
         if (declined.has(decision)) continue
         if (!channelOn(settings, adapter.channel, item.kind)) {
@@ -227,6 +230,7 @@ export function startNoticeChannelRuntime(options: {
       if (
         !adapter ||
         (delivery.channel === 'telegram' && !TELEGRAM_KINDS.has(notification.kind)) ||
+        (delivery.channel === 'max' && notification.kind === 'data_problem') ||
         !channelOn(settings, delivery.channel, notification.kind) ||
         !settings[KIND_SETTING[notification.kind]] ||
         !(await activeMember(options.tenants, notification.userId, notification.workspaceId))

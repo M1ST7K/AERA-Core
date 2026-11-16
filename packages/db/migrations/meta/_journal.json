@@ -827,6 +827,13 @@
       "when": 1794999700000,
       "tag": "0117_inbox_conversation_views",
       "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "7",
+      "when": 1794999800000,
+      "tag": "0118_messenger_data_alert_frequency",
+      "breakpoints": true
     }
   ]
 }

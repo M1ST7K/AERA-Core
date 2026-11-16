@@ -2,6 +2,12 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { AuthService } from '@aera/auth'
 import type { MaxAccount, MaxLanguage, MaxStore } from '@aera/db'
 import {
+  DATA_ALERT_INTERVAL_MINUTES,
+  dataAlertInterval,
+  dataAlertIntervalLabel,
+  isDataAlertIntervalMinutes,
+} from './data-alert-frequency'
+import {
   acceptedDelivery,
   rejectedDelivery,
   retryableDelivery,
@@ -119,6 +125,7 @@ export class MaxClient {
           { name: 'sources', description: 'Подключённые системы' },
           { name: 'summary', description: 'Сводка за неделю' },
           { name: 'changes', description: 'Что изменилось за неделю' },
+          { name: 'alerts', description: 'Частота предупреждений о проблемах с данными' },
         ],
       }),
       signal: AbortSignal.timeout(10_000),
@@ -208,8 +215,8 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
     const locale = language(update.user_locale)
     const help =
       locale === 'en'
-        ? 'AERA: /status, /sources, /summary, /changes. Ask about revenue, deals, customers or sources.'
-        : 'AERA: /status, /sources, /summary, /changes. Спросите о выручке, сделках, клиентах или подключениях.'
+        ? 'AERA: /status, /sources, /summary, /changes, /alerts. Ask about revenue, deals, customers or sources.'
+        : 'AERA: /status, /sources, /summary, /changes, /alerts. Спросите о выручке, сделках, клиентах или подключениях.'
     const account = await deps.store.getAccount(maxUserId)
     const activeAccount =
       account && !account.stoppedAt && account.chatId === chatId ? account : null
@@ -259,6 +266,46 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
         locale === 'en'
           ? 'MAX is linked to your AERA account.'
           : 'MAX привязан к вашему аккаунту AERA.',
+      )
+      return
+    }
+
+    if (command === '/alerts' || command.startsWith('/alerts ')) {
+      const argument = text.slice('/alerts'.length).trim()
+      if (argument) {
+        const minutes = Number(argument)
+        if (!isDataAlertIntervalMinutes(minutes) || !/^\d+$/.test(argument)) {
+          await reply(
+            chatId,
+            locale === 'en'
+              ? 'Choose a value from: ' +
+                DATA_ALERT_INTERVAL_MINUTES.join(', ') +
+                ' minutes. Example: /alerts 60'
+              : 'Выберите интервал: ' +
+                DATA_ALERT_INTERVAL_MINUTES.join(', ') +
+                ' минут. Пример: /alerts 60',
+          )
+          return
+        }
+        await deps.store.setDataAlertInterval(maxUserId, minutes, now().toISOString())
+        await reply(
+          chatId,
+          locale === 'en'
+            ? `Data warning frequency saved: ${dataAlertIntervalLabel(minutes, locale)}.`
+            : `Частота предупреждений сохранена: ${dataAlertIntervalLabel(minutes, locale)}.`,
+        )
+        return
+      }
+      const current = dataAlertInterval(activeAccount.dataAlertIntervalMinutes)
+      await reply(
+        chatId,
+        (locale === 'en'
+          ? 'Recurring data problem alerts. Current interval: '
+          : 'Повторные предупреждения о проблемах с данными. Сейчас: ') +
+          dataAlertIntervalLabel(current, locale) +
+          (locale === 'en'
+            ? '.\nSet: /alerts 10, /alerts 30, /alerts 60, /alerts 180, /alerts 360, /alerts 720, /alerts 1440.'
+            : '.\nВыберите: /alerts 10, /alerts 30, /alerts 60, /alerts 180, /alerts 360, /alerts 720, /alerts 1440.'),
       )
       return
     }
@@ -482,6 +529,8 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
           notificationsEnabled: true,
           digestEnabled: true,
           criticalAlertsEnabled: true,
+          dataAlertIntervalMinutes: 10,
+          lastDataAlertAt: null,
           lastAlertFingerprint: null,
           lastDigestDate: null,
           linkedAt: at,

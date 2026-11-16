@@ -64,6 +64,7 @@ async function run(
   fetchImpl: typeof fetch,
   extraMemberships: WorkspaceMembershipInput[] = [],
   prepare?: (repo: WorkspaceRepository) => Promise<void>,
+  intervalMs = 60_000,
 ) {
   const api = await bootstrapDemoApi()
   for (const membership of extraMemberships) {
@@ -89,12 +90,12 @@ async function run(
     telegramStore: { listAccounts: async () => accounts } as unknown as TelegramStore,
     isUserActive: (userId) => api.auth.isUserActive(userId),
     config,
-    now: () => at,
-    intervalMs: 60_000,
+    now: () => new Date(),
+    intervalMs,
   })
   return {
     sweep: async () => {
-      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.advanceTimersByTimeAsync(intervalMs)
     },
     first: () => vi.advanceTimersByTimeAsync(15_000),
     stop,
@@ -123,6 +124,42 @@ describe('telegram notification scheduler', () => {
     expect(digests[0]).toContain('<b>Главное</b>')
     expect(digests[0]).not.toMatch(/insight\.[a-zA-Z]|\b(healthy|action_required)\b/)
   })
+
+  it('repeats current data errors only after the selected 30-minute cooldown', async () => {
+    const sent: string[] = []
+    const s = await run(
+      [account({ digestEnabled: false, dataAlertIntervalMinutes: 30 })],
+      okFetch(sent),
+      [],
+      async (repo) => {
+        await repo.upsertDataQualityIssue(
+          {
+            section: 'sync_failures',
+            code: 'SYNC_FAILED',
+            severity: 'high',
+            affectedMetrics: [],
+            messageKey: 'dataQuality.sync',
+            messageParams: {},
+            recommendedActionKey: 'dataQuality.reconnect',
+          },
+          '2026-10-08T00:00:00Z',
+        )
+      },
+      10 * 60_000,
+    )
+    const countData = () => sent.filter((message) => message.includes('Проблем') && message.includes('данн')).length
+    try {
+      await s.first()
+      expect(countData()).toBe(1)
+      await s.sweep()
+      await s.sweep()
+      expect(countData()).toBe(1)
+      await s.sweep()
+      expect(countData()).toBe(2)
+    } finally {
+      s.stop()
+    }
+  }, 30_000)
 
   it('does not analyse workspaces when nothing can be sent', async () => {
     const sent: string[] = []

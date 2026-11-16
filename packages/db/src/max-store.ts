@@ -17,6 +17,8 @@ export type MaxAccount = {
   notificationsEnabled: boolean
   digestEnabled: boolean
   criticalAlertsEnabled: boolean
+  dataAlertIntervalMinutes?: number
+  lastDataAlertAt?: string | null
   lastAlertFingerprint: string | null
   lastDigestDate: string | null
   linkedAt: string
@@ -47,9 +49,10 @@ export interface MaxStore {
   linkAccount(account: MaxAccount): Promise<MaxLinkResult>
   stopAccount(maxUserId: string, stoppedAt: string): Promise<boolean>
   unlinkUser(workspaceId: string, userId: string): Promise<boolean>
+  setDataAlertInterval(maxUserId: string, minutes: number, at: string): Promise<void>
   updateDeliveryState(
     maxUserId: string,
-    patch: Partial<Pick<MaxAccount, 'lastAlertFingerprint' | 'lastDigestDate'>>,
+    patch: Partial<Pick<MaxAccount, 'lastAlertFingerprint' | 'lastDigestDate' | 'lastDataAlertAt'>>,
     at: string,
   ): Promise<void>
 }
@@ -109,7 +112,11 @@ export class MemoryMaxStore implements MaxStore {
     if (byMax && byMax.userId !== account.userId) return 'max_already_linked'
     const byUser = [...this.accounts.values()].find((item) => item.userId === account.userId)
     if (byUser && byUser.maxUserId !== account.maxUserId) this.accounts.delete(byUser.maxUserId)
-    this.accounts.set(account.maxUserId, structuredClone(account))
+    this.accounts.set(account.maxUserId, {
+      ...structuredClone(account),
+      dataAlertIntervalMinutes: account.dataAlertIntervalMinutes ?? 10,
+      lastDataAlertAt: account.lastDataAlertAt ?? null,
+    })
     return 'linked'
   }
 
@@ -129,9 +136,19 @@ export class MemoryMaxStore implements MaxStore {
     return true
   }
 
+  async setDataAlertInterval(maxUserId: string, minutes: number, at: string): Promise<void> {
+    const account = this.accounts.get(maxUserId)
+    if (account)
+      this.accounts.set(maxUserId, {
+        ...account,
+        dataAlertIntervalMinutes: minutes,
+        lastSeenAt: at,
+      })
+  }
+
   async updateDeliveryState(
     maxUserId: string,
-    patch: Partial<Pick<MaxAccount, 'lastAlertFingerprint' | 'lastDigestDate'>>,
+    patch: Partial<Pick<MaxAccount, 'lastAlertFingerprint' | 'lastDigestDate' | 'lastDataAlertAt'>>,
     at: string,
   ): Promise<void> {
     const account = this.accounts.get(maxUserId)
@@ -240,9 +257,16 @@ export class DrizzleMaxStore implements MaxStore {
     return rows.length === 1
   }
 
+  async setDataAlertInterval(maxUserId: string, minutes: number, at: string): Promise<void> {
+    await this.db
+      .update(maxAccounts)
+      .set({ dataAlertIntervalMinutes: minutes, lastSeenAt: at })
+      .where(eq(maxAccounts.maxUserId, maxUserId))
+  }
+
   async updateDeliveryState(
     maxUserId: string,
-    patch: Partial<Pick<MaxAccount, 'lastAlertFingerprint' | 'lastDigestDate'>>,
+    patch: Partial<Pick<MaxAccount, 'lastAlertFingerprint' | 'lastDigestDate' | 'lastDataAlertAt'>>,
     at: string,
   ): Promise<void> {
     await this.db

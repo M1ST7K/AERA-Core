@@ -1,4 +1,4 @@
-import { boolean, index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { boolean, index, integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { users, workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -19,6 +19,8 @@ export const telegramAccounts = pgTable(
     notificationsEnabled: boolean('notifications_enabled').notNull().default(true),
     digestEnabled: boolean('digest_enabled').notNull().default(true),
     criticalAlertsEnabled: boolean('critical_alerts_enabled').notNull().default(true),
+    dataAlertIntervalMinutes: integer('data_alert_interval_minutes').notNull().default(10),
+    lastDataAlertAt: tstz('last_data_alert_at'),
     /** Language of the bot and Mini App for this account: `ru` or `en`. */
     language: text('language', { enum: ['ru', 'en'] })
       .notNull()

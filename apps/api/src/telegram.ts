@@ -6,6 +6,12 @@ import {
 } from './ask-aera-channel'
 import type { AuthService } from '@aera/auth'
 import type { TelegramAccount, TelegramLanguage, TelegramStore } from '@aera/db'
+import {
+  DATA_ALERT_INTERVAL_MINUTES,
+  dataAlertInterval,
+  dataAlertIntervalLabel,
+  isDataAlertIntervalMinutes,
+} from './data-alert-frequency'
 import { workspaceRoleHasPermission, type AiRequestMeter, type WorkspaceRole } from '@aera/domain'
 import { enqueueSyncJob, type TenantStore, type WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, resolveUserKpis } from '@aera/semantic-layer'
@@ -127,6 +133,10 @@ const BOT_TEXT = {
     defaultSubject: 'Вопрос по AERA',
     newTicket: 'Новый запрос в поддержку',
     languagePrompt: '<b>Язык</b>\n\nВыберите язык бота и приложения.',
+    alertFrequencyPrompt:
+      '<b>Проблемы с данными</b>\n\nКак часто напоминать, пока проблема не исправлена?',
+    alertFrequencySet: (value: string) => `Частота предупреждений сохранена: ${value}.`,
+    alertFrequencyNoLink: 'Сначала привяжите Telegram к аккаунту AERA, чтобы настроить уведомления.',
     languageSet: 'Готово: бот и приложение теперь на русском.',
     languageNeedsLink:
       'Сначала откройте AERA и войдите в аккаунт — тогда выбор языка сохранится. Пока бот говорит на языке вашего Telegram.',
@@ -158,11 +168,26 @@ const BOT_TEXT = {
     defaultSubject: 'Question about AERA',
     newTicket: 'New support request',
     languagePrompt: '<b>Language</b>\n\nChoose the language of the bot and the app.',
+    alertFrequencyPrompt:
+      '<b>Data problems</b>\n\nHow often should I remind you until the issue is resolved?',
+    alertFrequencySet: (value: string) => `Alert frequency saved: ${value}.`,
+    alertFrequencyNoLink: 'Link your Telegram account to AERA first to manage notifications.',
     languageSet: 'Done: the bot and the app are now in English.',
     languageNeedsLink:
       'First open AERA and sign in — then your language choice will be saved. Until then the bot uses your Telegram language.',
   },
 } satisfies Record<Lang, Record<string, unknown>>
+
+function alertFrequencyKeyboard(current: number | undefined, lang: Lang): InlineKeyboard {
+  const selected = dataAlertInterval(current)
+  const buttons = DATA_ALERT_INTERVAL_MINUTES.map((minutes) => ({
+    text: `${minutes === selected ? '✓ ' : ''}${dataAlertIntervalLabel(minutes, lang)}`,
+    callback_data: `data-alert:${minutes}`,
+  }))
+  return {
+    inline_keyboard: [buttons.slice(0, 2), buttons.slice(2, 4), buttons.slice(4, 6), buttons.slice(6, 7)],
+  }
+}
 
 /** «Русский» / «English» buttons; the current language is ticked. */
 function languageKeyboard(current: Lang): InlineKeyboard {
@@ -457,6 +482,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       notificationsEnabled: true,
       digestEnabled: true,
       criticalAlertsEnabled: true,
+      dataAlertIntervalMinutes: previous?.dataAlertIntervalMinutes ?? 10,
       language: previous?.language ?? languageFromCode(init.user.language_code),
       // Legacy persistence field only: never cache platform authority in the user row.
       isPlatformAdmin: false,
@@ -540,6 +566,7 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           notificationsEnabled: resolved.account.notificationsEnabled,
           digestEnabled: resolved.account.digestEnabled,
           criticalAlertsEnabled: resolved.account.criticalAlertsEnabled,
+          dataAlertIntervalMinutes: dataAlertInterval(resolved.account.dataAlertIntervalMinutes),
           language: lang,
         },
         admin: isAdmin(tgId, resolved.account),
@@ -670,10 +697,16 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         notificationsEnabled?: boolean
         digestEnabled?: boolean
         criticalAlertsEnabled?: boolean
+        dataAlertIntervalMinutes?: number
         language?: TelegramLanguage
       } = {}
       for (const key of ['notificationsEnabled', 'digestEnabled', 'criticalAlertsEnabled'] as const)
         if (typeof body[key] === 'boolean') patch[key] = body[key] as boolean
+      if (body['dataAlertIntervalMinutes'] !== undefined) {
+        if (!isDataAlertIntervalMinutes(body['dataAlertIntervalMinutes']))
+          return c.json({ error: 'VALIDATION_FAILED' }, 400)
+        patch.dataAlertIntervalMinutes = body['dataAlertIntervalMinutes']
+      }
       if (body['language'] !== undefined) {
         if (!isLang(body['language'])) return c.json({ error: 'VALIDATION_FAILED' }, 400)
         patch.language = body['language']
@@ -904,6 +937,21 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
           )
           return c.json({ ok: true })
         }
+        if (query.data?.startsWith('data-alert:')) {
+          const minutes = Number(query.data.slice('data-alert:'.length))
+          if (!isDataAlertIntervalMinutes(minutes)) return c.json({ ok: true })
+          await options.telegramStore.setPreferences(
+            tgId,
+            { dataAlertIntervalMinutes: minutes },
+            now().toISOString(),
+          )
+          await bot.sendMessage(
+            query.message.chat.id,
+            BOT_TEXT[lang].alertFrequencySet(dataAlertIntervalLabel(minutes, lang)),
+            alertFrequencyKeyboard(minutes, lang),
+          )
+          return c.json({ ok: true })
+        }
         const repo = await tenantStore.forWorkspace(resolved.membership.workspaceId)
         const taskKey = query.data?.startsWith(CALL_TASK_CALLBACK)
           ? query.data.slice(CALL_TASK_CALLBACK.length)
@@ -1077,7 +1125,20 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         return c.json({ ok: true })
       }
 
-      if (command === '/language') {
+      if (command === '/alerts' || command === '/frequency') {
+        if (!resolved)
+          await bot.sendMessage(
+            message.chat.id,
+            t.alertFrequencyNoLink,
+            mainKeyboard(options.config, lang),
+          )
+        else
+          await bot.sendMessage(
+            message.chat.id,
+            t.alertFrequencyPrompt,
+            alertFrequencyKeyboard(resolved.account.dataAlertIntervalMinutes, lang),
+          )
+      } else if (command === '/language') {
         if (!resolved)
           await bot.sendMessage(
             message.chat.id,

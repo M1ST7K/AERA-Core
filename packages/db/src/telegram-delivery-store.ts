@@ -5,6 +5,7 @@ import { telegramAccounts } from './telegram-schema'
 export type TelegramDeliveryState = {
   lastAlertFingerprint: string | null
   lastDigestDate: string | null
+  lastDataAlertAt?: string | null
 }
 
 export class DrizzleTelegramDeliveryStore {
@@ -15,6 +16,7 @@ export class DrizzleTelegramDeliveryStore {
       .select({
         lastAlertFingerprint: telegramAccounts.lastAlertFingerprint,
         lastDigestDate: telegramAccounts.lastDigestDate,
+        lastDataAlertAt: telegramAccounts.lastDataAlertAt,
       })
       .from(telegramAccounts)
       .where(eq(telegramAccounts.telegramUserId, telegramUserId))
