@@ -548,12 +548,16 @@ describe('inbox chat bot', () => {
     expect(chat.attention.needsReply).toBe(true)
     // A manager reading a bot-answered conversation must NOT claim it was answered.
     expect((await call('POST', `/inbox/conversations/${chat.id}/read`)).status).toBe(200)
-    const afterRead = (await call('GET', '/inbox/conversations')).body.conversations
-      .find((item: Json) => item.id === chat.id) as Json
+    const afterRead = (await call('GET', '/inbox/conversations')).body.conversations.find(
+      (item: Json) => item.id === chat.id,
+    ) as Json
     expect(afterRead.unreadCount).toBe(0)
     expect(afterRead.attention.needsReply).toBe(true)
-    expect((await call('GET', '/inbox/conversations?attention=reply')).body.conversations
-      .some((item: Json) => item.id === chat.id)).toBe(true)
+    expect(
+      (await call('GET', '/inbox/conversations?attention=reply')).body.conversations.some(
+        (item: Json) => item.id === chat.id,
+      ),
+    ).toBe(true)
     const messages = await call('GET', `/inbox/conversations/${chat.id}`)
     expect(
       (messages.body.messages as Json[]).filter((m) => m.authorName === 'Помощник'),
