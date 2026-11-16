@@ -57,6 +57,7 @@ async function contract(store: InboxStore) {
     assigneeUserId: null,
     status: 'open',
     unreadCount: 0,
+    needsHumanReply: true,
     lastMessageAt: at,
     lastMessagePreview: '',
     lastDirection: 'in',
@@ -232,9 +233,19 @@ async function contract(store: InboxStore) {
     lastMessageAt: '2026-11-11T10:02:00.000Z',
     lastDirection: 'out',
     deliveryFailed: false,
+    needsHumanReply: false,
   })
   expect(await store.failedOutboundSinceLatest('ws_inbox', [first.id])).toEqual([])
   expect((await store.summarizeConversations('ws_inbox', 'user_1', overdueAt)).problems).toBe(0)
+  expect((await store.summarizeConversations('ws_inbox', 'user_1', overdueAt)).needsReply).toBe(0)
+
+  // Reading the thread cannot resolve an outstanding human response.
+  await store.updateConversation('ws_inbox', first.id, { needsHumanReply: true, unreadCount: 0 })
+  expect((await store.summarizeConversations('ws_inbox', 'user_1', overdueAt)).needsReply).toBe(1)
+  expect((await store.listConversations('ws_inbox', {
+    attention: 'reply', visibility: 'active', limit: 10,
+  })).map((item) => item.id)).toContain(first.id)
+  await store.updateConversation('ws_inbox', first.id, { needsHumanReply: false })
   expect((await store.summarizeConversations('ws_inbox', 'user_1', overdueAt)).needsReply).toBe(0)
 
   // A newer hidden chat must not consume the result limit before the older
