@@ -330,8 +330,24 @@ export class DrizzleAuthStore implements AuthStore {
     return Promise.all(rows.map((row) => this.withMetadata(toSession(row))))
   }
 
-  findSessionByAccessHash(accessHash: string) {
-    return this.findBy(eq(s.authSessions.accessHash, accessHash))
+  /**
+   * Access authorization MUST receive the original trusted device binding.
+   * Prior to PIN auth, this path returned only auth_sessions and silently dropped
+   * auth_session_metadata, allowing every persisted PIN lock to be bypassed.
+   * A single left join reads both atomically without doubling authorization queries.
+   */
+  async findSessionByAccessHash(accessHash: string): Promise<StoredSession | undefined> {
+    const [row] = await this.db
+      .select({ session: s.authSessions, metadata: authSessionMetadata })
+      .from(s.authSessions)
+      .leftJoin(authSessionMetadata, eq(authSessionMetadata.sessionId, s.authSessions.id))
+      .where(eq(s.authSessions.accessHash, accessHash))
+      .limit(1)
+    if (!row) return undefined
+    const session = toSession(row.session)
+    return row.metadata
+      ? { ...session, deviceId: row.metadata.deviceId, userAgent: row.metadata.userAgent }
+      : session
   }
 
   findSessionByRefreshHash(refreshHash: string) {
