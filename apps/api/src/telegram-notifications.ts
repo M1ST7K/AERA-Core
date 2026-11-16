@@ -1,4 +1,5 @@
 import type { TelegramStore } from '@aera/db'
+import { isDataAlertDue } from './data-alert-frequency'
 import { workspaceRoleHasPermission, type Workspace, type WorkspaceRole } from '@aera/domain'
 import { dealCycleDigest } from './deal-cycle'
 import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
@@ -29,6 +30,7 @@ const RESEND_DIGEST: Record<Lang, string> = {
 export type TelegramDeliveryState = {
   lastAlertFingerprint: string | null
   lastDigestDate: string | null
+  lastDataAlertAt?: string | null
 }
 
 export type TelegramDeliveryStore = {
@@ -313,7 +315,12 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               await remember(fresh.map(signalKey))
             }
             const newData = dataKeys.filter((key) => !known.has(key))
-            if (newData.length > 0) {
+            // Report the CURRENT set of problems once per customer-selected interval.
+            // Newly discovered issues are batched until due; never acknowledge them early.
+            const sendData =
+              dataKeys.length > 0 &&
+              isDataAlertDue(state.lastDataAlertAt, account.dataAlertIntervalMinutes, at)
+            if (sendData) {
               const issueCount = dataKeys.filter((key) => key.startsWith('issue:')).length
               const brokenCount = dataKeys.length - issueCount
               await send(
@@ -322,7 +329,11 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 composeDataProblemAlert(workspace.name, issueCount, brokenCount, lang),
                 lang,
               )
-              await remember(newData)
+              await remember(dataKeys)
+              await setState(account.telegramUserId, { lastDataAlertAt: at.toISOString() }, at.toISOString())
+            } else if (dataKeys.length === 0 && state.lastDataAlertAt) {
+              // Resolution resets the clock; a later independent problem can alert immediately.
+              await setState(account.telegramUserId, { lastDataAlertAt: null }, at.toISOString())
             }
             let sentExtra = false
             for (const extra of extras) {
@@ -342,7 +353,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             // Resolved problems are forgotten, so a recurrence is reported again. The active
             // mature CAC-period key above is deliberately retained until a newer period takes over.
             const stale = [...known].some((key) => !current.includes(key))
-            if (stale && fresh.length === 0 && newData.length === 0 && !sentExtra)
+            if (stale && fresh.length === 0 && !sendData && !sentExtra)
               await remember([])
           }
 
