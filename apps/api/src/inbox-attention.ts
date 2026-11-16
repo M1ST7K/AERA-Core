@@ -16,6 +16,7 @@ export type InboxAttentionInput = {
   lastDirection: 'in' | 'out'
   lastMessageAt: string
   lastInboundAt?: string | null
+  needsHumanReply?: boolean
   readOnly?: boolean
 }
 
@@ -26,9 +27,8 @@ export function inboxAttention(
   const open = item.status === 'open'
   const newMessage = open && item.unreadCount > 0
   // Wazzup Label archives are historical until provider recipient/capability is verified.
-  // An auto-reply can become the latest message without resolving a customer's unread request.
-  const needsReply =
-    open && item.readOnly !== true && (item.lastDirection === 'in' || item.unreadCount > 0)
+  // Reading, auto-replies and unverified sends cannot satisfy the customer response obligation.
+  const needsReply = open && item.readOnly !== true && item.needsHumanReply === true
   const customerAt = item.lastInboundAt ?? (item.lastDirection === 'in' ? item.lastMessageAt : null)
   const last = customerAt ? Date.parse(customerAt) : Number.NaN
   const overdue =
