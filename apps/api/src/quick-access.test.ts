@@ -1,7 +1,9 @@
 import { AuthService, PasswordIdentityProvider } from '@aera/auth'
 import { createPgliteDb, DrizzleAuthStore, DrizzleQuickAccessStore } from '@aera/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { passkeyRelyingParty } from './passkeys'
+import { passkeyRelyingParty, registerPasskeyRoutes } from './passkeys'
+import { Hono } from 'hono'
+import { HttpError, type Env } from './http'
 import { QuickAccessService } from './quick-access'
 import { quickDeviceHash } from './quick-device'
 
@@ -139,6 +141,42 @@ describe('trusted device quick access, persisted Postgres semantics', () => {
     expect(await database.advancePasskeyCounter(credentialId, 0, 2, at)).toBe(false)
     expect(await database.revokePasskey(userId, credentialId, at)).toBe(true)
     expect(await database.passkey(credentialId)).toBeUndefined()
+  })
+
+  it('rejects forged WebAuthn attestation and consumed challenge replay over HTTP', async () => {
+    const app = new Hono<Env>().basePath('/v1')
+    registerPasskeyRoutes(app, { auth, quick, store: database, now, origin: 'https://aera-platform.ru' })
+    app.onError((err, c) => c.json(
+      { error: { code: err instanceof HttpError ? err.code : 'INTERNAL' } },
+      err instanceof HttpError ? err.status : 500,
+    ))
+    const options = await app.request('/v1/auth/passkeys/registration/options', {
+      method: 'POST',
+      headers: { authorization: header(), 'content-type': 'application/json' },
+      body: '{}',
+    })
+    expect(options.status).toBe(200)
+    const data = await options.json() as { challengeId: string; options: { challenge: string } }
+    expect(data.challengeId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(data.options.challenge.length).toBeGreaterThan(20)
+    const forged = {
+      challengeId: data.challengeId,
+      response: {
+        id: Buffer.alloc(32, 5).toString('base64url'),
+        type: 'public-key',
+        response: { clientDataJSON: 'aW52YWxpZA', attestationObject: 'aW52YWxpZA' },
+      },
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const result = await app.request('/v1/auth/passkeys/registration/verify', {
+        method: 'POST',
+        headers: { authorization: header(), 'content-type': 'application/json' },
+        body: JSON.stringify(forged),
+      })
+      expect(result.status).toBe(400)
+      expect((await result.json() as { error: { code: string } }).error.code).toBe('PASSKEY_VERIFICATION_FAILED')
+    }
+    expect(await database.claimChallenge(data.challengeId, 'registration', now().toISOString())).toBeUndefined()
   })
 
   it('rejects spoofed relying-party domains and insecure origins', () => {
