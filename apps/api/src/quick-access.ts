@@ -1,21 +1,13 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac, timingSafeEqual } from 'node:crypto'
 import { AuthError, hashPassword, verifyPassword, type AuthService, type StoredSession } from '@aera/auth'
 import type { QuickAccessStore } from '@aera/db'
 import type { Hono } from 'hono'
 import { bearer, HttpError, jsonObject, type Env } from './http'
+import { quickDeviceHash } from './quick-device'
 
 const IDLE_LIMIT_MS = 15 * 60_000
 const RECENT_AUTH_MS = 5 * 60_000
 const PIN_PATTERN = /^\d{4}$/
-const DEVICE_PROOF = /^[A-Za-z0-9_-]{43}$/
-
-/** A 256-bit random HttpOnly browser cookie, NOT a user-agent fingerprint or PIN. */
-export function quickDeviceHash(proof: string | undefined): string | null {
-  return proof && DEVICE_PROOF.test(proof)
-    ? 'qad_' + createHash('sha256').update(proof, 'utf8').digest('hex')
-    : null
-}
-
 function sameDevice(expected: string | null | undefined, presented: string | null): boolean {
   if (!expected || !presented || expected.length !== presented.length) return false
   return timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(presented, 'utf8'))

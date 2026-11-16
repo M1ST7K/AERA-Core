@@ -1,3 +1,4 @@
+import { quickDeviceHash } from './quick-device'
 import type { AuthError, AuthSessionContext } from '@aera/auth'
 import { type AuthErrorCode } from '@aera/auth'
 import type { Context } from 'hono'
@@ -88,7 +89,7 @@ export function stringField(
 /**
  * Safe display metadata captured when a session is created. It is never used for authorization;
  * the opaque session/token remains the sole security credential. Device ids are server-generated
- * unless a future trusted first-party client explicitly supplies one through a separate contract.
+ * except an opaque digest of the verified website BFF's persistent random device cookie.
  */
 export function clientLabel(c: Context): AuthSessionContext {
   const rawClient = c.req.header('x-aera-client') ?? 'unknown'
@@ -101,5 +102,6 @@ export function clientLabel(c: Context): AuthSessionContext {
     .join('')
     .trim()
     .slice(0, 512)
-  return { client, ...(userAgent ? { userAgent } : {}) }
+  const deviceId = client === 'website' ? quickDeviceHash(c.req.header('x-aera-device-proof')) : null
+  return { client, ...(userAgent ? { userAgent } : {}), ...(deviceId ? { deviceId } : {}) }
 }
