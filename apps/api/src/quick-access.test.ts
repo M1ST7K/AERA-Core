@@ -1,8 +1,9 @@
-import { AuthService, PasswordIdentityProvider, type StoredSession } from '@aera/auth'
+import { AuthService, PasswordIdentityProvider } from '@aera/auth'
 import { createPgliteDb, DrizzleAuthStore, DrizzleQuickAccessStore } from '@aera/db'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { passkeyRelyingParty } from './passkeys'
-import { QuickAccessService, quickDeviceHash } from './quick-access'
+import { QuickAccessService } from './quick-access'
+import { quickDeviceHash } from './quick-device'
 
 const FAST = { N: 2 ** 10, r: 8, p: 1 }
 const KEY = Buffer.alloc(32, 27).toString('base64')
