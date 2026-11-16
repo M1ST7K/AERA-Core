@@ -231,9 +231,14 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
           if (account.criticalAlertsEnabled) {
             const suppression = await loadSuppressionMatcher(repo, at)
             const issues = await repo.listDataQualityIssues()
+            const liveConnectionIds = new Set(analysis.connections.map((source) => source.id))
             const allDataKeys = [
               ...issues
-                .filter((issue) => issue.severity === 'critical' || issue.severity === 'high')
+                .filter(
+                  (issue) =>
+                    (issue.severity === 'critical' || issue.severity === 'high') &&
+                    (!issue.connectionId || liveConnectionIds.has(issue.connectionId)),
+                )
                 .map((issue) => `issue:${issue.id}`),
               ...analysis.connections
                 .filter((connection) =>
@@ -314,7 +319,6 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
               )
               await remember(fresh.map(signalKey))
             }
-            const newData = dataKeys.filter((key) => !known.has(key))
             // Report the CURRENT set of problems once per customer-selected interval.
             // Newly discovered issues are batched until due; never acknowledge them early.
             const sendData =
