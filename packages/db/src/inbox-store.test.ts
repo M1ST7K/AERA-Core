@@ -242,9 +242,15 @@ async function contract(store: InboxStore) {
   // Reading the thread cannot resolve an outstanding human response.
   await store.updateConversation('ws_inbox', first.id, { needsHumanReply: true, unreadCount: 0 })
   expect((await store.summarizeConversations('ws_inbox', 'user_1', overdueAt)).needsReply).toBe(1)
-  expect((await store.listConversations('ws_inbox', {
-    attention: 'reply', visibility: 'active', limit: 10,
-  })).map((item) => item.id)).toContain(first.id)
+  expect(
+    (
+      await store.listConversations('ws_inbox', {
+        attention: 'reply',
+        visibility: 'active',
+        limit: 10,
+      })
+    ).map((item) => item.id),
+  ).toContain(first.id)
   await store.updateConversation('ws_inbox', first.id, { needsHumanReply: false })
   expect((await store.summarizeConversations('ws_inbox', 'user_1', overdueAt)).needsReply).toBe(0)
 
