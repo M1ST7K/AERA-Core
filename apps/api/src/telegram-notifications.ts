@@ -170,7 +170,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
 
   const getState = async (telegramUserId: string) =>
     (await options.deliveryStore?.get(telegramUserId)) ??
-    memory.get(telegramUserId) ?? { lastAlertFingerprint: null, lastDigestDate: null }
+    memory.get(telegramUserId) ?? { lastAlertFingerprint: null, lastDigestDate: null, lastDataAlertAt: null }
 
   const setState = async (
     telegramUserId: string,
@@ -181,6 +181,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
     const current = memory.get(telegramUserId) ?? {
       lastAlertFingerprint: null,
       lastDigestDate: null,
+      lastDataAlertAt: null,
     }
     memory.set(telegramUserId, { ...current, ...patch })
   }
