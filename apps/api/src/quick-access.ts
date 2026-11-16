@@ -137,6 +137,21 @@ export class QuickAccessService {
     await this.store.touchSession(session.id, session.userId, deviceHash, at)
   }
 
+  /** A verified WebAuthn assertion unlocks only the original user and device. */
+  async unlockWithVerifiedPasskey(
+    auth: AuthService,
+    authorization: string | undefined,
+    proof: string | undefined,
+    userId: string,
+  ) {
+    const { session, deviceHash } = await this.current(auth, authorization, proof)
+    if (session.userId !== userId) throw new AuthError('UNAUTHENTICATED')
+    const device = await this.store.device(userId, deviceHash)
+    if (!device || device.revokedAt) throw new AuthError('PIN_SETUP_REQUIRED')
+    if (device.failedAttempts >= 5) throw new AuthError('PIN_REAUTH_REQUIRED')
+    await this.store.touchSession(session.id, userId, deviceHash, this.now().toISOString())
+  }
+
   async lock(auth: AuthService, authorization: string | undefined, proof: string | undefined) {
     const { session, deviceHash } = await this.current(auth, authorization, proof)
     const device = await this.store.device(session.userId, deviceHash)
