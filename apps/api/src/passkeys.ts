@@ -5,7 +5,7 @@ import {
   verifyAuthenticationResponse,
   verifyRegistrationResponse,
   type AuthenticationResponseJSON,
-  type AuthenticatorTransportFuture,
+  type AuthenticatorTransport,
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server'
 import { AuthError, type AuthService } from '@aera/auth'
@@ -108,7 +108,7 @@ export function registerPasskeyRoutes(app: Hono<Env>, deps: PasskeyRoutes): void
     if (body['mode'] !== undefined && body['mode'] !== 'unlock' && body['mode'] !== 'login') throw fail(400)
     let userId: string | null = null
     let sessionId: string | null = null
-    let allowCredentials: Array<{ id: string; transports: AuthenticatorTransportFuture[] }> | undefined
+    let allowCredentials: Array<{ id: string; transports: AuthenticatorTransport[] }> | undefined
     if (unlock) {
       const identified = await auth.resolveAccess(bearer(c.req.header('authorization')), { allowQuickAccessLocked: true })
       const session = await auth.store.getSession(identified.sessionId)
@@ -123,7 +123,7 @@ export function registerPasskeyRoutes(app: Hono<Env>, deps: PasskeyRoutes): void
       if (!keys.length) throw fail(403, 'PASSKEY_NOT_CONFIGURED')
       allowCredentials = keys.map(key => ({
         id: key.id,
-        transports: key.transports as AuthenticatorTransportFuture[],
+        transports: key.transports as AuthenticatorTransport[],
       }))
     }
     const options = await generateAuthenticationOptions({
@@ -164,7 +164,7 @@ export function registerPasskeyRoutes(app: Hono<Env>, deps: PasskeyRoutes): void
           id: passkey.id,
           publicKey: new Uint8Array(Buffer.from(passkey.publicKey, 'base64url')),
           counter: passkey.counter,
-          transports: passkey.transports as AuthenticatorTransportFuture[],
+          transports: passkey.transports as AuthenticatorTransport[],
         },
       })
     } catch { throw fail(400) }
@@ -217,7 +217,7 @@ export function registerPasskeyRoutes(app: Hono<Env>, deps: PasskeyRoutes): void
       supportedAlgorithmIDs: [-7, -257],
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
       excludeCredentials: keys.map(key => ({
-        id: key.id, transports: key.transports as AuthenticatorTransportFuture[],
+        id: key.id, transports: key.transports as AuthenticatorTransport[],
       })),
       timeout: CHALLENGE_TTL_MS,
     })
