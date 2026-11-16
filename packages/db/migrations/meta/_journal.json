@@ -834,6 +834,20 @@
       "when": 1794999800000,
       "tag": "0118_messenger_data_alert_frequency",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1794999801000,
+      "tag": "0119_inbox_delivery_failure_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1794999900000,
+      "tag": "0120_inbox_customer_last_inbound",
+      "breakpoints": true
     }
   ]
 }

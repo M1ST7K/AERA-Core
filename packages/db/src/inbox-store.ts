@@ -1,7 +1,13 @@
 import type { StoredConnectorCredential } from '@aera/ingestion'
-import { and, desc, eq, lt, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
-import { inboxBotSettings, inboxChannels, inboxConversationViews, inboxConversations, inboxMessages } from './inbox-schema'
+import {
+  inboxBotSettings,
+  inboxChannels,
+  inboxConversationViews,
+  inboxConversations,
+  inboxMessages,
+} from './inbox-schema'
 import type { AeraDatabase } from './store'
 
 /** Opaque transport key; the API layer owns the provider adapters. */
@@ -43,7 +49,11 @@ export type InboxConversation = {
   assigneeUserId: string | null
   status: 'open' | 'closed'
   unreadCount: number
+  /** Durable unresolved outbound provider failure, cleared only on confirmed outbound success. */
+  deliveryFailed?: boolean
   lastMessageAt: string
+  /** Last verified customer inbound; a bot reply never resets the human SLA. */
+  lastInboundAt?: string | null
   lastMessagePreview: string
   lastDirection: InboxDirection
   createdAt: string
@@ -66,10 +76,31 @@ export type InboxMessage = {
   createdAt: string
 }
 
-export type InboxConversationView = { conversationId: string; displayName: string | null; hiddenAt: string | null }
-export type InboxConversationViewPatch = Partial<Pick<InboxConversationView, 'displayName' | 'hiddenAt'>>
+export type InboxConversationView = {
+  conversationId: string
+  displayName: string | null
+  hiddenAt: string | null
+}
+export type InboxConversationViewPatch = Partial<
+  Pick<InboxConversationView, 'displayName' | 'hiddenAt'>
+>
+
+export type InboxAttentionFilter = 'new' | 'reply' | 'high' | 'problems'
+export type InboxSummary = {
+  total: number
+  mine: number
+  unassigned: number
+  closed: number
+  new: number
+  needsReply: number
+  highPriority: number
+  problems: number
+}
 
 export type InboxConversationQuery = {
+  attention?: InboxAttentionFilter
+  overdueAt?: string
+  search?: string
   visibility?: 'active' | 'hidden'
   status?: 'open' | 'closed'
   contactId?: string
@@ -105,7 +136,9 @@ export type InboxConversationPatch = Partial<
     | 'assigneeUserId'
     | 'status'
     | 'unreadCount'
+    | 'deliveryFailed'
     | 'lastMessageAt'
+    | 'lastInboundAt'
     | 'lastMessagePreview'
     | 'lastDirection'
     | 'updatedAt'
@@ -140,7 +173,20 @@ export interface InboxStore {
   updateConversation(workspaceId: string, id: string, patch: InboxConversationPatch): Promise<void>
   listConversationViews(workspaceId: string): Promise<InboxConversationView[]>
   getConversationView(workspaceId: string, id: string): Promise<InboxConversationView | null>
-  setConversationView(workspaceId: string, id: string, patch: InboxConversationViewPatch, at: string): Promise<void>
+  setConversationView(
+    workspaceId: string,
+    id: string,
+    patch: InboxConversationViewPatch,
+    at: string,
+  ): Promise<void>
+  /** Workspace-wide exact counts, filtered for hidden conversations before aggregation. */
+  summarizeConversations(
+    workspaceId: string,
+    userId: string,
+    overdueAt: string,
+  ): Promise<InboxSummary>
+  /** A failure is actionable only until newer confirmed chat activity. */
+  failedOutboundSinceLatest(workspaceId: string, ids: string[]): Promise<string[]>
   /** Adds one inbound/outbound unread to the counter atomically. */
   bumpUnread(workspaceId: string, id: string): Promise<void>
   /** False when the provider message id was already stored for this chat (webhook retry/echo). */
@@ -162,6 +208,8 @@ export interface InboxStore {
 }
 
 const clone = <T>(value: T): T => structuredClone(value)
+const lastCustomerTime = (chat: InboxConversation): string | null =>
+  chat.lastInboundAt ?? (chat.lastDirection === 'in' ? chat.lastMessageAt : null)
 
 export class MemoryInboxStore implements InboxStore {
   private readonly channels = new Map<string, InboxChannel>()
@@ -217,8 +265,13 @@ export class MemoryInboxStore implements InboxStore {
         item.externalChatId === candidate.externalChatId,
     )
     if (existing) return clone(existing)
-    this.conversations.set(candidate.id, clone(candidate))
-    return clone(candidate)
+    const persisted = {
+      ...clone(candidate),
+      deliveryFailed: candidate.deliveryFailed === true,
+      lastInboundAt: candidate.lastInboundAt ?? null,
+    }
+    this.conversations.set(candidate.id, persisted)
+    return clone(persisted)
   }
 
   async findConversation(channelId: string, externalChannelId: string, externalChatId: string) {
@@ -236,6 +289,14 @@ export class MemoryInboxStore implements InboxStore {
     return value && value.workspaceId === workspaceId ? clone(value) : null
   }
 
+  private isInboxProblem(workspaceId: string, chat: InboxConversation): boolean {
+    return (
+      chat.workspaceId === workspaceId &&
+      chat.status === 'open' &&
+      (this.channels.get(chat.channelId)?.status === 'error' || chat.deliveryFailed === true)
+    )
+  }
+
   async listConversations(
     workspaceId: string,
     query: InboxConversationQuery,
@@ -244,7 +305,7 @@ export class MemoryInboxStore implements InboxStore {
       .filter((item) => item.workspaceId === workspaceId)
       .filter((item) => {
         if (!query.visibility) return true
-        const hiddenAt = this.views.get(`${workspaceId}:${item.id}`)?.hiddenAt
+        const hiddenAt = this.views.get(workspaceId + ':' + item.id)?.hiddenAt
         const hidden = Boolean(hiddenAt && Date.parse(hiddenAt) >= Date.parse(item.lastMessageAt))
         return query.visibility === 'hidden' ? hidden : !hidden
       })
@@ -252,13 +313,66 @@ export class MemoryInboxStore implements InboxStore {
       .filter((item) => !query.contactId || item.contactId === query.contactId)
       .filter((item) => !query.dealId || item.dealId === query.dealId)
       .filter((item) => !query.channelId || item.channelId === query.channelId)
+      .filter((item) => {
+        if (!query.search) return true
+        const needle = query.search.toLocaleLowerCase()
+        const alias = this.views.get(workspaceId + ':' + item.id)?.displayName
+        return [item.title, alias, item.phone, item.username, item.lastMessagePreview].some(
+          (value) => value?.toLocaleLowerCase().includes(needle),
+        )
+      })
       .filter(
         (item) =>
           query.assigneeUserId === undefined || item.assigneeUserId === query.assigneeUserId,
       )
+      .filter((item) => {
+        if (!query.attention) return true
+        if (query.attention === 'problems') return this.isInboxProblem(workspaceId, item)
+        if (item.status !== 'open') return false
+        if (query.attention === 'new') return item.unreadCount > 0
+        if (!(item.lastDirection === 'in' || item.unreadCount > 0)) return false
+        if (query.attention === 'reply') return true
+        const inbound = lastCustomerTime(item)
+        return Boolean(query.overdueAt && inbound && inbound <= query.overdueAt)
+      })
       .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
       .slice(0, query.limit)
       .map(clone)
+  }
+
+  async summarizeConversations(
+    workspaceId: string,
+    userId: string,
+    overdueAt: string,
+  ): Promise<InboxSummary> {
+    const rows = [...this.conversations.values()].filter((item) => {
+      if (item.workspaceId !== workspaceId) return false
+      const hiddenAt = this.views.get(workspaceId + ':' + item.id)?.hiddenAt
+      return !(hiddenAt && Date.parse(hiddenAt) >= Date.parse(item.lastMessageAt))
+    })
+    const reply = (chat: InboxConversation) =>
+      chat.status === 'open' && (chat.lastDirection === 'in' || chat.unreadCount > 0)
+    const count = (fn: (chat: InboxConversation) => boolean) => rows.filter(fn).length
+    return {
+      total: rows.length,
+      mine: count((item) => item.assigneeUserId === userId),
+      unassigned: count((item) => item.assigneeUserId === null),
+      closed: count((item) => item.status === 'closed'),
+      new: count((item) => item.status === 'open' && item.unreadCount > 0),
+      needsReply: count(reply),
+      highPriority: count(
+        (item) =>
+          reply(item) && Boolean(lastCustomerTime(item) && lastCustomerTime(item)! <= overdueAt),
+      ),
+      problems: count((item) => this.isInboxProblem(workspaceId, item)),
+    }
+  }
+
+  async failedOutboundSinceLatest(workspaceId: string, ids: string[]): Promise<string[]> {
+    return ids.filter((id) => {
+      const chat = this.conversations.get(id)
+      return chat?.workspaceId === workspaceId && chat.deliveryFailed === true
+    })
   }
 
   async updateConversation(
@@ -272,17 +386,30 @@ export class MemoryInboxStore implements InboxStore {
   }
 
   async listConversationViews(workspaceId: string): Promise<InboxConversationView[]> {
-    return [...this.views.entries()].filter(([key]) => key.startsWith(workspaceId + ':')).map(([, view]) => clone(view))
+    return [...this.views.entries()]
+      .filter(([key]) => key.startsWith(workspaceId + ':'))
+      .map(([, view]) => clone(view))
   }
 
-  async getConversationView(workspaceId: string, id: string): Promise<InboxConversationView | null> {
+  async getConversationView(
+    workspaceId: string,
+    id: string,
+  ): Promise<InboxConversationView | null> {
     const view = this.views.get(workspaceId + ':' + id)
     return view ? clone(view) : null
   }
 
-  async setConversationView(workspaceId: string, id: string, patch: InboxConversationViewPatch): Promise<void> {
+  async setConversationView(
+    workspaceId: string,
+    id: string,
+    patch: InboxConversationViewPatch,
+  ): Promise<void> {
     const key = workspaceId + ':' + id
-    const previous = this.views.get(key) ?? { conversationId: id, displayName: null, hiddenAt: null }
+    const previous = this.views.get(key) ?? {
+      conversationId: id,
+      displayName: null,
+      hiddenAt: null,
+    }
     this.views.set(key, { ...previous, ...clone(patch) })
   }
 
@@ -367,6 +494,7 @@ const conversationFromRow = (row: ConversationRow): InboxConversation => ({
   status: row.status as InboxConversation['status'],
   lastDirection: row.lastDirection as InboxDirection,
   lastMessageAt: iso(row.lastMessageAt),
+  lastInboundAt: isoOrNull(row.lastInboundAt),
   createdAt: iso(row.createdAt),
   updatedAt: iso(row.updatedAt),
 })
@@ -378,6 +506,22 @@ const messageFromRow = (row: MessageRow): InboxMessage => ({
   sentAt: iso(row.sentAt),
   createdAt: iso(row.createdAt),
 })
+
+/** Shared SQL predicates so filtering and overview aggregation agree before LIMIT. */
+const hiddenConversationExpr = (workspaceId: string) => sql`exists (
+  select 1 from "inbox_conversation_views" cv
+  where cv."workspace_id" = ${workspaceId}
+    and cv."conversation_id" = ${inboxConversations.id}
+    and cv."hidden_at" >= ${inboxConversations.lastMessageAt}
+)`
+const lastCustomerTimeExpr = sql`coalesce(${inboxConversations.lastInboundAt},
+  case when ${inboxConversations.lastDirection} = 'in' then ${inboxConversations.lastMessageAt} end)`
+const channelErrorExpr = sql`exists (
+  select 1 from "inbox_channels" ch
+  where ch."id" = ${inboxConversations.channelId}
+    and ch."workspace_id" = ${inboxConversations.workspaceId}
+    and ch."status" = 'error'
+)`
 
 export class DrizzleInboxStore implements InboxStore {
   constructor(private readonly db: AeraDatabase) {}
@@ -481,25 +625,48 @@ export class DrizzleInboxStore implements InboxStore {
     query: InboxConversationQuery,
   ): Promise<InboxConversation[]> {
     const filters: SQL[] = [eq(inboxConversations.workspaceId, workspaceId)]
-    // Filter visibility before LIMIT so older chats remain reachable even after
-    // newer ones are hidden. Internal sendToContact calls omit visibility.
+    // Hide before LIMIT. Every queue filter is applied in SQL, never just to one fetched page.
     if (query.visibility) {
-      const hidden = sql`exists (
-        select 1 from "inbox_conversation_views" cv
-        where cv."workspace_id" = ${workspaceId}
-          and cv."conversation_id" = ${inboxConversations.id}
-          and cv."hidden_at" >= ${inboxConversations.lastMessageAt}
-      )`
+      const hidden = hiddenConversationExpr(workspaceId)
       filters.push(query.visibility === 'hidden' ? hidden : sql`not ${hidden}`)
     }
     if (query.status) filters.push(eq(inboxConversations.status, query.status))
     if (query.contactId) filters.push(eq(inboxConversations.contactId, query.contactId))
     if (query.dealId) filters.push(eq(inboxConversations.dealId, query.dealId))
     if (query.channelId) filters.push(eq(inboxConversations.channelId, query.channelId))
+    if (query.search) {
+      // Literal substring (not LIKE pattern); protects %, _, and backslashes, before LIMIT.
+      const needle = query.search.toLocaleLowerCase()
+      filters.push(sql`(
+        position(${needle} in lower(${inboxConversations.title})) > 0
+        or position(${needle} in lower(coalesce(${inboxConversations.phone}, ''))) > 0
+        or position(${needle} in lower(coalesce(${inboxConversations.username}, ''))) > 0
+        or position(${needle} in lower(${inboxConversations.lastMessagePreview})) > 0
+        or exists (
+          select 1 from "inbox_conversation_views" v
+          where v."workspace_id" = ${workspaceId}
+            and v."conversation_id" = ${inboxConversations.id}
+            and position(${needle} in lower(coalesce(v."display_name", ''))) > 0
+        )
+      )`)
+    }
     if (query.assigneeUserId === null)
       filters.push(sql`${inboxConversations.assigneeUserId} is null`)
     else if (query.assigneeUserId !== undefined)
       filters.push(eq(inboxConversations.assigneeUserId, query.assigneeUserId))
+    if (query.attention) {
+      filters.push(eq(inboxConversations.status, 'open'))
+      if (query.attention === 'new') filters.push(sql`${inboxConversations.unreadCount} > 0`)
+      if (query.attention === 'reply' || query.attention === 'high') {
+        filters.push(
+          sql`(${inboxConversations.lastDirection} = 'in' or ${inboxConversations.unreadCount} > 0)`,
+        )
+        if (query.attention === 'high' && query.overdueAt)
+          filters.push(sql`${lastCustomerTimeExpr} <= ${query.overdueAt}`)
+      }
+      if (query.attention === 'problems')
+        filters.push(sql`(${channelErrorExpr} or ${inboxConversations.deliveryFailed} = true)`)
+    }
     const rows = await this.db
       .select()
       .from(inboxConversations)
@@ -507,6 +674,60 @@ export class DrizzleInboxStore implements InboxStore {
       .orderBy(desc(inboxConversations.lastMessageAt))
       .limit(query.limit)
     return rows.map(conversationFromRow)
+  }
+
+  async summarizeConversations(
+    workspaceId: string,
+    userId: string,
+    overdueAt: string,
+  ): Promise<InboxSummary> {
+    const needsReply = sql`(${inboxConversations.status} = 'open' and
+      (${inboxConversations.lastDirection} = 'in' or ${inboxConversations.unreadCount} > 0))`
+    const isProblem = sql`(${inboxConversations.status} = 'open' and
+      (${channelErrorExpr} or ${inboxConversations.deliveryFailed} = true))`
+    const [row] = await this.db
+      .select({
+        total: sql<string>`count(*)`,
+        mine: sql<string>`count(*) filter (where ${inboxConversations.assigneeUserId} = ${userId})`,
+        unassigned: sql<string>`count(*) filter (where ${inboxConversations.assigneeUserId} is null)`,
+        closed: sql<string>`count(*) filter (where ${inboxConversations.status} = 'closed')`,
+        new: sql<string>`count(*) filter (where ${inboxConversations.status} = 'open' and ${inboxConversations.unreadCount} > 0)`,
+        needsReply: sql<string>`count(*) filter (where ${needsReply})`,
+        highPriority: sql<string>`count(*) filter (where ${needsReply} and ${lastCustomerTimeExpr} <= ${overdueAt})`,
+        problems: sql<string>`count(*) filter (where ${isProblem})`,
+      })
+      .from(inboxConversations)
+      .where(
+        and(
+          eq(inboxConversations.workspaceId, workspaceId),
+          sql`not ${hiddenConversationExpr(workspaceId)}`,
+        ),
+      )
+    return {
+      total: Number(row?.total ?? 0),
+      mine: Number(row?.mine ?? 0),
+      unassigned: Number(row?.unassigned ?? 0),
+      closed: Number(row?.closed ?? 0),
+      new: Number(row?.new ?? 0),
+      needsReply: Number(row?.needsReply ?? 0),
+      highPriority: Number(row?.highPriority ?? 0),
+      problems: Number(row?.problems ?? 0),
+    }
+  }
+
+  async failedOutboundSinceLatest(workspaceId: string, ids: string[]): Promise<string[]> {
+    if (ids.length === 0) return []
+    const rows = await this.db
+      .select({ id: inboxConversations.id })
+      .from(inboxConversations)
+      .where(
+        and(
+          eq(inboxConversations.workspaceId, workspaceId),
+          inArray(inboxConversations.id, ids),
+          eq(inboxConversations.deliveryFailed, true),
+        ),
+      )
+    return rows.map((row) => row.id)
   }
 
   async updateConversation(
@@ -522,26 +743,60 @@ export class DrizzleInboxStore implements InboxStore {
   }
 
   async listConversationViews(workspaceId: string): Promise<InboxConversationView[]> {
-    const rows = await this.db.select().from(inboxConversationViews)
+    const rows = await this.db
+      .select()
+      .from(inboxConversationViews)
       .where(eq(inboxConversationViews.workspaceId, workspaceId))
-    return rows.map((row) => ({ conversationId: row.conversationId, displayName: row.displayName, hiddenAt: isoOrNull(row.hiddenAt) }))
+    return rows.map((row) => ({
+      conversationId: row.conversationId,
+      displayName: row.displayName,
+      hiddenAt: isoOrNull(row.hiddenAt),
+    }))
   }
 
-  async getConversationView(workspaceId: string, id: string): Promise<InboxConversationView | null> {
-    const [row] = await this.db.select().from(inboxConversationViews)
-      .where(and(eq(inboxConversationViews.workspaceId, workspaceId), eq(inboxConversationViews.conversationId, id))).limit(1)
-    return row ? { conversationId: row.conversationId, displayName: row.displayName, hiddenAt: isoOrNull(row.hiddenAt) } : null
+  async getConversationView(
+    workspaceId: string,
+    id: string,
+  ): Promise<InboxConversationView | null> {
+    const [row] = await this.db
+      .select()
+      .from(inboxConversationViews)
+      .where(
+        and(
+          eq(inboxConversationViews.workspaceId, workspaceId),
+          eq(inboxConversationViews.conversationId, id),
+        ),
+      )
+      .limit(1)
+    return row
+      ? {
+          conversationId: row.conversationId,
+          displayName: row.displayName,
+          hiddenAt: isoOrNull(row.hiddenAt),
+        }
+      : null
   }
 
-  async setConversationView(workspaceId: string, id: string, patch: InboxConversationViewPatch, at: string): Promise<void> {
+  async setConversationView(
+    workspaceId: string,
+    id: string,
+    patch: InboxConversationViewPatch,
+    at: string,
+  ): Promise<void> {
     if (!Object.keys(patch).length) return
-    await this.db.insert(inboxConversationViews).values({
-      workspaceId, conversationId: id, displayName: patch.displayName ?? null,
-      hiddenAt: patch.hiddenAt ?? null, updatedAt: at,
-    }).onConflictDoUpdate({
-      target: [inboxConversationViews.workspaceId, inboxConversationViews.conversationId],
-      set: { ...patch, updatedAt: at },
-    })
+    await this.db
+      .insert(inboxConversationViews)
+      .values({
+        workspaceId,
+        conversationId: id,
+        displayName: patch.displayName ?? null,
+        hiddenAt: patch.hiddenAt ?? null,
+        updatedAt: at,
+      })
+      .onConflictDoUpdate({
+        target: [inboxConversationViews.workspaceId, inboxConversationViews.conversationId],
+        set: { ...patch, updatedAt: at },
+      })
   }
 
   async bumpUnread(workspaceId: string, id: string): Promise<void> {

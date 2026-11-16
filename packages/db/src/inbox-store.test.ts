@@ -110,17 +110,61 @@ async function contract(store: InboxStore) {
   expect(await store.getConversationView('ws_inbox', first.id)).toBeNull()
   await store.setConversationView('ws_inbox', first.id, { displayName: 'Маша' }, at)
   await store.setConversationView('ws_inbox', first.id, { hiddenAt: at }, at)
-  expect(await store.getConversationView('ws_inbox', first.id)).toEqual({ conversationId: first.id, displayName: 'Маша', hiddenAt: at })
-  expect((await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map((item) => item.id)).toEqual([])
-  expect((await store.listConversations('ws_inbox', { visibility: 'hidden', limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  expect(await store.getConversationView('ws_inbox', first.id)).toEqual({
+    conversationId: first.id,
+    displayName: 'Маша',
+    hiddenAt: at,
+  })
+  expect(
+    (await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map(
+      (item) => item.id,
+    ),
+  ).toEqual([])
+  expect(
+    (await store.listConversations('ws_inbox', { visibility: 'hidden', limit: 1 })).map(
+      (item) => item.id,
+    ),
+  ).toEqual([first.id])
   // Existing internal send workflows still see hidden conversations.
-  expect((await store.listConversations('ws_inbox', { limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  expect((await store.listConversations('ws_inbox', { limit: 1 })).map((item) => item.id)).toEqual([
+    first.id,
+  ])
   expect(await store.getConversationView('ws_other', first.id)).toBeNull()
   expect(await store.listConversationViews('ws_other')).toEqual([])
   await store.setConversationView('ws_inbox', first.id, { hiddenAt: null }, at)
   expect((await store.getConversationView('ws_inbox', first.id))?.displayName).toBe('Маша')
-  expect((await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  expect(
+    (await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map(
+      (item) => item.id,
+    ),
+  ).toEqual([first.id])
   expect(await store.listConversations('ws_other', { visibility: 'hidden', limit: 1 })).toEqual([])
+  expect(
+    (
+      await store.listConversations('ws_inbox', {
+        visibility: 'active',
+        search: 'маша',
+        limit: 1,
+      })
+    ).map((item) => item.id),
+  ).toEqual([first.id])
+  expect(
+    (
+      await store.listConversations('ws_inbox', {
+        visibility: 'active',
+        search: '7999000',
+        limit: 1,
+      })
+    ).map((item) => item.id),
+  ).toEqual([first.id])
+  expect(
+    await store.listConversations('ws_inbox', {
+      visibility: 'active',
+      search: 'несуществующее',
+      limit: 1,
+    }),
+  ).toEqual([])
+
   const messages = await store.listMessages('ws_inbox', first.id, { limit: 10 })
   expect(messages.map((m) => m.id)).toEqual(['inm_1', 'inm_2'])
   // ISO in, ISO out: callers compare these strings with other ISO times.
@@ -135,7 +179,63 @@ async function contract(store: InboxStore) {
     ).map((m) => m.id),
   ).toEqual(['inm_1'])
   await store.updateMessage('ws_inbox', 'inm_2', { status: 'failed', error: 'HTTP_400' })
+  await store.updateConversation('ws_inbox', first.id, { deliveryFailed: true })
   expect((await store.listMessages('ws_inbox', first.id, { limit: 1 }))[0]?.status).toBe('failed')
+
+  // Native overview and attention queues are exact, tenant-isolated and shared
+  // by Memory and PostgreSQL (including hidden-before-limit behavior).
+  const overdueAt = '2026-11-11T10:00:00.000Z'
+  const summary = await store.summarizeConversations('ws_inbox', 'user_1', overdueAt)
+  expect(summary).toMatchObject({
+    total: 1,
+    mine: 0,
+    unassigned: 1,
+    closed: 0,
+    new: 0,
+    needsReply: 1,
+    highPriority: 1,
+    problems: 1,
+  })
+  expect(await store.summarizeConversations('ws_other', 'user_1', overdueAt)).toEqual({
+    total: 0,
+    mine: 0,
+    unassigned: 0,
+    closed: 0,
+    new: 0,
+    needsReply: 0,
+    highPriority: 0,
+    problems: 0,
+  })
+  expect(await store.failedOutboundSinceLatest('ws_inbox', [first.id])).toEqual([first.id])
+  expect(await store.failedOutboundSinceLatest('ws_other', [first.id])).toEqual([])
+  for (const attention of ['reply', 'high', 'problems'] as const) {
+    expect(
+      (
+        await store.listConversations('ws_inbox', {
+          visibility: 'active',
+          attention,
+          overdueAt,
+          limit: 1,
+        })
+      ).map((item) => item.id),
+    ).toEqual([first.id])
+  }
+  expect(
+    await store.listConversations('ws_inbox', {
+      visibility: 'active',
+      attention: 'new',
+      limit: 10,
+    }),
+  ).toEqual([])
+  // A subsequent actual message resolves the past failed-send incident.
+  await store.updateConversation('ws_inbox', first.id, {
+    lastMessageAt: '2026-11-11T10:02:00.000Z',
+    lastDirection: 'out',
+    deliveryFailed: false,
+  })
+  expect(await store.failedOutboundSinceLatest('ws_inbox', [first.id])).toEqual([])
+  expect((await store.summarizeConversations('ws_inbox', 'user_1', overdueAt)).problems).toBe(0)
+  expect((await store.summarizeConversations('ws_inbox', 'user_1', overdueAt)).needsReply).toBe(0)
 
   // A newer hidden chat must not consume the result limit before the older
   // visible chat is selected. Verify PostgreSQL and Memory parity.
@@ -146,10 +246,25 @@ async function contract(store: InboxStore) {
     title: 'Борис',
     lastMessageAt: '2026-11-11T11:00:00.000Z',
   })
-  await store.setConversationView('ws_inbox', newer.id, { hiddenAt: '2026-11-11T12:00:00.000Z' }, at)
-  expect((await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map((item) => item.id)).toEqual([first.id])
-  expect((await store.listConversations('ws_inbox', { visibility: 'hidden', limit: 1 })).map((item) => item.id)).toEqual([newer.id])
-  expect((await store.listConversations('ws_inbox', { limit: 1 })).map((item) => item.id)).toEqual([newer.id])
+  await store.setConversationView(
+    'ws_inbox',
+    newer.id,
+    { hiddenAt: '2026-11-11T12:00:00.000Z' },
+    at,
+  )
+  expect(
+    (await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map(
+      (item) => item.id,
+    ),
+  ).toEqual([first.id])
+  expect(
+    (await store.listConversations('ws_inbox', { visibility: 'hidden', limit: 1 })).map(
+      (item) => item.id,
+    ),
+  ).toEqual([newer.id])
+  expect((await store.listConversations('ws_inbox', { limit: 1 })).map((item) => item.id)).toEqual([
+    newer.id,
+  ])
 
   expect(await store.deleteChannel('ws_other', 'inch_1')).toBe(false)
   expect(await store.deleteChannel('ws_inbox', 'inch_1')).toBe(true)
