@@ -111,10 +111,16 @@ async function contract(store: InboxStore) {
   await store.setConversationView('ws_inbox', first.id, { displayName: 'Маша' }, at)
   await store.setConversationView('ws_inbox', first.id, { hiddenAt: at }, at)
   expect(await store.getConversationView('ws_inbox', first.id)).toEqual({ conversationId: first.id, displayName: 'Маша', hiddenAt: at })
+  expect((await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map((item) => item.id)).toEqual([])
+  expect((await store.listConversations('ws_inbox', { visibility: 'hidden', limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  // Existing internal send workflows still see hidden conversations.
+  expect((await store.listConversations('ws_inbox', { limit: 1 })).map((item) => item.id)).toEqual([first.id])
   expect(await store.getConversationView('ws_other', first.id)).toBeNull()
   expect(await store.listConversationViews('ws_other')).toEqual([])
   await store.setConversationView('ws_inbox', first.id, { hiddenAt: null }, at)
   expect((await store.getConversationView('ws_inbox', first.id))?.displayName).toBe('Маша')
+  expect((await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  expect(await store.listConversations('ws_other', { visibility: 'hidden', limit: 1 })).toEqual([])
   const messages = await store.listMessages('ws_inbox', first.id, { limit: 10 })
   expect(messages.map((m) => m.id)).toEqual(['inm_1', 'inm_2'])
   // ISO in, ISO out: callers compare these strings with other ISO times.

@@ -70,6 +70,7 @@ export type InboxConversationView = { conversationId: string; displayName: strin
 export type InboxConversationViewPatch = Partial<Pick<InboxConversationView, 'displayName' | 'hiddenAt'>>
 
 export type InboxConversationQuery = {
+  visibility?: 'active' | 'hidden'
   status?: 'open' | 'closed'
   contactId?: string
   dealId?: string
@@ -241,6 +242,12 @@ export class MemoryInboxStore implements InboxStore {
   ): Promise<InboxConversation[]> {
     return [...this.conversations.values()]
       .filter((item) => item.workspaceId === workspaceId)
+      .filter((item) => {
+        if (!query.visibility) return true
+        const hiddenAt = this.views.get(`${workspaceId}:${item.id}`)?.hiddenAt
+        const hidden = Boolean(hiddenAt && Date.parse(hiddenAt) >= Date.parse(item.lastMessageAt))
+        return query.visibility === 'hidden' ? hidden : !hidden
+      })
       .filter((item) => !query.status || item.status === query.status)
       .filter((item) => !query.contactId || item.contactId === query.contactId)
       .filter((item) => !query.dealId || item.dealId === query.dealId)
@@ -474,6 +481,17 @@ export class DrizzleInboxStore implements InboxStore {
     query: InboxConversationQuery,
   ): Promise<InboxConversation[]> {
     const filters: SQL[] = [eq(inboxConversations.workspaceId, workspaceId)]
+    // Filter visibility before LIMIT so older chats remain reachable even after
+    // newer ones are hidden. Internal sendToContact calls omit visibility.
+    if (query.visibility) {
+      const hidden = sql`exists (
+        select 1 from "inbox_conversation_views" cv
+        where cv."workspace_id" = ${workspaceId}
+          and cv."conversation_id" = ${inboxConversations.id}
+          and cv."hidden_at" >= ${inboxConversations.lastMessageAt}
+      )`
+      filters.push(query.visibility === 'hidden' ? hidden : sql`not ${hidden}`)
+    }
     if (query.status) filters.push(eq(inboxConversations.status, query.status))
     if (query.contactId) filters.push(eq(inboxConversations.contactId, query.contactId))
     if (query.dealId) filters.push(eq(inboxConversations.dealId, query.dealId))

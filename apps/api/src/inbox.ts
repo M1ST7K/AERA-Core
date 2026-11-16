@@ -932,6 +932,7 @@ export function registerInboxRoutes(
     const channelId = param('channelId')
     const query: InboxConversationQuery = {
       limit,
+      visibility: visibility as 'active' | 'hidden',
       ...(status ? { status: status as 'open' | 'closed' } : {}),
       ...(contactId ? { contactId } : {}),
       ...(dealId ? { dealId } : {}),
