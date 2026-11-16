@@ -317,6 +317,25 @@ expect_runtime_rejection 'at most one WOOCOMMERCE_RETURN_URL' \
   'WOOCOMMERCE_CALLBACK_URL=https://api.aera.test/v1/sources/oauth/woocommerce/keys' \
   'WOOCOMMERCE_RETURN_URL=https://a.test/cb' 'WOOCOMMERCE_RETURN_URL=https://b.test/cb'
 
+# Only an explicitly enabled trusted-device server guard reaches the API, never worker.
+write_runtime_env 'AERA_QUICK_ACCESS_ENFORCED=true'
+: >"$LOG"
+: >"$CAPTURE"
+quick_access="$(run_runtime_deploy 2>&1)" || {
+  printf '%s\n' "$quick_access" >&2
+  fail "trusted quick-access runtime env deploy failed"
+}
+[[ "$quick_access" == *"Website quick-access server guard: enabled"* ]] ||
+  fail "enabled PIN server guard was not reported"
+grep -Fxq 'AERA_QUICK_ACCESS_ENFORCED=true' "$CAPTURE" ||
+  fail "quick-access server guard did not reach the API"
+grep -q '^AERA_QUICK_ACCESS_ENFORCED=' "$CAPTURE.shared" &&
+  fail "quick-access server guard reached the worker"
+expect_runtime_rejection 'AERA_QUICK_ACCESS_ENFORCED must be true or false' \
+  'AERA_QUICK_ACCESS_ENFORCED=enabled'
+expect_runtime_rejection 'at most one AERA_QUICK_ACCESS_ENFORCED' \
+  'AERA_QUICK_ACCESS_ENFORCED=true' 'AERA_QUICK_ACCESS_ENFORCED=false'
+
 # A private existing 0700 runtime directory bypasses /tmp per-user quota without
 # logging or leaking credentials and is removed of transient secrets after exit.
 PRIVATE_RUNTIME_DIR="$TEMP/private-runtime"
