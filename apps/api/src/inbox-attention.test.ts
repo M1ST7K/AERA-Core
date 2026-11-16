@@ -5,6 +5,7 @@ const now = new Date('2026-11-16T12:00:00.000Z')
 const open = {
   status: 'open' as const,
   unreadCount: 2,
+  needsHumanReply: true,
   lastDirection: 'in' as const,
   lastMessageAt: '2026-11-16T10:00:00.000Z',
 }
@@ -33,7 +34,7 @@ describe('explainable Inbox attention', () => {
       priority: null,
       problem: null,
     })
-    expect(inboxAttention({ ...open, lastDirection: 'out' }, { now }).priority).toBeNull()
+    expect(inboxAttention({ ...open, lastDirection: 'out', needsHumanReply: false }, { now }).priority).toBeNull()
     expect(inboxAttention({ ...open, readOnly: true }, { now })).toEqual({
       new: true,
       needsReply: false,
@@ -56,7 +57,9 @@ describe('explainable Inbox attention', () => {
       priority: 'high',
       problem: null,
     })
-    expect(inboxAttention({ ...botReplied, unreadCount: 0 }, { now }).priority).toBeNull()
+    // Reading without a human reply does not resolve the need to answer.
+    expect(inboxAttention({ ...botReplied, unreadCount: 0 }, { now }).priority).toBe('high')
+    expect(inboxAttention({ ...botReplied, unreadCount: 0, needsHumanReply: false }, { now }).priority).toBeNull()
     // Missing verified original inbound never gets a guessed overdue time.
     expect(inboxAttention({ ...botReplied, lastInboundAt: null }, { now }).priority).toBeNull()
   })
