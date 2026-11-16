@@ -848,6 +848,13 @@
       "when": 1794999900000,
       "tag": "0120_inbox_customer_last_inbound",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1795000000000,
+      "tag": "0121_inbox_human_reply_pending",
+      "breakpoints": true
     }
   ]
 }
