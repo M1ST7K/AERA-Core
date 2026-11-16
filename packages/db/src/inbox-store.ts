@@ -662,9 +662,7 @@ export class DrizzleInboxStore implements InboxStore {
       filters.push(eq(inboxConversations.status, 'open'))
       if (query.attention === 'new') filters.push(sql`${inboxConversations.unreadCount} > 0`)
       if (query.attention === 'reply' || query.attention === 'high') {
-        filters.push(
-          eq(inboxConversations.needsHumanReply, true),
-        )
+        filters.push(eq(inboxConversations.needsHumanReply, true))
         if (query.attention === 'high' && query.overdueAt)
           filters.push(sql`${lastCustomerTimeExpr} <= ${query.overdueAt}`)
       }
