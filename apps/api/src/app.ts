@@ -273,6 +273,8 @@ function selfTestOrders(at: Date) {
 export type ApiOptions = {
   runtime: IntegrationRuntime
   auth: AuthService
+  /** When enabled, every bearer request must prove its original website device, not just the session's metadata. */
+  quickAccessRequestProof?: (authorization: string | undefined, deviceProof: string | undefined, path: string, method: string) => Promise<void>
   /** Exact deployed Git commit when supplied by the release image. */
   buildSha?: string
   /**
@@ -446,6 +448,15 @@ export function createApp(options: ApiOptions) {
     c.set('requestId', randomUUID())
     await next()
     c.header('x-request-id', c.get('requestId'))
+  })
+  app.use('*', async (c, next) => {
+    await options.quickAccessRequestProof?.(
+      c.req.header('authorization'),
+      c.req.header('x-aera-device-proof'),
+      c.req.path,
+      c.req.method,
+    )
+    await next()
   })
   app.use(
     '*',

@@ -914,6 +914,8 @@ export async function bootstrapProductionApi(
     now,
     nativeRecords,
     serviceDesk,
+    quickAccessRequestProof: (authorization, deviceProof, path, method) =>
+      quick.requireRequestProof(auth, authorization, deviceProof, path, method),
     ...(moyskladArchive ? { moyskladArchive } : {}),
     ...(askMoyskladNative ? { askMoyskladNative } : {}),
     // Core #348 reviewed CRM writes: off until security and legal review (runtime.env flag).

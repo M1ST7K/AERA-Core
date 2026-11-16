@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { AuthError, hashPassword, verifyPassword, type AuthService, type StoredSession } from '@aera/auth'
+import { AuthError, hashPassword, hashToken, verifyPassword, type AuthService, type StoredSession } from '@aera/auth'
 import type { QuickAccessStore } from '@aera/db'
 import type { Hono } from 'hono'
 import { bearer, HttpError, jsonObject, type Env } from './http'
@@ -31,6 +31,29 @@ export class QuickAccessService {
   }
 
   readonly enforce: boolean
+
+  /**
+   * A trusted website bearer is NOT portable: every API request proves possession of the
+   * independently generated 256-bit HttpOnly device cookie. An access token alone is insufficient.
+   * Logout remains available if the device cookie was lost, so users can recover safely.
+   */
+  async requireRequestProof(
+    auth: AuthService,
+    authorization: string | undefined,
+    proof: string | undefined,
+    path: string,
+    method: string,
+  ): Promise<void> {
+    if (!this.enforce || (path === '/v1/auth/logout' && method === 'POST')) return
+    const token = bearer(authorization)
+    if (!token) return
+    const session = await auth.store.findSessionByAccessHash(hashToken(token))
+    // Unrecognized/expired tokens still go through the established auth path; do not
+    // turn public routes with an optional invalid Authorization header into a new side-channel.
+    if (!session || session.client !== 'website' || !session.deviceId?.startsWith('qad_')) return
+    if (!sameDevice(session.deviceId, quickDeviceHash(proof)))
+      throw new HttpError(403, 'TRUSTED_DEVICE_REQUIRED', 'errors.forbidden')
+  }
 
   private pinSecret(userId: string, deviceHash: string, pin: string): string {
     return createHmac('sha256', this.secret)
