@@ -137,6 +137,20 @@ async function contract(store: InboxStore) {
   await store.updateMessage('ws_inbox', 'inm_2', { status: 'failed', error: 'HTTP_400' })
   expect((await store.listMessages('ws_inbox', first.id, { limit: 1 }))[0]?.status).toBe('failed')
 
+  // A newer hidden chat must not consume the result limit before the older
+  // visible chat is selected. Verify PostgreSQL and Memory parity.
+  const newer = await store.upsertConversation({
+    ...candidate,
+    id: 'inc_newer',
+    externalChatId: '79990001123',
+    title: 'Борис',
+    lastMessageAt: '2026-11-11T11:00:00.000Z',
+  })
+  await store.setConversationView('ws_inbox', newer.id, { hiddenAt: '2026-11-11T12:00:00.000Z' }, at)
+  expect((await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  expect((await store.listConversations('ws_inbox', { visibility: 'hidden', limit: 1 })).map((item) => item.id)).toEqual([newer.id])
+  expect((await store.listConversations('ws_inbox', { limit: 1 })).map((item) => item.id)).toEqual([newer.id])
+
   expect(await store.deleteChannel('ws_other', 'inch_1')).toBe(false)
   expect(await store.deleteChannel('ws_inbox', 'inch_1')).toBe(true)
   expect(await store.getConversation('ws_inbox', first.id)).toBeNull()
