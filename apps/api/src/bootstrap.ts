@@ -62,6 +62,7 @@ import {
   DrizzleNotificationStore,
   DrizzleSecuritySettingsStore,
   DrizzleTwoFactorStore,
+  DrizzleQuickAccessStore,
   DrizzleTelegramDeliveryStore,
   DrizzleTelegramStore,
   DrizzleReportSubscriptionStore,
@@ -106,6 +107,8 @@ import {
   runDueSyncJobs,
 } from '@aera/integration-runtime'
 import { createApp } from './app'
+import { QuickAccessService, registerQuickAccessPinRoutes } from './quick-access'
+import { registerPasskeyRoutes } from './passkeys'
 import {
   AUTOMATION_SCHEDULER_ACTOR,
   registerAutomationRoutes,
@@ -827,6 +830,13 @@ export async function bootstrapProductionApi(
     config.credentialsKeyBase64,
     now,
   )
+  // Website-only, server-controlled release switch: Core can migrate before Website is deployed.
+  const quick = new QuickAccessService(
+    new DrizzleQuickAccessStore(pg.db),
+    config.credentialsKeyBase64,
+    { now, enforce: process.env['AERA_QUICK_ACCESS_ENFORCED'] === 'true' },
+  )
+  quick.authSession = sessionId => authStore.getSession(sessionId)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
@@ -836,6 +846,7 @@ export async function bootstrapProductionApi(
     {
       now,
       registrationOpen: config.auth.registrationOpen,
+      quickAccessGuard: quick,
       secondFactor: twoFactor,
       ...(verificationMailer ? { verificationMailer } : {}),
     },
@@ -903,6 +914,8 @@ export async function bootstrapProductionApi(
     now,
     nativeRecords,
     serviceDesk,
+    quickAccessRequestProof: (authorization, deviceProof, path, method) =>
+      quick.requireRequestProof(auth, authorization, deviceProof, path, method),
     ...(moyskladArchive ? { moyskladArchive } : {}),
     ...(askMoyskladNative ? { askMoyskladNative } : {}),
     // Core #348 reviewed CRM writes: off until security and legal review (runtime.env flag).
@@ -1121,6 +1134,10 @@ export async function bootstrapProductionApi(
   })
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
+  registerQuickAccessPinRoutes(app, { auth, quick })
+  registerPasskeyRoutes(app, { auth, quick, store: quick.store, now,
+    ...(loginAlerts ? { onLogin: event => { void loginAlerts.notify(event) } } : {}),
+  })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
   const notificationStore = new DrizzleNotificationStore(pg.db)
   const notifications = new NotificationCenter(

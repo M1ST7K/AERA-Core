@@ -4,6 +4,8 @@ import {
   check,
   index,
   integer,
+  bigint,
+  primaryKey,
   jsonb,
   pgTable,
   text,
@@ -119,4 +121,69 @@ export const registrationLegalConsents = pgTable(
       sql`(${table.marketingAccepted} = true and ${table.marketingConsentVersion} is not null) or (${table.marketingAccepted} = false and ${table.marketingConsentVersion} is null)`,
     ),
   ],
+)
+
+/**
+ * Per-account, per-browser quick unlock. The device identifier is a SHA-256 digest of a
+ * high-entropy HttpOnly cookie, not a fingerprint, IP address, or user-agent.
+ * The four-digit PIN is never stored or accepted as a login credential.
+ */
+export const quickAccessDevices = pgTable(
+  'quick_access_devices',
+  {
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    deviceHash: text('device_hash').notNull(),
+    pinHash: text('pin_hash').notNull(),
+    failedAttempts: integer('failed_attempts').notNull().default(0),
+    createdAt: tstz('created_at').notNull(),
+    updatedAt: tstz('updated_at').notNull(),
+    revokedAt: tstz('revoked_at'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.deviceHash] }),
+    check('quick_access_failed_attempts_range', sql`${table.failedAttempts} >= 0 and ${table.failedAttempts} <= 5`),
+  ],
+)
+
+/** Server-enforced idle lock, bound to the original identity session and trusted device. */
+export const quickAccessSessionLocks = pgTable('quick_access_session_locks', {
+  sessionId: text('session_id').primaryKey().references(() => authSessions.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  deviceHash: text('device_hash').notNull(),
+  activeAt: tstz('active_at').notNull(),
+  lockedAt: tstz('locked_at'),
+  passwordVerifiedAt: tstz('password_verified_at'),
+})
+
+/** Registered WebAuthn public keys. No biometric material or private keys are stored. */
+export const userPasskeys = pgTable(
+  'user_passkeys',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    publicKey: text('public_key').notNull(),
+    counter: bigint('counter', { mode: 'number' }).notNull().default(0),
+    transports: jsonb('transports').$type<string[]>().notNull().default([]),
+    name: text('name').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    lastUsedAt: tstz('last_used_at'),
+    revokedAt: tstz('revoked_at'),
+  },
+  (table) => [index('user_passkeys_user_idx').on(table.userId)],
+)
+
+/** One-use, 5-minute WebAuthn challenges persisted across API workers and restarts. */
+export const passkeyChallenges = pgTable(
+  'passkey_challenges',
+  {
+    id: text('id').primaryKey(),
+    challenge: text('challenge').notNull(),
+    kind: text('kind').notNull(),
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    sessionId: text('session_id').references(() => authSessions.id, { onDelete: 'cascade' }),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    consumedAt: tstz('consumed_at'),
+  },
+  (table) => [index('passkey_challenges_expiry_idx').on(table.expiresAt)],
 )

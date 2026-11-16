@@ -42,6 +42,7 @@ export * from './notification-schema'
 export * from './notification-store'
 export * from './store'
 export * from './auth-store'
+export * from './quick-access-store'
 export { DrizzleProfileDirectory, type DrizzleProfileUser } from './team-store'
 export {
   ClientRiskTeamDrizzleTenantStore,

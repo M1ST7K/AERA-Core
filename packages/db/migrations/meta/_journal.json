@@ -855,6 +855,13 @@
       "when": 1795000000000,
       "tag": "0121_inbox_human_reply_pending",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1795000001000,
+      "tag": "0122_quick_access_passkeys",
+      "breakpoints": true
     }
   ]
 }
