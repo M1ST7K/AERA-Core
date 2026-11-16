@@ -93,8 +93,8 @@ export class QuickAccessService {
       pinRequired: linked && !active,
       pinEnrolled: active,
       locked,
-      reauthenticationRequired: active && device.failedAttempts >= 5,
-      remainingAttempts: active ? Math.max(0, 5 - device.failedAttempts) : null,
+      reauthenticationRequired: !!device && !device.revokedAt && device.failedAttempts >= 5,
+      remainingAttempts: device && !device.revokedAt ? Math.max(0, 5 - device.failedAttempts) : null,
       passkeys: passkeys.map(key => ({ id: key.id, name: key.name, createdAt: key.createdAt, lastUsedAt: key.lastUsedAt })),
     }
   }
