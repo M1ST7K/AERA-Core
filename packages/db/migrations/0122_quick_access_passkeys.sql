@@ -16,7 +16,8 @@ CREATE TABLE "quick_access_session_locks" (
   "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
   "device_hash" text NOT NULL,
   "active_at" timestamptz NOT NULL,
-  "locked_at" timestamptz
+  "locked_at" timestamptz,
+  "password_verified_at" timestamptz
 );
 --> statement-breakpoint
 CREATE TABLE "user_passkeys" (
