@@ -64,7 +64,10 @@ export const inboxConversations = pgTable(
     assigneeUserId: text('assignee_user_id'),
     status: text('status').notNull().default('open'),
     unreadCount: integer('unread_count').notNull().default(0),
+    deliveryFailed: boolean('delivery_failed').notNull().default(false),
+    needsHumanReply: boolean('needs_human_reply').notNull().default(false),
     lastMessageAt: tstz('last_message_at').notNull(),
+    lastInboundAt: tstz('last_inbound_at'),
     lastMessagePreview: text('last_message_preview').notNull().default(''),
     lastDirection: text('last_direction').notNull().default('in'),
     createdAt: tstz('created_at').notNull(),
@@ -121,13 +124,19 @@ export const inboxBotSettings = pgTable('inbox_bot_settings', {
 })
 
 /** Workspace-owned display aliases and reversible inbox hiding; never edits provider events. */
-export const inboxConversationViews = pgTable('inbox_conversation_views', {
-  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
-  conversationId: text('conversation_id').notNull(),
-  displayName: text('display_name'),
-  hiddenAt: tstz('hidden_at'),
-  updatedAt: tstz('updated_at').notNull(),
-}, (t) => [
-  primaryKey({ columns: [t.workspaceId, t.conversationId] }),
-  index('inbox_conversation_views_workspace_idx').on(t.workspaceId),
-])
+export const inboxConversationViews = pgTable(
+  'inbox_conversation_views',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    conversationId: text('conversation_id').notNull(),
+    displayName: text('display_name'),
+    hiddenAt: tstz('hidden_at'),
+    updatedAt: tstz('updated_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.conversationId] }),
+    index('inbox_conversation_views_workspace_idx').on(t.workspaceId),
+  ],
+)

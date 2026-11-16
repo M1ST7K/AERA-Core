@@ -124,6 +124,33 @@ describe('shared inbox', () => {
     const list = await call('GET', '/inbox/conversations')
     expect(list.status).toBe(200)
     expect(list.body.unread).toBe(2)
+    expect(list.body.overview).toMatchObject({
+      total: 1,
+      new: 1,
+      needsReply: 1,
+      problems: 0,
+    })
+    expect(list.body.attentionSlaMinutes).toBe(120)
+    expect((list.body.conversations as Json[])[0]?.attention).toMatchObject({
+      new: true,
+      needsReply: true,
+      problem: null,
+    })
+    expect(
+      (await call('GET', '/inbox/conversations?attention=new')).body.conversations,
+    ).toHaveLength(1)
+    expect(
+      (await call('GET', '/inbox/conversations?attention=reply')).body.conversations,
+    ).toHaveLength(1)
+    expect((await call('GET', '/inbox/conversations?attention=unknown')).status).toBe(400)
+    expect(
+      (await call('GET', '/inbox/conversations?q=' + encodeURIComponent('Анна'))).body
+        .conversations,
+    ).toHaveLength(1)
+    expect(
+      (await call('GET', '/inbox/conversations?q=impossible')).body.conversations,
+    ).toHaveLength(0)
+    expect((await call('GET', '/inbox/conversations?q=' + 'x'.repeat(101))).status).toBe(400)
     const conversation = (list.body.conversations as Json[])[0]!
     expect(conversation.title).toBe('Анна Петрова')
     expect(conversation.lastMessagePreview).toBe('Есть доставка?')
@@ -157,6 +184,22 @@ describe('shared inbox', () => {
     ])
     expect(thread.body.conversation.unreadCount).toBe(0)
     expect(thread.body.conversation.assigneeUserId).toMatch(/\S/)
+
+    // A failed provider send is an actionable problem, not an invented negative deal status.
+    fake.nextSend = { state: 'failed', error: 'HTTP_400' }
+    const rejected = await call('POST', `/inbox/conversations/${conversation.id}/messages`, {
+      text: 'Не удалось отправить',
+    })
+    expect(rejected.body.message.status).toBe('failed')
+    const incident = await call('GET', '/inbox/conversations?attention=problems')
+    expect(incident.body.overview.problems).toBe(1)
+    expect(incident.body.conversations[0]?.attention.problem).toBe('outbound_failed')
+    fake.nextSend = { state: 'sent', externalMessageId: 'out-3' }
+    const recovered = await call('POST', `/inbox/conversations/${conversation.id}/messages`, {
+      text: 'Повторно отправлено',
+    })
+    expect(recovered.body.message.status).toBe('sent')
+    expect((await call('GET', '/inbox/conversations')).body.overview.problems).toBe(0)
 
     // A second chat from the same person later reuses the open deal instead of opening another.
     await deliver(channel.id, telegramUpdate(3, 'Ещё вопрос'))
@@ -259,6 +302,24 @@ describe('shared inbox', () => {
     expect(after.body.conversation.lastDirection).toBe('in')
   })
 
+  it('does not declare an unknown network send a reply or clear the unread customer SLA', async () => {
+    const channel = await connect()
+    await deliver(channel.id, telegramUpdate(1, 'Клиент ожидает ответа'))
+    const before = (await call('GET', '/inbox/conversations')).body.conversations[0] as Json
+    expect(before.lastDirection).toBe('in')
+    expect(before.unreadCount).toBe(1)
+    fake.nextSend = { state: 'unknown', error: 'NETWORK_OUTCOME_UNKNOWN' }
+    const result = await call('POST', `/inbox/conversations/${before.id}/messages`, {
+      text: 'Ответ с неподтверждённой доставкой',
+    })
+    expect(result.status).toBe(201)
+    expect(result.body.message.status).toBe('unknown')
+    const after = (await call('GET', '/inbox/conversations')).body.conversations[0] as Json
+    expect(after.lastDirection).toBe('in')
+    expect(after.unreadCount).toBe(1)
+    expect(after.attention.needsReply).toBe(true)
+  })
+
   it('validates assignment, closing and removal; removed channels stop receiving', async () => {
     const channel = await connect()
     await deliver(channel.id, telegramUpdate(1, 'Привет'))
@@ -303,7 +364,9 @@ describe('shared inbox', () => {
     const removed = await call('DELETE', `/inbox/conversations/${item.id}`)
     expect(removed.status).toBe(200)
     expect((await call('GET', '/inbox/conversations')).body.conversations).toHaveLength(0)
-    expect((await call('GET', '/inbox/conversations?visibility=hidden')).body.conversations[0].title).toBe('Мария')
+    expect(
+      (await call('GET', '/inbox/conversations?visibility=hidden')).body.conversations[0].title,
+    ).toBe('Мария')
     const thread = await call('GET', `/inbox/conversations/${item.id}`)
     expect(thread.body.messages).toHaveLength(1)
     expect(thread.body.conversation.title).toBe('Мария')
@@ -482,6 +545,19 @@ describe('inbox chat bot', () => {
     const chat = (list.body.conversations as Json[]).find((item) => item.title === 'Гость')!
     // The bot answering does not mark the chat as read.
     expect(chat.unreadCount).toBe(1)
+    expect(chat.attention.needsReply).toBe(true)
+    // A manager reading a bot-answered conversation must NOT claim it was answered.
+    expect((await call('POST', `/inbox/conversations/${chat.id}/read`)).status).toBe(200)
+    const afterRead = (await call('GET', '/inbox/conversations')).body.conversations.find(
+      (item: Json) => item.id === chat.id,
+    ) as Json
+    expect(afterRead.unreadCount).toBe(0)
+    expect(afterRead.attention.needsReply).toBe(true)
+    expect(
+      (await call('GET', '/inbox/conversations?attention=reply')).body.conversations.some(
+        (item: Json) => item.id === chat.id,
+      ),
+    ).toBe(true)
     const messages = await call('GET', `/inbox/conversations/${chat.id}`)
     expect(
       (messages.body.messages as Json[]).filter((m) => m.authorName === 'Помощник'),

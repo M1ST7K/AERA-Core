@@ -4,6 +4,7 @@ import type {
   InboxChannel,
   InboxConversation,
   InboxConversationQuery,
+  InboxAttentionFilter,
   InboxMessage,
   InboxStore,
 } from '@aera/db'
@@ -30,6 +31,7 @@ import {
   storedBotSettings,
   type BotSettings,
 } from './inbox-bot'
+import { inboxAttention, INBOX_REPLY_SLA_MINUTES } from './inbox-attention'
 import { siteChatWidgetScript } from './site-chat-widget'
 import type { WazzupLabelInboxReader } from './wazzup-label-inbox'
 import { WazzupLabelMessagingError, type WazzupLabelMessaging } from './wazzup-label-messaging'
@@ -210,6 +212,8 @@ export function registerInboxRoutes(
       status: conversation.status,
       unreadCount: conversation.unreadCount,
       lastMessageAt: conversation.lastMessageAt,
+      lastInboundAt: conversation.lastInboundAt ?? null,
+      needsHumanReply: conversation.needsHumanReply === true,
       lastMessagePreview: conversation.lastMessagePreview,
       lastDirection: conversation.lastDirection,
     }
@@ -338,8 +342,18 @@ export function registerInboxRoutes(
     // A provider echo may already have stored this message id; then that row stands.
     await deps.inbox.insertMessage(message)
     deps.live?.publish(channel.workspaceId, { type: 'inbox', conversationId: conversation.id })
-    if (result.state !== 'failed')
+    // Failure/recovery is a durable state transition, not a timestamp guess.
+    // Unknown provider outcomes must never clear a confirmed failure.
+    if (result.state === 'failed')
       await deps.inbox.updateConversation(channel.workspaceId, conversation.id, {
+        deliveryFailed: true,
+        updatedAt: at,
+      })
+    // A network-unknown outcome is not a verified reply: preserve the customer's
+    // pending state and the unresolved failure until an explicit send or provider echo.
+    if (result.state === 'sent')
+      await deps.inbox.updateConversation(channel.workspaceId, conversation.id, {
+        deliveryFailed: false,
         lastMessageAt: at,
         lastMessagePreview: preview(text, []),
         lastDirection: 'out',
@@ -347,6 +361,7 @@ export function registerInboxRoutes(
         ...(author.userId
           ? {
               unreadCount: 0,
+              needsHumanReply: false,
               ...(conversation.assigneeUserId ? {} : { assigneeUserId: author.userId }),
             }
           : {}),
@@ -421,6 +436,8 @@ export function registerInboxRoutes(
         status: 'open',
         unreadCount: 0,
         lastMessageAt: item.sentAt,
+        lastInboundAt: item.echo ? null : item.sentAt,
+        needsHumanReply: !item.echo,
         lastMessagePreview: '',
         lastDirection: item.echo ? 'out' : 'in',
         createdAt: at,
@@ -456,6 +473,14 @@ export function registerInboxRoutes(
             }
           : {}),
         ...(!item.echo ? { status: 'open' as const } : {}),
+        ...(!item.echo && (!conversation.lastInboundAt || item.sentAt > conversation.lastInboundAt)
+          ? { lastInboundAt: item.sentAt }
+          : {}),
+        // A delayed old webhook must not reopen a request already answered by a human.
+        ...(!item.echo && (newest || conversation.needsHumanReply === true)
+          ? { needsHumanReply: true }
+          : {}),
+        ...(item.echo && newest ? { deliveryFailed: false } : {}),
         ...(!conversation.phone && item.phone ? { phone: item.phone } : {}),
         ...(!conversation.username && item.username ? { username: item.username } : {}),
         ...(item.fromName && conversation.title === item.externalChatId
@@ -723,25 +748,28 @@ export function registerInboxRoutes(
       deps.inbox.listChannels(workspaceId),
       deps.wazzupLabel?.read(workspaceId),
     ])
-    const labelChannels = await Promise.all((label?.channels ?? []).map(async (source) => {
-      if (!deps.labelMessaging) return source
-      try {
-        const remote = await deps.labelMessaging.channels(workspaceId, source.sourceConnectionId)
-        return {
-          ...source,
-          availableTransports: [...new Set(remote.filter((ch) => ch.active).map((ch) => ch.transport))],
-          pendingTransports: [...new Set(remote.filter((ch) => !ch.active).map((ch) => ch.transport))],
+    const labelChannels = await Promise.all(
+      (label?.channels ?? []).map(async (source) => {
+        if (!deps.labelMessaging) return source
+        try {
+          const remote = await deps.labelMessaging.channels(workspaceId, source.sourceConnectionId)
+          return {
+            ...source,
+            availableTransports: [
+              ...new Set(remote.filter((ch) => ch.active).map((ch) => ch.transport)),
+            ],
+            pendingTransports: [
+              ...new Set(remote.filter((ch) => !ch.active).map((ch) => ch.transport)),
+            ],
+          }
+        } catch {
+          // Provider failures must not hide saved history or imply live outbound.
+          return { ...source, availableTransports: [], pendingTransports: [] }
         }
-      } catch {
-        // Provider failures must not hide saved history or imply live outbound.
-        return { ...source, availableTransports: [], pendingTransports: [] }
-      }
-    }))
+      }),
+    )
     return c.json({
-      channels: [
-        ...channels.map((item) => channelDto(item, deps.publicBaseUrl)),
-        ...labelChannels,
-      ],
+      channels: [...channels.map((item) => channelDto(item, deps.publicBaseUrl)), ...labelChannels],
       connectable: Boolean(deps.publicBaseUrl),
       /** Instagram and Facebook need AERA's Meta app; off until it is configured. */
       metaConnectable: Boolean(deps.publicBaseUrl) && metaReady,
@@ -895,10 +923,14 @@ export function registerInboxRoutes(
   })
 
   // Chat presentation is scoped to this tenant and never overwrites provider data.
-  const isHidden = (item: { lastMessageAt: string }, view: { hiddenAt: string | null } | undefined | null) =>
-    Boolean(view?.hiddenAt && Date.parse(view.hiddenAt) >= Date.parse(item.lastMessageAt))
-  const withView = <T extends { title: string }>(item: T, view: { displayName: string | null } | null | undefined): T =>
-    view?.displayName ? { ...item, title: view.displayName } : item
+  const isHidden = (
+    item: { lastMessageAt: string },
+    view: { hiddenAt: string | null } | undefined | null,
+  ) => Boolean(view?.hiddenAt && Date.parse(view.hiddenAt) >= Date.parse(item.lastMessageAt))
+  const withView = <T extends { title: string }>(
+    item: T,
+    view: { displayName: string | null } | null | undefined,
+  ): T => (view?.displayName ? { ...item, title: view.displayName } : item)
   const confirmedConversation = async (workspaceId: string, id: string) => {
     if (id.startsWith('wlchat_') && deps.wazzupLabel) {
       const snapshot = await deps.wazzupLabel.read(workspaceId)
@@ -918,6 +950,8 @@ export function registerInboxRoutes(
     const param = (key: string) => c.req.query(key)?.trim() || undefined
     const status = param('status')
     const assignee = param('assignee')
+    const attention = param('attention')
+    const search = param('q')
     const visibility = param('visibility') ?? 'active'
     const rawLimit = param('limit')
     const limit = rawLimit === undefined ? 50 : Number(rawLimit)
@@ -925,14 +959,27 @@ export function registerInboxRoutes(
     if (status && status !== 'open' && status !== 'closed') problems['status'] = 'INVALID'
     if (visibility !== 'active' && visibility !== 'hidden') problems['visibility'] = 'INVALID'
     if (assignee && assignee !== 'me' && assignee !== 'none') problems['assignee'] = 'INVALID'
+    if (
+      search &&
+      (search.length > 100 ||
+        Array.from(search).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127))
+    )
+      problems['q'] = 'INVALID'
+    if (attention && !(['new', 'reply', 'high', 'problems'] as string[]).includes(attention))
+      problems['attention'] = 'INVALID'
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) problems['limit'] = 'INVALID'
     if (Object.keys(problems).length) throw invalid(problems)
     const contactId = param('contactId')
     const dealId = param('dealId')
     const channelId = param('channelId')
+    const at = now()
+    const overdueAt = new Date(at.getTime() - INBOX_REPLY_SLA_MINUTES * 60_000).toISOString()
     const query: InboxConversationQuery = {
       limit,
       visibility: visibility as 'active' | 'hidden',
+      overdueAt,
+      ...(search ? { search } : {}),
+      ...(attention ? { attention: attention as InboxAttentionFilter } : {}),
       ...(status ? { status: status as 'open' | 'closed' } : {}),
       ...(contactId ? { contactId } : {}),
       ...(dealId ? { dealId } : {}),
@@ -943,34 +990,97 @@ export function registerInboxRoutes(
           ? { assigneeUserId: null }
           : {}),
     }
-    const [conversations, channels, unread, label, views] = await Promise.all([
+    const [conversations, channels, unread, label, views, nativeSummary] = await Promise.all([
       deps.inbox.listConversations(workspaceId, query),
       channelMap(workspaceId),
       deps.inbox.countUnread(workspaceId),
       deps.wazzupLabel?.read(workspaceId),
       deps.inbox.listConversationViews(workspaceId),
+      deps.inbox.summarizeConversations(workspaceId, userId, overdueAt),
     ])
     const presentation = new Map(views.map((view) => [view.conversationId, view]))
-    // Event-driven Wazzup Label is a separate OAuth product from API-key
-    // Wazzup inbox. Present decrypted tenant messages without copying their
-    // plaintext to the legacy inbox database or permitting legacy send.
-    const virtual = (label?.conversations ?? []).filter((chat) =>
-      (!query.status || chat.status === query.status) &&
-      (!query.contactId || chat.contactId === query.contactId) &&
-      (!query.dealId || chat.dealId === query.dealId) &&
-      (!query.channelId || chat.channelId === query.channelId) &&
-      (query.assigneeUserId === undefined || query.assigneeUserId === null))
-    const rows = [
-      ...conversations.map((item) => conversationDto(item, channels)),
-      ...virtual,
-    ].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
+    const labelChannels = new Map((label?.channels ?? []).map((channel) => [channel.id, channel]))
+    const failures = new Set(
+      await deps.inbox.failedOutboundSinceLatest(
+        workspaceId,
+        conversations.map((item) => item.id),
+      ),
+    )
+    const attentionFor = (item: {
+      id: string
+      channelId: string
+      status: 'open' | 'closed'
+      unreadCount: number
+      lastDirection: 'in' | 'out'
+      lastMessageAt: string
+      lastInboundAt?: string | null
+      needsHumanReply?: boolean
+      readOnly?: boolean
+    }) =>
+      inboxAttention(item, {
+        now: at,
+        channelError: item.id.startsWith('wlchat_')
+          ? labelChannels.get(item.channelId)?.status === 'error'
+          : channels.get(item.channelId)?.status === 'error',
+        failedOutbound: failures.has(item.id),
+      })
+    const overview = { ...nativeSummary }
+    // Label is a separate encrypted provider archive. Never claim replies are due when
+    // the recipient adapter has not yet verified outbound capability.
+    for (const chat of label?.conversations ?? []) {
+      if (isHidden(chat, presentation.get(chat.id))) continue
+      const indicators = attentionFor(chat)
+      overview.total++
+      if (chat.assigneeUserId === null) overview.unassigned++
+      if (chat.status === 'closed') overview.closed++
+      if (indicators.new) overview.new++
+      if (indicators.needsReply) overview.needsReply++
+      if (indicators.priority === 'high') overview.highPriority++
+      if (indicators.problem) overview.problems++
+    }
+    // Include virtual Wazzup Label inbox after Core's SQL-scoped native filtering.
+    // Applying attention here only to the virtual archive is safe: all native rows were
+    // filtered before LIMIT inside the DB store.
+    const virtual = (label?.conversations ?? []).filter((chat) => {
+      if (query.status && chat.status !== query.status) return false
+      if (query.contactId && chat.contactId !== query.contactId) return false
+      if (query.dealId && chat.dealId !== query.dealId) return false
+      if (query.channelId && chat.channelId !== query.channelId) return false
+      if (query.search) {
+        const needle = query.search.toLocaleLowerCase()
+        const alias = presentation.get(chat.id)?.displayName
+        if (
+          ![chat.title, alias, chat.phone, chat.lastMessagePreview, chat.channelName].some(
+            (value) => value?.toLocaleLowerCase().includes(needle),
+          )
+        )
+          return false
+      }
+      if (query.assigneeUserId !== undefined && query.assigneeUserId !== null) return false
+      if (query.attention) {
+        const indicators = attentionFor(chat)
+        if (query.attention === 'new' && !indicators.new) return false
+        if (query.attention === 'reply' && !indicators.needsReply) return false
+        if (query.attention === 'high' && indicators.priority !== 'high') return false
+        if (query.attention === 'problems' && !indicators.problem) return false
+      }
+      return true
+    })
+    const rows = [...conversations.map((item) => conversationDto(item, channels)), ...virtual]
+      .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
       .filter((item) => isHidden(item, presentation.get(item.id)) === (visibility === 'hidden'))
       .slice(0, limit)
-      .map((item) => withView(item, presentation.get(item.id)))
+      .map((item) => ({
+        ...withView(item, presentation.get(item.id)),
+        attention: attentionFor(item),
+      }))
+    c.header('Cache-Control', 'private, no-store')
     return c.json({
       conversations: rows,
       unread,
       channels: channels.size + (label?.channels.length ?? 0),
+      overview,
+      attentionSlaMinutes: INBOX_REPLY_SLA_MINUTES,
     })
   })
 
@@ -992,10 +1102,16 @@ export function registerInboxRoutes(
       const all = snapshot.messages.get(chat.id) ?? []
       c.header('Cache-Control', 'private, no-store')
       const recipient = snapshot.recipients?.get(chat.id)
-      const canReply = Boolean(recipient && deps.labelMessaging &&
-        await deps.labelMessaging.canSend(workspaceId, recipient))
+      const canReply = Boolean(
+        recipient &&
+        deps.labelMessaging &&
+        (await deps.labelMessaging.canSend(workspaceId, recipient)),
+      )
       return c.json({
-        conversation: withView({ ...chat, readOnly: !canReply }, await deps.inbox.getConversationView(workspaceId, chat.id)),
+        conversation: withView(
+          { ...chat, readOnly: !canReply },
+          await deps.inbox.getConversationView(workspaceId, chat.id),
+        ),
         messages: all.filter((item) => !before || item.sentAt < before).slice(-100),
       })
     }
@@ -1005,7 +1121,10 @@ export function registerInboxRoutes(
       ...(before ? { before } : {}),
     })
     return c.json({
-      conversation: withView(conversationDto(conversation, await channelMap(workspaceId)), await deps.inbox.getConversationView(workspaceId, conversation.id)),
+      conversation: withView(
+        conversationDto(conversation, await channelMap(workspaceId)),
+        await deps.inbox.getConversationView(workspaceId, conversation.id),
+      ),
       messages: messages.map(messageDto),
     })
   })
@@ -1033,13 +1152,26 @@ export function registerInboxRoutes(
     // Presentation-only fields are the explicitly allowed exception.
     if (match.virtual && Object.keys(body).some((key) => key !== 'displayName' && key !== 'hidden'))
       throw new HttpError(409, 'INBOX_LABEL_READ_ONLY', 'errors.conflict')
-    const known = new Set(['status', 'assigneeUserId', 'contactId', 'dealId', 'displayName', 'hidden'])
+    const known = new Set([
+      'status',
+      'assigneeUserId',
+      'contactId',
+      'dealId',
+      'displayName',
+      'hidden',
+    ])
     if (Object.keys(body).some((key) => !known.has(key)) || !Object.keys(body).length)
       throw invalid({ conversation: 'INVALID_FIELDS' })
     const presentationPatch: { displayName?: string | null; hiddenAt?: string | null } = {}
     if ('displayName' in body) {
       const value = body['displayName']
-      if (value !== null && (typeof value !== 'string' || value.trim().length < 1 || value.trim().length > 100 || /[\\x00-\\x1f\\x7f]/.test(value)))
+      if (
+        value !== null &&
+        (typeof value !== 'string' ||
+          value.trim().length < 1 ||
+          value.trim().length > 100 ||
+          /[\\x00-\\x1f\\x7f]/.test(value))
+      )
         throw invalid({ displayName: 'INVALID' })
       presentationPatch.displayName = value === null ? null : (value as string).trim()
     }
@@ -1050,7 +1182,9 @@ export function registerInboxRoutes(
     if (match.virtual) {
       await deps.inbox.setConversationView(workspaceId, id, presentationPatch, now().toISOString())
       deps.live?.publish(workspaceId, { type: 'inbox', conversationId: id })
-      return c.json({ conversation: withView(match.chat, await deps.inbox.getConversationView(workspaceId, id)) })
+      return c.json({
+        conversation: withView(match.chat, await deps.inbox.getConversationView(workspaceId, id)),
+      })
     }
     const conversation = match.chat
     const patch: Partial<
@@ -1097,7 +1231,10 @@ export function registerInboxRoutes(
       await deps.inbox.setConversationView(workspaceId, id, presentationPatch, now().toISOString())
     deps.live?.publish(workspaceId, { type: 'inbox', conversationId: id })
     return c.json({
-      conversation: withView(conversationDto({ ...conversation, ...patch }, await channelMap(workspaceId)), await deps.inbox.getConversationView(workspaceId, id)),
+      conversation: withView(
+        conversationDto({ ...conversation, ...patch }, await channelMap(workspaceId)),
+        await deps.inbox.getConversationView(workspaceId, id),
+      ),
     })
   })
 
@@ -1107,7 +1244,12 @@ export function registerInboxRoutes(
     const { workspaceId } = await access(c, 'crm.write')
     const id = c.req.param('conversationId')
     const found = await confirmedConversation(workspaceId, id)
-    await deps.inbox.setConversationView(workspaceId, id, { hiddenAt: now().toISOString() }, now().toISOString())
+    await deps.inbox.setConversationView(
+      workspaceId,
+      id,
+      { hiddenAt: now().toISOString() },
+      now().toISOString(),
+    )
     if (!found.virtual) await deps.inbox.updateConversation(workspaceId, id, { unreadCount: 0 })
     deps.live?.publish(workspaceId, { type: 'inbox', conversationId: id })
     return c.json({ ok: true, hidden: true })
@@ -1130,8 +1272,10 @@ export function registerInboxRoutes(
       // Browser supplies a stable UUID for retry. Wazzup deduplicates
       // ext_message_id for 24 hours; a lost HTTP response must not double-send.
       const clientMessageId = body['clientMessageId']
-      if (typeof clientMessageId !== 'string' ||
-          !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(clientMessageId))
+      if (
+        typeof clientMessageId !== 'string' ||
+        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(clientMessageId)
+      )
         throw invalid({ clientMessageId: 'INVALID' })
       let requestId: string
       try {
@@ -1140,8 +1284,11 @@ export function registerInboxRoutes(
         requestId = await deps.labelMessaging.send(workspaceId, recipient, text, clientMessageId)
       } catch (error) {
         if (error instanceof WazzupLabelMessagingError)
-          throw new HttpError(error.reason === 'provider' ? 502 : 409,
-            'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+          throw new HttpError(
+            error.reason === 'provider' ? 502 : 409,
+            'INBOX_LABEL_SEND_UNAVAILABLE',
+            'errors.conflict',
+          )
         throw error
       }
       // Wazzup's request_id acknowledges an accepted job, never delivery.
