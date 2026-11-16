@@ -180,6 +180,7 @@ import { readAskRestResource } from './ask-aera-source-native'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerPlatformRoutes } from './platform'
 import { MaxClient } from './max'
+import { startMaxDataAlertScheduler } from './max-notifications'
 import type { MaxRuntimeConfig } from './max-config'
 import {
   NotificationCenter,
@@ -1396,6 +1397,18 @@ export async function bootstrapProductionApi(
         })
       : undefined
 
+  const stopMaxDataAlerts =
+    prodMaxStore && maxClient
+      ? startMaxDataAlertScheduler({
+          tenantStore: runtime.store,
+          maxStore: prodMaxStore,
+          send: (chatId, text) => maxClient.sendText(chatId, text),
+          isUserActive: (userId) => auth.isUserActive(userId),
+          isFrozen,
+          now,
+        })
+      : undefined
+
   let stopTelegramNotifications: (() => void) | undefined
   if (options.telegram && prodTelegramStore) {
     const telegramStore = prodTelegramStore
@@ -1452,6 +1465,7 @@ export async function bootstrapProductionApi(
     close: async () => {
       stopTelegramNotifications?.()
       stopMaxCallFollowup?.()
+      stopMaxDataAlerts?.()
       stopClientRisk()
       stopRepeatSales()
       stopBroadcasts()
