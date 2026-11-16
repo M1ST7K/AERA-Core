@@ -1,6 +1,6 @@
-# Current AERA Core architecture — 2026-10-23
+# AERA Core architecture snapshot — 2026-10-23 (historical)
 
-Status: **current runtime/product map with production synchronization evidence**. This document supersedes `CURRENT_ARCHITECTURE_2026-10-11.md` for current engineering decisions; the older file remains a historical snapshot.
+Status: **historical checkpoint from 2026-10-23**, not authoritative for the current production SHA or later migrations. The superseded 2026-10-11 snapshot was removed from `main`; see [`CURRENT_ARCHITECTURE.md`](./CURRENT_ARCHITECTURE.md) and the current Core Obsidian status before making changes.
 
 ## Release identity
 

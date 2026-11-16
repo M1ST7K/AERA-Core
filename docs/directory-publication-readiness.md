@@ -47,7 +47,7 @@ Scope: shared AERA-Core backend remote MCP + OAuth; public AERA-Website separate
 
 **Evidence rule:** repository code, package readiness, production validation, portal draft creation, reviewer acceptance and public publication are different milestones; never conflate them.
 
-## Integrity verification for latest package (code-only)
+## Historical package review (ZIP removed from main)
 
-- ZIP: `distribution/chatgpt/aera-analytics-openai-review-draft-0.1.0.zip`, 16,777 bytes, exactly four entries, no credentials; verified byte-for-byte against GitHub source files in PR #332. The 512×512 PNG is the exact blob `baf50cdb8fe037ba28795c5818e0936506360de7` from AERA-Website `public/icon.png`. Color `#FF805C` is 2.47:1 against white, above OpenAI's 2:1 brand-color listing threshold. No reviewer credential or recording URL is bundled.
+- The prior pre-submission ZIP was validated in PR #332 but **removed from `main` in cleanup PR #553**; no reviewer ZIP is shipped or stored in this repository now. When publication is authorized, regenerate a new archive from `distribution/chatgpt/` and revalidate its contents, origin, OAuth behavior and branding before upload. The Website `public/icon.png` source is the approved icon source, but historic byte checks do not certify a future package.
 - This static integrity verification does not prove ZIP portal upload, OAuth onboarding, production reachability or any human reviewer acceptance. Keep all those gates OPEN.
