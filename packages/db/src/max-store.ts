@@ -112,7 +112,11 @@ export class MemoryMaxStore implements MaxStore {
     if (byMax && byMax.userId !== account.userId) return 'max_already_linked'
     const byUser = [...this.accounts.values()].find((item) => item.userId === account.userId)
     if (byUser && byUser.maxUserId !== account.maxUserId) this.accounts.delete(byUser.maxUserId)
-    this.accounts.set(account.maxUserId, structuredClone(account))
+    this.accounts.set(account.maxUserId, {
+      ...structuredClone(account),
+      dataAlertIntervalMinutes: account.dataAlertIntervalMinutes ?? 10,
+      lastDataAlertAt: account.lastDataAlertAt ?? null,
+    })
     return 'linked'
   }
 
