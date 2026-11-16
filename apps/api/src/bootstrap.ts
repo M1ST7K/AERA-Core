@@ -1122,8 +1122,9 @@ export async function bootstrapProductionApi(
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
+  const notificationStore = new DrizzleNotificationStore(pg.db)
   const notifications = new NotificationCenter(
-    new DrizzleNotificationStore(pg.db),
+    notificationStore,
     config.credentialsKeyBase64,
     now,
   )
@@ -1404,6 +1405,10 @@ export async function bootstrapProductionApi(
           maxStore: prodMaxStore,
           send: (chatId, text) => maxClient.sendText(chatId, text),
           isUserActive: (userId) => auth.isUserActive(userId),
+          shouldNotify: async (userId) => {
+            const settings = await notificationStore.getSettings(userId)
+            return settings.channelMax && settings.dataProblems
+          },
           isFrozen,
           now,
         })
