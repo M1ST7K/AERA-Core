@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
+    "typecheck:auth-quick": "tsc -p tsconfig.auth-quick.json",
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts"
   },
