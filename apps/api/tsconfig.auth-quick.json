@@ -5,6 +5,7 @@
     "src/quick-access.ts",
     "src/passkeys.ts",
     "src/http.ts",
-    "src/quick-access.test.ts"
+    "src/quick-access.test.ts",
+    "src/passkey-ceremony.test.ts"
   ]
 }

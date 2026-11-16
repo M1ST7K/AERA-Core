@@ -111,13 +111,13 @@ import { registerMediaPlanRoutes } from './media-plan'
 import { registerCallScriptRoutes } from './call-script'
 import { registerFollowupRoutes } from './followups'
 import { registerPortfolioRoutes } from './portfolio'
-import { registerCrmActionRoutes } from './crm-actions'
+import { registerCrmActionRoutes, type CrmActionStore } from './crm-actions'
 import { registerCrmImportRoutes } from './crm-import'
 import { registerMoyskladArchiveRoutes } from './moysklad-archive'
 import type { CallRecordingQueue } from './call-analysis'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
 import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
-import type { NativeRecordsStore, ServiceDeskStore } from '@aera/db'
+import type { DrizzleAskMoyskladNativeStore, DrizzleMoyskladReadStore, NativeRecordsStore, ServiceDeskStore } from '@aera/db'
 import { httpErrorFromWork, registerWorkRoutes } from './work-routes'
 import { WorkError } from '@aera/domain'
 
@@ -309,16 +309,16 @@ export type ApiOptions = {
   /** Test seam for catalog preset probes; production uses the hardened HTTP client. */
   restTransport?: RestTransport
   /** Owner-approved encrypted MoySklad archive; absent means every archive route is disabled. */
-  moyskladArchive?: import('@aera/db').DrizzleMoyskladReadStore
+  moyskladArchive?: DrizzleMoyskladReadStore
   /** Native CRM totals for the metric catalog (home widgets, reports, exports). */
   metricCrm?: AskCrmReader
   /** Separate owner consent for first-party reads of encrypted MoySklad native fields. */
-  askMoyskladNative?: import('@aera/db').DrizzleAskMoyskladNativeStore
+  askMoyskladNative?: DrizzleAskMoyskladNativeStore
   /**
    * Core #348 reviewed CRM actions. Absent unless the server enables CRM writes
    * (`AERA_CRM_WRITES_ENABLED`); the routes then answer 503 CRM_ACTIONS_DISABLED.
    */
-  crmActions?: import('./crm-actions').CrmActionStore
+  crmActions?: CrmActionStore
   /** OAuth consent connect (ADR-017); absent when no OAuth application is configured. */
   oauth?: OAuthRuntimeConfig
   /** Help desk tickets and SLA; customer-lifecycle analytics reads ticket counts from it. */

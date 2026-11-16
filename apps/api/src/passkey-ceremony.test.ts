@@ -122,7 +122,7 @@ it('accepts real ES256 passkey registration + passwordless login; rejects replay
         },
         body: JSON.stringify(body),
       })
-      return { status: response.status, data: (await response.json()) as Record<string, any> }
+      return { status: response.status, data: (await response.json()) as { challengeId: string; options: { challenge: string }; user: { id: string }; accessToken: string } }
     }
     const key = authenticator()
     const regOptions = await post('registration/options', {}, true)
