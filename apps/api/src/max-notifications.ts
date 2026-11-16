@@ -13,6 +13,8 @@ export type MaxDataAlertSchedulerOptions = {
   send: (chatId: string, text: string) => Promise<DeliveryResult>
   isUserActive?: (userId: string) => Promise<boolean>
   isFrozen?: (workspaceId: string) => Promise<boolean>
+  /** Existing cabinet controls for MAX as a channel and data problems as a kind. */
+  shouldNotify?: (userId: string) => Promise<boolean>
   now?: () => Date
   intervalMs?: number
   initialDelayMs?: number
@@ -38,6 +40,7 @@ export function startMaxDataAlertScheduler(options: MaxDataAlertSchedulerOptions
           continue
         try {
           if (options.isUserActive && !(await options.isUserActive(account.userId))) continue
+          if (options.shouldNotify && !(await options.shouldNotify(account.userId))) continue
           const membership = (await options.tenantStore.listMemberships(account.userId)).find(
             (item) => item.workspaceId === account.workspaceId && item.status === 'active',
           )
