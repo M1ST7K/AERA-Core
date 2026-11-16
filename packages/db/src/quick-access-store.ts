@@ -18,6 +18,7 @@ export type QuickSessionLock = {
   deviceHash: string
   activeAt: string
   lockedAt: string | null
+  passwordVerifiedAt: string | null
 }
 
 export type PasskeyCredential = {
@@ -46,13 +47,14 @@ export type PasskeyChallenge = {
 /** All mutations affecting rate limits, replay and lock state are atomic in production. */
 export interface QuickAccessStore {
   device(userId: string, deviceHash: string): Promise<QuickDevice | undefined>
-  saveDevice(userId: string, deviceHash: string, pinHash: string, at: string): Promise<void>
+  saveDevice(userId: string, deviceHash: string, pinHash: string, at: string, allowReset: boolean): Promise<boolean>
   claimPinAttempt(userId: string, deviceHash: string, at: string): Promise<QuickDevice | undefined>
   clearPinAttempts(userId: string, deviceHash: string, at: string): Promise<void>
   revokeDevice(userId: string, deviceHash: string, at: string): Promise<boolean>
   session(sessionId: string): Promise<QuickSessionLock | undefined>
   touchSession(sessionId: string, userId: string, deviceHash: string, at: string): Promise<boolean>
   unlockSession(sessionId: string, userId: string, deviceHash: string, at: string): Promise<void>
+  recordPasswordLogin(sessionId: string, userId: string, deviceHash: string, at: string): Promise<void>
   lockSession(sessionId: string, userId: string, deviceHash: string, at: string): Promise<void>
   passkeys(userId: string): Promise<PasskeyCredential[]>
   passkey(id: string): Promise<PasskeyCredential | undefined>
@@ -71,7 +73,7 @@ function deviceFromRow(row: typeof quickAccessDevices.$inferSelect): QuickDevice
 }
 
 function lockFromRow(row: typeof quickAccessSessionLocks.$inferSelect): QuickSessionLock {
-  return { ...row, activeAt: iso(row.activeAt), lockedAt: optionalIso(row.lockedAt) }
+  return { ...row, activeAt: iso(row.activeAt), lockedAt: optionalIso(row.lockedAt), passwordVerifiedAt: optionalIso(row.passwordVerifiedAt) }
 }
 
 function passkeyFromRow(row: typeof userPasskeys.$inferSelect): PasskeyCredential {
@@ -98,13 +100,18 @@ export class DrizzleQuickAccessStore implements QuickAccessStore {
     return row ? deviceFromRow(row) : undefined
   }
 
-  async saveDevice(userId: string, deviceHash: string, pinHash: string, at: string): Promise<void> {
-    await this.db.insert(quickAccessDevices)
+  async saveDevice(userId: string, deviceHash: string, pinHash: string, at: string, allowReset: boolean): Promise<boolean> {
+    const insertion = this.db.insert(quickAccessDevices)
       .values({ userId, deviceHash, pinHash, failedAttempts: 0, createdAt: at, updatedAt: at, revokedAt: null })
-      .onConflictDoUpdate({
-        target: [quickAccessDevices.userId, quickAccessDevices.deviceHash],
-        set: { pinHash, failedAttempts: 0, revokedAt: null, updatedAt: at },
-      })
+    // First enrollment is create-only. A bearer session can never overwrite an existing
+    // PIN or reset five failures unless this very session passed full password + TOTP.
+    const rows = allowReset
+      ? await insertion.onConflictDoUpdate({
+          target: [quickAccessDevices.userId, quickAccessDevices.deviceHash],
+          set: { pinHash, failedAttempts: 0, revokedAt: null, updatedAt: at },
+        }).returning({ deviceHash: quickAccessDevices.deviceHash })
+      : await insertion.onConflictDoNothing().returning({ deviceHash: quickAccessDevices.deviceHash })
+    return rows.length === 1
   }
 
   /** Claim a guess BEFORE running scrypt; a database CAS caps guesses across all API replicas. */
@@ -152,6 +159,18 @@ export class DrizzleQuickAccessStore implements QuickAccessStore {
           and ${quickAccessSessionLocks.lockedAt} is null`,
       }).returning({ sessionId: quickAccessSessionLocks.sessionId })
     return rows.length === 1
+  }
+
+  /** Durable evidence only the completed password (+ enabled TOTP) login path sets. */
+  async recordPasswordLogin(sessionId: string, userId: string, deviceHash: string, at: string) {
+    const rows = await this.db.insert(quickAccessSessionLocks)
+      .values({ sessionId, userId, deviceHash, activeAt: at, lockedAt: null, passwordVerifiedAt: at })
+      .onConflictDoUpdate({
+        target: quickAccessSessionLocks.sessionId,
+        set: { activeAt: at, lockedAt: null, passwordVerifiedAt: at },
+        setWhere: sql`${quickAccessSessionLocks.userId} = ${userId} and ${quickAccessSessionLocks.deviceHash} = ${deviceHash}`,
+      }).returning({ sessionId: quickAccessSessionLocks.sessionId })
+    if (rows.length !== 1) throw new Error('QUICK_SESSION_BINDING_MISMATCH')
   }
 
   /** Only called after verifying the PIN or WebAuthn signature, never on idle heartbeats. */
