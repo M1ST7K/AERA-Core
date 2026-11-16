@@ -61,6 +61,7 @@ export class QuickAccessService {
   async onPasswordLogin(userId: string, sessionId: string, at: string): Promise<void> {
     const session = await this.authSession?.(sessionId)
     if (session?.client !== 'website' || !session.deviceId?.startsWith('qad_')) return
+    await this.store.recordPasswordLogin(session.id, userId, session.deviceId, at)
     const device = await this.store.device(userId, session.deviceId)
     if (device && !device.revokedAt) await this.store.clearPinAttempts(userId, session.deviceId, at)
   }
@@ -117,9 +118,18 @@ export class QuickAccessService {
     // A stolen long-lived refresh token cannot silently re-enroll a device.
     if (this.elapsed(session.createdAt, this.now().toISOString()) > RECENT_AUTH_MS)
       throw new HttpError(403, 'FRESH_LOGIN_REQUIRED', 'errors.forbidden')
-    const hash = await hashPassword(this.pinSecret(session.userId, deviceHash, pin))
+    const device = await this.store.device(session.userId, deviceHash)
+    const proof = await this.store.session(session.id)
     const at = this.now().toISOString()
-    await this.store.saveDevice(session.userId, deviceHash, hash, at)
+    // Password reauthentication is recorded in the database for this exact session. A recent
+    // passkey or refresh-issued bearer may create the *first* PIN, but cannot rotate one.
+    const passwordVerified = Boolean(proof?.passwordVerifiedAt &&
+      this.elapsed(proof.passwordVerifiedAt, at) <= RECENT_AUTH_MS)
+    if (device && !passwordVerified)
+      throw new HttpError(403, 'FRESH_PASSWORD_REQUIRED', 'errors.forbidden')
+    const hash = await hashPassword(this.pinSecret(session.userId, deviceHash, pin))
+    if (!await this.store.saveDevice(session.userId, deviceHash, hash, at, passwordVerified))
+      throw new HttpError(409, 'PIN_ALREADY_ENROLLED', 'errors.invalidBody')
     await this.store.unlockSession(session.id, session.userId, deviceHash, at)
   }
 
