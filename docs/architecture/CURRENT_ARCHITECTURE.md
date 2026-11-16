@@ -1,5 +1,5 @@
 # Current AERA Core architecture
 
-Canonical current architecture map: [`CURRENT_ARCHITECTURE_2026-10-23.md`](./CURRENT_ARCHITECTURE_2026-10-23.md).
+Canonical architecture and currently supported boundaries: [CURRENT_ARCHITECTURE_2026-10-23.md](./CURRENT_ARCHITECTURE_2026-10-23.md).
 
-The dated `CURRENT_ARCHITECTURE_2026-10-11.md` file is retained only as a historical runtime snapshot and must not be used as the current product/release map.
+Historical snapshots and presentation screenshots were removed from the working tree as non-runtime artifacts; they remain recoverable from Git history. For production details use [production-deploy.md](../runbooks/production-deploy.md) and the runtime configuration.

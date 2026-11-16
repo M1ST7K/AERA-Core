@@ -11,9 +11,8 @@ const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root })
   .toString('utf8')
   .split('\0')
   .filter((file) => file && existsSync(join(root, file)))
-// Approved public review assets only. All other key/archive/certificate artifacts stay banned.
+// Approved public trust root only. Other key/archive/certificate artifacts stay banned.
 const approvedPublicArtifacts = new Map([
-  ['distribution/chatgpt/aera-analytics-openai-review-draft-0.1.0.zip', '87e0de4fd23b48fd4388855c5c27c5d8c7c390ff74470f085b8c422533eb9a4e'],
   ['infra/certs/russian_trusted_root_ca.pem', 'aa800ef345422d6158c6fafe1c06c429dbda21c3df4bb1ccb45a920ec1111399'],
 ])
 const packages = new Map()
@@ -112,10 +111,7 @@ test('tracked source remains within size and artifact budgets', () => {
   }
   assert.ok(total < 100 * 1024 * 1024, `tracked source is ${(total / 1048576).toFixed(1)} MiB`)
   const screenshots = tracked.filter((file) => /^docs\/ui-screenshots\/.*\.png$/.test(file))
-  assert.ok(
-    screenshots.length >= 5 && screenshots.length <= 15,
-    `${screenshots.length} canonical screenshots`,
-  )
+  assert.equal(screenshots.length, 0, 'UI screenshots must not be committed to Core; keep them outside main')
   console.info(
     `repository: ${tracked.length} tracked files, ${(total / 1048576).toFixed(2)} MiB, ${screenshots.length} screenshots`,
   )
