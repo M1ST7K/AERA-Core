@@ -265,6 +265,7 @@ export class MemoryTelegramStore implements TelegramStore {
     const previous = this.accounts.get(input.telegramUserId)
     const value: TelegramAccount = {
       ...input,
+      dataAlertIntervalMinutes: input.dataAlertIntervalMinutes ?? previous?.dataAlertIntervalMinutes ?? 10,
       linkedAt: previous?.linkedAt ?? input.linkedAt ?? input.lastSeenAt,
     }
     this.accounts.set(input.telegramUserId, value)
@@ -283,6 +284,7 @@ export class MemoryTelegramStore implements TelegramStore {
     // the uniqueness behavior of the production store.
     this.accounts.set(input.telegramUserId, {
       ...input,
+      dataAlertIntervalMinutes: input.dataAlertIntervalMinutes ?? 10,
       linkedAt: input.linkedAt ?? input.lastSeenAt,
     })
     return 'new' as const
