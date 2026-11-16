@@ -108,6 +108,7 @@ import {
 } from '@aera/integration-runtime'
 import { createApp } from './app'
 import { QuickAccessService, registerQuickAccessPinRoutes } from './quick-access'
+import { registerPasskeyRoutes } from './passkeys'
 import {
   AUTOMATION_SCHEDULER_ACTOR,
   registerAutomationRoutes,
@@ -1132,6 +1133,9 @@ export async function bootstrapProductionApi(
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerQuickAccessPinRoutes(app, { auth, quick })
+  registerPasskeyRoutes(app, { auth, quick, store: quick.store, now,
+    ...(loginAlerts ? { onLogin: event => { void loginAlerts.notify(event) } } : {}),
+  })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
   const notificationStore = new DrizzleNotificationStore(pg.db)
   const notifications = new NotificationCenter(
