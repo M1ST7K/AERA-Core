@@ -213,6 +213,7 @@ export function registerInboxRoutes(
       unreadCount: conversation.unreadCount,
       lastMessageAt: conversation.lastMessageAt,
       lastInboundAt: conversation.lastInboundAt ?? null,
+      needsHumanReply: conversation.needsHumanReply === true,
       lastMessagePreview: conversation.lastMessagePreview,
       lastDirection: conversation.lastDirection,
     }
@@ -360,6 +361,7 @@ export function registerInboxRoutes(
         ...(author.userId
           ? {
               unreadCount: 0,
+              needsHumanReply: false,
               ...(conversation.assigneeUserId ? {} : { assigneeUserId: author.userId }),
             }
           : {}),
@@ -435,6 +437,7 @@ export function registerInboxRoutes(
         unreadCount: 0,
         lastMessageAt: item.sentAt,
         lastInboundAt: item.echo ? null : item.sentAt,
+        needsHumanReply: !item.echo,
         lastMessagePreview: '',
         lastDirection: item.echo ? 'out' : 'in',
         createdAt: at,
@@ -472,6 +475,10 @@ export function registerInboxRoutes(
         ...(!item.echo ? { status: 'open' as const } : {}),
         ...(!item.echo && (!conversation.lastInboundAt || item.sentAt > conversation.lastInboundAt)
           ? { lastInboundAt: item.sentAt }
+          : {}),
+        // A delayed old webhook must not reopen a request already answered by a human.
+        ...(!item.echo && (newest || conversation.needsHumanReply === true)
+          ? { needsHumanReply: true }
           : {}),
         ...(item.echo && newest ? { deliveryFailed: false } : {}),
         ...(!conversation.phone && item.phone ? { phone: item.phone } : {}),
@@ -1007,6 +1014,7 @@ export function registerInboxRoutes(
       lastDirection: 'in' | 'out'
       lastMessageAt: string
       lastInboundAt?: string | null
+      needsHumanReply?: boolean
       readOnly?: boolean
     }) =>
       inboxAttention(item, {
