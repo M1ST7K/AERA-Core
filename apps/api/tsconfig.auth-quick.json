@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "src/quick-device.ts",
+    "src/quick-access.ts",
+    "src/passkeys.ts",
+    "src/http.ts",
+    "src/quick-access.test.ts"
+  ]
+}
