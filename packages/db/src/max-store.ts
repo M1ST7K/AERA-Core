@@ -134,7 +134,12 @@ export class MemoryMaxStore implements MaxStore {
 
   async setDataAlertInterval(maxUserId: string, minutes: number, at: string): Promise<void> {
     const account = this.accounts.get(maxUserId)
-    if (account) this.accounts.set(maxUserId, { ...account, dataAlertIntervalMinutes: minutes, lastSeenAt: at })
+    if (account)
+      this.accounts.set(maxUserId, {
+        ...account,
+        dataAlertIntervalMinutes: minutes,
+        lastSeenAt: at,
+      })
   }
 
   async updateDeliveryState(
