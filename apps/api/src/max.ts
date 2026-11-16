@@ -278,8 +278,12 @@ export function registerMaxRoutes(app: ApiApp, deps: MaxRouteDeps): void {
           await reply(
             chatId,
             locale === 'en'
-              ? 'Choose a value from: ' + DATA_ALERT_INTERVAL_MINUTES.join(', ') + ' minutes. Example: /alerts 60'
-              : 'Выберите интервал: ' + DATA_ALERT_INTERVAL_MINUTES.join(', ') + ' минут. Пример: /alerts 60',
+              ? 'Choose a value from: ' +
+                DATA_ALERT_INTERVAL_MINUTES.join(', ') +
+                ' minutes. Example: /alerts 60'
+              : 'Выберите интервал: ' +
+                DATA_ALERT_INTERVAL_MINUTES.join(', ') +
+                ' минут. Пример: /alerts 60',
           )
           return
         }
