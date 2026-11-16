@@ -1,4 +1,4 @@
-import { boolean, index, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { boolean, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 import { users, workspaces } from './schema'
 
 const tstz = (name: string) => timestamp(name, { withTimezone: true, mode: 'string' })
@@ -24,6 +24,8 @@ export const maxAccounts = pgTable(
     notificationsEnabled: boolean('notifications_enabled').notNull().default(true),
     digestEnabled: boolean('digest_enabled').notNull().default(true),
     criticalAlertsEnabled: boolean('critical_alerts_enabled').notNull().default(true),
+    dataAlertIntervalMinutes: integer('data_alert_interval_minutes').notNull().default(10),
+    lastDataAlertAt: tstz('last_data_alert_at'),
     lastAlertFingerprint: text('last_alert_fingerprint'),
     lastDigestDate: text('last_digest_date'),
     linkedAt: tstz('linked_at').notNull(),
