@@ -10,6 +10,7 @@ CREATE TABLE "quick_access_devices" (
   CONSTRAINT "quick_access_devices_pkey" PRIMARY KEY ("user_id","device_hash"),
   CONSTRAINT "quick_access_failed_attempts_range" CHECK ("failed_attempts" >= 0 AND "failed_attempts" <= 5)
 );
+--> statement-breakpoint
 CREATE TABLE "quick_access_session_locks" (
   "session_id" text PRIMARY KEY REFERENCES "auth_sessions"("id") ON DELETE CASCADE,
   "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
@@ -17,6 +18,7 @@ CREATE TABLE "quick_access_session_locks" (
   "active_at" timestamptz NOT NULL,
   "locked_at" timestamptz
 );
+--> statement-breakpoint
 CREATE TABLE "user_passkeys" (
   "id" text PRIMARY KEY,
   "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
@@ -28,7 +30,9 @@ CREATE TABLE "user_passkeys" (
   "last_used_at" timestamptz,
   "revoked_at" timestamptz
 );
+--> statement-breakpoint
 CREATE INDEX "user_passkeys_user_idx" ON "user_passkeys" ("user_id");
+--> statement-breakpoint
 CREATE TABLE "passkey_challenges" (
   "id" text PRIMARY KEY,
   "challenge" text NOT NULL,
@@ -39,4 +43,5 @@ CREATE TABLE "passkey_challenges" (
   "expires_at" timestamptz NOT NULL,
   "consumed_at" timestamptz
 );
+--> statement-breakpoint
 CREATE INDEX "passkey_challenges_expiry_idx" ON "passkey_challenges" ("expires_at");
