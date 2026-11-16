@@ -334,7 +334,11 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
                 lang,
               )
               await remember(dataKeys)
-              await setState(account.telegramUserId, { lastDataAlertAt: at.toISOString() }, at.toISOString())
+              await setState(
+                account.telegramUserId,
+                { lastDataAlertAt: at.toISOString() },
+                at.toISOString(),
+              )
             } else if (dataKeys.length === 0 && state.lastDataAlertAt) {
               // Resolution resets the clock; a later independent problem can alert immediately.
               await setState(account.telegramUserId, { lastDataAlertAt: null }, at.toISOString())
