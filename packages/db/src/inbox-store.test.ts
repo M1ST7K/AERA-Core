@@ -107,6 +107,14 @@ async function contract(store: InboxStore) {
     (await store.listConversations('ws_inbox', { assigneeUserId: null, limit: 10 })).length,
   ).toBe(1)
   expect(await store.getConversation('ws_other', first.id)).toBeNull()
+  expect(await store.getConversationView('ws_inbox', first.id)).toBeNull()
+  await store.setConversationView('ws_inbox', first.id, { displayName: 'Маша' }, at)
+  await store.setConversationView('ws_inbox', first.id, { hiddenAt: at }, at)
+  expect(await store.getConversationView('ws_inbox', first.id)).toEqual({ conversationId: first.id, displayName: 'Маша', hiddenAt: at })
+  expect(await store.getConversationView('ws_other', first.id)).toBeNull()
+  expect(await store.listConversationViews('ws_other')).toEqual([])
+  await store.setConversationView('ws_inbox', first.id, { hiddenAt: null }, at)
+  expect((await store.getConversationView('ws_inbox', first.id))?.displayName).toBe('Маша')
   const messages = await store.listMessages('ws_inbox', first.id, { limit: 10 })
   expect(messages.map((m) => m.id)).toEqual(['inm_1', 'inm_2'])
   // ISO in, ISO out: callers compare these strings with other ISO times.

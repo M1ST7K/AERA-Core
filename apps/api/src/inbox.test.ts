@@ -289,6 +289,29 @@ describe('shared inbox', () => {
     expect((await call('GET', '/inbox/conversations')).body.conversations).toHaveLength(0)
   })
 
+  it('aliases and hides a customer chat without deleting provider history, then restores it', async () => {
+    const channel = await connect()
+    await deliver(channel.id, telegramUpdate(1, 'Hello'))
+    const [item] = (await call('GET', '/inbox/conversations')).body.conversations as Json[]
+    expect(item).toBeTruthy()
+    const renamed = await call('PATCH', `/inbox/conversations/${item.id}`, { displayName: 'Мария' })
+    expect(renamed.status).toBe(200)
+    expect(renamed.body.conversation.title).toBe('Мария')
+    expect((await call('GET', '/inbox/conversations')).body.conversations[0].title).toBe('Мария')
+    const rejected = await call('PATCH', `/inbox/conversations/${item.id}`, { displayName: '   ' })
+    expect(rejected.status).toBe(400)
+    const removed = await call('DELETE', `/inbox/conversations/${item.id}`)
+    expect(removed.status).toBe(200)
+    expect((await call('GET', '/inbox/conversations')).body.conversations).toHaveLength(0)
+    expect((await call('GET', '/inbox/conversations?visibility=hidden')).body.conversations[0].title).toBe('Мария')
+    const thread = await call('GET', `/inbox/conversations/${item.id}`)
+    expect(thread.body.messages).toHaveLength(1)
+    expect(thread.body.conversation.title).toBe('Мария')
+    const restored = await call('PATCH', `/inbox/conversations/${item.id}`, { hidden: false })
+    expect(restored.status).toBe(200)
+    expect((await call('GET', '/inbox/conversations')).body.conversations).toHaveLength(1)
+  })
+
   it('needs a public address to connect', async () => {
     ctx = await bootstrapDemoApi({ inbox: { adapters: { telegram_bot: fake } } })
     const session = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })

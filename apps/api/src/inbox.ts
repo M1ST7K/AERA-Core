@@ -894,6 +894,23 @@ export function registerInboxRoutes(
     return c.json({ ok: true })
   })
 
+  // Chat presentation is scoped to this tenant and never overwrites provider data.
+  const isHidden = (item: { lastMessageAt: string }, view: { hiddenAt: string | null } | undefined | null) =>
+    Boolean(view?.hiddenAt && Date.parse(view.hiddenAt) >= Date.parse(item.lastMessageAt))
+  const withView = <T extends { title: string }>(item: T, view: { displayName: string | null } | null | undefined): T =>
+    view?.displayName ? { ...item, title: view.displayName } : item
+  const confirmedConversation = async (workspaceId: string, id: string) => {
+    if (id.startsWith('wlchat_') && deps.wazzupLabel) {
+      const snapshot = await deps.wazzupLabel.read(workspaceId)
+      const chat = snapshot.conversations.find((item) => item.id === id)
+      if (!chat) throw notFound()
+      return { virtual: true as const, chat }
+    }
+    const conversation = await deps.inbox.getConversation(workspaceId, id)
+    if (!conversation) throw notFound()
+    return { virtual: false as const, chat: conversation }
+  }
+
   // --- Conversations ------------------------------------------------------------------------
 
   app.get(`${base}/conversations`, async (c) => {
@@ -901,10 +918,12 @@ export function registerInboxRoutes(
     const param = (key: string) => c.req.query(key)?.trim() || undefined
     const status = param('status')
     const assignee = param('assignee')
+    const visibility = param('visibility') ?? 'active'
     const rawLimit = param('limit')
     const limit = rawLimit === undefined ? 50 : Number(rawLimit)
     const problems: Record<string, string> = {}
     if (status && status !== 'open' && status !== 'closed') problems['status'] = 'INVALID'
+    if (visibility !== 'active' && visibility !== 'hidden') problems['visibility'] = 'INVALID'
     if (assignee && assignee !== 'me' && assignee !== 'none') problems['assignee'] = 'INVALID'
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) problems['limit'] = 'INVALID'
     if (Object.keys(problems).length) throw invalid(problems)
@@ -923,12 +942,14 @@ export function registerInboxRoutes(
           ? { assigneeUserId: null }
           : {}),
     }
-    const [conversations, channels, unread, label] = await Promise.all([
+    const [conversations, channels, unread, label, views] = await Promise.all([
       deps.inbox.listConversations(workspaceId, query),
       channelMap(workspaceId),
       deps.inbox.countUnread(workspaceId),
       deps.wazzupLabel?.read(workspaceId),
+      deps.inbox.listConversationViews(workspaceId),
     ])
+    const presentation = new Map(views.map((view) => [view.conversationId, view]))
     // Event-driven Wazzup Label is a separate OAuth product from API-key
     // Wazzup inbox. Present decrypted tenant messages without copying their
     // plaintext to the legacy inbox database or permitting legacy send.
@@ -941,7 +962,10 @@ export function registerInboxRoutes(
     const rows = [
       ...conversations.map((item) => conversationDto(item, channels)),
       ...virtual,
-    ].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt)).slice(0, limit)
+    ].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
+      .filter((item) => isHidden(item, presentation.get(item.id)) === (visibility === 'hidden'))
+      .slice(0, limit)
+      .map((item) => withView(item, presentation.get(item.id)))
     return c.json({
       conversations: rows,
       unread,
@@ -970,7 +994,7 @@ export function registerInboxRoutes(
       const canReply = Boolean(recipient && deps.labelMessaging &&
         await deps.labelMessaging.canSend(workspaceId, recipient))
       return c.json({
-        conversation: { ...chat, readOnly: !canReply },
+        conversation: withView({ ...chat, readOnly: !canReply }, await deps.inbox.getConversationView(workspaceId, chat.id)),
         messages: all.filter((item) => !before || item.sentAt < before).slice(-100),
       })
     }
@@ -980,7 +1004,7 @@ export function registerInboxRoutes(
       ...(before ? { before } : {}),
     })
     return c.json({
-      conversation: conversationDto(conversation, await channelMap(workspaceId)),
+      conversation: withView(conversationDto(conversation, await channelMap(workspaceId)), await deps.inbox.getConversationView(workspaceId, conversation.id)),
       messages: messages.map(messageDto),
     })
   })
@@ -1001,13 +1025,31 @@ export function registerInboxRoutes(
 
   app.patch(`${base}/conversations/:conversationId`, async (c) => {
     const { workspaceId, repo } = await access(c, 'crm.write')
-    if (c.req.param('conversationId').startsWith('wlchat_') && deps.wazzupLabel) {
-      const snapshot = await deps.wazzupLabel.read(workspaceId)
-      if (!snapshot.messages.has(c.req.param('conversationId'))) throw notFound()
-      throw new HttpError(409, 'INBOX_LABEL_READ_ONLY', 'errors.conflict')
-    }
-    const conversation = await loadConversation(workspaceId, c.req.param('conversationId'))
+    const id = c.req.param('conversationId')
     const body = await jsonObject(c)
+    const known = new Set(['status', 'assigneeUserId', 'contactId', 'dealId', 'displayName', 'hidden'])
+    if (Object.keys(body).some((key) => !known.has(key)) || !Object.keys(body).length)
+      throw invalid({ conversation: 'INVALID_FIELDS' })
+    const presentationPatch: { displayName?: string | null; hiddenAt?: string | null } = {}
+    if ('displayName' in body) {
+      const value = body['displayName']
+      if (value !== null && (typeof value !== 'string' || value.trim().length < 1 || value.trim().length > 100 || /[\\x00-\\x1f\\x7f]/.test(value)))
+        throw invalid({ displayName: 'INVALID' })
+      presentationPatch.displayName = value === null ? null : (value as string).trim()
+    }
+    if ('hidden' in body) {
+      if (typeof body['hidden'] !== 'boolean') throw invalid({ hidden: 'INVALID' })
+      presentationPatch.hiddenAt = body['hidden'] ? now().toISOString() : null
+    }
+    const match = await confirmedConversation(workspaceId, id)
+    if (match.virtual) {
+      if (Object.keys(body).some((key) => key !== 'displayName' && key !== 'hidden'))
+        throw new HttpError(409, 'INBOX_LABEL_READ_ONLY', 'errors.conflict')
+      await deps.inbox.setConversationView(workspaceId, id, presentationPatch, now().toISOString())
+      deps.live?.publish(workspaceId, { type: 'inbox', conversationId: id })
+      return c.json({ conversation: withView(match.chat, await deps.inbox.getConversationView(workspaceId, id)) })
+    }
+    const conversation = match.chat
     const patch: Partial<
       Pick<InboxConversation, 'status' | 'assigneeUserId' | 'contactId' | 'dealId'>
     > = {}
@@ -1045,11 +1087,27 @@ export function registerInboxRoutes(
     }
     await deps.inbox.updateConversation(workspaceId, conversation.id, {
       ...patch,
+      ...(body['hidden'] === true ? { unreadCount: 0 } : {}),
       updatedAt: now().toISOString(),
     })
+    if (Object.keys(presentationPatch).length)
+      await deps.inbox.setConversationView(workspaceId, id, presentationPatch, now().toISOString())
+    deps.live?.publish(workspaceId, { type: 'inbox', conversationId: id })
     return c.json({
-      conversation: conversationDto({ ...conversation, ...patch }, await channelMap(workspaceId)),
+      conversation: withView(conversationDto({ ...conversation, ...patch }, await channelMap(workspaceId)), await deps.inbox.getConversationView(workspaceId, id)),
     })
+  })
+
+  // Delete means remove from the Inbox list, not erase immutable provider history.
+  // The manager can restore it from visibility=hidden. New inbound data resurfaces the chat.
+  app.delete(`${base}/conversations/:conversationId`, async (c) => {
+    const { workspaceId } = await access(c, 'crm.write')
+    const id = c.req.param('conversationId')
+    const found = await confirmedConversation(workspaceId, id)
+    await deps.inbox.setConversationView(workspaceId, id, { hiddenAt: now().toISOString() }, now().toISOString())
+    if (!found.virtual) await deps.inbox.updateConversation(workspaceId, id, { unreadCount: 0 })
+    deps.live?.publish(workspaceId, { type: 'inbox', conversationId: id })
+    return c.json({ ok: true, hidden: true })
   })
 
   app.post(`${base}/conversations/:conversationId/messages`, async (c) => {
