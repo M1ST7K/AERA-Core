@@ -209,6 +209,9 @@ export const AUTH_ERROR_CODES = [
   'ACCOUNT_DISABLED',
   'TWO_FACTOR_REQUIRED',
   'INVALID_TWO_FACTOR_CODE',
+  'PIN_SETUP_REQUIRED',
+  'PIN_LOCKED',
+  'PIN_REAUTH_REQUIRED',
 ] as const
 export type AuthErrorCode = (typeof AUTH_ERROR_CODES)[number]
 

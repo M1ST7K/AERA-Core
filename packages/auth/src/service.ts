@@ -143,6 +143,11 @@ export type AuthServiceOptions = {
   registrationOpen: boolean
   /** Authenticator-app codes for accounts that turned two-factor sign-in on. */
   secondFactor?: SecondFactor
+  /** Optional website-only guard; must fail closed when enabled in production. */
+  quickAccessGuard?: {
+    assert(session: StoredSession, at: string): Promise<void>
+    onPasswordLogin?(userId: string, sessionId: string, at: string): Promise<void>
+  }
 }
 
 export type IssuedSession = {
@@ -320,7 +325,9 @@ export class AuthService {
       if (!(await this.options.secondFactor.verify(user.id, input.code)))
         throw new AuthError('INVALID_TWO_FACTOR_CODE')
     }
-    return { user, session: await this.issueSession(user.id, context) }
+    const session = await this.issueSession(user.id, context)
+    await this.options.quickAccessGuard?.onPasswordLogin?.(user.id, session.sessionId, this.now().toISOString())
+    return { user, session }
   }
 
   async issueSession(userId: string, context: string | AuthSessionContext): Promise<IssuedSession> {
@@ -415,7 +422,7 @@ export class AuthService {
     return Boolean(user && !user.disabledAt)
   }
 
-  async resolveAccess(accessToken: string | undefined): Promise<ResolvedAccess> {
+  async resolveAccess(accessToken: string | undefined, options: { allowQuickAccessLocked?: boolean } = {}): Promise<ResolvedAccess> {
     if (!accessToken) throw new AuthError('UNAUTHENTICATED')
     const session = await this.store.findSessionByAccessHash(hashToken(accessToken))
     if (!session) throw new AuthError('UNAUTHENTICATED')
@@ -426,6 +433,7 @@ export class AuthService {
     if (session.revokedAt) throw new AuthError('SESSION_REVOKED')
     if (session.refreshExpiresAt <= at) throw new AuthError('SESSION_EXPIRED')
     if (session.accessExpiresAt <= at) throw new AuthError('ACCESS_TOKEN_EXPIRED')
+    if (!options.allowQuickAccessLocked) await this.options.quickAccessGuard?.assert(session, at)
     return { userId: session.userId, sessionId: session.id }
   }
 

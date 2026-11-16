@@ -4,7 +4,7 @@ import type { Context } from 'hono'
 
 export type Env = { Variables: { requestId: string; userId: string } }
 
-export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 429 | 500 | 502 | 503
+export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 410 | 413 |422 | 423 | 429 | 500 | 502 | 503
 
 export class HttpError extends Error {
   constructor(
@@ -41,6 +41,9 @@ const AUTH_STATUS: Record<AuthErrorCode, HttpStatus> = {
   ACCOUNT_DISABLED: 401,
   TWO_FACTOR_REQUIRED: 401,
   INVALID_TWO_FACTOR_CODE: 401,
+  PIN_SETUP_REQUIRED: 423,
+  PIN_LOCKED: 423,
+  PIN_REAUTH_REQUIRED: 423,
 }
 
 export function httpErrorFromAuth(error: AuthError): HttpError {
