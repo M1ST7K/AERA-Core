@@ -64,6 +64,18 @@ describe('trusted device quick access, persisted Postgres semantics', () => {
     })
   })
 
+  it('rejects a stolen website bearer when the HttpOnly trusted-device cookie is missing or forged', async () => {
+    await expect(quick.requireRequestProof(auth, header(), undefined, '/v1/me', 'GET'))
+      .rejects.toMatchObject({ code: 'TRUSTED_DEVICE_REQUIRED' })
+    await expect(quick.requireRequestProof(auth, header(), OTHER_PROOF, '/v1/me', 'GET'))
+      .rejects.toMatchObject({ code: 'TRUSTED_DEVICE_REQUIRED' })
+    await expect(quick.requireRequestProof(auth, header(), PROOF, '/v1/me', 'GET'))
+      .resolves.toBeUndefined()
+    // Logout must remain possible when the original browser secret is lost.
+    await expect(quick.requireRequestProof(auth, header(), undefined, '/v1/auth/logout', 'POST'))
+      .resolves.toBeUndefined()
+  })
+
   it('requires full login to enroll and never stores raw or unpeppered PIN', async () => {
     await expect(quick.enroll(auth, header(), OTHER_PROOF, '5829')).rejects.toMatchObject({
       code: 'TRUSTED_DEVICE_REQUIRED',
