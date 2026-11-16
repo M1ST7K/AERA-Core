@@ -1028,6 +1028,11 @@ export function registerInboxRoutes(
     const { workspaceId, repo } = await access(c, 'crm.write')
     const id = c.req.param('conversationId')
     const body = await jsonObject(c)
+    const match = await confirmedConversation(workspaceId, id)
+    // Preserve the legacy 409 for unsupported Wazzup Label mutations.
+    // Presentation-only fields are the explicitly allowed exception.
+    if (match.virtual && Object.keys(body).some((key) => key !== 'displayName' && key !== 'hidden'))
+      throw new HttpError(409, 'INBOX_LABEL_READ_ONLY', 'errors.conflict')
     const known = new Set(['status', 'assigneeUserId', 'contactId', 'dealId', 'displayName', 'hidden'])
     if (Object.keys(body).some((key) => !known.has(key)) || !Object.keys(body).length)
       throw invalid({ conversation: 'INVALID_FIELDS' })
@@ -1042,10 +1047,7 @@ export function registerInboxRoutes(
       if (typeof body['hidden'] !== 'boolean') throw invalid({ hidden: 'INVALID' })
       presentationPatch.hiddenAt = body['hidden'] ? now().toISOString() : null
     }
-    const match = await confirmedConversation(workspaceId, id)
     if (match.virtual) {
-      if (Object.keys(body).some((key) => key !== 'displayName' && key !== 'hidden'))
-        throw new HttpError(409, 'INBOX_LABEL_READ_ONLY', 'errors.conflict')
       await deps.inbox.setConversationView(workspaceId, id, presentationPatch, now().toISOString())
       deps.live?.publish(workspaceId, { type: 'inbox', conversationId: id })
       return c.json({ conversation: withView(match.chat, await deps.inbox.getConversationView(workspaceId, id)) })
