@@ -12,6 +12,7 @@ export type TelegramPreferences = {
   notificationsEnabled: boolean
   digestEnabled: boolean
   criticalAlertsEnabled: boolean
+  dataAlertIntervalMinutes?: number
   language: TelegramLanguage
 }
 
@@ -133,6 +134,7 @@ export class DrizzleTelegramStore implements TelegramStore {
           notificationsEnabled: input.notificationsEnabled,
           digestEnabled: input.digestEnabled,
           criticalAlertsEnabled: input.criticalAlertsEnabled,
+          ...(input.dataAlertIntervalMinutes !== undefined ? { dataAlertIntervalMinutes: input.dataAlertIntervalMinutes } : {}),
           language: input.language,
           isPlatformAdmin: input.isPlatformAdmin,
         },
