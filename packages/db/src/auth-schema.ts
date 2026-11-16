@@ -152,6 +152,7 @@ export const quickAccessSessionLocks = pgTable('quick_access_session_locks', {
   deviceHash: text('device_hash').notNull(),
   activeAt: tstz('active_at').notNull(),
   lockedAt: tstz('locked_at'),
+  passwordVerifiedAt: tstz('password_verified_at'),
 })
 
 /** Registered WebAuthn public keys. No biometric material or private keys are stored. */
