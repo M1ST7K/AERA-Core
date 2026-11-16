@@ -58,7 +58,7 @@ prepare_runtime_env() {
   local flag_keys=(AERA_CRM_WRITES_ENABLED AERA_MOYSKLAD_ARCHIVE_ENABLED AERA_MOYSKLAD_ARCHIVE_AUTOSYNC_ENABLED AERA_ASK_VOICE_STT_ENABLED)
   local ai_spend_keys=(AI_PRICE_LLM_INPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_LLM_OUTPUT_PER_1K_TOKENS_KOPECKS AI_PRICE_STT_PER_MINUTE_KOPECKS AERA_OPERATOR_USER_IDS)
   local oauth_keys=() oauth_names=() prefix suffix present woocommerce_count=0 mcp_oauth_count=0 wazzup_label_count=0
-  local key count cloudru_count model_count payment_count=0 max_count=0 ai_spend_count=0 vendor_count=0
+  local key count cloudru_count model_count payment_count=0 max_count=0 ai_spend_count=0 vendor_count=0 quick_access_count=0
 
   for key in "${shared_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" == "1" ]] || fail "runtime env must contain exactly one $key"; done
   for key in "${api_keys[@]}"; do count="$(grep -c "^${key}=" "$RUNTIME_ENV_FILE" || true)"; [[ "$count" -le 1 ]] || fail "runtime env may contain at most one $key"; done
@@ -130,6 +130,15 @@ prepare_runtime_env() {
     grep -q "^${key}=true$" "$RUNTIME_ENV_FILE" && flags_on+=("$key")
   done
   printf 'deploy: feature flags on: %s\n' "${flags_on[*]:-none}"
+  # Trusted PIN server enforcement is an API-only release gate, never a worker flag.
+  quick_access_count="$(grep -c '^AERA_QUICK_ACCESS_ENFORCED=' "$RUNTIME_ENV_FILE" || true)"
+  [[ "$quick_access_count" -le 1 ]] || fail "runtime env may contain at most one AERA_QUICK_ACCESS_ENFORCED"
+  if [[ "$quick_access_count" == "1" ]]; then
+    if ! grep -Fxq AERA_QUICK_ACCESS_ENFORCED=true "$RUNTIME_ENV_FILE" &&
+       ! grep -Fxq AERA_QUICK_ACCESS_ENFORCED=false "$RUNTIME_ENV_FILE"; then
+      fail "AERA_QUICK_ACCESS_ENFORCED must be true or false"
+    fi
+  fi
   local voice_workspaces voice_count
   voice_count="$(grep -c '^AERA_ASK_VOICE_STT_WORKSPACE_IDS=' "$RUNTIME_ENV_FILE" || true)"
   [[ "$voice_count" -le 1 ]] || fail "duplicate voice STT workspace allowlist"
@@ -141,7 +150,7 @@ prepare_runtime_env() {
     [[ -n "$voice_workspaces" ]] || fail "voice STT requires a workspace allowlist"
     [[ "$cloudru_count" == "1" ]] || fail "voice STT requires Cloud.ru API key"
   fi
-  if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$wazzup_label_count" == "4" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 || "$vendor_count" == 3 ]]; then
+  if [[ "$cloudru_count" == "1" || "$payment_count" -gt 0 || "$woocommerce_count" == "2" || "$wazzup_label_count" == "4" || "$mcp_oauth_count" == "2" || "$max_count" == "4" || "$ai_spend_count" -gt 0 || "$vendor_count" == 3 || "$quick_access_count" == "1" ]]; then
     RUNTIME_API_ENV_FILE="$(mktemp "$RUNTIME_TEMP_DIR/aera-runtime-api.XXXXXX.env")"; chmod 600 "$RUNTIME_API_ENV_FILE"
     if [[ "$cloudru_count" == "1" ]]; then for key in "${api_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done; fi
     if [[ -n "$voice_workspaces" ]]; then printf '%s\n' "$voice_workspaces" >> "$RUNTIME_API_ENV_FILE"; fi
@@ -156,6 +165,10 @@ prepare_runtime_env() {
     if [[ "$mcp_oauth_count" == "2" ]]; then for key in "${mcp_oauth_keys[@]}"; do grep "^${key}=" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"; done; fi
     # AI unit prices and operator ids: only set values reach the API, the worker never needs them.
     for key in "${ai_spend_keys[@]}"; do grep "^${key}=.*[^[:space:]]" "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE" || true; done
+    # Explicit owner release switch never enters the shared worker env.
+    if [[ "$quick_access_count" == "1" ]]; then
+      grep '^AERA_QUICK_ACCESS_ENFORCED=' "$RUNTIME_ENV_FILE" >> "$RUNTIME_API_ENV_FILE"
+    fi
   fi
 
   RUNTIME_COMPOSE_FILE="$(mktemp "$RUNTIME_TEMP_DIR/aera-runtime.XXXXXX.yml")"; chmod 600 "$RUNTIME_COMPOSE_FILE"
@@ -163,6 +176,12 @@ prepare_runtime_env() {
   printf 'deploy: Wazzup Label partner credentials staged for API only: %s\n' "$([[ "$wazzup_label_count" == "4" ]] && printf yes || printf no)"
   printf 'deploy: MCP sign-in through AERA: %s\n' "$([[ "$mcp_oauth_count" == "2" ]] && printf enabled || printf disabled)"
   printf 'deploy: AI spend settings: %s\n' "$([[ "$ai_spend_count" -gt 0 ]] && printf "$ai_spend_count" || printf none)"
+  local quick_guard_status=disabled
+  if [[ "$quick_access_count" == "1" ]] &&
+     grep -Fxq AERA_QUICK_ACCESS_ENFORCED=true "$RUNTIME_ENV_FILE"; then
+    quick_guard_status=enabled
+  fi
+  printf 'deploy: Website quick-access server guard: %s\n' "$quick_guard_status"
   printf 'deploy: MoySklad Vendor API-only credentials: %s\n' "$([[ "$vendor_count" == 3 ]] && printf configured || printf disabled)"
   printf 'deploy: runtime env enabled from %s (Cloud.ru API secret: %s, MAX: %s, payment keys: %s, OAuth clients: GOOGLE_ANALYTICS%s, WooCommerce keys: %s)\n' "$RUNTIME_ENV_FILE" "$([[ "$cloudru_count" == "1" ]] && printf enabled || printf disabled)" "$([[ "$max_count" == "4" ]] && printf enabled || printf disabled)" "$([[ "$payment_count" -gt 0 ]] && printf "$payment_count" || printf none)" "${oauth_names[*]:+ ${oauth_names[*]}}" "$([[ "$woocommerce_count" == "2" ]] && printf enabled || printf disabled)"
 }
