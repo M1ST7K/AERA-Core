@@ -213,6 +213,8 @@ export class DrizzleQuickAccessStore implements QuickAccessStore {
   }
 
   async putChallenge(challenge: PasskeyChallenge) {
+    // Bound persistent challenge growth without depending on scheduler cadence.
+    await this.db.delete(passkeyChallenges).where(lt(passkeyChallenges.expiresAt, challenge.createdAt))
     await this.db.insert(passkeyChallenges).values(challenge)
   }
 

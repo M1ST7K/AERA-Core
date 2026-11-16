@@ -13,6 +13,7 @@ import type { QuickAccessStore } from '@aera/db'
 import type { Hono } from 'hono'
 import { bearer, clientLabel, HttpError, jsonObject, type Env } from './http'
 import type { QuickAccessService } from './quick-access'
+import { RateLimiter } from './rate-limit'
 import { quickDeviceHash } from './quick-device'
 
 const CHALLENGE_TTL_MS = 5 * 60_000
@@ -77,6 +78,16 @@ export function registerPasskeyRoutes(app: Hono<Env>, deps: PasskeyRoutes): void
   const { auth, store, quick } = deps
   const now = deps.now ?? (() => new Date())
   const rp = passkeyRelyingParty(deps.origin ? { NODE_ENV: 'test', AERA_PASSKEY_ORIGIN: deps.origin } : process.env)
+  // Limit unauthenticated database challenge writes. Spoofed forwarded headers cannot
+  // bypass the coarse process-global budget.
+  const publicChallengeLimiter = new RateLimiter(now, 25, 5 * 60_000)
+  const globalChallengeLimiter = new RateLimiter(now, 600, 5 * 60_000)
+  function allowChallenge(c: { req: { header: (name: string) => string | undefined } }) {
+    const ip = c.req.header('cf-connecting-ip') ?? c.req.header('x-real-ip') ?? 'unknown'
+    if (!globalChallengeLimiter.allow('all') || !publicChallengeLimiter.allow(ip))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+  }
+
 
   async function fullSession(authorization: string | undefined, requireFresh = false) {
     const { userId, sessionId } = await auth.resolveAccess(bearer(authorization))
@@ -91,6 +102,7 @@ export function registerPasskeyRoutes(app: Hono<Env>, deps: PasskeyRoutes): void
 
   // Public, discoverable-credential ceremony. No user enumeration by email.
   app.post('/auth/passkeys/authentication/options', async c => {
+    allowChallenge(c)
     const body = await jsonObject(c)
     const unlock = body['mode'] === 'unlock'
     if (body['mode'] !== undefined && body['mode'] !== 'unlock' && body['mode'] !== 'login') throw fail(400)
@@ -189,6 +201,7 @@ export function registerPasskeyRoutes(app: Hono<Env>, deps: PasskeyRoutes): void
   })
 
   app.post('/auth/passkeys/registration/options', async c => {
+    allowChallenge(c)
     const { userId, sessionId } = await fullSession(c.req.header('authorization'), true)
     const user = await auth.store.getUser(userId)
     if (!user || user.disabledAt || !user.emailVerifiedAt) throw fail(403)
