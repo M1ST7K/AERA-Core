@@ -59,5 +59,7 @@ describe('telegramMiniAppHtml', () => {
     const html = telegramMiniAppHtml()
     expect(html).toContain('d.workspace.canManageIntegrations===true')
     expect(html).not.toContain("d.workspace.role!=='viewer'")
+    expect(html).toContain('id="alertFrequency"')
+    expect(html).toContain('dataAlertIntervalMinutes:minutes')
   })
 })
