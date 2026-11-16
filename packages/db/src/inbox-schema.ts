@@ -3,6 +3,7 @@ import {
   boolean,
   index,
   integer,
+  primaryKey,
   jsonb,
   pgTable,
   text,
@@ -118,3 +119,15 @@ export const inboxBotSettings = pgTable('inbox_bot_settings', {
   settings: jsonb('settings').$type<Record<string, unknown>>().notNull(),
   updatedAt: tstz('updated_at').notNull(),
 })
+
+/** Workspace-owned display aliases and reversible inbox hiding; never edits provider events. */
+export const inboxConversationViews = pgTable('inbox_conversation_views', {
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  conversationId: text('conversation_id').notNull(),
+  displayName: text('display_name'),
+  hiddenAt: tstz('hidden_at'),
+  updatedAt: tstz('updated_at').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.workspaceId, t.conversationId] }),
+  index('inbox_conversation_views_workspace_idx').on(t.workspaceId),
+])

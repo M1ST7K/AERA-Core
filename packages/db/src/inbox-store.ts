@@ -1,7 +1,7 @@
 import type { StoredConnectorCredential } from '@aera/ingestion'
 import { and, desc, eq, lt, sql } from 'drizzle-orm'
 import type { SQL } from 'drizzle-orm'
-import { inboxBotSettings, inboxChannels, inboxConversations, inboxMessages } from './inbox-schema'
+import { inboxBotSettings, inboxChannels, inboxConversationViews, inboxConversations, inboxMessages } from './inbox-schema'
 import type { AeraDatabase } from './store'
 
 /** Opaque transport key; the API layer owns the provider adapters. */
@@ -66,7 +66,11 @@ export type InboxMessage = {
   createdAt: string
 }
 
+export type InboxConversationView = { conversationId: string; displayName: string | null; hiddenAt: string | null }
+export type InboxConversationViewPatch = Partial<Pick<InboxConversationView, 'displayName' | 'hiddenAt'>>
+
 export type InboxConversationQuery = {
+  visibility?: 'active' | 'hidden'
   status?: 'open' | 'closed'
   contactId?: string
   dealId?: string
@@ -134,6 +138,9 @@ export interface InboxStore {
     query: InboxConversationQuery,
   ): Promise<InboxConversation[]>
   updateConversation(workspaceId: string, id: string, patch: InboxConversationPatch): Promise<void>
+  listConversationViews(workspaceId: string): Promise<InboxConversationView[]>
+  getConversationView(workspaceId: string, id: string): Promise<InboxConversationView | null>
+  setConversationView(workspaceId: string, id: string, patch: InboxConversationViewPatch, at: string): Promise<void>
   /** Adds one inbound/outbound unread to the counter atomically. */
   bumpUnread(workspaceId: string, id: string): Promise<void>
   /** False when the provider message id was already stored for this chat (webhook retry/echo). */
@@ -160,6 +167,7 @@ export class MemoryInboxStore implements InboxStore {
   private readonly channels = new Map<string, InboxChannel>()
   private readonly conversations = new Map<string, InboxConversation>()
   private readonly messages = new Map<string, InboxMessage>()
+  private readonly views = new Map<string, InboxConversationView>()
 
   async insertChannel(channel: InboxChannel): Promise<void> {
     this.channels.set(channel.id, clone(channel))
@@ -234,6 +242,12 @@ export class MemoryInboxStore implements InboxStore {
   ): Promise<InboxConversation[]> {
     return [...this.conversations.values()]
       .filter((item) => item.workspaceId === workspaceId)
+      .filter((item) => {
+        if (!query.visibility) return true
+        const hiddenAt = this.views.get(`${workspaceId}:${item.id}`)?.hiddenAt
+        const hidden = Boolean(hiddenAt && Date.parse(hiddenAt) >= Date.parse(item.lastMessageAt))
+        return query.visibility === 'hidden' ? hidden : !hidden
+      })
       .filter((item) => !query.status || item.status === query.status)
       .filter((item) => !query.contactId || item.contactId === query.contactId)
       .filter((item) => !query.dealId || item.dealId === query.dealId)
@@ -255,6 +269,21 @@ export class MemoryInboxStore implements InboxStore {
     const value = this.conversations.get(id)
     if (value && value.workspaceId === workspaceId)
       this.conversations.set(id, { ...value, ...clone(patch) })
+  }
+
+  async listConversationViews(workspaceId: string): Promise<InboxConversationView[]> {
+    return [...this.views.entries()].filter(([key]) => key.startsWith(workspaceId + ':')).map(([, view]) => clone(view))
+  }
+
+  async getConversationView(workspaceId: string, id: string): Promise<InboxConversationView | null> {
+    const view = this.views.get(workspaceId + ':' + id)
+    return view ? clone(view) : null
+  }
+
+  async setConversationView(workspaceId: string, id: string, patch: InboxConversationViewPatch): Promise<void> {
+    const key = workspaceId + ':' + id
+    const previous = this.views.get(key) ?? { conversationId: id, displayName: null, hiddenAt: null }
+    this.views.set(key, { ...previous, ...clone(patch) })
   }
 
   async bumpUnread(workspaceId: string, id: string): Promise<void> {
@@ -452,6 +481,17 @@ export class DrizzleInboxStore implements InboxStore {
     query: InboxConversationQuery,
   ): Promise<InboxConversation[]> {
     const filters: SQL[] = [eq(inboxConversations.workspaceId, workspaceId)]
+    // Filter visibility before LIMIT so older chats remain reachable even after
+    // newer ones are hidden. Internal sendToContact calls omit visibility.
+    if (query.visibility) {
+      const hidden = sql`exists (
+        select 1 from "inbox_conversation_views" cv
+        where cv."workspace_id" = ${workspaceId}
+          and cv."conversation_id" = ${inboxConversations.id}
+          and cv."hidden_at" >= ${inboxConversations.lastMessageAt}
+      )`
+      filters.push(query.visibility === 'hidden' ? hidden : sql`not ${hidden}`)
+    }
     if (query.status) filters.push(eq(inboxConversations.status, query.status))
     if (query.contactId) filters.push(eq(inboxConversations.contactId, query.contactId))
     if (query.dealId) filters.push(eq(inboxConversations.dealId, query.dealId))
@@ -479,6 +519,29 @@ export class DrizzleInboxStore implements InboxStore {
       .update(inboxConversations)
       .set(patch)
       .where(and(eq(inboxConversations.id, id), eq(inboxConversations.workspaceId, workspaceId)))
+  }
+
+  async listConversationViews(workspaceId: string): Promise<InboxConversationView[]> {
+    const rows = await this.db.select().from(inboxConversationViews)
+      .where(eq(inboxConversationViews.workspaceId, workspaceId))
+    return rows.map((row) => ({ conversationId: row.conversationId, displayName: row.displayName, hiddenAt: isoOrNull(row.hiddenAt) }))
+  }
+
+  async getConversationView(workspaceId: string, id: string): Promise<InboxConversationView | null> {
+    const [row] = await this.db.select().from(inboxConversationViews)
+      .where(and(eq(inboxConversationViews.workspaceId, workspaceId), eq(inboxConversationViews.conversationId, id))).limit(1)
+    return row ? { conversationId: row.conversationId, displayName: row.displayName, hiddenAt: isoOrNull(row.hiddenAt) } : null
+  }
+
+  async setConversationView(workspaceId: string, id: string, patch: InboxConversationViewPatch, at: string): Promise<void> {
+    if (!Object.keys(patch).length) return
+    await this.db.insert(inboxConversationViews).values({
+      workspaceId, conversationId: id, displayName: patch.displayName ?? null,
+      hiddenAt: patch.hiddenAt ?? null, updatedAt: at,
+    }).onConflictDoUpdate({
+      target: [inboxConversationViews.workspaceId, inboxConversationViews.conversationId],
+      set: { ...patch, updatedAt: at },
+    })
   }
 
   async bumpUnread(workspaceId: string, id: string): Promise<void> {

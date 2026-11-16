@@ -107,6 +107,20 @@ async function contract(store: InboxStore) {
     (await store.listConversations('ws_inbox', { assigneeUserId: null, limit: 10 })).length,
   ).toBe(1)
   expect(await store.getConversation('ws_other', first.id)).toBeNull()
+  expect(await store.getConversationView('ws_inbox', first.id)).toBeNull()
+  await store.setConversationView('ws_inbox', first.id, { displayName: 'Маша' }, at)
+  await store.setConversationView('ws_inbox', first.id, { hiddenAt: at }, at)
+  expect(await store.getConversationView('ws_inbox', first.id)).toEqual({ conversationId: first.id, displayName: 'Маша', hiddenAt: at })
+  expect((await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map((item) => item.id)).toEqual([])
+  expect((await store.listConversations('ws_inbox', { visibility: 'hidden', limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  // Existing internal send workflows still see hidden conversations.
+  expect((await store.listConversations('ws_inbox', { limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  expect(await store.getConversationView('ws_other', first.id)).toBeNull()
+  expect(await store.listConversationViews('ws_other')).toEqual([])
+  await store.setConversationView('ws_inbox', first.id, { hiddenAt: null }, at)
+  expect((await store.getConversationView('ws_inbox', first.id))?.displayName).toBe('Маша')
+  expect((await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  expect(await store.listConversations('ws_other', { visibility: 'hidden', limit: 1 })).toEqual([])
   const messages = await store.listMessages('ws_inbox', first.id, { limit: 10 })
   expect(messages.map((m) => m.id)).toEqual(['inm_1', 'inm_2'])
   // ISO in, ISO out: callers compare these strings with other ISO times.
@@ -122,6 +136,20 @@ async function contract(store: InboxStore) {
   ).toEqual(['inm_1'])
   await store.updateMessage('ws_inbox', 'inm_2', { status: 'failed', error: 'HTTP_400' })
   expect((await store.listMessages('ws_inbox', first.id, { limit: 1 }))[0]?.status).toBe('failed')
+
+  // A newer hidden chat must not consume the result limit before the older
+  // visible chat is selected. Verify PostgreSQL and Memory parity.
+  const newer = await store.upsertConversation({
+    ...candidate,
+    id: 'inc_newer',
+    externalChatId: '79990001123',
+    title: 'Борис',
+    lastMessageAt: '2026-11-11T11:00:00.000Z',
+  })
+  await store.setConversationView('ws_inbox', newer.id, { hiddenAt: '2026-11-11T12:00:00.000Z' }, at)
+  expect((await store.listConversations('ws_inbox', { visibility: 'active', limit: 1 })).map((item) => item.id)).toEqual([first.id])
+  expect((await store.listConversations('ws_inbox', { visibility: 'hidden', limit: 1 })).map((item) => item.id)).toEqual([newer.id])
+  expect((await store.listConversations('ws_inbox', { limit: 1 })).map((item) => item.id)).toEqual([newer.id])
 
   expect(await store.deleteChannel('ws_other', 'inch_1')).toBe(false)
   expect(await store.deleteChannel('ws_inbox', 'inch_1')).toBe(true)

@@ -165,6 +165,30 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     expect((await send('POST', 'conversations/' + id + '/read')).status).toBe(200)
     expect((await send('POST', 'conversations/' + id + '/messages')).status).toBe(409)
     expect((await send('PATCH', 'conversations/' + id)).status).toBe(409)
+    // Presentation overrides are authorized even though Wazzup Label provider writes stay blocked.
+    const manage = (method: 'PATCH' | 'DELETE', body?: Record<string, unknown>) =>
+      ctx.app.request('/v1/workspaces/' + DEMO_WORKSPACE_ID + '/inbox/conversations/' + id, {
+        method,
+        headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      })
+    expect((await manage('PATCH', { status: 'closed' })).status).toBe(409)
+    const renamed = await manage('PATCH', { displayName: 'Клиент А' })
+    expect(renamed.status).toBe(200)
+    expect((await renamed.json() as { conversation: { title: string } }).conversation.title).toBe('Клиент А')
+    const renamedList = await send('GET', 'conversations')
+    expect((await renamedList.json() as { conversations: Array<{ title: string }> }).conversations[0]?.title).toBe('Клиент А')
+    expect((await manage('DELETE')).status).toBe(200)
+    const invisible = await send('GET', 'conversations')
+    expect((await invisible.json() as { conversations: unknown[] }).conversations).toHaveLength(0)
+    const hidden = await send('GET', 'conversations?visibility=hidden')
+    expect((await hidden.json() as { conversations: Array<{ title: string }> }).conversations[0]?.title).toBe('Клиент А')
+    // The original archived message remains readable and the chat can return to the Inbox.
+    const detail = await send('GET', 'conversations/' + id)
+    expect((await detail.json() as { messages: unknown[] }).messages).toHaveLength(1)
+    expect((await manage('PATCH', { hidden: false })).status).toBe(200)
+    const restored = await send('GET', 'conversations')
+    expect((await restored.json() as { conversations: unknown[] }).conversations).toHaveLength(1)
     expect((await send('GET', 'conversations/' + id, 'bad-token')).status).not.toBe(200)
   })
 
