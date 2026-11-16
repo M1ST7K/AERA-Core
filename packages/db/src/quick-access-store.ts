@@ -51,7 +51,8 @@ export interface QuickAccessStore {
   clearPinAttempts(userId: string, deviceHash: string, at: string): Promise<void>
   revokeDevice(userId: string, deviceHash: string, at: string): Promise<boolean>
   session(sessionId: string): Promise<QuickSessionLock | undefined>
-  touchSession(sessionId: string, userId: string, deviceHash: string, at: string): Promise<void>
+  touchSession(sessionId: string, userId: string, deviceHash: string, at: string): Promise<boolean>
+  unlockSession(sessionId: string, userId: string, deviceHash: string, at: string): Promise<void>
   lockSession(sessionId: string, userId: string, deviceHash: string, at: string): Promise<void>
   passkeys(userId: string): Promise<PasskeyCredential[]>
   passkey(id: string): Promise<PasskeyCredential | undefined>
@@ -139,14 +140,31 @@ export class DrizzleQuickAccessStore implements QuickAccessStore {
     return row ? lockFromRow(row) : undefined
   }
 
-  async touchSession(sessionId: string, userId: string, deviceHash: string, at: string) {
-    await this.db.insert(quickAccessSessionLocks)
+  /** A background heartbeat MUST NEVER clear a previously imposed lock. */
+  async touchSession(sessionId: string, userId: string, deviceHash: string, at: string): Promise<boolean> {
+    const rows = await this.db.insert(quickAccessSessionLocks)
       .values({ sessionId, userId, deviceHash, activeAt: at, lockedAt: null })
       .onConflictDoUpdate({
         target: quickAccessSessionLocks.sessionId,
-        set: { activeAt: sql`greatest(${quickAccessSessionLocks.activeAt}, ${at}::timestamptz)`, lockedAt: null },
-        setWhere: sql`${quickAccessSessionLocks.userId} = ${userId} and ${quickAccessSessionLocks.deviceHash} = ${deviceHash}`,
-      })
+        set: { activeAt: sql`greatest(${quickAccessSessionLocks.activeAt}, ${at}::timestamptz)` },
+        setWhere: sql`${quickAccessSessionLocks.userId} = ${userId}
+          and ${quickAccessSessionLocks.deviceHash} = ${deviceHash}
+          and ${quickAccessSessionLocks.lockedAt} is null`,
+      }).returning({ sessionId: quickAccessSessionLocks.sessionId })
+    return rows.length === 1
+  }
+
+  /** Only called after verifying the PIN or WebAuthn signature, never on idle heartbeats. */
+  async unlockSession(sessionId: string, userId: string, deviceHash: string, at: string): Promise<void> {
+    const rows = await this.db.insert(quickAccessSessionLocks)
+      .values({ sessionId, userId, deviceHash, activeAt: at, lockedAt: null })
+      .onConflictDoUpdate({
+        target: quickAccessSessionLocks.sessionId,
+        set: { activeAt: at, lockedAt: null },
+        setWhere: sql`${quickAccessSessionLocks.userId} = ${userId}
+          and ${quickAccessSessionLocks.deviceHash} = ${deviceHash}`,
+      }).returning({ sessionId: quickAccessSessionLocks.sessionId })
+    if (rows.length !== 1) throw new Error('QUICK_SESSION_BINDING_MISMATCH')
   }
 
   async lockSession(sessionId: string, userId: string, deviceHash: string, at: string) {

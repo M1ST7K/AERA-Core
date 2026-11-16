@@ -83,7 +83,7 @@ export class QuickAccessService {
     const device = linked && deviceHash ? await this.store.device(session.userId, deviceHash) : undefined
     const active = !!device && !device.revokedAt
     const lock = active ? await this.store.session(session.id) : undefined
-    const passkeys = await this.store.passkeys(session.userId)
+    const passkeys = linked ? await this.store.passkeys(session.userId) : []
     const locked = active && (
       !!lock?.lockedAt ||
       this.elapsed(lock?.activeAt ?? session.createdAt, this.now().toISOString()) >= IDLE_LIMIT_MS
@@ -120,7 +120,7 @@ export class QuickAccessService {
     const hash = await hashPassword(this.pinSecret(session.userId, deviceHash, pin))
     const at = this.now().toISOString()
     await this.store.saveDevice(session.userId, deviceHash, hash, at)
-    await this.store.touchSession(session.id, session.userId, deviceHash, at)
+    await this.store.unlockSession(session.id, session.userId, deviceHash, at)
   }
 
   async unlock(auth: AuthService, authorization: string | undefined, proof: string | undefined, pin: string) {
@@ -134,7 +134,7 @@ export class QuickAccessService {
       throw new HttpError(401, 'INVALID_PIN', 'errors.invalidBody')
     }
     await this.store.clearPinAttempts(session.userId, deviceHash, at)
-    await this.store.touchSession(session.id, session.userId, deviceHash, at)
+    await this.store.unlockSession(session.id, session.userId, deviceHash, at)
   }
 
   /** A verified WebAuthn assertion unlocks only the original user and device. */
@@ -149,7 +149,7 @@ export class QuickAccessService {
     const device = await this.store.device(userId, deviceHash)
     if (!device || device.revokedAt) throw new AuthError('PIN_SETUP_REQUIRED')
     if (device.failedAttempts >= 5) throw new AuthError('PIN_REAUTH_REQUIRED')
-    await this.store.touchSession(session.id, userId, deviceHash, this.now().toISOString())
+    await this.store.unlockSession(session.id, userId, deviceHash, this.now().toISOString())
   }
 
   async lock(auth: AuthService, authorization: string | undefined, proof: string | undefined) {
@@ -165,7 +165,8 @@ export class QuickAccessService {
     const { session, deviceHash } = await this.current(auth, authorization, proof)
     const device = await this.store.device(session.userId, deviceHash)
     if (!device || device.revokedAt) throw new AuthError('PIN_SETUP_REQUIRED')
-    await this.store.touchSession(session.id, session.userId, deviceHash, this.now().toISOString())
+    if (!await this.store.touchSession(session.id, session.userId, deviceHash, this.now().toISOString()))
+      throw new AuthError('PIN_LOCKED')
   }
 }
 
