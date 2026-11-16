@@ -12,7 +12,11 @@ export function dataAlertInterval(minutes: number | undefined): DataAlertInterva
 }
 
 /** Never send more than once per selected interval, even when problem IDs churn. */
-export function isDataAlertDue(lastAttemptAt: string | null | undefined, minutes: number | undefined, at: Date): boolean {
+export function isDataAlertDue(
+  lastAttemptAt: string | null | undefined,
+  minutes: number | undefined,
+  at: Date,
+): boolean {
   if (!lastAttemptAt) return true
   const previous = Date.parse(lastAttemptAt)
   return !Number.isFinite(previous) || at.getTime() - previous >= dataAlertInterval(minutes) * 60_000
