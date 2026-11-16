@@ -184,6 +184,8 @@ export function registerMaxMiniAppRoutes(app: ApiApp, deps: MaxRouteDeps): void 
         notificationsEnabled: current?.notificationsEnabled ?? true,
         digestEnabled: current?.digestEnabled ?? true,
         criticalAlertsEnabled: current?.criticalAlertsEnabled ?? true,
+        dataAlertIntervalMinutes: current?.dataAlertIntervalMinutes ?? 10,
+        lastDataAlertAt: current?.lastDataAlertAt ?? null,
         lastAlertFingerprint: current?.lastAlertFingerprint ?? null,
         lastDigestDate: current?.lastDigestDate ?? null,
         linkedAt: current?.linkedAt ?? at,
