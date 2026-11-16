@@ -17,8 +17,9 @@ export type MaxAccount = {
   notificationsEnabled: boolean
   digestEnabled: boolean
   criticalAlertsEnabled: boolean
-  lastAlertFingerprint: string | null
-  lastDigestDate: string | null
+  dataAlertIntervalMinutes?: number
+  lastDataAlertAt?: string | null
+undefined
   linkedAt: string
   lastSeenAt: string
   stoppedAt: string | null
