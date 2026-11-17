@@ -330,7 +330,7 @@ describe('api: connector presets', () => {
       (item) => item.id === response.body.connection.id,
     )!
     // A single-source reservation is scoped by the workspace, NOT an attested clinic ID.
-    expect(connection.sourceIdentity).toBe('singleton:sqns')
+    expect(connection.sourceIdentity).toBe('rest-api:singleton:sqns')
     expect(connection.config).toMatchObject({
       template: 'sqns',
       baseUrl: 'https://app3.sqns.ru/api/v2',
