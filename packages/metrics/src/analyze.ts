@@ -695,8 +695,14 @@ function addKnownAmounts(left: number | null, right: number | null): number | nu
   return Number.isSafeInteger(result) ? result : null
 }
 
-/** Adaptive funnel: stages come from capabilities, never from a fixed template (blueprint §35). */
-function buildFunnel(
+/**
+ * Adaptive stage summary: stages are independent aggregates by event kind and period.
+ * No common unique-record cohort / join provenance is carried by this API today.
+ * Never turn a quotient of these counts into a user-facing "conversion rate".
+ * When a verified joined cohort becomes available, expose that as a new explicit
+ * provenance-backed contract rather than silently reviving this naive division.
+ */
+export function buildFunnel(
   metrics: Record<MetricKey, MetricResult>,
   outcomes: ResolvedOutcome[],
   connections: Connection[],
@@ -704,12 +710,13 @@ function buildFunnel(
 ): FunnelStage[] {
   const stages: FunnelStage[] = []
   const push = (key: FunnelStage['key'], m: Pick<MetricResult, 'value' | 'trust'>) => {
-    const previous = stages.at(-1)
     stages.push({
       key,
       value: m.value,
       trust: m.trust,
-      conversionFromPrevious: previous?.value && m.value !== null ? m.value / previous.value : null,
+      // Aggregated traffic, enquiries, deals and payments need not represent
+      // the same individuals, unique entities or lifecycle window.
+      conversionFromPrevious: null,
     })
   }
   if (
