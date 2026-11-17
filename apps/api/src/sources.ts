@@ -373,6 +373,15 @@ export async function replaceAirtableGrantCredentials(
  * Stores a new vault payload on an existing source, audits it and queues the verification sync.
  * The connector is rebuilt, so no token cached from the old grant outlives the reconnect.
  */
+/** Without a provider-attested SQNS clinic ID, a different Auth token can silently
+ * switch clinics while retaining the old clinic's records. The SQNS singleton is
+ * only an anti-duplicate reservation; never treat it as a verified tenant ID.
+ * Re-issue as a separate source after disconnect until SQNS publishes account proof. */
+function assertSqnsCredentialRotationSafe(config: RestConfig): void {
+  if (config.template === 'sqns')
+    throw new HttpError(409, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+}
+
 export async function replaceSourceCredentials(
   repo: WorkspaceRepository,
   deps: Pick<
@@ -385,6 +394,7 @@ export async function replaceSourceCredentials(
   actorId: string,
   grantedScopes?: readonly string[],
 ): Promise<ActivatedSourceDto> {
+  assertSqnsCredentialRotationSafe(config)
   // Independent reauthorization of one table would revoke the other members'
   // rotating token family. Fail closed rather than mutate just this vault entry.
   if (airtableGroupRequiresBatchReconnect(connection, await repo.listConnections()))
@@ -1213,6 +1223,9 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.put('/workspaces/:workspaceId/connections/:connectionId/credentials', async (c) => {
     const { repo, body } = await probe(c)
     const { connection, config } = await reconnectTarget(repo, c.req.param('connectionId') ?? '')
+    // No provider-attested tenant proof means a new token might belong to a different clinic.
+    // Reject before making a provider request or writing to the vault.
+    assertSqnsCredentialRotationSafe(config)
     // OAuth tokens are only ever written by the consent flow; reconnecting means re-consenting.
     if (config.auth.kind === 'oauth2')
       throw new HttpError(409, 'OAUTH_REAUTH_REQUIRED', 'errors.oauthReauthRequired')
