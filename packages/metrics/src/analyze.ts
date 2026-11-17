@@ -341,6 +341,16 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     payments.filter((p) => isAttributed(p.attribution)).map((p) => p.amountBase),
   )
   const pipeline = weightedPipeline(outcomes, now)
+  // Foreign-currency verified payments are intentionally omitted by resolution.
+  // A completed deal with such a linked payment cannot contribute a trustworthy
+  // paid-average numerator until an authorized conversion source is available.
+  const unconvertedPaymentIds = new Set(
+    resolution.currencyMismatches.filter((record) => inPeriod(record.occurredAt)).map((record) => record.id),
+  )
+  const completedWithUnconvertedPayment = completed.some((outcome) =>
+    outcome.cluster.paymentIds.some((id) => unconvertedPaymentIds.has(id)),
+  )
+
 
   const leads = input.records.filter(
     (r) => r.canonicalType === 'lead' && !r.deleted && inPeriod(r.occurredAt),
@@ -514,7 +524,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [paidSources, outcomeSources],
       'DERIVED',
-      () => averageVerifiedPaidCompleted(completed, inPeriod),
+      () => averageVerifiedPaidCompleted(completed, inPeriod, completedWithUnconvertedPayment),
       { outcomeBased: true },
     ),
     lead_to_committed_rate: metric(
