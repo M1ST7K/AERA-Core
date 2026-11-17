@@ -663,8 +663,10 @@ export async function activateRestSource(
     connection = existing
     deps.runtime.bindConnector(connection.id, connector)
   } else {
-    // The identity is derived from the validated catalog dataset or from an authenticated
-    // provider WHOAMI call. Never use common API hosts, display labels or token fingerprints.
+    // Prefer a provider-attested account ID or a proven catalog dataset identity.
+    // SQNS currently supplies neither: its public API hosts are shared by clinics and
+    // are NOT account identifiers. Instead reserve at most one SQNS source per workspace.
+    // This is a local anti-duplicate reservation, never a claim of upstream identity.
     let verifiedIdentity: string | undefined
     try {
       const credentials = input.credentials ?? secretsForVault(input.secrets)
@@ -680,13 +682,28 @@ export async function activateRestSource(
         throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
       throw error
     }
-    // An unverified shared-host REST account has no safe uniqueness key. Never
-    // persist a NULL identity: a second token for the same tenant would bypass
-    // the database's active-source constraint.
-    if (!verifiedIdentity)
+
+    const sqnsUnverified = !verifiedIdentity && draft.config.template === 'sqns'
+    // repo is already scoped to the authorized workspace. A different SQNS token
+    // may represent the SAME clinic or ANOTHER clinic: never deduplicate by token,
+    // server hostname, display name or a user-asserted account ID.
+    if (sqnsUnverified) {
+      const otherSqns = (await repo.listConnections()).some(
+        (source) =>
+          source.providerKey === REST_CONNECTOR_KEY &&
+          source.health.status !== 'disconnected' &&
+          source.config?.['template'] === 'sqns',
+      )
+      if (otherSqns) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+    }
+
+    const sourceIdentity = verifiedIdentity ?? (sqnsUnverified ? 'singleton:sqns' : undefined)
+    if (!sourceIdentity)
       throw new HttpError(422, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
-    // Pre-migration rows have NULL source_identity. The partial UNIQUE index cannot
-    // compare them; verify their provider account/dataset before any vault write.
+
+    // Older NULL-identity rows require provider re-verification for attested sources.
+    // The SQNS singleton already checks ALL active SQNS rows (including NULL identity),
+    // because the provider has not supplied a stable who-am-I contract yet.
     if (verifiedIdentity) {
       let duplicate: boolean
       try {
@@ -703,7 +720,6 @@ export async function activateRestSource(
           deps.restTransport,
         )
       } catch {
-        // A legacy tenant identity could not be proven. Never create a silent clone.
         throw new HttpError(503, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
       }
       if (duplicate) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
@@ -716,7 +732,7 @@ export async function activateRestSource(
         displayName: input.displayName,
         accountDescriptor,
         category,
-        ...(verifiedIdentity ? { sourceIdentity: verifiedIdentity } : {}),
+        sourceIdentity,
         credentials: input.credentials ?? secretsForVault(input.secrets),
         actorId: input.actorId,
         auditDetails: grantedScopeAuditDetails(input.grantedScopes),
