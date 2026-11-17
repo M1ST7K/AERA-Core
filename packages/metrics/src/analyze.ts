@@ -817,9 +817,13 @@ function buildSources(
     r.verifiedRevenue = addKnownAmounts(r.verifiedRevenue, p.amountBase)
   }
   for (const r of rows.values()) {
-    r.leadToCompletedRate = r.intents ? r.completed / r.intents : null
-    r.revenuePerCompleted =
-      r.completed && r.verifiedRevenue !== null ? Math.round(r.verifiedRevenue / r.completed) : null
+    // Channel enquiries and channel completions are independent period totals;
+    // assignment to one channel does not prove that the same unique lead progressed.
+    r.leadToCompletedRate = null
+    // This row includes all verified payments attributed to the channel, not just
+    // payments linked to its completed deals. Division would fabricate an average.
+    // A provenance-backed per-channel paid-deal cohort is required first.
+    r.revenuePerCompleted = null
     if (r.channel === UNATTRIBUTED_CHANNEL) r.sessions = null
   }
   // Total order so results never depend on storage order: named channels by revenue, then
