@@ -649,6 +649,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     outcomes,
     connections,
     payments.filter((payment) => payment.clusterId === null).length,
+    inPeriod,
   )
   const sources = buildSources(
     input,
@@ -709,6 +710,7 @@ export function buildFunnel(
   outcomes: ResolvedOutcome[],
   connections: Connection[],
   unmatchedVerifiedPayments: number,
+  inPeriod: (occurredAt: string) => boolean,
 ): FunnelStage[] {
   const stages: FunnelStage[] = []
   const push = (key: FunnelStage['key'], m: Pick<MetricResult, 'value' | 'trust'>) => {
@@ -733,7 +735,8 @@ export function buildFunnel(
     push('completed', metrics.completed_outcomes)
   if (metrics.verified_paid_revenue.availability !== 'unavailable') {
     const linkedCompletedPaid = outcomes.filter(
-      (o) => o.state === 'completed' && o.payments.length > 0,
+      (o) => o.state === 'completed' &&
+        o.payments.some((payment) => inPeriod(payment.record.occurredAt)),
     ).length
     const paid = paidCompletedStageValue({
       linkedCompletedPaid,
