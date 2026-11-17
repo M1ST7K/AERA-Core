@@ -700,7 +700,7 @@ export async function activateRestSource(
       input.allowSqnsSingleton === true &&
       draft.config.template === 'sqns' &&
       draft.config.auth.kind === 'bearer' &&
-      /^https:\/\/[a-z0-9-]+\.sqns\.ru\/api\/v2$/i.test(draft.config.baseUrl)
+      /^https:\/\/(?:crm2|crm3)\.sqns\.ru\/api\/v2$/i.test(draft.config.baseUrl)
     // repo is already scoped to the authorized workspace. A different SQNS token
     // may represent the SAME clinic or ANOTHER clinic: never deduplicate by token,
     // server hostname, display name or a user-asserted account ID.
