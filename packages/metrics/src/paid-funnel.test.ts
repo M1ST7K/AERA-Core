@@ -122,7 +122,7 @@ const stageMetrics = (sessions: number | null, intents: number, committed: numbe
 
 describe('aggregate dashboard stages require verified cohort before conversion', () => {
   it('does not invent 130.3% from 33 visits and 43 CRM enquiries', () => {
-    const stages = buildFunnel(stageMetrics(33, 43, 43, 41), [], [], 0, inPeriod)
+    const stages = buildFunnel(stageMetrics(33, 43, 43, 41), [], [], 0, inPeriod, false)
     expect(stages.map(({ key, value }) => ({ key, value }))).toEqual([
       { key: 'sessions', value: 33 },
       { key: 'intents', value: 43 },
@@ -133,7 +133,7 @@ describe('aggregate dashboard stages require verified cohort before conversion',
   })
 
   it('does not infer a 70% conversion from descending unrelated aggregates', () => {
-    const stages = buildFunnel(stageMetrics(100, 70, 60, 58), [], [], 0, inPeriod)
+    const stages = buildFunnel(stageMetrics(100, 70, 60, 58), [], [], 0, inPeriod, false)
     expect(stages.map((stage) => stage.conversionFromPrevious)).toEqual([null, null, null, null])
   })
 
@@ -146,13 +146,22 @@ describe('aggregate dashboard stages require verified cohort before conversion',
     const before = '2026-10-31T23:59:59.999Z'
     const actual = [outcome(within), outcome(after), outcome(before)] as unknown as Parameters<typeof buildFunnel>[1]
     const values = { ...stageMetrics(20, 10, 8, 3), verified_paid_revenue: stageMetric(100) }
-    const stages = buildFunnel(values, actual, [], 0, inPeriod)
+    const stages = buildFunnel(values, actual, [], 0, inPeriod, false)
     expect(stages.find((stage) => stage.key === 'paid')?.value).toBe(1)
     expect(stages.find((stage) => stage.key === 'paid')?.conversionFromPrevious).toBeNull()
   })
 
+  it('refuses to assert a paid-stage count when linked foreign-currency payments are excluded', () => {
+    const values = { ...stageMetrics(20, 10, 8, 3), verified_paid_revenue: stageMetric(100) }
+    const actual = [{ state: 'completed', payments: [pay(100)] }] as unknown as Parameters<typeof buildFunnel>[1]
+    const known = buildFunnel(values, actual, [], 0, inPeriod, false)
+    const incomplete = buildFunnel(values, actual, [], 0, inPeriod, true)
+    expect(known.find((stage) => stage.key === 'paid')?.value).toBe(1)
+    expect(incomplete.find((stage) => stage.key === 'paid')?.value).toBeNull()
+  })
+
   it('keeps CRM-only counts but cannot prove transitions without joined IDs', () => {
-    const stages = buildFunnel(stageMetrics(null, 20, 19, 18), [], [], 0, inPeriod)
+    const stages = buildFunnel(stageMetrics(null, 20, 19, 18), [], [], 0, inPeriod, false)
     expect(stages.map((stage) => stage.key)).toEqual(['intents', 'committed', 'completed'])
     expect(stages.map((stage) => stage.conversionFromPrevious)).toEqual([null, null, null])
   })
