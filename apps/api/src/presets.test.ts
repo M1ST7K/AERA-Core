@@ -326,7 +326,8 @@ describe('api: connector presets', () => {
     expect(response.text).not.toContain(SQNS_TOKEN)
     expect(response.body.connection.displayName).toBe('SQNS')
     const repo = await api.runtime.store.forWorkspace(workspaceId)
-    const connection = (await repo.listConnections()).find(
+    try {
+      const connection = (await repo.listConnections()).find(
       (item) => item.id === response.body.connection.id,
     )!
     // A single-source reservation is scoped by the workspace, NOT an attested clinic ID.
@@ -358,6 +359,10 @@ describe('api: connector presets', () => {
     expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
     expect(duplicate.text).not.toContain(SQNS_TOKEN)
     expect((await repo.listConnections()).length).toBe(before)
+    } finally {
+      // The fixture shares one workspace and its business-source entitlement.
+      await repo.removeConnection(response.body.connection.id)
+    }
   })
 
   it('creates a REST connection from an api preset, probes it and syncs canonical records', async () => {
