@@ -621,8 +621,8 @@ const yclients: ApiPreset = {
   }),
 }
 
-/** SQNS migrated the legacy Denta login app.1denta.ru to app3.sqns.ru; still restrict network hosts to sqns.ru. */
-const SQNS_HOST = /^(?:https?:\/\/)?[a-z0-9-]{1,63}(?:\.sqns\.ru)?\/?$/i
+/** Only documented SQNS Swagger API hosts. app3.sqns.ru is the web UI, not a verified API base. */
+const SQNS_HOST = /^(?:https?:\/\/)?(?:crm2|crm3)(?:\.sqns\.ru)?\/?$/i
 
 const sqns: ApiPreset = {
   id: 'sqns',
@@ -649,8 +649,8 @@ const sqns: ApiPreset = {
       'server',
       L('Сервер SQNS', 'SQNS server'),
       L(
-        'Для старого app.1denta.ru используйте app3.sqns.ru (официальный перенос SQNS). Для других аккаунтов укажите свой подтверждённый сервер, например crm3.sqns.ru или crm2.sqns.ru, без /auth.',
-        'For the old app.1denta.ru login, use app3.sqns.ru (official SQNS migration). For other accounts, use your confirmed server, such as crm3.sqns.ru or crm2.sqns.ru, without /auth.',
+        'Укажите сервер API из официального Swagger: crm3.sqns.ru («Дента») либо crm2.sqns.ru («Клиника онлайн»). app3.sqns.ru — адрес кабинета, его API-путь не подтверждён; не вставляйте его сюда.',
+        'Use the documented Swagger API server: crm3.sqns.ru (Denta) or crm2.sqns.ru (Clinic Online). app3.sqns.ru is a browser login host, not a verified API endpoint.',
       ),
       { default: 'crm3.sqns.ru', pattern: SQNS_HOST, placeholder: 'crm3.sqns.ru' },
     ),
