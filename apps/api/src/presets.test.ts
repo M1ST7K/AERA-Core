@@ -327,53 +327,61 @@ describe('api: connector presets', () => {
     expect(response.body.connection.displayName).toBe('SQNS')
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     try {
-      const connection = (await repo.listConnections()).find(
-      (item) => item.id === response.body.connection.id,
-    )!
-    // A single-source reservation is scoped by the workspace, NOT an attested clinic ID.
-    expect(connection.sourceIdentity).toBe('rest-api:singleton:sqns')
-    expect(connection.config).toMatchObject({
-      template: 'sqns',
-      baseUrl: 'https://app3.sqns.ru/api/v2',
-      auth: { kind: 'bearer' },
-    })
-    expect(JSON.stringify(connection.config)).not.toContain(SQNS_TOKEN)
-    expect(await api.runtime.vault.get(repo, {
-      workspaceId, connectionId: connection.id,
-    })).toEqual({ token: SQNS_TOKEN })
+        const connection = (await repo.listConnections()).find(
+        (item) => item.id === response.body.connection.id,
+      )!
+      // A single-source reservation is scoped by the workspace, NOT an attested clinic ID.
+      expect(connection.sourceIdentity).toBe('rest-api:singleton:sqns')
+      expect(connection.config).toMatchObject({
+        template: 'sqns',
+        baseUrl: 'https://app3.sqns.ru/api/v2',
+        auth: { kind: 'bearer' },
+      })
+      expect(JSON.stringify(connection.config)).not.toContain(SQNS_TOKEN)
+      expect(await api.runtime.vault.get(repo, {
+        workspaceId, connectionId: connection.id,
+      })).toEqual({ token: SQNS_TOKEN })
 
-    await api.syncIdle()
-    const records = (await repo.listRecords()).filter((record) => record.connectionId === connection.id)
-    expect(records.some((record) => record.canonicalType === 'customer')).toBe(true)
-    expect(records.some((record) => record.canonicalType === 'booking')).toBe(true)
-    const stored = JSON.stringify(records)
-    expect(stored).not.toMatch(/Fixture Sensitive Patient|79990000000|Fixture clinical secret/)
-    expect(records.some((record) => record.canonicalType === 'payment')).toBe(false)
+      await api.syncIdle()
+      const records = (await repo.listRecords()).filter((record) => record.connectionId === connection.id)
+      expect(records.some((record) => record.canonicalType === 'customer')).toBe(true)
+      expect(records.some((record) => record.canonicalType === 'booking')).toBe(true)
+      const stored = JSON.stringify(records)
+      expect(stored).not.toMatch(/Fixture Sensitive Patient|79990000000|Fixture clinical secret/)
+      expect(records.some((record) => record.canonicalType === 'payment')).toBe(false)
 
-    // A different token might represent a different clinic on the same shared API host.
-    // The singleton is NOT proof of upstream identity; rotation cannot mix clinic histories.
-    const requestCount = requests.length
-    const rotation = await call<ApiErrorDto>(
-      'PUT', `/workspaces/${workspaceId}/connections/${connection.id}/credentials`,
-      { values },
-    )
-    expect(rotation.status).toBe(409)
-    expect(rotation.body.error.code).toBe('SOURCE_IDENTITY_UNVERIFIED')
-    expect(rotation.text).not.toContain(SQNS_TOKEN)
-    expect(requests.length).toBe(requestCount)
-    expect(await api.runtime.vault.get(repo, {
-      workspaceId, connectionId: connection.id,
-    })).toEqual({ token: SQNS_TOKEN })
+      // A different token might represent a different clinic on the same shared API host.
+      // The singleton is NOT proof of upstream identity; rotation cannot mix clinic histories.
+      const requestCount = requests.length
+      const rotation = await call<ApiErrorDto>(
+        'PUT', `/workspaces/${workspaceId}/connections/${connection.id}/credentials`,
+        { values },
+      )
+      expect(rotation.status).toBe(409)
+      expect(rotation.body.error.code).toBe('SOURCE_IDENTITY_UNVERIFIED')
+      expect(rotation.text).not.toContain(SQNS_TOKEN)
+      expect(requests.length).toBe(requestCount)
+      expect(await api.runtime.vault.get(repo, {
+        workspaceId, connectionId: connection.id,
+      })).toEqual({ token: SQNS_TOKEN })
 
-    const before = (await repo.listConnections()).length
-    const duplicate = await call<ApiErrorDto>(
-      'POST', `/workspaces/${workspaceId}/sources/presets/sqns`,
-      { values, displayName: 'Same SQNS Again' },
-    )
-    expect(duplicate.status).toBe(409)
-    expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
-    expect(duplicate.text).not.toContain(SQNS_TOKEN)
-    expect((await repo.listConnections()).length).toBe(before)
+      // No provider-attested clinic identity: the configured API resource map is immutable.
+      const mappingChange = await call<ApiErrorDto>(
+        'PUT', `/workspaces/${workspaceId}/connections/${connection.id}/config`, {},
+      )
+      expect(mappingChange.status).toBe(409)
+      expect(mappingChange.body.error.code).toBe('SOURCE_IDENTITY_UNVERIFIED')
+      expect(requests.length).toBe(requestCount)
+
+      const before = (await repo.listConnections()).length
+      const duplicate = await call<ApiErrorDto>(
+        'POST', `/workspaces/${workspaceId}/sources/presets/sqns`,
+        { values, displayName: 'Same SQNS Again' },
+      )
+      expect(duplicate.status).toBe(409)
+      expect(duplicate.body.error.code).toBe('SOURCE_ALREADY_CONNECTED')
+      expect(duplicate.text).not.toContain(SQNS_TOKEN)
+      expect((await repo.listConnections()).length).toBe(before)
     } finally {
       // The fixture shares one workspace and its business-source entitlement.
       await repo.removeConnection(response.body.connection.id)
