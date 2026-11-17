@@ -207,6 +207,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       outcomeBased?: boolean
       secondary?: Contributors[]
       spendBased?: boolean
+      /** A missing lineage is not equivalent to a small/zero sample. */
+      missingReason?: MetricUnavailableReason
     } = {},
   ): MetricResult => {
     const primary = sources.flatMap((s) => s.connections)
@@ -285,7 +287,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
         value: null,
         trust: 'UNAVAILABLE',
         availability: 'unavailable',
-        unavailableReason: 'INSUFFICIENT_DATA',
+        unavailableReason: extra.missingReason ?? 'INSUFFICIENT_DATA',
         dataFreshnessSeconds: freshnessOf(primary),
       }
     }
@@ -352,6 +354,13 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   ).length
   const committed = byState(COMMITTED_OR_BEYOND).length
   const completed = byState('completed')
+  // A paid average needs a real, verified payment linked to each denominator deal.
+  // Dividing *all* received money (including unlinked/other-period payments) by
+  // completed-deal count is not a valid average receipt per completed deal.
+  const completedWithPeriodPayments = completed.map((outcome) =>
+    outcome.payments.filter((payment) => inPeriod(payment.record.occurredAt)),
+  ).filter((paymentsForDeal) => paymentsForDeal.length > 0)
+  const linkedCompletedPaid = sum(completedWithPeriodPayments.flatMap((rows) => rows.map((payment) => payment.amountBase)))
   const cancelled = byState('cancelled').length
   const lost = byState('lost').length
   const completedAttributed = completed.filter((o) => isAttributed(o.attribution)).length
@@ -514,10 +523,9 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [paidSources, outcomeSources],
       'DERIVED',
-      () =>
-        completed.length && verifiedPaid !== null
-          ? Math.round(verifiedPaid / completed.length)
-          : null,
+      () => completedWithPeriodPayments.length > 0 && linkedCompletedPaid !== null
+        ? Math.round(linkedCompletedPaid / completedWithPeriodPayments.length)
+        : null,
       { outcomeBased: true },
     ),
     lead_to_committed_rate: metric(
@@ -525,9 +533,13 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'ratio',
       [intentSources, outcomeSources],
       'DERIVED',
-      () => ratio(committed, intents),
+      // "leads + orphan deals" and "committed deals" are different units.
+      // Neither a shared unique-intent cohort nor historical stage transitions are
+      // demonstrated by the aggregate dashboard projection. Do not fake a conversion.
+      () => null,
       {
         outcomeBased: true,
+        missingReason: 'MAPPING_REQUIRED',
       },
     ),
     committed_to_completed_rate: metric(
@@ -545,9 +557,12 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'ratio',
       [intentSources, outcomeSources],
       'DERIVED',
-      () => ratio(completed.length, intents),
+      // Completion counts cannot be divided by independent event counts and
+      // labelled the percentage of original customers that completed a deal.
+      () => null,
       {
         outcomeBased: true,
+        missingReason: 'MAPPING_REQUIRED',
       },
     ),
     cancellation_rate: metric(
