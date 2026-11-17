@@ -23,11 +23,14 @@ export function paidCompletedStageValue(input: {
  * must pass only completed outcomes and the canonical half-open period predicate.
  * Unlinked payments never enter the numerator. A missing or unsafe linked amount
  * makes the result unknown instead of fabricating a smaller average.
+ * The caller must also flag linked verified payments excluded due to an unconverted currency.
  */
 export function averageVerifiedPaidCompleted(
   outcomes: readonly { payments: readonly { amountBase: number | null; record: { occurredAt: string } }[] }[],
   inPeriod: (occurredAt: string) => boolean,
+  hasUnconvertedLinkedPayments = false,
 ): number | null {
+  if (hasUnconvertedLinkedPayments) return null
   let paidDeals = 0
   let total = 0
   for (const outcome of outcomes) {
