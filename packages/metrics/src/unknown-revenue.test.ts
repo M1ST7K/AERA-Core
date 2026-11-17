@@ -152,6 +152,11 @@ describe('conversion must have a joined cohort, not just period totals', () => {
   it('does not invent lead-to-deal conversion from unrelated aggregate counts', () => {
     const result = run([openDeal('first', 1000), openDeal('second', 2000)])
     expect(result.metrics.committed_outcomes.value).toBe(2)
+    // Channel totals are descriptive; same channel name is not record-level lineage.
+    for (const row of result.sources) {
+      expect(row.leadToCompletedRate).toBeNull()
+      expect(row.revenuePerCompleted).toBeNull()
+    }
     for (const key of ['lead_to_committed_rate', 'lead_to_completed_rate'] as const) {
       expect(result.metrics[key].value, key).toBeNull()
       expect(result.metrics[key].trust, key).toBe('UNAVAILABLE')
