@@ -187,6 +187,6 @@ describe('company-calendar daily revenue does not relabel aggregate UTC amounts'
       { date: '2026-11-08', verifiedPaid: 1000, refunded: 0 },
       { date: '2026-11-09', verifiedPaid: 2000, refunded: 0 },
     ])
-    expect(result.revenue.dailyLocal.reduce((total, day) => total + (day.verifiedPaid ?? 0), 0)).toBe(3000)
+    expect(result.revenue.dailyLocal?.reduce((total, day) => total + (day.verifiedPaid ?? 0), 0)).toBe(3000)
   })
 })
