@@ -350,6 +350,21 @@ describe('api: connector presets', () => {
     expect(stored).not.toMatch(/Fixture Sensitive Patient|79990000000|Fixture clinical secret/)
     expect(records.some((record) => record.canonicalType === 'payment')).toBe(false)
 
+    // A different token might represent a different clinic on the same shared API host.
+    // The singleton is NOT proof of upstream identity; rotation cannot mix clinic histories.
+    const requestCount = requests.length
+    const rotation = await call<ApiErrorDto>(
+      'PUT', `/workspaces/${workspaceId}/connections/${connection.id}/credentials`,
+      { values },
+    )
+    expect(rotation.status).toBe(409)
+    expect(rotation.body.error.code).toBe('SOURCE_IDENTITY_UNVERIFIED')
+    expect(rotation.text).not.toContain(SQNS_TOKEN)
+    expect(requests.length).toBe(requestCount)
+    expect(await api.runtime.vault.get(repo, {
+      workspaceId, connectionId: connection.id,
+    })).toEqual({ token: SQNS_TOKEN })
+
     const before = (await repo.listConnections()).length
     const duplicate = await call<ApiErrorDto>(
       'POST', `/workspaces/${workspaceId}/sources/presets/sqns`,
