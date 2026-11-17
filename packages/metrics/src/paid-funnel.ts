@@ -12,3 +12,34 @@ export function paidCompletedStageValue(input: {
   if (input.linkedCompletedPaid === 0 && (input.verifiedPaidRevenue ?? 0) > 0) return null
   return input.linkedCompletedPaid
 }
+
+
+/**
+ * Mean verified incoming amount for *paid completed deals*, not the workspace's
+ * total receipts divided by unrelated completed-deal counts.
+ *
+ * Resolve already selects authoritative/deduplicated linked payments; callers
+ * must pass only completed outcomes and the canonical half-open period predicate.
+ * Unlinked payments never enter the numerator. A missing or unsafe linked amount
+ * makes the result unknown instead of fabricating a smaller average.
+ */
+export function averageVerifiedPaidCompleted(
+  outcomes: readonly { payments: readonly { amountBase: number | null; record: { occurredAt: string } }[] }[],
+  inPeriod: (occurredAt: string) => boolean,
+): number | null {
+  let paidDeals = 0
+  let total = 0
+  for (const outcome of outcomes) {
+    let paidThisPeriod = false
+    for (const payment of outcome.payments) {
+      if (!inPeriod(payment.record.occurredAt)) continue
+      paidThisPeriod = true
+      if (payment.amountBase === null || !Number.isSafeInteger(payment.amountBase) || payment.amountBase < 0)
+        return null
+      total += payment.amountBase
+      if (!Number.isSafeInteger(total)) return null
+    }
+    if (paidThisPeriod) paidDeals += 1
+  }
+  return paidDeals ? Math.round(total / paidDeals) : null
+}
