@@ -146,3 +146,17 @@ describe('unknown monetary amounts are not zero', () => {
     expect(zero.revenue.byProduct[0]?.verifiedPaid).toBe(0)
   })
 })
+
+
+describe('conversion must have a joined cohort, not just period totals', () => {
+  it('does not invent lead-to-deal conversion from unrelated aggregate counts', () => {
+    const result = run([openDeal('first', 1000), openDeal('second', 2000)])
+    expect(result.metrics.committed_outcomes.value).toBe(2)
+    for (const key of ['lead_to_committed_rate', 'lead_to_completed_rate'] as const) {
+      expect(result.metrics[key].value, key).toBeNull()
+      expect(result.metrics[key].trust, key).toBe('UNAVAILABLE')
+      expect(result.metrics[key].availability, key).toBe('unavailable')
+      expect(result.metrics[key].unavailableReason, key).toBe('INSUFFICIENT_DATA')
+    }
+  })
+})
