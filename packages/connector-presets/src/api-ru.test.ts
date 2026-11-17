@@ -1394,14 +1394,14 @@ it('MoySklad: an incoming payment links to the order it pays', () => {
   expect(bare.payload['outcome_id']).toBeUndefined()
 })
 
-it('SQNS app3 uses only a vault-stored manual Auth token for read-only projections', () => {
+it('SQNS crm3 API uses only a vault-stored manual Auth token for read-only projections', () => {
   const preset = presetById('sqns')!
   const compiled = compilePreset(preset, {
-    server: 'app3.sqns.ru',
+    server: 'crm3.sqns.ru',
     accessToken: 'only-for-fixture',
     currency: 'RUB',
   })
-  expect(compiled.config.baseUrl).toBe('https://app3.sqns.ru/api/v2')
+  expect(compiled.config.baseUrl).toBe('https://crm3.sqns.ru/api/v2')
   expect(compiled.config.auth).toEqual({ kind: 'bearer' })
   expect(compiled.secrets).toEqual({ token: 'only-for-fixture' })
   expect(JSON.stringify(compiled.config)).not.toContain('only-for-fixture')
@@ -1411,6 +1411,16 @@ it('SQNS app3 uses only a vault-stored manual Auth token for read-only projectio
   expect(compiled.fieldMaps).not.toHaveProperty('payments')
   expect(compiled.config.resources.map((r) => r.key)).toEqual(['clients', 'visits'])
   expect(publicPreset(preset, 'ru').notes).toContain('не сам API Key')
+  expect(() => compilePreset(preset, {
+    server: 'app3.sqns.ru',
+    accessToken: 'only-for-fixture',
+    currency: 'RUB',
+  })).toThrow() // app3 is login UI, not a documented Swagger API server
+  expect(compilePreset(preset, {
+    server: 'crm2.sqns.ru',
+    accessToken: 'only-for-fixture',
+    currency: 'RUB',
+  }).config.baseUrl).toBe('https://crm2.sqns.ru/api/v2')
   expect(() =>
     compilePreset(preset, {
       server: 'app3.sqns.ru',
