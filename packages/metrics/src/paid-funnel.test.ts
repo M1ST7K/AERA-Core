@@ -22,6 +22,21 @@ describe('verified paid funnel count', () => {
       }),
     ).toBeNull()
   })
+  it('does not misstate unknown verified money as zero paid deals', () => {
+    expect(paidCompletedStageValue({
+      linkedCompletedPaid: 0,
+      verifiedPaidRevenue: null,
+      unmatchedVerifiedPayments: 0,
+    })).toBeNull()
+    // A linked confirmed payment still proves that the deal was paid even if
+    // its amount is missing; this count does not require inventing rubles.
+    expect(paidCompletedStageValue({
+      linkedCompletedPaid: 1,
+      verifiedPaidRevenue: null,
+      unmatchedVerifiedPayments: 0,
+    })).toBe(1)
+  })
+
   it('keeps zero when no verified money was received', () => {
     expect(
       paidCompletedStageValue({
