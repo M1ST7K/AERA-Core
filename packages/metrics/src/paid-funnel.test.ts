@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import type { MetricResult } from '@aera/domain'
+import { buildFunnel, type MetricKey } from './analyze'
 import { averageVerifiedPaidCompleted, paidCompletedStageValue } from './paid-funnel'
 
 describe('verified paid funnel count', () => {
@@ -77,5 +79,41 @@ describe('linked completed average uses deal denominators, not all receipts', ()
     expect(averageVerifiedPaidCompleted([{ payments: [pay(-100)] }], inPeriod)).toBeNull()
     expect(averageVerifiedPaidCompleted([{ payments: [] }], inPeriod)).toBeNull()
     expect(averageVerifiedPaidCompleted([{ payments: [pay(0)] }], inPeriod)).toBe(0)
+  })
+})
+
+/** Independent period aggregates are not a joined unique-entity cohort. */
+const stageMetric = (value: number | null, availability: 'available' | 'unavailable' = 'available') =>
+  ({ value, availability, trust: 'OBSERVED' } as MetricResult)
+
+const stageMetrics = (sessions: number | null, intents: number, committed: number, completed: number) => ({
+  sessions: stageMetric(sessions, sessions === null ? 'unavailable' : 'available'),
+  new_intents: stageMetric(intents),
+  committed_outcomes: stageMetric(committed),
+  completed_outcomes: stageMetric(completed),
+  verified_paid_revenue: stageMetric(null, 'unavailable'),
+} as unknown as Record<MetricKey, MetricResult>)
+
+describe('aggregate dashboard stages require verified cohort before conversion', () => {
+  it('does not invent 130.3% from 33 visits and 43 CRM enquiries', () => {
+    const stages = buildFunnel(stageMetrics(33, 43, 43, 41), [], [], 0)
+    expect(stages.map(({ key, value }) => ({ key, value }))).toEqual([
+      { key: 'sessions', value: 33 },
+      { key: 'intents', value: 43 },
+      { key: 'committed', value: 43 },
+      { key: 'completed', value: 41 },
+    ])
+    expect(stages.map((stage) => stage.conversionFromPrevious)).toEqual([null, null, null, null])
+  })
+
+  it('does not infer a 70% conversion from descending unrelated aggregates', () => {
+    const stages = buildFunnel(stageMetrics(100, 70, 60, 58), [], [], 0)
+    expect(stages.map((stage) => stage.conversionFromPrevious)).toEqual([null, null, null, null])
+  })
+
+  it('keeps CRM-only counts but cannot prove transitions without joined IDs', () => {
+    const stages = buildFunnel(stageMetrics(null, 20, 19, 18), [], [], 0)
+    expect(stages.map((stage) => stage.key)).toEqual(['intents', 'committed', 'completed'])
+    expect(stages.map((stage) => stage.conversionFromPrevious)).toEqual([null, null, null])
   })
 })
