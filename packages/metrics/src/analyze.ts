@@ -119,7 +119,11 @@ export type SourceRow = {
 }
 
 export type RevenueBreakdown = {
+  /** Legacy UTC buckets, retained for older Desktop/Mobile and external clients. */
   daily: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
+  /** Company-calendar day buckets. Use only together with dailyTimeZone and period. */
+  dailyLocal: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
+  dailyTimeZone: string
   byConnection: Array<{ connectionId: string; verifiedPaid: number | null }>
   byProduct: Array<{ label: string; verifiedPaid: number | null }>
 }
@@ -846,18 +850,35 @@ function buildRevenue(
   resolution: Resolution,
 ): RevenueBreakdown {
   const daily = new Map<string, { verifiedPaid: number | null; refunded: number | null }>()
-  const day = (iso: string) => {
-    const key = iso.slice(0, 10)
-    if (!daily.has(key)) daily.set(key, { verifiedPaid: 0, refunded: 0 })
-    return daily.get(key)!
+  const dailyLocal = new Map<string, { verifiedPaid: number | null; refunded: number | null }>()
+  // UTC rows remain wire-compatible; local rows solve the midnight boundary mismatch
+  // without assigning an aggregate UTC day's payments to a different local day.
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: input.workspace.timezone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  })
+  const localKey = (iso: string) => {
+    const parts = formatter.formatToParts(new Date(iso))
+    const get = (type: 'year' | 'month' | 'day') => parts.find((part) => part.type === type)!.value
+    return `${get('year')}-${get('month')}-${get('day')}`
+  }
+  const bucket = (map: typeof daily, key: string) => {
+    if (!map.has(key)) map.set(key, { verifiedPaid: 0, refunded: 0 })
+    return map.get(key)!
   }
   for (const p of payments) {
-    const bucket = day(p.record.occurredAt)
-    bucket.verifiedPaid = addKnownAmounts(bucket.verifiedPaid, p.amountBase)
+    const at = p.record.occurredAt
+    const utc = bucket(daily, at.slice(0, 10))
+    const local = bucket(dailyLocal, localKey(at))
+    utc.verifiedPaid = addKnownAmounts(utc.verifiedPaid, p.amountBase)
+    local.verifiedPaid = addKnownAmounts(local.verifiedPaid, p.amountBase)
   }
   for (const refund of refunds) {
-    const bucket = day(refund.record.occurredAt)
-    bucket.refunded = addKnownAmounts(bucket.refunded, refund.amountBase)
+    const at = refund.record.occurredAt
+    const utc = bucket(daily, at.slice(0, 10))
+    const local = bucket(dailyLocal, localKey(at))
+    utc.refunded = addKnownAmounts(utc.refunded, refund.amountBase)
+    local.refunded = addKnownAmounts(local.refunded, refund.amountBase)
   }
 
   const byConnection = new Map<string, number | null>()
@@ -895,6 +916,10 @@ function buildRevenue(
     daily: [...daily.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([date, v]) => ({ date, ...v })),
+    dailyLocal: [...dailyLocal.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, v]) => ({ date, ...v })),
+    dailyTimeZone: input.workspace.timezone,
     byConnection: [...byConnection.entries()]
       .map(([connectionId, verifiedPaid]) => ({ connectionId, verifiedPaid }))
       .sort((a, b) => a.connectionId.localeCompare(b.connectionId)),
