@@ -207,8 +207,6 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       outcomeBased?: boolean
       secondary?: Contributors[]
       spendBased?: boolean
-      /** A missing lineage is not equivalent to a small/zero sample. */
-      missingReason?: MetricUnavailableReason
     } = {},
   ): MetricResult => {
     const primary = sources.flatMap((s) => s.connections)
@@ -287,7 +285,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
         value: null,
         trust: 'UNAVAILABLE',
         availability: 'unavailable',
-        unavailableReason: extra.missingReason ?? 'INSUFFICIENT_DATA',
+        unavailableReason: 'INSUFFICIENT_DATA',
         dataFreshnessSeconds: freshnessOf(primary),
       }
     }
@@ -530,7 +528,6 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       () => null,
       {
         outcomeBased: true,
-        missingReason: 'MAPPING_REQUIRED',
       },
     ),
     committed_to_completed_rate: metric(
@@ -553,7 +550,6 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       () => null,
       {
         outcomeBased: true,
-        missingReason: 'MAPPING_REQUIRED',
       },
     ),
     cancellation_rate: metric(
