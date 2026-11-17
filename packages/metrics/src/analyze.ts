@@ -341,6 +341,16 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     payments.filter((p) => isAttributed(p.attribution)).map((p) => p.amountBase),
   )
   const pipeline = weightedPipeline(outcomes, now)
+  const leads = input.records.filter(
+    (r) => r.canonicalType === 'lead' && !r.deleted && inPeriod(r.occurredAt),
+  )
+  const intentsWithoutLead = outcomes.filter((o) => o.cluster.leadIds.length === 0)
+  const intents = leads.length + intentsWithoutLead.length
+  const qualified = leads.filter(
+    (l) => l.state && ['qualified', 'committed', 'completed'].includes(l.state),
+  ).length
+  const committed = byState(COMMITTED_OR_BEYOND).length
+  const completed = byState('completed')
   // Foreign-currency verified payments are intentionally omitted by resolution.
   // A completed deal with such a linked payment cannot contribute a trustworthy
   // paid-average numerator until an authorized conversion source is available.
@@ -352,16 +362,6 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   )
 
 
-  const leads = input.records.filter(
-    (r) => r.canonicalType === 'lead' && !r.deleted && inPeriod(r.occurredAt),
-  )
-  const intentsWithoutLead = outcomes.filter((o) => o.cluster.leadIds.length === 0)
-  const intents = leads.length + intentsWithoutLead.length
-  const qualified = leads.filter(
-    (l) => l.state && ['qualified', 'committed', 'completed'].includes(l.state),
-  ).length
-  const committed = byState(COMMITTED_OR_BEYOND).length
-  const completed = byState('completed')
   const cancelled = byState('cancelled').length
   const lost = byState('lost').length
   const completedAttributed = completed.filter((o) => isAttributed(o.attribution)).length
