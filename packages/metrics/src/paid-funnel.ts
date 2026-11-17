@@ -9,7 +9,8 @@ export function paidCompletedStageValue(input: {
   unmatchedVerifiedPayments: number
 }): number | null {
   if (input.unmatchedVerifiedPayments > 0) return null
-  if (input.linkedCompletedPaid === 0 && (input.verifiedPaidRevenue ?? 0) > 0) return null
+  // Without a verified money total, an empty linked count is not proof of zero paid deals.
+  if (input.linkedCompletedPaid === 0 && (input.verifiedPaidRevenue === null || input.verifiedPaidRevenue > 0)) return null
   return input.linkedCompletedPaid
 }
 
