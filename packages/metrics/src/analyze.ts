@@ -27,7 +27,7 @@ import {
 import type { IdentityGraph } from '@aera/identity'
 import { acquisitionsIn, buildCacBreakdown, type CacBreakdown } from './cac'
 import { projectedMonth, weightedPipeline } from './forecast'
-import { paidCompletedStageValue } from './paid-funnel'
+import { averageVerifiedPaidCompleted, paidCompletedStageValue } from './paid-funnel'
 import { siteTrafficForPeriod } from './site-traffic'
 import { projectReconciliation, type ReconciliationProjection } from './reconciliation'
 import { resolve, type Resolution, type ResolvedOutcome } from './resolve'
@@ -354,13 +354,6 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   ).length
   const committed = byState(COMMITTED_OR_BEYOND).length
   const completed = byState('completed')
-  // A paid average needs a real, verified payment linked to each denominator deal.
-  // Dividing *all* received money (including unlinked/other-period payments) by
-  // completed-deal count is not a valid average receipt per completed deal.
-  const completedWithPeriodPayments = completed.map((outcome) =>
-    outcome.payments.filter((payment) => inPeriod(payment.record.occurredAt)),
-  ).filter((paymentsForDeal) => paymentsForDeal.length > 0)
-  const linkedCompletedPaid = sum(completedWithPeriodPayments.flatMap((rows) => rows.map((payment) => payment.amountBase)))
   const cancelled = byState('cancelled').length
   const lost = byState('lost').length
   const completedAttributed = completed.filter((o) => isAttributed(o.attribution)).length
@@ -523,9 +516,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [paidSources, outcomeSources],
       'DERIVED',
-      () => completedWithPeriodPayments.length > 0 && linkedCompletedPaid !== null
-        ? Math.round(linkedCompletedPaid / completedWithPeriodPayments.length)
-        : null,
+      () => averageVerifiedPaidCompleted(completed, inPeriod),
       { outcomeBased: true },
     ),
     lead_to_committed_rate: metric(
