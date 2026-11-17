@@ -327,7 +327,7 @@ describe('api: connector presets', () => {
     expect(response.body.connection.displayName).toBe('SQNS')
     const repo = await api.runtime.store.forWorkspace(workspaceId)
     try {
-        const connection = (await repo.listConnections()).find(
+      const connection = (await repo.listConnections()).find(
         (item) => item.id === response.body.connection.id,
       )!
       // A single-source reservation is scoped by the workspace, NOT an attested clinic ID.
