@@ -165,3 +165,28 @@ describe('conversion must have a joined cohort, not just period totals', () => {
     }
   })
 })
+
+
+describe('company-calendar daily revenue does not relabel aggregate UTC amounts', () => {
+  it('preserves legacy UTC buckets and splits individual payments across local midnight', () => {
+    const observed = (id: string, amount: number, occurredAt: string) => ({
+      ...payment(id, amount),
+      occurredAt,
+      updatedAt: occurredAt,
+    })
+    // Both payments are on Nov 8 UTC, but one belongs to Nov 9 in Moscow.
+    const result = run([
+      observed('before-local-midnight', 1000, '2026-11-08T20:30:00.000Z'),
+      observed('after-local-midnight', 2000, '2026-11-08T21:30:00.000Z'),
+    ])
+    expect(result.revenue.dailyTimeZone).toBe('Europe/Moscow')
+    expect(result.revenue.daily).toEqual([
+      { date: '2026-11-08', verifiedPaid: 3000, refunded: 0 },
+    ])
+    expect(result.revenue.dailyLocal).toEqual([
+      { date: '2026-11-08', verifiedPaid: 1000, refunded: 0 },
+      { date: '2026-11-09', verifiedPaid: 2000, refunded: 0 },
+    ])
+    expect(result.revenue.dailyLocal.reduce((total, day) => total + (day.verifiedPaid ?? 0), 0)).toBe(3000)
+  })
+})
