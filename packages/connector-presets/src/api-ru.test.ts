@@ -487,8 +487,7 @@ const RU_FIXTURES: Record<string, Fixture> = {
   sqns: {
     values: {
       server: 'crm3.sqns.ru',
-      email: 'owner@clinic.example',
-      password: 'sq-pass',
+      accessToken: 'sqns-fixture-token',
       currency: 'RUB',
     },
     envelope: { meta: { page: 1, lastPage: 1, maxPerPage: 100, total: 2 } },
@@ -531,7 +530,8 @@ const RU_FIXTURES: Record<string, Fixture> = {
     ],
     auth: (r) => {
       expect(r.url.origin).toBe('https://crm3.sqns.ru')
-      expect(r.headers['Authorization']).toBe('Bearer exchanged-token')
+      expect(r.headers['authorization']).toBe('Bearer sqns-fixture-token')
+      expect(r.url.searchParams.toString()).not.toContain('sqns-fixture-token')
     },
   },
   renovatio: {
@@ -1394,18 +1394,29 @@ it('MoySklad: an incoming payment links to the order it pays', () => {
   expect(bare.payload['outcome_id']).toBeUndefined()
 })
 
-it('SQNS app3 host produces only privacy-minimized, unverified read projections', () => {
+it('SQNS app3 uses only a vault-stored manual Auth token for read-only projections', () => {
   const preset = presetById('sqns')!
   const compiled = compilePreset(preset, {
     server: 'app3.sqns.ru',
-    email: 'operator@example.test',
-    password: 'fixture-only',
+    accessToken: 'only-for-fixture',
     currency: 'RUB',
   })
   expect(compiled.config.baseUrl).toBe('https://app3.sqns.ru/api/v2')
+  expect(compiled.config.auth).toEqual({ kind: 'bearer' })
+  expect(compiled.secrets).toEqual({ token: 'only-for-fixture' })
+  expect(JSON.stringify(compiled.config)).not.toContain('only-for-fixture')
+  expect(preset.fields.some((f) => f.key === 'email' || f.key === 'password')).toBe(false)
   expect(compiled.fieldMaps['clients']).not.toHaveProperty('label')
   expect(compiled.fieldMaps['visits']).not.toHaveProperty('label')
   expect(compiled.fieldMaps).not.toHaveProperty('payments')
   expect(compiled.config.resources.map((r) => r.key)).toEqual(['clients', 'visits'])
-  expect(publicPreset(preset, 'ru').notes).toContain('несовместимость API AERA')
+  expect(publicPreset(preset, 'ru').notes).toContain('не сам API Key')
+  expect(() =>
+    compilePreset(preset, {
+      server: 'app3.sqns.ru',
+      email: 'operator@example.test',
+      password: 'old-secret',
+      currency: 'RUB',
+    }),
+  ).toThrow()
 })
