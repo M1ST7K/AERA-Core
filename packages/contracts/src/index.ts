@@ -596,8 +596,14 @@ export type DataQualityDto = {
 export type RevenueDto = {
   currency: string
   metrics: MetricDto[]
+  /** Exact half-open period applied by Core for this revenue response. */
+  period?: Period
   /** Null means a reported payment/refund has no usable amount; never coerce it to zero. */
   daily: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
+  /** Additive local calendar rows for capable clients; legacy daily stays UTC. */
+  dailyLocal?: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
+  /** IANA time zone of dailyLocal; do not interpret those rows as UTC dates. */
+  dailyTimeZone?: string
   byConnection: Array<{ connectionId: string; verifiedPaid: number | null }>
   byProduct: Array<{ label: string; verifiedPaid: number | null }>
   conflicts: Array<{ concept: string; count: number }>
