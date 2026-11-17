@@ -55,7 +55,7 @@ async function hubspot(request: SafeRequest): Promise<JsonResponse> {
   }
   // The SQNS fixture models provider authorization and the list endpoints without
   // returning any patient PII to AERA's stored canonical records.
-  if (request.url.host === 'app3.sqns.ru') {
+  if (request.url.host === 'crm3.sqns.ru') {
     if (request.headers['authorization'] !== `Bearer ${SQNS_TOKEN}`)
       return { status: 401, headers: {}, body: null, bytes: 0, durationMs: 1 }
     const meta = { page: 1, lastPage: 1, maxPerPage: 100, total: 1 }
@@ -304,21 +304,21 @@ describe('api: connector presets', () => {
     const response = await call<ApiErrorDto>(
       'POST',
       `/workspaces/${workspaceId}/sources/presets/sqns`,
-      { values: { server: 'app3.sqns.ru', accessToken: secret, currency: 'RUB' } },
+      { values: { server: 'crm3.sqns.ru', accessToken: secret, currency: 'RUB' } },
     )
     expect(response.status).toBe(502)
     expect(response.body.error.code).toBe('SOURCE_AUTH_INVALID')
     expect(response.text).not.toContain(secret)
     expect((await repo.listConnections()).length).toBe(savedBefore)
     expect(requests.length).toBeGreaterThan(before)
-    expect(requests.at(-1)?.url.origin).toBe('https://app3.sqns.ru')
+    expect(requests.at(-1)?.url.origin).toBe('https://crm3.sqns.ru')
     expect(requests.at(-1)?.url.pathname).toBe('/api/v2/client')
     expect(requests.at(-1)?.headers['authorization']).toBe(`Bearer ${secret}`)
     expect(requests.at(-1)?.url.toString()).not.toContain(secret)
   })
 
   it('activates SQNS with a manual Auth token, stores no patient PII and blocks a duplicate', async () => {
-    const values = { server: 'app3.sqns.ru', accessToken: SQNS_TOKEN, currency: 'RUB' }
+    const values = { server: 'crm3.sqns.ru', accessToken: SQNS_TOKEN, currency: 'RUB' }
     const response = await call<ActivatedPresetSourceDto>(
       'POST', `/workspaces/${workspaceId}/sources/presets/sqns`, { values },
     )
@@ -334,7 +334,7 @@ describe('api: connector presets', () => {
       expect(connection.sourceIdentity).toBe('rest-api:singleton:sqns')
       expect(connection.config).toMatchObject({
         template: 'sqns',
-        baseUrl: 'https://app3.sqns.ru/api/v2',
+        baseUrl: 'https://crm3.sqns.ru/api/v2',
         auth: { kind: 'bearer' },
       })
       expect(JSON.stringify(connection.config)).not.toContain(SQNS_TOKEN)
