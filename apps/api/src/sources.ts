@@ -621,6 +621,8 @@ export async function activateRestSource(
     /** Stable server-only identity used by retryable activation flows to resume after persistence. */
     connectionId?: string
     sharedOauthGrantId?: string
+    /** Trusted caller only: explicit SQNS catalog flow, never a user-supplied REST template. */
+    allowSqnsSingleton?: true
   },
 ): Promise<ActivatedSourceDto> {
   const { draft, now } = { ...input, now: deps.now }
@@ -683,7 +685,12 @@ export async function activateRestSource(
       throw error
     }
 
-    const sqnsUnverified = !verifiedIdentity && draft.config.template === 'sqns'
+    const sqnsUnverified =
+      !verifiedIdentity &&
+      input.allowSqnsSingleton === true &&
+      draft.config.template === 'sqns' &&
+      draft.config.auth.kind === 'bearer' &&
+      /^https:\/\/[a-z0-9-]+\.sqns\.ru\/api\/v2$/i.test(draft.config.baseUrl)
     // repo is already scoped to the authorized workspace. A different SQNS token
     // may represent the SAME clinic or ANOTHER clinic: never deduplicate by token,
     // server hostname, display name or a user-asserted account ID.
