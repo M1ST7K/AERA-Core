@@ -394,6 +394,9 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
       links: [],
       actorId,
       category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
+      // Only the validated built-in SQNS catalog preset can use the workspace singleton.
+      // The generic REST wizard must still prove a provider account identity.
+      ...(preset.id === 'sqns' ? { allowSqnsSingleton: true as const } : {}),
     })
     return c.json<ActivatedPresetSourceDto>({ ...activated, webhook: null }, 201)
   }
