@@ -87,6 +87,17 @@ describe('linked completed average uses deal denominators, not all receipts', ()
     ], inPeriod)).toBeNull()
   })
 
+  it('does not silently drop foreign-currency verified payments linked to completed deals', () => {
+    // Resolution intentionally excludes foreign currency without verified FX.
+    // A source-linked excluded payment makes the average unknown, not smaller.
+    expect(averageVerifiedPaidCompleted([
+      { payments: [pay(1_000)] },
+    ], inPeriod, true)).toBeNull()
+    expect(averageVerifiedPaidCompleted([
+      { payments: [pay(1_000)] },
+    ], inPeriod, false)).toBe(1_000)
+  })
+
   it('does not invent a smaller average when linked paid amount is unknown or unsafe', () => {
     expect(averageVerifiedPaidCompleted([{ payments: [pay(1_000), pay(null)] }], inPeriod)).toBeNull()
     expect(averageVerifiedPaidCompleted([{ payments: [pay(Number.MAX_SAFE_INTEGER), pay(1)] }], inPeriod)).toBeNull()
