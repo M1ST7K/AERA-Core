@@ -1275,6 +1275,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const { repo, body } = await probe(c)
     const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const currentConfig = storedConfig(connection)
+    // An SQNS singleton has no provider-attested clinic identity. Do not allow
+    // resource/mapping edits to bypass the limited-data preset or rebind a clinic.
+    if (currentConfig.template === 'sqns' && connection.sourceIdentity === 'rest-api:singleton:sqns')
+      throw new HttpError(409, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
     const rawConnection = body['connection']
     if (!rawConnection || typeof rawConnection !== 'object' || Array.isArray(rawConnection))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { connection: 'INVALID' })
