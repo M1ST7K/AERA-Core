@@ -122,8 +122,8 @@ export type RevenueBreakdown = {
   /** Legacy UTC buckets, retained for older Desktop/Mobile and external clients. */
   daily: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
   /** Company-calendar day buckets. Use only together with dailyTimeZone and period. */
-  dailyLocal: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
-  dailyTimeZone: string
+  dailyLocal?: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
+  dailyTimeZone?: string
   byConnection: Array<{ connectionId: string; verifiedPaid: number | null }>
   byProduct: Array<{ label: string; verifiedPaid: number | null }>
 }
