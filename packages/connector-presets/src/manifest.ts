@@ -79,6 +79,14 @@ export const PROVIDER_REGISTRATION: Readonly<
     checkedAt: '2026-11-17',
     blocker: 'Clinic API activation, provider-attested identity, token lifetime and live first read unverified',
   },
+  // SQNS publishes the API activation flow, not an accepted per-clinic account
+  // identity, token lifetime or response-schema contract. A manual client token
+  // can be attempted, but cannot imply a provider-accepted AERA integration.
+  sqns: {
+    phase: 'AUTH_METHOD_RESEARCHED',
+    checkedAt: '2026-11-17',
+    blocker: 'Client API activation and read-only provider first read not accepted; no verified clinic identity',
+  },
   // The store's own approval screen issues the key; no central app.
   woocommerce: { phase: 'PRODUCTION_READY', checkedAt: '2026-11-05' },
   ecwid: { phase: 'REVIEW_PENDING', checkedAt: '2026-11-05' },
