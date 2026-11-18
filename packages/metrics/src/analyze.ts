@@ -340,6 +340,11 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
 
   const payments = resolution.payments.filter((p) => inPeriod(p.record.occurredAt))
   const refunds = resolution.refunds.filter((p) => inPeriod(p.record.occurredAt))
+  // Independent unmatched payment streams cannot prove that the same receipt
+  // was not reported twice across two sources. Keep the average unknown in
+  // that case; a valid source-specific/linked dedup must be established first.
+  const paidConnectionIds = new Set(payments.map((payment) => payment.record.connectionId))
+  const ambiguousCrossSourcePaymentCount = paidConnectionIds.size > 1 && payments.some((payment) => payment.clusterId === null)
   const verifiedPaid = sum(payments.map((p) => p.amountBase))
   const refunded = sum(refunds.map((p) => p.amountBase))
   const attributedPaid = sum(
@@ -539,7 +544,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'DERIVED',
       () => averageVerifiedIncomingPayment(
         payments,
-        resolution.currencyMismatches.some((record) => inPeriod(record.occurredAt)),
+        ambiguousCrossSourcePaymentCount || resolution.currencyMismatches.some((record) =>
+          record.attributes.direction === 'incoming' && inPeriod(record.occurredAt)),
       ),
     ),
     lead_to_committed_rate: metric(
