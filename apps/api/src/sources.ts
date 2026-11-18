@@ -373,6 +373,15 @@ export async function replaceAirtableGrantCredentials(
  * Stores a new vault payload on an existing source, audits it and queues the verification sync.
  * The connector is rebuilt, so no token cached from the old grant outlives the reconnect.
  */
+/** Without a provider-attested SQNS clinic ID, a different Auth token can silently
+ * switch clinics while retaining the old clinic's records. The SQNS singleton is
+ * only an anti-duplicate reservation; never treat it as a verified tenant ID.
+ * Re-issue as a separate source after disconnect until SQNS publishes account proof. */
+function assertSqnsCredentialRotationSafe(config: RestConfig): void {
+  if (config.template === 'sqns')
+    throw new HttpError(409, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
+}
+
 export async function replaceSourceCredentials(
   repo: WorkspaceRepository,
   deps: Pick<
@@ -385,6 +394,7 @@ export async function replaceSourceCredentials(
   actorId: string,
   grantedScopes?: readonly string[],
 ): Promise<ActivatedSourceDto> {
+  assertSqnsCredentialRotationSafe(config)
   // Independent reauthorization of one table would revoke the other members'
   // rotating token family. Fail closed rather than mutate just this vault entry.
   if (airtableGroupRequiresBatchReconnect(connection, await repo.listConnections()))
@@ -621,6 +631,8 @@ export async function activateRestSource(
     /** Stable server-only identity used by retryable activation flows to resume after persistence. */
     connectionId?: string
     sharedOauthGrantId?: string
+    /** Trusted caller only: explicit SQNS catalog flow, never a user-supplied REST template. */
+    allowSqnsSingleton?: true
   },
 ): Promise<ActivatedSourceDto> {
   const { draft, now } = { ...input, now: deps.now }
@@ -663,8 +675,10 @@ export async function activateRestSource(
     connection = existing
     deps.runtime.bindConnector(connection.id, connector)
   } else {
-    // The identity is derived from the validated catalog dataset or from an authenticated
-    // provider WHOAMI call. Never use common API hosts, display labels or token fingerprints.
+    // Prefer a provider-attested account ID or a proven catalog dataset identity.
+    // SQNS currently supplies neither: its public API hosts are shared by clinics and
+    // are NOT account identifiers. Instead reserve at most one SQNS source per workspace.
+    // This is a local anti-duplicate reservation, never a claim of upstream identity.
     let verifiedIdentity: string | undefined
     try {
       const credentials = input.credentials ?? secretsForVault(input.secrets)
@@ -680,13 +694,33 @@ export async function activateRestSource(
         throw new HttpError(502, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
       throw error
     }
-    // An unverified shared-host REST account has no safe uniqueness key. Never
-    // persist a NULL identity: a second token for the same tenant would bypass
-    // the database's active-source constraint.
-    if (!verifiedIdentity)
+
+    const sqnsUnverified =
+      !verifiedIdentity &&
+      input.allowSqnsSingleton === true &&
+      draft.config.template === 'sqns' &&
+      draft.config.auth.kind === 'bearer' &&
+      /^https:\/\/(?:crm2|crm3)\.sqns\.ru\/api\/v2$/i.test(draft.config.baseUrl)
+    // repo is already scoped to the authorized workspace. A different SQNS token
+    // may represent the SAME clinic or ANOTHER clinic: never deduplicate by token,
+    // server hostname, display name or a user-asserted account ID.
+    if (sqnsUnverified) {
+      const otherSqns = (await repo.listConnections()).some(
+        (source) =>
+          source.providerKey === REST_CONNECTOR_KEY &&
+          source.health.status !== 'disconnected' &&
+          source.config?.['template'] === 'sqns',
+      )
+      if (otherSqns) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+    }
+
+    const sourceIdentity = verifiedIdentity ?? (sqnsUnverified ? 'singleton:sqns' : undefined)
+    if (!sourceIdentity)
       throw new HttpError(422, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
-    // Pre-migration rows have NULL source_identity. The partial UNIQUE index cannot
-    // compare them; verify their provider account/dataset before any vault write.
+
+    // Older NULL-identity rows require provider re-verification for attested sources.
+    // The SQNS singleton already checks ALL active SQNS rows (including NULL identity),
+    // because the provider has not supplied a stable who-am-I contract yet.
     if (verifiedIdentity) {
       let duplicate: boolean
       try {
@@ -703,7 +737,6 @@ export async function activateRestSource(
           deps.restTransport,
         )
       } catch {
-        // A legacy tenant identity could not be proven. Never create a silent clone.
         throw new HttpError(503, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
       }
       if (duplicate) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
@@ -716,7 +749,7 @@ export async function activateRestSource(
         displayName: input.displayName,
         accountDescriptor,
         category,
-        ...(verifiedIdentity ? { sourceIdentity: verifiedIdentity } : {}),
+        sourceIdentity,
         credentials: input.credentials ?? secretsForVault(input.secrets),
         actorId: input.actorId,
         auditDetails: grantedScopeAuditDetails(input.grantedScopes),
@@ -1190,6 +1223,9 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.put('/workspaces/:workspaceId/connections/:connectionId/credentials', async (c) => {
     const { repo, body } = await probe(c)
     const { connection, config } = await reconnectTarget(repo, c.req.param('connectionId') ?? '')
+    // No provider-attested tenant proof means a new token might belong to a different clinic.
+    // Reject before making a provider request or writing to the vault.
+    assertSqnsCredentialRotationSafe(config)
     // OAuth tokens are only ever written by the consent flow; reconnecting means re-consenting.
     if (config.auth.kind === 'oauth2')
       throw new HttpError(409, 'OAUTH_REAUTH_REQUIRED', 'errors.oauthReauthRequired')
@@ -1239,6 +1275,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const { repo, body } = await probe(c)
     const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const currentConfig = storedConfig(connection)
+    // An SQNS singleton has no provider-attested clinic identity. Do not allow
+    // resource/mapping edits to bypass the limited-data preset or rebind a clinic.
+    if (currentConfig.template === 'sqns' && connection.sourceIdentity === 'rest-api:singleton:sqns')
+      throw new HttpError(409, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
     const rawConnection = body['connection']
     if (!rawConnection || typeof rawConnection !== 'object' || Array.isArray(rawConnection))
       throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', { connection: 'INVALID' })

@@ -357,6 +357,18 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
     if (isOAuthOnly(preset))
       throw new HttpError(409, 'OAUTH_REQUIRED', 'errors.oauthRequired', { provider: preset.id })
     const values = valuesOf(body)
+    // SQNS does not expose a verified account identity. Reject a second active source
+    // before making provider requests or persisting any user-entered token. Activation
+    // repeats this check under the workspace-scoped singleton/DB uniqueness guard.
+    if (preset.id === 'sqns') {
+      const exists = (await repo.listConnections()).some(
+        (source) =>
+          source.providerKey === 'rest-api' &&
+          source.health.status !== 'disconnected' &&
+          source.config?.['template'] === 'sqns',
+      )
+      if (exists) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
+    }
     const transport = deps.restTransport ? { transport: deps.restTransport } : {}
     const input = await discoverPresetValues(preset, values, {
       policy: deps.restEgress,
@@ -394,6 +406,9 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
       links: [],
       actorId,
       category: CONNECTION_CATEGORY[preset.category] as ConnectionCategory,
+      // Only the validated built-in SQNS catalog preset can use the workspace singleton.
+      // The generic REST wizard must still prove a provider account identity.
+      ...(preset.id === 'sqns' ? { allowSqnsSingleton: true as const } : {}),
     })
     return c.json<ActivatedPresetSourceDto>({ ...activated, webhook: null }, 201)
   }

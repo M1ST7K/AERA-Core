@@ -621,8 +621,8 @@ const yclients: ApiPreset = {
   }),
 }
 
-/** SQNS migrated the legacy Denta login app.1denta.ru to app3.sqns.ru; still restrict network hosts to sqns.ru. */
-const SQNS_HOST = /^(?:https?:\/\/)?[a-z0-9-]{1,63}(?:\.sqns\.ru)?\/?$/i
+/** Only documented SQNS Swagger API hosts. app3.sqns.ru is the web UI, not a verified API base. */
+const SQNS_HOST = /^(?:https?:\/\/)?(?:crm2|crm3)(?:\.sqns\.ru)?\/?$/i
 
 const sqns: ApiPreset = {
   id: 'sqns',
@@ -631,41 +631,36 @@ const sqns: ApiPreset = {
   region: 'ru',
   method: 'api',
   account: ['server'],
-  docsUrl: 'https://crm3.sqns.ru/docs/swagger/',
+  docsUrl: 'https://sqns.ru/support-center/point8/api_btx_amo',
   reads: L(
     'Визиты и записи SQNS: доступ к API требует отдельного подтверждения со стороны SQNS.',
     'SQNS visits and appointments: API access requires separate confirmation from SQNS.',
   ),
   notes: L(
-    'Авторизация SQNS проверяется через сервер SQNS. Ответы о неверном API-маршруте или формате токена не должны означать неверный пароль. Если подключение не проходит, это может быть несовместимость API AERA — обычный вход в SQNS сам по себе не является проверкой интеграции.',
-    'SQNS authentication is checked with the SQNS server. A mismatched API endpoint or token response is not a bad password. If connection fails, the AERA API integration itself may need updating; a successful SQNS sign-in does not prove the API connection.',
+    'Сначала клиника запрашивает активацию API Key у поддержки SQNS. В Swagger Auth сотрудник, для которого включён API, получает токен. В AERA вводится именно токен из ответа Auth, а не сам API Key или пароль сотрудника. Истечение токена требует нового токена; срок его действия SQNS не подтверждён. Подключение и состав полей проверяются фактическим чтением; стоимость визита не равна оплаченной выручке.',
+    'The clinic first requests API Key activation from SQNS support. The API-enabled staff member then obtains a token from Swagger Auth. Paste that Auth response token into AERA, not the API Key itself or the staff password. An expired token must be replaced; SQNS has not confirmed its lifetime. Data access requires a real first read, and visit cost is not verified paid revenue.',
+  ),
+  keySteps: L(
+    'Запросите API Key для сотрудника в support@sqns.ru, затем откройте SQNS Swagger → Auth → Execute и скопируйте поле token. Не передавайте пароль сотрудника в AERA.',
+    'Request API Key activation for the staff member from support@sqns.ru, then use SQNS Swagger → Auth → Execute and copy the token field. Do not share the staff password with AERA.',
   ),
   fields: [
     text(
       'server',
       L('Сервер SQNS', 'SQNS server'),
       L(
-        'Для старого app.1denta.ru используйте app3.sqns.ru (официальный перенос SQNS). Для других аккаунтов укажите свой подтверждённый сервер, например crm3.sqns.ru или crm2.sqns.ru, без /auth.',
-        'For the old app.1denta.ru login, use app3.sqns.ru (official SQNS migration). For other accounts, use your confirmed server, such as crm3.sqns.ru or crm2.sqns.ru, without /auth.',
+        'Укажите сервер API из официального Swagger: crm3.sqns.ru («Дента») либо crm2.sqns.ru («Клиника онлайн»). app3.sqns.ru — адрес кабинета, его API-путь не подтверждён; не вставляйте его сюда.',
+        'Use the documented Swagger API server: crm3.sqns.ru (Denta) or crm2.sqns.ru (Clinic Online). app3.sqns.ru is a browser login host, not a verified API endpoint.',
       ),
       { default: 'crm3.sqns.ru', pattern: SQNS_HOST, placeholder: 'crm3.sqns.ru' },
     ),
     secret(
-      'email',
-      'username',
-      L('Email сотрудника', 'Staff e-mail'),
+      'accessToken',
+      'token',
+      L('API-токен SQNS', 'SQNS API token'),
       L(
-        'Email, с которым сотрудник с доступом к журналу и кассе входит в SQNS.',
-        'The e-mail a staff member with schedule and cash-desk access signs in to SQNS with.',
-      ),
-    ),
-    secret(
-      'password',
-      'password',
-      L('Пароль', 'Password'),
-      L(
-        'Пароль сотрудника SQNS для серверной проверки авторизации AERA. При несовместимости API AERA покажет ошибку интеграции, а не объявит пароль неверным.',
-        'SQNS staff password for AERA server-side authentication. If the API contract differs, AERA reports an integration issue instead of falsely rejecting your password.',
+        'После выдачи API Key поддержкой SQNS получите токен через Swagger → Auth. Вставьте поле token из ответа, без слова Bearer. Это не сам API Key и не пароль от SQNS.',
+        'After SQNS support activates API Key access, obtain a token via Swagger → Auth. Paste the response token without the Bearer prefix. This is neither the API Key itself nor the SQNS password.',
       ),
     ),
     currencyField(),
@@ -673,16 +668,9 @@ const sqns: ApiPreset = {
   build: (v) => {
     return {
       baseUrl: `https://${hostOf(v['server'], 'sqns.ru')}/api/v2`,
-      auth: {
-        kind: 'token_exchange',
-        path: '/auth',
-        body: { email: '{{secret:username}}', password: '{{secret:password}}' },
-        fields: ['username', 'password'],
-        tokenPath: 'token',
-        headerName: 'Authorization',
-        template: 'Bearer {{access_token}}',
-        ttlSeconds: 3_000,
-      },
+      // Official docs distinguish API Key activation from the token returned by Swagger Auth.
+      // The user supplies that token; AERA never stores or sends an SQNS login password.
+      auth: { kind: 'bearer' },
       // No cash-desk payments: SQNS has not confirmed which ones are real money (#352), and a payment
       // without a confirmation rule is rejected by the mapping. Restore them with a confirmed rule.
       resources: [

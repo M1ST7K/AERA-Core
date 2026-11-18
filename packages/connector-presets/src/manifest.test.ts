@@ -96,8 +96,16 @@ describe('Smart Connect provider manifest', () => {
     })
   })
 
-  it('marks medical systems as health data', () => {
-    expect(manifest('sqns').dataClass).toBe('health')
+  it('does not advertise unverified SQNS provider acceptance while offering manual read-only access', () => {
+    const sqns = manifest('sqns')
+    expect(sqns.dataClass).toBe('health')
+    expect(sqns.registration).toBe('AUTH_METHOD_RESEARCHED')
+    expect(sqns.registrationBlocker).toContain('first read not accepted')
+    expect(planConnection(sqns, { delegatedConfigured: false })).toMatchObject({
+      action: 'api_key',
+      method: 'api_key',
+      writeAccess: false,
+    })
     expect(manifest('yclients').dataClass).toBe('business')
   })
 

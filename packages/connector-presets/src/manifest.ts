@@ -72,6 +72,13 @@ export const PROVIDER_REGISTRATION: Readonly<
     checkedAt: '2026-11-05',
     blocker: 'Google Cloud console unavailable for re-check',
   },
+  // Documented SQNS clinic API activation + Swagger Auth token. No verified tenant identity,
+  // provider response contract, token lifetime or live clinic first read yet.
+  sqns: {
+    phase: 'AUTH_METHOD_RESEARCHED',
+    checkedAt: '2026-11-17',
+    blocker: 'Client API activation, clinic identity, token lifetime and live first read not accepted',
+  },
   // The store's own approval screen issues the key; no central app.
   woocommerce: { phase: 'PRODUCTION_READY', checkedAt: '2026-11-05' },
   ecwid: { phase: 'REVIEW_PENDING', checkedAt: '2026-11-05' },
