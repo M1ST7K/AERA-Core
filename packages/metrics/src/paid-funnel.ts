@@ -16,6 +16,30 @@ export function paidCompletedStageValue(input: {
 
 
 /**
+ * Mean confirmed incoming payment, counted per authoritative resolved payment
+ * record. This is NOT the average paid completed deal: it needs no deal link,
+ * and instalments are separate payments. The resolver has already enforced
+ * the source authority and record deduplication rules.
+ *
+ * One unknown/unsafe amount or unconverted foreign-currency payment makes
+ * the entire average unknown instead of silently shrinking numerator/denominator.
+ */
+export function averageVerifiedIncomingPayment(
+  payments: readonly { amountBase: number | null }[],
+  hasUnconvertedPayments = false,
+): number | null {
+  if (hasUnconvertedPayments || payments.length === 0) return null
+  let sum = 0
+  for (const payment of payments) {
+    const amount = payment.amountBase
+    if (amount === null || !Number.isSafeInteger(amount) || amount < 0) return null
+    sum += amount
+    if (!Number.isSafeInteger(sum)) return null
+  }
+  return Math.round(sum / payments.length)
+}
+
+/**
  * Mean verified incoming amount for *paid completed deals*, not the workspace's
  * total receipts divided by unrelated completed-deal counts.
  *
