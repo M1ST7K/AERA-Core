@@ -1203,7 +1203,10 @@ export function createApp(options: ApiOptions) {
     return c.json<RevenueDto>({
       currency: analysis.workspace.baseCurrency,
       metrics: metricsDto(analysis, REVENUE_METRICS),
+      period: analysis.current.period,
       daily: analysis.current.revenue.daily,
+      dailyLocal: analysis.current.revenue.dailyLocal,
+      dailyTimeZone: analysis.current.revenue.dailyTimeZone,
       byConnection: analysis.current.revenue.byConnection,
       byProduct: analysis.current.revenue.byProduct,
       conflicts: [...conflictCounts].map(([concept, count]) => ({ concept, count })),

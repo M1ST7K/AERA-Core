@@ -146,3 +146,47 @@ describe('unknown monetary amounts are not zero', () => {
     expect(zero.revenue.byProduct[0]?.verifiedPaid).toBe(0)
   })
 })
+
+
+describe('conversion must have a joined cohort, not just period totals', () => {
+  it('does not invent lead-to-deal conversion from unrelated aggregate counts', () => {
+    const result = run([openDeal('first', 1000), openDeal('second', 2000)])
+    expect(result.metrics.committed_outcomes.value).toBe(2)
+    // Channel totals are descriptive; same channel name is not record-level lineage.
+    for (const row of result.sources) {
+      expect(row.leadToCompletedRate).toBeNull()
+      expect(row.revenuePerCompleted).toBeNull()
+    }
+    for (const key of ['lead_to_committed_rate', 'lead_to_completed_rate'] as const) {
+      expect(result.metrics[key].value, key).toBeNull()
+      expect(result.metrics[key].trust, key).toBe('UNAVAILABLE')
+      expect(result.metrics[key].availability, key).toBe('unavailable')
+      expect(result.metrics[key].unavailableReason, key).toBe('INSUFFICIENT_DATA')
+    }
+  })
+})
+
+
+describe('company-calendar daily revenue does not relabel aggregate UTC amounts', () => {
+  it('preserves legacy UTC buckets and splits individual payments across local midnight', () => {
+    const observed = (id: string, amount: number, occurredAt: string) => ({
+      ...payment(id, amount),
+      occurredAt,
+      updatedAt: occurredAt,
+    })
+    // Both payments are on Nov 8 UTC, but one belongs to Nov 9 in Moscow.
+    const result = run([
+      observed('before-local-midnight', 1000, '2026-11-08T20:30:00.000Z'),
+      observed('after-local-midnight', 2000, '2026-11-08T21:30:00.000Z'),
+    ])
+    expect(result.revenue.dailyTimeZone).toBe('Europe/Moscow')
+    expect(result.revenue.daily).toEqual([
+      { date: '2026-11-08', verifiedPaid: 3000, refunded: 0 },
+    ])
+    expect(result.revenue.dailyLocal).toEqual([
+      { date: '2026-11-08', verifiedPaid: 1000, refunded: 0 },
+      { date: '2026-11-09', verifiedPaid: 2000, refunded: 0 },
+    ])
+    expect(result.revenue.dailyLocal?.reduce((total, day) => total + (day.verifiedPaid ?? 0), 0)).toBe(3000)
+  })
+})

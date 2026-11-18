@@ -27,7 +27,7 @@ import {
 import type { IdentityGraph } from '@aera/identity'
 import { acquisitionsIn, buildCacBreakdown, type CacBreakdown } from './cac'
 import { projectedMonth, weightedPipeline } from './forecast'
-import { paidCompletedStageValue } from './paid-funnel'
+import { averageVerifiedPaidCompleted, paidCompletedStageValue } from './paid-funnel'
 import { siteTrafficForPeriod } from './site-traffic'
 import { projectReconciliation, type ReconciliationProjection } from './reconciliation'
 import { resolve, type Resolution, type ResolvedOutcome } from './resolve'
@@ -119,7 +119,11 @@ export type SourceRow = {
 }
 
 export type RevenueBreakdown = {
+  /** Legacy UTC buckets, retained for older Desktop/Mobile and external clients. */
   daily: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
+  /** Company-calendar day buckets. Use only together with dailyTimeZone and period. */
+  dailyLocal?: Array<{ date: string; verifiedPaid: number | null; refunded: number | null }>
+  dailyTimeZone?: string
   byConnection: Array<{ connectionId: string; verifiedPaid: number | null }>
   byProduct: Array<{ label: string; verifiedPaid: number | null }>
 }
@@ -341,7 +345,6 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     payments.filter((p) => isAttributed(p.attribution)).map((p) => p.amountBase),
   )
   const pipeline = weightedPipeline(outcomes, now)
-
   const leads = input.records.filter(
     (r) => r.canonicalType === 'lead' && !r.deleted && inPeriod(r.occurredAt),
   )
@@ -352,6 +355,17 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
   ).length
   const committed = byState(COMMITTED_OR_BEYOND).length
   const completed = byState('completed')
+  // Foreign-currency verified payments are intentionally omitted by resolution.
+  // A completed deal with such a linked payment cannot contribute a trustworthy
+  // paid-average numerator until an authorized conversion source is available.
+  const unconvertedPaymentIds = new Set(
+    resolution.currencyMismatches.filter((record) => inPeriod(record.occurredAt)).map((record) => record.id),
+  )
+  const completedWithUnconvertedPayment = completed.some((outcome) =>
+    outcome.cluster.paymentIds.some((id) => unconvertedPaymentIds.has(id)),
+  )
+
+
   const cancelled = byState('cancelled').length
   const lost = byState('lost').length
   const completedAttributed = completed.filter((o) => isAttributed(o.attribution)).length
@@ -514,10 +528,7 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'money',
       [paidSources, outcomeSources],
       'DERIVED',
-      () =>
-        completed.length && verifiedPaid !== null
-          ? Math.round(verifiedPaid / completed.length)
-          : null,
+      () => averageVerifiedPaidCompleted(completed, inPeriod, completedWithUnconvertedPayment),
       { outcomeBased: true },
     ),
     lead_to_committed_rate: metric(
@@ -525,7 +536,10 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'ratio',
       [intentSources, outcomeSources],
       'DERIVED',
-      () => ratio(committed, intents),
+      // "leads + orphan deals" and "committed deals" are different units.
+      // Neither a shared unique-intent cohort nor historical stage transitions are
+      // demonstrated by the aggregate dashboard projection. Do not fake a conversion.
+      () => null,
       {
         outcomeBased: true,
       },
@@ -545,7 +559,9 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'ratio',
       [intentSources, outcomeSources],
       'DERIVED',
-      () => ratio(completed.length, intents),
+      // Completion counts cannot be divided by independent event counts and
+      // labelled the percentage of original customers that completed a deal.
+      () => null,
       {
         outcomeBased: true,
       },
@@ -647,6 +663,8 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
     outcomes,
     connections,
     payments.filter((payment) => payment.clusterId === null).length,
+    inPeriod,
+    completedWithUnconvertedPayment,
   )
   const sources = buildSources(
     input,
@@ -695,21 +713,30 @@ function addKnownAmounts(left: number | null, right: number | null): number | nu
   return Number.isSafeInteger(result) ? result : null
 }
 
-/** Adaptive funnel: stages come from capabilities, never from a fixed template (blueprint §35). */
-function buildFunnel(
+/**
+ * Adaptive stage summary: stages are independent aggregates by event kind and period.
+ * No common unique-record cohort / join provenance is carried by this API today.
+ * Never turn a quotient of these counts into a user-facing "conversion rate".
+ * When a verified joined cohort becomes available, expose that as a new explicit
+ * provenance-backed contract rather than silently reviving this naive division.
+ */
+export function buildFunnel(
   metrics: Record<MetricKey, MetricResult>,
   outcomes: ResolvedOutcome[],
   connections: Connection[],
   unmatchedVerifiedPayments: number,
+  inPeriod: (occurredAt: string) => boolean,
+  hasUnconvertedLinkedPayments: boolean,
 ): FunnelStage[] {
   const stages: FunnelStage[] = []
   const push = (key: FunnelStage['key'], m: Pick<MetricResult, 'value' | 'trust'>) => {
-    const previous = stages.at(-1)
     stages.push({
       key,
       value: m.value,
       trust: m.trust,
-      conversionFromPrevious: previous?.value && m.value !== null ? m.value / previous.value : null,
+      // Aggregated traffic, enquiries, deals and payments need not represent
+      // the same individuals, unique entities or lifecycle window.
+      conversionFromPrevious: null,
     })
   }
   if (
@@ -724,9 +751,10 @@ function buildFunnel(
     push('completed', metrics.completed_outcomes)
   if (metrics.verified_paid_revenue.availability !== 'unavailable') {
     const linkedCompletedPaid = outcomes.filter(
-      (o) => o.state === 'completed' && o.payments.length > 0,
+      (o) => o.state === 'completed' &&
+        o.payments.some((payment) => inPeriod(payment.record.occurredAt)),
     ).length
-    const paid = paidCompletedStageValue({
+    const paid = hasUnconvertedLinkedPayments ? null : paidCompletedStageValue({
       linkedCompletedPaid,
       verifiedPaidRevenue: metrics.verified_paid_revenue.value,
       unmatchedVerifiedPayments,
@@ -793,9 +821,13 @@ function buildSources(
     r.verifiedRevenue = addKnownAmounts(r.verifiedRevenue, p.amountBase)
   }
   for (const r of rows.values()) {
-    r.leadToCompletedRate = r.intents ? r.completed / r.intents : null
-    r.revenuePerCompleted =
-      r.completed && r.verifiedRevenue !== null ? Math.round(r.verifiedRevenue / r.completed) : null
+    // Channel enquiries and channel completions are independent period totals;
+    // assignment to one channel does not prove that the same unique lead progressed.
+    r.leadToCompletedRate = null
+    // This row includes all verified payments attributed to the channel, not just
+    // payments linked to its completed deals. Division would fabricate an average.
+    // A provenance-backed per-channel paid-deal cohort is required first.
+    r.revenuePerCompleted = null
     if (r.channel === UNATTRIBUTED_CHANNEL) r.sessions = null
   }
   // Total order so results never depend on storage order: named channels by revenue, then
@@ -818,18 +850,35 @@ function buildRevenue(
   resolution: Resolution,
 ): RevenueBreakdown {
   const daily = new Map<string, { verifiedPaid: number | null; refunded: number | null }>()
-  const day = (iso: string) => {
-    const key = iso.slice(0, 10)
-    if (!daily.has(key)) daily.set(key, { verifiedPaid: 0, refunded: 0 })
-    return daily.get(key)!
+  const dailyLocal = new Map<string, { verifiedPaid: number | null; refunded: number | null }>()
+  // UTC rows remain wire-compatible; local rows solve the midnight boundary mismatch
+  // without assigning an aggregate UTC day's payments to a different local day.
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: input.workspace.timezone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  })
+  const localKey = (iso: string) => {
+    const parts = formatter.formatToParts(new Date(iso))
+    const get = (type: 'year' | 'month' | 'day') => parts.find((part) => part.type === type)!.value
+    return `${get('year')}-${get('month')}-${get('day')}`
+  }
+  const bucket = (map: typeof daily, key: string) => {
+    if (!map.has(key)) map.set(key, { verifiedPaid: 0, refunded: 0 })
+    return map.get(key)!
   }
   for (const p of payments) {
-    const bucket = day(p.record.occurredAt)
-    bucket.verifiedPaid = addKnownAmounts(bucket.verifiedPaid, p.amountBase)
+    const at = p.record.occurredAt
+    const utc = bucket(daily, at.slice(0, 10))
+    const local = bucket(dailyLocal, localKey(at))
+    utc.verifiedPaid = addKnownAmounts(utc.verifiedPaid, p.amountBase)
+    local.verifiedPaid = addKnownAmounts(local.verifiedPaid, p.amountBase)
   }
   for (const refund of refunds) {
-    const bucket = day(refund.record.occurredAt)
-    bucket.refunded = addKnownAmounts(bucket.refunded, refund.amountBase)
+    const at = refund.record.occurredAt
+    const utc = bucket(daily, at.slice(0, 10))
+    const local = bucket(dailyLocal, localKey(at))
+    utc.refunded = addKnownAmounts(utc.refunded, refund.amountBase)
+    local.refunded = addKnownAmounts(local.refunded, refund.amountBase)
   }
 
   const byConnection = new Map<string, number | null>()
@@ -867,6 +916,10 @@ function buildRevenue(
     daily: [...daily.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([date, v]) => ({ date, ...v })),
+    dailyLocal: [...dailyLocal.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, v]) => ({ date, ...v })),
+    dailyTimeZone: input.workspace.timezone,
     byConnection: [...byConnection.entries()]
       .map(([connectionId, verifiedPaid]) => ({ connectionId, verifiedPaid }))
       .sort((a, b) => a.connectionId.localeCompare(b.connectionId)),
