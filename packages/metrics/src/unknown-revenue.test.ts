@@ -148,6 +148,34 @@ describe('unknown monetary amounts are not zero', () => {
 })
 
 
+describe('average confirmed incoming payment is independent of deal linking', () => {
+  it('shows a verified per-payment average even when completed deals cannot be reconciled', () => {
+    const closed = record('unlinked-closed', 'opportunity', {}, 'completed')
+    const result = run([payment('incoming-1', 1_000), payment('incoming-2', 3_000), closed])
+    expect(result.metrics.avg_verified_incoming_payment).toMatchObject({
+      value: 2_000,
+      availability: 'available',
+      trust: 'DERIVED',
+      currency: 'RUB',
+    })
+    // A separate financial meaning; never backfill a per-completed-deal average.
+    expect(result.metrics.avg_verified_revenue_per_completed.value).toBeNull()
+    expect(result.metrics.completed_outcomes.value).toBe(1)
+  })
+
+  it('refuses an average when one incoming amount is missing or in unconverted currency', () => {
+    const missing = run([payment('known', 5_000), payment('unknown')])
+    expect(missing.metrics.avg_verified_incoming_payment.value).toBeNull()
+    expect(missing.metrics.avg_verified_incoming_payment.unavailableReason).toBe('INSUFFICIENT_DATA')
+
+    const fx = { ...payment('fx', 4_000), attributes: {
+      confirmed: true, direction: 'incoming' as const,
+      amount: { amountMinor: 4_000, currency: 'USD' },
+    } }
+    expect(run([payment('rub', 5_000), fx]).metrics.avg_verified_incoming_payment.value).toBeNull()
+  })
+})
+
 describe('conversion must have a joined cohort, not just period totals', () => {
   it('does not invent lead-to-deal conversion from unrelated aggregate counts', () => {
     const result = run([openDeal('first', 1000), openDeal('second', 2000)])
