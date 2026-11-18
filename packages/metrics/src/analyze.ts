@@ -27,7 +27,7 @@ import {
 import type { IdentityGraph } from '@aera/identity'
 import { acquisitionsIn, buildCacBreakdown, type CacBreakdown } from './cac'
 import { projectedMonth, weightedPipeline } from './forecast'
-import { averageVerifiedPaidCompleted, paidCompletedStageValue } from './paid-funnel'
+import { averageVerifiedIncomingPayment, averageVerifiedPaidCompleted, paidCompletedStageValue } from './paid-funnel'
 import { siteTrafficForPeriod } from './site-traffic'
 import { projectReconciliation, type ReconciliationProjection } from './reconciliation'
 import { resolve, type Resolution, type ResolvedOutcome } from './resolve'
@@ -56,6 +56,7 @@ export const METRIC_KEYS = [
   'repeat_customer_rate',
   'customers',
   'avg_verified_revenue_per_completed',
+  'avg_verified_incoming_payment',
   'lead_to_committed_rate',
   'committed_to_completed_rate',
   'lead_to_completed_rate',
@@ -530,6 +531,16 @@ export function analyze(input: AnalysisInput, period: Period): Analysis {
       'DERIVED',
       () => averageVerifiedPaidCompleted(completed, inPeriod, completedWithUnconvertedPayment),
       { outcomeBased: true },
+    ),
+    avg_verified_incoming_payment: metric(
+      'avg_verified_incoming_payment',
+      'money',
+      [paidSources],
+      'DERIVED',
+      () => averageVerifiedIncomingPayment(
+        payments,
+        resolution.currencyMismatches.some((record) => inPeriod(record.occurredAt)),
+      ),
     ),
     lead_to_committed_rate: metric(
       'lead_to_committed_rate',
