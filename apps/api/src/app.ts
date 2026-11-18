@@ -115,6 +115,7 @@ import { registerCrmActionRoutes, type CrmActionStore } from './crm-actions'
 import { registerCrmImportRoutes } from './crm-import'
 import { registerMoyskladArchiveRoutes } from './moysklad-archive'
 import type { CallRecordingQueue } from './call-analysis'
+import { registerRevenueSourceRoutes } from './revenue-sources'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
 import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
 import type { DrizzleAskMoyskladNativeStore, DrizzleMoyskladReadStore, NativeRecordsStore, ServiceDeskStore } from '@aera/db'
@@ -341,7 +342,7 @@ export type ApiOptions = {
 
 /** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
 const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
-  ['GET', /^\/(dashboard|funnel|sources|revenue|insights|data-quality|connections)$/],
+  ['GET', /^\/(dashboard|funnel|sources|revenue|revenue-sources|insights|data-quality|connections)$/],
   ['*', /^\/analytics(\/.*)?$/],
   ['*', /^\/automation(\/.*)?$/],
   ['*', /^\/sales-operations$/],
@@ -1298,6 +1299,7 @@ export function createApp(options: ApiOptions) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
   })
+  registerRevenueSourceRoutes(app, { access, now })
   registerSignalSuppressionRoutes(app, { access, now })
   registerAuditLogRoutes(app, { access })
   registerMediaPlanRoutes(app, { access, now })

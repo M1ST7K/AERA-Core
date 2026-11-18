@@ -46,6 +46,8 @@ import type {
   SourcesDto,
   UpdateDashboardLayoutDto,
   UpdateKpiPreferenceDto,
+  UpdateMainRevenueSourceDto,
+  RevenueSourcesDto,
   UpdateMappingDto,
   UpdateRestSourceDto,
   UpdateWorkspaceDto,
@@ -220,6 +222,13 @@ export function createApiClient(options: ApiClientOptions) {
       request<FunnelDto>(`${ws(workspaceId)}/funnel${query(p)}`),
     sources: (workspaceId: string, p: PeriodQuery = {}) =>
       request<SourcesDto>(`${ws(workspaceId)}/sources${query(p)}`),
+    revenueSources: (workspaceId: string, p: PeriodQuery = {}) =>
+      request<RevenueSourcesDto>(`${ws(workspaceId)}/revenue-sources${query(p)}`),
+    setMainRevenueSource: (workspaceId: string, body: UpdateMainRevenueSourceDto) =>
+      request<RevenueSourcesDto>(`${ws(workspaceId)}/revenue-sources/main`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      }),
     revenue: (workspaceId: string, p: PeriodQuery = {}) =>
       request<RevenueDto>(`${ws(workspaceId)}/revenue${query(p)}`),
     insights: (workspaceId: string, p: PeriodQuery = {}) =>

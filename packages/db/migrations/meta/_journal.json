@@ -862,6 +862,13 @@
       "when": 1795000001000,
       "tag": "0122_quick_access_passkeys",
       "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1795000004000,
+      "tag": "0125_workspace_main_revenue_source",
+      "breakpoints": true
     }
   ]
 }

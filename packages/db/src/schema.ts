@@ -126,6 +126,7 @@ export const workspaces = pgTable(
     industry: text('industry'),
     reportingPeriod: text('reporting_period'),
     reconciliationThresholdPercent: integer('reconciliation_threshold_percent'),
+    mainRevenueSource: text('main_revenue_source'),
     cacChannelPlans: jsonb('cac_channel_plans')
       .$type<Record<string, number>>()
       .notNull()

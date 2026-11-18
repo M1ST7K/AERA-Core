@@ -657,6 +657,7 @@ export class DrizzleTenantStore implements TenantStore {
         if (patch.reportingPeriod !== undefined) set.reportingPeriod = patch.reportingPeriod
         if (patch.reconciliationThresholdPercent !== undefined)
           set.reconciliationThresholdPercent = patch.reconciliationThresholdPercent
+        if (patch.mainRevenueSource !== undefined) set.mainRevenueSource = patch.mainRevenueSource
         if (patch.cacChannelPlans !== undefined) set.cacChannelPlans = patch.cacChannelPlans
         if (Object.keys(set).length === 0) return repo.getWorkspace()
         const [row] = await db
@@ -2272,6 +2273,7 @@ function workspaceRow(workspace: Workspace): typeof s.workspaces.$inferInsert {
     industry: workspace.industry ?? null,
     reportingPeriod: workspace.reportingPeriod ?? null,
     reconciliationThresholdPercent: workspace.reconciliationThresholdPercent ?? null,
+    mainRevenueSource: workspace.mainRevenueSource ?? null,
     cacChannelPlans: workspace.cacChannelPlans ?? {},
   }
 }
@@ -2300,6 +2302,7 @@ function toWorkspace(row: typeof s.workspaces.$inferSelect): Workspace {
       ? { reportingPeriod: row.reportingPeriod }
       : {}),
     ...optional('reconciliationThresholdPercent', row.reconciliationThresholdPercent),
+    ...optional('mainRevenueSource', row.mainRevenueSource),
     cacChannelPlans: row.cacChannelPlans,
   }
 }

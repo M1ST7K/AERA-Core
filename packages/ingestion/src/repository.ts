@@ -227,6 +227,8 @@ export type WorkspaceSettingsPatch = {
   reportingPeriod?: WorkspaceReportingPeriod | null
   /** null restores the default. */
   reconciliationThresholdPercent?: number | null
+  /** `all` or a connection id; null restores the default. */
+  mainRevenueSource?: string | null
   /** Full replacement of CAC targets keyed by deterministic attribution channel. */
   cacChannelPlans?: Record<string, number>
   /** null restores default churn-risk rules; an object stores the resolved workspace rules. */
@@ -994,6 +996,9 @@ export class MemoryTenantStore implements TenantStore {
           ...(typeof patch.reconciliationThresholdPercent === 'number'
             ? { reconciliationThresholdPercent: patch.reconciliationThresholdPercent }
             : {}),
+          ...(typeof patch.mainRevenueSource === 'string'
+            ? { mainRevenueSource: patch.mainRevenueSource }
+            : {}),
           ...(patch.cacChannelPlans !== undefined
             ? { cacChannelPlans: clone(patch.cacChannelPlans) }
             : {}),
@@ -1005,6 +1010,7 @@ export class MemoryTenantStore implements TenantStore {
         if (patch.reportingPeriod === null) delete d.workspace.reportingPeriod
         if (patch.reconciliationThresholdPercent === null)
           delete d.workspace.reconciliationThresholdPercent
+        if (patch.mainRevenueSource === null) delete d.workspace.mainRevenueSource
         if (patch.clientRiskRules === null) delete d.workspace.clientRiskRules
         return clone(d.workspace)
       },
