@@ -146,6 +146,7 @@ const REVENUE_METRICS = [
   'committed_revenue',
   'attributed_verified_revenue',
   'avg_verified_revenue_per_completed',
+  'avg_verified_incoming_payment',
   'repeat_customer_rate',
   'customers',
 ] as const
@@ -157,6 +158,7 @@ const SUMMARY_METRICS = [
   'lead_to_completed_rate',
   'expected_revenue',
   'verified_paid_revenue',
+  'avg_verified_incoming_payment',
   'repeat_customer_rate',
   'revenue_attribution_coverage',
 ] as const
