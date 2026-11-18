@@ -202,4 +202,13 @@ describe('workspace company settings', () => {
       db.update(workspaces).set({ industry: 'casino' }).where(eq(workspaces.id, 'ws_b')),
     ).rejects.toThrow()
   })
+
+  it('stores the main revenue source and clears it with null', async () => {
+    const repo = await new DrizzleTenantStore(db).forWorkspace('ws_a')
+    expect(await repo.getWorkspace()).not.toHaveProperty('mainRevenueSource')
+    expect((await repo.updateWorkspace({ mainRevenueSource: 'all' })).mainRevenueSource).toBe('all')
+    expect(await repo.updateWorkspace({ mainRevenueSource: null })).not.toHaveProperty(
+      'mainRevenueSource',
+    )
+  })
 })

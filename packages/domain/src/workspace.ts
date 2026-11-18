@@ -46,6 +46,11 @@ export type Workspace = {
   reportingPeriod?: WorkspaceReportingPeriod
   /** Cross-source reconciliation alert threshold, 1–100 %; absent means the default (20 %). */
   reconciliationThresholdPercent?: number
+  /**
+   * Payment source shown first on the home revenue card: `all` or a connection id. Absent until
+   * the owner chooses; the reader then falls back to a default.
+   */
+  mainRevenueSource?: string
   /** CAC targets by deterministic attribution channel, in base-currency minor units. */
   cacChannelPlans?: Readonly<Record<string, number>>
   /** Configurable thresholds that deterministically move clients between lifecycle risk states. */

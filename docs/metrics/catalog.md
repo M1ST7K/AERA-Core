@@ -169,6 +169,31 @@ separate preference table.
   daily digest of the linked user (`telegram_accounts.user_id`). The cabinet notification digest is
   sent to all members of a workspace and keeps the automatic selection.
 
+## Paid by payment source (home revenue card)
+
+`GET /v1/workspaces/:id/revenue-sources` (permission `analytics.read`, same period params as
+`/revenue`: `days` or `from`+`to`) returns paid money per payment source plus one total. Core:
+`computePaymentSources` in `@aera/metrics`.
+
+- A payment is a canonical `payment` record that is confirmed, `direction: incoming`, not
+  deleted and not marked «not from a customer». Bank receipts, cash-register/fiscal receipts,
+  card acquiring and incoming-payment / cash-in documents of accounting and inventory systems
+  are all normalised to it. Orders, shipments, invoices and expected value never count;
+  refunds are neither added nor subtracted. Only connected sources with the `payments`
+  capability are listed; other currencies are not converted and are left out.
+- Unknown is `null`: a source with no payment in the period, or a payment without an amount,
+  gives `paidMinor: null`, never 0 or a partial sum.
+- `total` removes the same payment seen in two sources (`dedupePayments`): different
+  connections, same currency, same known amount in minor units, within 24 h
+  (`PAYMENT_DEDUP_WINDOW_MS`), matched one-to-one (closest first); the earlier one is kept.
+  `duplicatesRemoved` counts removals in the period. Per-source figures stay each source's own.
+- `mainSource` is the workspace setting `mainRevenueSource` (`all` or a connection id), changed
+  by `PUT /v1/workspaces/:id/revenue-sources/main` `{ mainSource }` (permission
+  `workspace.update`: owner/admin; audited as `workspace_changed`). While unset, or if the chosen
+  source is removed, the default applies (`mainSourceIsDefault: true`): the first connected
+  source of category `payments` (banks), else the first payment-capable source, else `all`.
+  `daily` follows the main source, or the deduplicated total for `all`.
+
 ## Workspace metric catalog (cabinet widgets, reports, exports)
 
 `GET /workspaces/:id/metric-catalog` lists every number the cabinet can show for a workspace, built

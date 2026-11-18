@@ -604,6 +604,34 @@ export type RevenueDto = {
   limitations?: DimensionLimitationDto[]
 }
 
+/** One payment source on the home revenue card. Paid money only; unknown is null, never 0. */
+export type RevenueSourceDto = {
+  connectionId: string
+  displayName: string
+  category: string
+  paidMinor: number | null
+  previousPaidMinor: number | null
+  health: 'ok' | 'attention'
+  lastSyncAt: string | null
+}
+
+export type RevenueSourcesDto = {
+  currency: string
+  period: Period
+  comparison: Period
+  /** `all` or a connection id. */
+  mainSource: string
+  /** True while the owner has not chosen (or the chosen source is gone). */
+  mainSourceIsDefault: boolean
+  sources: RevenueSourceDto[]
+  /** The same payment seen in two sources counts once. */
+  total: { paidMinor: number | null; previousPaidMinor: number | null; duplicatesRemoved: number }
+  /** For the main source, or the deduplicated total when `all`. */
+  daily: Array<{ date: string; paidMinor: number | null }>
+}
+
+export type UpdateMainRevenueSourceDto = { mainSource: string }
+
 export type PeriodsDto = { period: Period; comparison: Period }
 
 export type DashboardDto = PeriodsDto & {

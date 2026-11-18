@@ -1,0 +1,286 @@
+import { describe, expect, it } from 'vitest'
+import { defineCapabilities, type CanonicalRecord, type Connection } from '@aera/domain'
+import {
+  computePaymentSources,
+  defaultMainSource,
+  dedupePayments,
+  resolveMainSource,
+} from './payment-sources'
+
+const connection = (
+  id: string,
+  patch: Partial<Connection> & { payments?: boolean } = {},
+): Connection => ({
+  id,
+  workspaceId: 'ws',
+  kind: 'business',
+  position: 1,
+  providerKey: 'x',
+  providerVersion: '1',
+  displayName: id,
+  accountDescriptor: '',
+  category: 'erp',
+  capabilities: defineCapabilities({ payments: patch.payments ?? true }),
+  health: { status: 'healthy', errorCount: 0 },
+  createdAt: '2026-01-01T00:00:00.000Z',
+  ...patch,
+})
+
+let seq = 0
+const payment = (
+  connectionId: string,
+  amountMinor: number | null,
+  occurredAt: string,
+  patch: Partial<CanonicalRecord['attributes']> & {
+    canonicalType?: CanonicalRecord['canonicalType']
+    deleted?: boolean
+  } = {},
+): CanonicalRecord => {
+  const { canonicalType, deleted, ...attributes } = patch
+  seq += 1
+  return {
+    id: `p${seq}`,
+    workspaceId: 'ws',
+    connectionId,
+    canonicalType: canonicalType ?? 'payment',
+    source: { providerEntityType: 'payment', providerEntityId: `p${seq}` },
+    mappingVersion: 1,
+    attributes: {
+      confirmed: true,
+      direction: 'incoming',
+      ...(amountMinor === null ? {} : { amount: { amountMinor, currency: 'RUB' } }),
+      ...attributes,
+    },
+    relations: {},
+    identifiers: [],
+    crossReferences: [],
+    presentFields: [],
+    occurredAt,
+    updatedAt: occurredAt,
+    deleted: deleted ?? false,
+    provenance: { provider: 'x', connectorVersion: '1' },
+  }
+}
+
+const period = { from: '2026-11-01T00:00:00.000Z', to: '2026-12-01T00:00:00.000Z' }
+const comparison = { from: '2026-10-01T00:00:00.000Z', to: '2026-11-01T00:00:00.000Z' }
+const run = (
+  connections: Connection[],
+  records: CanonicalRecord[],
+  mainSource = 'all',
+  excluded?: Set<string>,
+) =>
+  computePaymentSources({
+    baseCurrency: 'RUB',
+    connections,
+    records,
+    period,
+    comparison,
+    mainSource,
+    ...(excluded ? { excludedPaymentIds: excluded } : {}),
+  })
+
+describe('main source selection', () => {
+  const bank = connection('bank', { category: 'payments', position: 3 })
+  const erp = connection('erp', { position: 1 })
+  const crm = connection('crm', { payments: false, category: 'crm', position: 2 })
+
+  it('defaults to the first bank-category source, even behind an earlier ERP', () => {
+    expect(defaultMainSource([erp, crm, bank])).toBe('bank')
+  })
+  it('falls back to the first payment-capable source, then to all', () => {
+    expect(defaultMainSource([crm, erp])).toBe('erp')
+    expect(defaultMainSource([crm])).toBe('all')
+    expect(defaultMainSource([])).toBe('all')
+  })
+  it('ignores disconnected sources', () => {
+    const gone = connection('gone', {
+      category: 'payments',
+      health: { status: 'disconnected', errorCount: 0 },
+    })
+    expect(defaultMainSource([gone, erp])).toBe('erp')
+  })
+  it('keeps a valid stored choice and reverts to the default when it is gone', () => {
+    expect(resolveMainSource('all', [erp, bank])).toEqual({ mainSource: 'all', isDefault: false })
+    expect(resolveMainSource('erp', [erp, bank])).toEqual({ mainSource: 'erp', isDefault: false })
+    expect(resolveMainSource('crm', [erp, crm, bank])).toEqual({
+      mainSource: 'bank',
+      isDefault: true,
+    })
+    expect(resolveMainSource(undefined, [erp, bank])).toEqual({
+      mainSource: 'bank',
+      isDefault: true,
+    })
+  })
+})
+
+describe('payment sources', () => {
+  const bank = connection('bank', { category: 'payments', position: 1 })
+  const erp = connection('erp', { position: 2 })
+
+  it('counts only confirmed incoming payments: no orders, refunds, unconfirmed or deleted', () => {
+    const result = run(
+      [bank],
+      [
+        payment('bank', 1000, '2026-11-05T10:00:00.000Z'),
+        payment('bank', 999, '2026-11-05T10:00:00.000Z', { canonicalType: 'order' }),
+        payment('bank', 500, '2026-11-06T10:00:00.000Z', { direction: 'refund' }),
+        payment('bank', 700, '2026-11-06T10:00:00.000Z', { confirmed: false }),
+        payment('bank', 800, '2026-11-06T10:00:00.000Z', { deleted: true }),
+        payment('bank', 300, '2026-11-07T10:00:00.000Z'),
+      ],
+    )
+    expect(result.sources[0]!.paidMinor).toBe(1300)
+    expect(result.total.paidMinor).toBe(1300)
+  })
+
+  it('reports null, not 0, where a source has no data, and previous period separately', () => {
+    const result = run(
+      [bank, erp],
+      [
+        payment('bank', 400, '2026-10-10T00:00:00.000Z'),
+        payment('erp', 100, '2026-11-02T00:00:00.000Z'),
+      ],
+    )
+    const byId = Object.fromEntries(result.sources.map((s) => [s.connectionId, s]))
+    expect(byId['bank']).toMatchObject({ paidMinor: null, previousPaidMinor: 400 })
+    expect(byId['erp']).toMatchObject({ paidMinor: 100, previousPaidMinor: null })
+    expect(run([bank], []).total).toEqual({
+      paidMinor: null,
+      previousPaidMinor: null,
+      duplicatesRemoved: 0,
+    })
+  })
+
+  it('does not guess a partial sum when an amount is missing, and skips foreign currency', () => {
+    const result = run(
+      [bank],
+      [
+        payment('bank', 100, '2026-11-05T00:00:00.000Z'),
+        payment('bank', null, '2026-11-06T00:00:00.000Z'),
+        payment('bank', 900, '2026-11-07T00:00:00.000Z', {
+          amount: { amountMinor: 900, currency: 'USD' },
+        }),
+      ],
+    )
+    expect(result.sources[0]!.paidMinor).toBeNull()
+    expect(result.total.paidMinor).toBeNull()
+  })
+
+  it('honours payments marked as not from a customer', () => {
+    const keep = payment('bank', 100, '2026-11-05T00:00:00.000Z')
+    const drop = payment('bank', 250, '2026-11-05T00:00:00.000Z')
+    expect(run([bank], [keep, drop], 'all', new Set([drop.id])).total.paidMinor).toBe(100)
+  })
+
+  it('ignores records of sources that cannot report payments or are disconnected', () => {
+    const crm = connection('crm', { payments: false, category: 'crm' })
+    const result = run([bank, crm], [payment('crm', 5000, '2026-11-05T00:00:00.000Z')])
+    expect(result.sources.map((s) => s.connectionId)).toEqual(['bank'])
+    expect(result.total.paidMinor).toBeNull()
+  })
+
+  it('maps connection health and last sync', () => {
+    const sick = connection('sick', {
+      health: {
+        status: 'action_required',
+        errorCount: 1,
+        lastIncrementalSyncAt: '2026-11-10T00:00:00.000Z',
+        lastWebhookAt: '2026-11-12T00:00:00.000Z',
+      },
+    })
+    const row = run([bank, sick], []).sources.find((s) => s.connectionId === 'sick')!
+    expect(row.health).toBe('attention')
+    expect(row.lastSyncAt).toBe('2026-11-12T00:00:00.000Z')
+    expect(run([bank], []).sources[0]!.health).toBe('ok')
+  })
+
+  describe('deduplicated total', () => {
+    it('counts the same payment seen in two sources once and reports it', () => {
+      const result = run(
+        [bank, erp],
+        [
+          payment('bank', 150000, '2026-11-05T09:00:00.000Z'),
+          payment('erp', 150000, '2026-11-05T00:00:00.000Z'),
+          payment('erp', 42000, '2026-11-06T00:00:00.000Z'),
+        ],
+      )
+      expect(result.total).toEqual({
+        paidMinor: 192000,
+        previousPaidMinor: null,
+        duplicatesRemoved: 1,
+      })
+      // Per-source figures stay each source's own.
+      expect(result.sources.map((s) => s.paidMinor)).toEqual([150000, 192000])
+    })
+
+    it('does not merge different amounts, long gaps, same-connection repeats or other currencies', () => {
+      const result = run(
+        [bank, erp],
+        [
+          payment('bank', 100, '2026-11-05T09:00:00.000Z'),
+          payment('erp', 101, '2026-11-05T09:00:00.000Z'),
+          payment('bank', 200, '2026-11-05T09:00:00.000Z'),
+          payment('erp', 200, '2026-11-07T09:00:00.000Z'),
+          payment('bank', 300, '2026-11-08T09:00:00.000Z'),
+          payment('bank', 300, '2026-11-08T10:00:00.000Z'),
+        ],
+      )
+      expect(result.total.duplicatesRemoved).toBe(0)
+      expect(result.total.paidMinor).toBe(1201)
+    })
+
+    it('matches one-to-one: three equal payments across two sources collapse to two', () => {
+      const { kept, removed } = dedupePayments([
+        {
+          record: payment('bank', 5, '2026-11-05T09:00:00.000Z'),
+          at: Date.parse('2026-11-05T09:00:00.000Z'),
+          amount: 5,
+        },
+        {
+          record: payment('bank', 5, '2026-11-05T10:00:00.000Z'),
+          at: Date.parse('2026-11-05T10:00:00.000Z'),
+          amount: 5,
+        },
+        {
+          record: payment('erp', 5, '2026-11-05T09:30:00.000Z'),
+          at: Date.parse('2026-11-05T09:30:00.000Z'),
+          amount: 5,
+        },
+      ])
+      expect(kept).toHaveLength(2)
+      expect(removed).toHaveLength(1)
+    })
+
+    it('never merges payments whose amount is unknown', () => {
+      const result = run(
+        [bank, erp],
+        [
+          payment('bank', null, '2026-11-05T09:00:00.000Z'),
+          payment('erp', null, '2026-11-05T09:00:00.000Z'),
+        ],
+      )
+      expect(result.total.duplicatesRemoved).toBe(0)
+    })
+  })
+
+  describe('daily line', () => {
+    const records = [
+      payment('bank', 100, '2026-11-05T09:00:00.000Z'),
+      payment('erp', 100, '2026-11-05T10:00:00.000Z'),
+      payment('erp', 50, '2026-11-06T10:00:00.000Z'),
+    ]
+    it('follows the main source', () => {
+      expect(run([bank, erp], records, 'erp').daily).toEqual([
+        { date: '2026-11-05', paidMinor: 100 },
+        { date: '2026-11-06', paidMinor: 50 },
+      ])
+    })
+    it('is the deduplicated total for all', () => {
+      expect(run([bank, erp], records, 'all').daily).toEqual([
+        { date: '2026-11-05', paidMinor: 100 },
+        { date: '2026-11-06', paidMinor: 50 },
+      ])
+    })
+  })
+})
