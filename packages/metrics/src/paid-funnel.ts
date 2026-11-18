@@ -19,16 +19,17 @@ export function paidCompletedStageValue(input: {
  * Mean confirmed incoming payment, counted per authoritative resolved payment
  * record. This is NOT the average paid completed deal: it needs no deal link,
  * and instalments are separate payments. The resolver has already enforced
- * the source authority and record deduplication rules.
+ * source authority and within-cluster deduplication rules. The caller also
+ * refuses averages when independent unmatched sources might contain duplicates.
  *
  * One unknown/unsafe amount or unconverted foreign-currency payment makes
  * the entire average unknown instead of silently shrinking numerator/denominator.
  */
 export function averageVerifiedIncomingPayment(
   payments: readonly { amountBase: number | null }[],
-  hasUnconvertedPayments = false,
+  hasIncompletePaymentEvidence = false,
 ): number | null {
-  if (hasUnconvertedPayments || payments.length === 0) return null
+  if (hasIncompletePaymentEvidence || payments.length === 0) return null
   let sum = 0
   for (const payment of payments) {
     const amount = payment.amountBase
