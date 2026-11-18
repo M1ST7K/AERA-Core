@@ -214,6 +214,7 @@ const ANALYSIS_GROUPS: Record<string, MetricGroup> = {
   repeat_customer_rate: 'sales',
   customers: 'sales',
   avg_verified_revenue_per_completed: 'money',
+  avg_verified_incoming_payment: 'money',
   lead_to_committed_rate: 'sales',
   committed_to_completed_rate: 'sales',
   lead_to_completed_rate: 'sales',
