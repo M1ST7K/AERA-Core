@@ -148,6 +148,8 @@ describe('payment sources', () => {
     expect(run([bank], []).total).toEqual({
       paidMinor: null,
       previousPaidMinor: null,
+      averagePaymentMinor: null,
+      previousAveragePaymentMinor: null,
       duplicatesRemoved: 0,
     })
   })
@@ -165,6 +167,45 @@ describe('payment sources', () => {
     )
     expect(result.sources[0]!.paidMinor).toBeNull()
     expect(result.total.paidMinor).toBeNull()
+  })
+
+  it('averages verified incoming payments, not completed deals, in the same exact cohort as paidMinor', () => {
+    const result = run([bank], [
+      payment('bank', 100, '2026-11-02T00:00:00.000Z'),
+      payment('bank', 201, '2026-11-03T00:00:00.000Z'),
+      payment('bank', 200, '2026-10-03T00:00:00.000Z'),
+      payment('bank', 600, '2026-10-04T00:00:00.000Z'),
+      payment('bank', 10000, '2026-11-03T00:00:00.000Z', { confirmed: false }),
+      payment('bank', 300, '2026-11-04T00:00:00.000Z', { direction: 'refund' }),
+    ])
+    expect(result.total).toMatchObject({
+      paidMinor: 301, previousPaidMinor: 800,
+      averagePaymentMinor: 151, previousAveragePaymentMinor: 400,
+    })
+    expect(result.sources[0]).toMatchObject({
+      averagePaymentMinor: 151, previousAveragePaymentMinor: 400,
+    })
+  })
+
+  it('does not claim a mean from missing money, another currency or negative incoming corrections', () => {
+    const missing = run([bank], [payment('bank', 100, '2026-11-01T00:00:00.000Z'), payment('bank', null, '2026-11-02T00:00:00.000Z')])
+    expect(missing.total.averagePaymentMinor).toBeNull()
+    const foreign = run([bank], [
+      payment('bank', 100, '2026-11-01T00:00:00.000Z'),
+      payment('bank', 900, '2026-11-01T00:00:00.000Z', { amount: { amountMinor: 900, currency: 'USD' } }),
+    ])
+    expect(foreign.total.paidMinor).toBe(100)
+    expect(foreign.total.averagePaymentMinor).toBeNull()
+    expect(foreign.sources[0]!.averagePaymentMinor).toBeNull()
+    const negative = run([bank], [payment('bank', 300, '2026-11-01T00:00:00.000Z'), payment('bank', -50, '2026-11-02T00:00:00.000Z')])
+    expect(negative.total.averagePaymentMinor).toBeNull()
+    const overflow = run([bank], [payment('bank', Number.MAX_SAFE_INTEGER, '2026-11-01T00:00:00.000Z'), payment('bank', 1, '2026-11-02T00:00:00.000Z')])
+    expect(overflow.total.averagePaymentMinor).toBeNull()
+  })
+
+  it('has a verified zero average only when a confirmed zero-amount payment really exists', () => {
+    expect(run([bank], []).total.averagePaymentMinor).toBeNull()
+    expect(run([bank], [payment('bank', 0, '2026-11-01T00:00:00.000Z')]).total.averagePaymentMinor).toBe(0)
   })
 
   it('honours payments marked as not from a customer', () => {
@@ -208,6 +249,8 @@ describe('payment sources', () => {
       expect(result.total).toEqual({
         paidMinor: 192000,
         previousPaidMinor: null,
+        averagePaymentMinor: 96000,
+        previousAveragePaymentMinor: null,
         duplicatesRemoved: 1,
       })
       // Per-source figures stay each source's own.
