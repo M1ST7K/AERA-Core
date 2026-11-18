@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { MetricResult } from '@aera/domain'
 import { buildFunnel, type MetricKey } from './analyze'
-import { averageVerifiedPaidCompleted, paidCompletedStageValue } from './paid-funnel'
+import { averageVerifiedIncomingPayment, averageVerifiedPaidCompleted, paidCompletedStageValue } from './paid-funnel'
 
 describe('verified paid funnel count', () => {
   it('does not claim zero paid deals when verified revenue is nonzero but unlinked', () => {
@@ -105,6 +105,30 @@ describe('linked completed average uses deal denominators, not all receipts', ()
     expect(averageVerifiedPaidCompleted([{ payments: [pay(-100)] }], inPeriod)).toBeNull()
     expect(averageVerifiedPaidCompleted([{ payments: [] }], inPeriod)).toBeNull()
     expect(averageVerifiedPaidCompleted([{ payments: [pay(0)] }], inPeriod)).toBe(0)
+  })
+})
+
+describe('average confirmed incoming payment uses actual payment records', () => {
+  it('counts separate instalments as separate incoming payments without needing deal links', () => {
+    expect(averageVerifiedIncomingPayment([
+      { amountBase: 1_000 },
+      { amountBase: 2_000 },
+      { amountBase: 6_000 },
+    ])).toBe(3_000)
+  })
+
+  it('refuses to produce a zero from no payments, unknown amounts or unsafe sums', () => {
+    expect(averageVerifiedIncomingPayment([])).toBeNull()
+    expect(averageVerifiedIncomingPayment([{ amountBase: 0 }])).toBe(0)
+    expect(averageVerifiedIncomingPayment([{ amountBase: 2_000 }, { amountBase: null }])).toBeNull()
+    expect(averageVerifiedIncomingPayment([{ amountBase: -100 }])).toBeNull()
+    expect(averageVerifiedIncomingPayment([{ amountBase: Number.NaN }])).toBeNull()
+    expect(averageVerifiedIncomingPayment([{ amountBase: Number.MAX_SAFE_INTEGER }, { amountBase: 1 }])).toBeNull()
+  })
+
+  it('does not understate an average when an unconverted payment was excluded', () => {
+    expect(averageVerifiedIncomingPayment([{ amountBase: 5_000 }], true)).toBeNull()
+    expect(averageVerifiedIncomingPayment([{ amountBase: 5_000 }], false)).toBe(5_000)
   })
 })
 
