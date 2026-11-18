@@ -33,13 +33,16 @@ export type PaymentSourceRow = {
   category: Connection['category']
   paidMinor: number | null
   previousPaidMinor: number | null
+  /** Mean amount per verified incoming payment, not revenue per completed deal. */
+  averagePaymentMinor: number | null
+  previousAveragePaymentMinor: number | null
   health: PaymentSourceHealth
   lastSyncAt: string | null
 }
 
 export type PaymentSourcesResult = {
   sources: PaymentSourceRow[]
-  total: { paidMinor: number | null; previousPaidMinor: number | null; duplicatesRemoved: number }
+  total: { paidMinor: number | null; previousPaidMinor: number | null; averagePaymentMinor: number | null; previousAveragePaymentMinor: number | null; duplicatesRemoved: number }
   daily: Array<{ date: string; paidMinor: number | null }>
 }
 
@@ -90,18 +93,31 @@ type Candidate = {
   amount: number | null
 }
 
-type Bucket = { count: number; sum: number; unknown: boolean }
+type Bucket = { count: number; sum: number; unknown: boolean; hasNegative: boolean }
 
-const emptyBucket = (): Bucket => ({ count: 0, sum: 0, unknown: false })
+const emptyBucket = (): Bucket => ({ count: 0, sum: 0, unknown: false, hasNegative: false })
 
 function add(bucket: Bucket, amount: number | null): void {
   bucket.count += 1
+  if (amount !== null && amount < 0) bucket.hasNegative = true
   if (amount === null || !Number.isSafeInteger(bucket.sum + amount)) bucket.unknown = true
   else bucket.sum += amount
 }
 
 const valueOf = (bucket: Bucket): number | null =>
   bucket.count === 0 || bucket.unknown ? null : bucket.sum
+
+/**
+ * Average verified incoming payment in minor units. Uses the exact same counted,
+ * cross-source-deduplicated cohort as paidMinor, never completed deals/orders.
+ * Missing amounts, unconverted currency, negative incoming corrections and no
+ * payments make the average unknown. Rounded to the nearest minor unit.
+ */
+function averagePayment(bucket: Bucket, hasForeignCurrency: boolean): number | null {
+  if (bucket.count === 0 || bucket.unknown || bucket.hasNegative || hasForeignCurrency) return null
+  const mean = Math.round(bucket.sum / bucket.count)
+  return Number.isSafeInteger(mean) ? mean : null
+}
 
 /**
  * Removes the same payment observed in two sources. Conservative on purpose: two candidates match
@@ -171,6 +187,8 @@ export function computePaymentSources(input: {
   const excluded = input.excludedPaymentIds ?? new Set<string>()
 
   const candidates: Candidate[] = []
+  const foreignCurrent = new Set<string>()
+  const foreignPrevious = new Set<string>()
   for (const record of input.records) {
     if (
       record.canonicalType !== 'payment' ||
@@ -184,7 +202,11 @@ export function computePaymentSources(input: {
     const at = Date.parse(record.occurredAt)
     if (!Number.isFinite(at)) continue
     const money = record.attributes.amount
-    if (money && money.currency !== input.baseCurrency) continue
+    if (money && money.currency !== input.baseCurrency) {
+      if (isInPeriod(record.occurredAt, input.period)) foreignCurrent.add(record.connectionId)
+      if (isInPeriod(record.occurredAt, input.comparison)) foreignPrevious.add(record.connectionId)
+      continue
+    }
     const amount = money && Number.isSafeInteger(money.amountMinor) ? money.amountMinor : null
     candidates.push({ record, at, amount })
   }
@@ -231,6 +253,8 @@ export function computePaymentSources(input: {
         category: connection.category,
         paidMinor: valueOf(buckets.current),
         previousPaidMinor: valueOf(buckets.previous),
+        averagePaymentMinor: averagePayment(buckets.current, foreignCurrent.has(connection.id)),
+        previousAveragePaymentMinor: averagePayment(buckets.previous, foreignPrevious.has(connection.id)),
         health: isConnectionDegrading(connection.health.status) ? 'attention' : 'ok',
         lastSyncAt: lastDataAt(connection.health),
       }
@@ -238,6 +262,8 @@ export function computePaymentSources(input: {
     total: {
       paidMinor: valueOf(total.current),
       previousPaidMinor: valueOf(total.previous),
+      averagePaymentMinor: averagePayment(total.current, foreignCurrent.size > 0),
+      previousAveragePaymentMinor: averagePayment(total.previous, foreignPrevious.size > 0),
       duplicatesRemoved,
     },
     daily: [...days.entries()]

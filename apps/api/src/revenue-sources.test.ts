@@ -115,7 +115,12 @@ describe('api: revenue sources', () => {
     expect(bank).toMatchObject({ category: 'payments', paidMinor: 777_00, health: 'ok' })
     expect(erp.paidMinor).toBe(777_00 + 123_00)
     // The same 777.00 seen by the bank and by the ERP counts once.
-    expect(dto.total).toMatchObject({ paidMinor: 777_00 + 123_00, duplicatesRemoved: 1 })
+    expect(dto.total).toMatchObject({
+      paidMinor: 777_00 + 123_00, averagePaymentMinor: 450_00,
+      previousAveragePaymentMinor: null, duplicatesRemoved: 1,
+    })
+    expect(bank.averagePaymentMinor).toBe(777_00)
+    expect(erp.averagePaymentMinor).toBe(450_00)
     expect(dto.currency).toBe('RUB')
     expect(dto.period.to > dto.period.from).toBe(true)
     expect(dto.sources.some((s) => s.connectionId === CRM)).toBe(false)

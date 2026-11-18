@@ -617,6 +617,9 @@ export type RevenueSourceDto = {
   category: string
   paidMinor: number | null
   previousPaidMinor: number | null
+  /** Verified incoming payment average, not a completed-deal average; unknown remains null. */
+  averagePaymentMinor: number | null
+  previousAveragePaymentMinor: number | null
   health: 'ok' | 'attention'
   lastSyncAt: string | null
 }
@@ -631,7 +634,7 @@ export type RevenueSourcesDto = {
   mainSourceIsDefault: boolean
   sources: RevenueSourceDto[]
   /** The same payment seen in two sources counts once. */
-  total: { paidMinor: number | null; previousPaidMinor: number | null; duplicatesRemoved: number }
+  total: { paidMinor: number | null; previousPaidMinor: number | null; averagePaymentMinor: number | null; previousAveragePaymentMinor: number | null; duplicatesRemoved: number }
   /** For the main source, or the deduplicated total when `all`. */
   daily: Array<{ date: string; paidMinor: number | null }>
 }
