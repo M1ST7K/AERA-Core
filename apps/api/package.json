@@ -7,7 +7,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "typecheck:auth-quick": "tsc -p tsconfig.auth-quick.json",
     "dev": "tsx watch src/server.ts",
-    "start": "tsx src/server.ts"
+    "start": "tsx src/server.ts",
+    "test:ask-eval": "vitest run --root ../.. --project core apps/api/src/ask-agent/eval"
   },
   "dependencies": {
     "@aera/auth": "workspace:*",
@@ -24,13 +25,14 @@
     "@aera/integration-runtime": "workspace:*",
     "@aera/metrics": "workspace:*",
     "@aera/semantic-layer": "workspace:*",
-    "@simplewebauthn/server": "14.1.0",
     "@hono/node-server": "^2.1.1",
+    "@simplewebauthn/server": "14.1.0",
     "drizzle-orm": "^0.45.3",
     "hono": "^4.13.9",
     "imapflow": "2.11.0",
     "mailparser": "3.14.3",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.15",
+    "zod": "4.6.5"
   },
   "devDependencies": {
     "@aera/connector-testkit": "workspace:*",
