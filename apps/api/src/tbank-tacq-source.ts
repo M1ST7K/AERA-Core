@@ -80,6 +80,8 @@ async function attestedSource(
     workspaceId: repo.workspaceId,
     connectionId: 'tbank-tacq-probe',
     credentials: { token },
+    scopedRequestGate: (scopeHash, intervalMs, send) =>
+      repo.withScopedProviderRequestGate(scopeHash, intervalMs, send),
     config,
     historyFrom: deps.now().toISOString(),
     now: deps.now,
@@ -103,6 +105,8 @@ async function attestedSource(
       category: 'payments',
       actorId,
       credentials: { token },
+      scopedRequestGate: (scopeHash, intervalMs, send) =>
+        repo.withScopedProviderRequestGate(scopeHash, intervalMs, send),
       config,
       // The provider-reported terminal is not proof of currency or transaction status.
       auditDetails: { terminalVerified: true, readOnly: true, currencyConfigured: true },
