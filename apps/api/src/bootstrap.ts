@@ -599,6 +599,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     insightStates: new MemoryInsightStateStore(),
     forecastSnapshots: new MemoryForecastSnapshotStore(),
     askCrm: crm,
+    askAccessPolicies: recordAccess,
     askOwnerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
     askHistory: new MemoryAskAeraHistoryStore(),
     checkout,
@@ -942,6 +943,7 @@ export async function bootstrapProductionApi(
         cloudRu: askCloudRu,
         ...(moyskladArchive ? { productReader: moyskladArchive } : {}),
         crmReader: crm,
+        accessPolicies: recordAccess,
         ownerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
         onUsage: recordChannelAskSpend,
       }
@@ -1263,6 +1265,7 @@ export async function bootstrapProductionApi(
       ? { moyskladScopeReader: moyskladArchive, askProductFacts: moyskladArchive }
       : {}),
     askCrm: crm,
+    askAccessPolicies: recordAccess,
     askOwnerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
     checkout,
     paymentsEnabled: options.yookassa !== undefined,

@@ -120,4 +120,39 @@ describe('Ask record facts across integrations', () => {
     expect(text).toContain('- 2026-10: created 150, completed 50 (5 000 ₽)')
     expect(text).toContain('Everything linked to «ИП Соколов» (2 records):')
   })
+
+  it('masks a client label that is an email or phone, keeps deal labels and amounts', () => {
+    const connections = [{ id: 'crm', displayName: 'amoCRM', workspaceId: 'ws' }] as Connection[]
+    const byPhone = rec({
+      id: 'c_phone',
+      canonicalType: 'customer',
+      attributes: { displayLabel: 'Иван +7 903 555-66-77' },
+    })
+    const byMail = rec({
+      id: 'c_mail',
+      canonicalType: 'lead',
+      attributes: { displayLabel: 'Иван lead@example.ru' },
+    })
+    const deal = rec({
+      id: 'd_num',
+      canonicalType: 'opportunity',
+      state: 'committed',
+      attributes: {
+        displayLabel: 'Заказ 2026-11-05 Иван',
+        expectedValue: { amountMinor: 1_250_000_000, currency: 'RUB' },
+      },
+      relations: { customer: { providerEntityType: 'customer', providerEntityId: 'c_phone' } },
+    })
+    const text = recordFactsText({
+      records: [byPhone, byMail, deal],
+      connections,
+      question: 'Иван',
+      at: AT,
+    })
+    expect(text).not.toContain('555-66-77')
+    expect(text).not.toContain('lead@example.ru')
+    expect(text).toContain('Иван [phone]')
+    expect(text).toContain('[email]')
+    expect(text).toContain('Заказ 2026-11-05 Иван')
+  })
 })

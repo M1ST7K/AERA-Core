@@ -12,6 +12,7 @@ import {
   type AiRequestMeter,
   type AiRequestUsage,
 } from '@aera/domain'
+import type { AccessPolicyStore } from '@aera/db'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { isMetricKey, siteTrafficForPeriod, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, insightFingerprint, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -69,9 +70,18 @@ import {
   productQuestion,
   type AskProductFactsReader,
 } from './ask-aera-product-facts'
-import { crmFactsText, type AskCrmReader } from './ask-aera-crm-facts'
+import { askModelCrmReader, crmFactsText, type AskCrmReader } from './ask-aera-crm-facts'
 import { recordFactsText } from './ask-aera-record-facts'
 import { recordValueEvent } from './value-events'
+import {
+  caveatsBlock,
+  followUpsFor,
+  historyLimitation,
+  investigationBlocks,
+  metricBlock,
+  trustLimitations,
+} from './ask-agent/blocks'
+import type { AskBlockDto } from '@aera/contracts/ask-aera'
 import {
   externalWriteConfirmationMessage,
   isExternalWriteRequest,
@@ -957,6 +967,35 @@ export async function answerWorkspaceQuestion(input: {
         sources: [],
         aiRequests: null,
         context: emptyContext(),
+        blocks: [
+          {
+            type: 'table',
+            title:
+              input.locale === 'ru' ? 'Записи по источникам и типам' : 'Records by source and type',
+            columns: [
+              { key: 'source', label: input.locale === 'ru' ? 'Источник' : 'Source', unit: 'text' },
+              { key: 'type', label: input.locale === 'ru' ? 'Тип' : 'Type', unit: 'text' },
+              {
+                key: 'records',
+                label: input.locale === 'ru' ? 'Записей' : 'Records',
+                unit: 'count',
+              },
+            ],
+            rows: visible.map((item) => ({
+              source: item.connectionId,
+              type: item.canonicalType,
+              records: item.observedRecords,
+            })),
+            currency: null,
+            total: aggregate.rows.length,
+            truncated: cut,
+          },
+          {
+            type: 'caveats',
+            sources: [],
+            limitations: [telegramHtmlToPlainText(warning)],
+          },
+        ],
       },
     }
   }
@@ -1128,6 +1167,25 @@ export async function answerWorkspaceQuestion(input: {
   let kind: AskAeraResponseDto['kind'] = intent?.kind === 'changes' ? 'changes' : 'metric'
   let telegramHtml: string
   let investigation: RevenueInvestigationDto | undefined
+  let blocks: AskBlockDto[] = []
+  let followUps: string[] = []
+  const askedDays = intent && intent.kind !== 'sources' ? intent.days : days
+  const metricCards = (keys: readonly MetricKey[]): AskBlockDto[] => {
+    const cards = keys.map((key) => metricBlock(analysis, key, days, input.locale))
+    const caveats = caveatsBlock(
+      [],
+      [
+        ...trustLimitations(
+          keys.map((key) => analysis.current.metrics[key]),
+          input.locale,
+        ),
+        ...[historyLimitation(askedDays, days, input.locale)].filter(
+          (item): item is string => item !== null,
+        ),
+      ],
+    )
+    return [...cards, ...(caveats ? [caveats] : [])]
+  }
   if (intent?.kind === 'investigation' && !structured) {
     kind = 'changes'
     investigation = investigateRevenue(analysis, {
@@ -1137,6 +1195,8 @@ export async function answerWorkspaceQuestion(input: {
           : [],
     })
     telegramHtml = investigationText(investigation, days, input.locale)
+    blocks = investigationBlocks(investigation, days, input.locale)
+    followUps = followUpsFor('why', 'money', input.locale)
   } else if (insight) {
     kind = 'insight'
     telegramHtml = answerBoundInsight(analysis, insight, input.locale)
@@ -1146,10 +1206,21 @@ export async function answerWorkspaceQuestion(input: {
   } else if (requestedKeys.length > 0) {
     kind = 'metric'
     telegramHtml = answerBoundMetrics(analysis, requestedKeys, days, input.locale)
+    blocks = metricCards(requestedKeys)
   } else if (intent?.kind === 'changes') {
     telegramHtml = answerChanges(analysis, days, input.locale)
   } else if (intent?.kind === 'metric') {
     telegramHtml = answerMetric(analysis, intent, days, input.locale)
+    const key: MetricKey = intent.metric === 'revenue' ? 'verified_paid_revenue' : intent.metric
+    // «Выручка» is paid money; won-deal value is a separate card, never summed with it.
+    const extra: MetricKey[] =
+      intent.metric === 'revenue' &&
+      analysis.current.metrics[key].value === null &&
+      analysis.current.metrics.committed_revenue.value !== null
+        ? ['committed_revenue']
+        : []
+    blocks = metricCards([key, ...extra])
+    followUps = followUpsFor('number', key.includes('revenue') ? 'money' : 'deals', input.locale)
   } else {
     telegramHtml = questionHelp(input.locale)
     kind = 'help'
@@ -1187,6 +1258,8 @@ export async function answerWorkspaceQuestion(input: {
       aiRequests: quota.usage,
       context,
       ...(investigation ? { investigation } : {}),
+      ...(blocks.length ? { blocks } : {}),
+      ...(followUps.length ? { followUps } : {}),
     },
   }
 }
@@ -1214,8 +1287,14 @@ export async function openQuestionFacts(input: {
   question?: string
   /** Owner-granted MoySklad archive reader for catalog, stock and per-item sales. */
   productReader?: AskProductFactsReader
-  /** Aera's own CRM: deals and clients kept in the cabinet. */
+  /**
+   * Aera's own CRM: deals and clients kept in the cabinet. Read only through the actor's record
+   * scope (`accessPolicies` + `actorId`); without both, no CRM records reach the facts.
+   */
   crmReader?: AskCrmReader
+  accessPolicies?: AccessPolicyStore
+  /** The asking member; the CRM record scope is resolved for this user. */
+  actorId?: string
   ownerName?: (userId: string) => Promise<string | null>
 }): Promise<{ facts: string; periodDays: number; sources: AskAeraSourceDto[] }> {
   const { analysis, days } = await windowAnalysis(input.repo, input.at, OPEN_QUESTION_DAYS)
@@ -1279,16 +1358,28 @@ export async function openQuestionFacts(input: {
       lines.push(recordFactsText({ records, connections, question, at: input.at }))
       if (input.crmReader) {
         try {
+          const crm =
+            input.accessPolicies && input.actorId && input.actorRole
+              ? await askModelCrmReader({
+                  reader: input.crmReader,
+                  policies: input.accessPolicies,
+                  workspaceId: input.repo.workspaceId,
+                  actorId: input.actorId,
+                  role: input.actorRole,
+                })
+              : null
           const workspace = await input.repo.getWorkspace()
           lines.push(
-            await crmFactsText({
-              reader: input.crmReader,
-              workspaceId: input.repo.workspaceId,
-              currency: workspace.baseCurrency,
-              question,
-              at: input.at,
-              ...(input.ownerName ? { ownerName: input.ownerName } : {}),
-            }),
+            crm === null
+              ? "Aera CRM facts: not available with this member's record access."
+              : await crmFactsText({
+                  reader: crm,
+                  workspaceId: input.repo.workspaceId,
+                  currency: workspace.baseCurrency,
+                  question,
+                  at: input.at,
+                  ...(input.ownerName ? { ownerName: input.ownerName } : {}),
+                }),
           )
         } catch (error) {
           console.error(

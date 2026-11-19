@@ -24,5 +24,6 @@
 - [ADR-022: Real client, company and deal names from sources](ADR-022-counterparty-names.md)
 
 - [ADR-024: ASK AERA permissioned read tools, Phase 0](ADR-024-ask-aera-permissioned-tool-runtime.md)
+- [ADR-025: Ask agent — tools, blocks, pending actions](ADR-025-ask-agent-tools-blocks-pending-actions.md)
 
 Every major deviation from the blueprint requires a new ADR.

@@ -25,6 +25,7 @@ import { answerWorkspaceQuestion, openQuestionFacts, type AskAeraQuestionContext
 import type { AskCrmReader } from './ask-aera-crm-facts'
 import {
   answerOpenWithCloudRu,
+  completeAgentJsonWithCloudRu,
   asksAboutAssistantOrigin,
   assistantIdentityAnswer,
   cloudRuFoundationModelsConfigFromEnv,
@@ -32,7 +33,10 @@ import {
   type LlmUsage,
 } from './gigachat'
 import { registerPaymentCheckRoutes } from './payment-check'
-import { isProductSalesRankingQuestion } from './ask-aera-product-coverage'
+import { isProductSalesRankingQuestion, moyskladCatalogQuestion } from './ask-aera-product-coverage'
+import { stockQuestion } from './ask-aera'
+import { runAskAgent, type AskAgentModel } from './ask-agent/agent'
+import { createLoopbackExecutor } from './ask-agent/executor'
 import { historyTextWithAttachments, parseAskAttachments } from './ask-aera-attachments'
 import { isExternalWriteRequest } from './external-write-policy'
 import { ASK_CRM_ACTIONS, ASK_CRM_PROPOSAL_TTL_MS } from './ask-crm-actions'
@@ -60,7 +64,11 @@ import {
 } from './ask-aera-source-native'
 import { parseRestConfig, REST_CONNECTOR_KEY } from '@aera/connector-rest'
 import { ASK_SOURCE_NATIVE_MAX_DAYS, ASK_SOURCE_NATIVE_PURPOSE } from '@aera/domain'
-import type { DrizzleAskMoyskladNativeStore, DrizzleAskSourceNativeStore } from '@aera/db'
+import type {
+  AccessPolicyStore,
+  DrizzleAskMoyskladNativeStore,
+  DrizzleAskSourceNativeStore,
+} from '@aera/db'
 import {
   validAskFieldConsentBody,
   validAskFieldInspectArgs,
@@ -127,6 +135,8 @@ export type EffectiveEntitlementRouteDeps = {
   askProductFacts?: AskProductFactsReader
   /** Aera's own CRM for Ask: totals counted in the database, matches searched there. */
   askCrm?: AskCrmReader
+  /** Record scopes (permission sets, teams) that limit `askCrm` to what the asker may read. */
+  askAccessPolicies?: AccessPolicyStore
   askOwnerName?: (userId: string) => Promise<string | null>
   /** First-party per-record field read with separate owner grant and audit. */
   askFieldReader?: AskFieldReadReader
@@ -142,6 +152,11 @@ export type EffectiveEntitlementRouteDeps = {
   checkout?: RevenueControlCheckoutSource
   /** Legacy UI signal only. It must never be used as Revenue Control checkout authority. */
   paymentsEnabled?: boolean
+  /**
+   * Ask agent with read tools (ADR-025). Default: `AERA_ASK_AGENT=true` in the environment, i.e.
+   * OFF. When off, or when the agent declines or fails, Ask answers exactly as before.
+   */
+  askAgent?: { enabled: boolean; model?: AskAgentModel | null }
   now?: () => Date
 }
 
@@ -1070,6 +1085,123 @@ export function registerEffectiveEntitlementRoutes(
         }),
       )
 
+    // ADR-025: the Ask agent answers money, deals and tasks questions with read tools that call
+    // the existing routes as this user. Priority detectors above keep their fixed answers; any
+    // decline or failure falls through to the current path unchanged.
+    const agentEnabled = deps.askAgent?.enabled ?? process.env['AERA_ASK_AGENT'] === 'true'
+    const authorization = c.req.header('authorization')
+    if (
+      agentEnabled &&
+      authorization &&
+      !fileQuestion &&
+      Object.keys(askContext).length === 0 &&
+      !askRestNativeQuestion(message) &&
+      !askConsentedRecordDetailQuestion(message) &&
+      !coreResponse.investigation &&
+      (coreResponse.kind === 'help' || coreResponse.kind === 'metric') &&
+      !isProductSalesRankingQuestion(message) &&
+      !stockQuestion(message) &&
+      moyskladCatalogQuestion(message) === null
+    ) {
+      const at = now()
+      const alreadyPaid = coreResponse.aiRequests !== null
+      const usage = alreadyPaid ? null : await deps.aiRequests.getUsage(workspace.id, at)
+      // Without credits left the agent still answers, from Core facts only and free of charge.
+      const configuredModel =
+        deps.askAgent?.model !== undefined
+          ? deps.askAgent.model
+          : cloudRu
+            ? ({
+                json: (request) =>
+                  completeAgentJsonWithCloudRu({
+                    system: request.system,
+                    user: request.user,
+                    temperature: request.temperature,
+                    maxTokens: request.maxTokens,
+                    config: cloudRu,
+                    tier: request.stage === 'router' ? 'fast' : 'quality',
+                    onUsage: recordAskSpend(workspace.id, at),
+                  }),
+              } satisfies AskAgentModel)
+            : null
+      const model: AskAgentModel | null =
+        configuredModel && (alreadyPaid || (usage?.remaining ?? 0) > 0)
+          ? {
+              // Facts never reach the model after a role loss, logout or freeze.
+              json: async (request) => {
+                await assertCurrentAskAccess()
+                return configuredModel.json(request)
+              },
+            }
+          : null
+      try {
+        const recent = deps.askHistory
+          ? (await deps.askHistory.listSession(workspace.id, userId, sessionId, ASK_CONTEXT_TURNS))
+              .filter((turn) => turn.role === 'assistant')
+              .map((turn) => turn.text)
+          : []
+        const agent = await runAskAgent({
+          question: message,
+          locale,
+          role: actorRole,
+          at,
+          model,
+          recentAnswers: recent,
+          executor: createLoopbackExecutor({
+            app,
+            authorization,
+            workspaceId: workspace.id,
+            actorId: userId,
+            role: actorRole,
+            locale,
+            at,
+            audit: (event) =>
+              recordValueEvent(repo, {
+                actorId: userId,
+                kind: 'ASK_AERA',
+                targetType: 'ask_aera_tool',
+                targetId: workspace.id,
+                at,
+                details: event,
+              }),
+          }),
+        })
+        if (agent) {
+          await assertCurrentAskAccess()
+          // One question is one credit whatever the number of steps; a Core-only answer is free.
+          const spent =
+            alreadyPaid || !agent.usedModel
+              ? coreResponse.aiRequests
+              : (
+                  await deps.aiRequests.consume(workspace.id, at, {
+                    key: `ask:${workspace.id}:${userId}:${randomUUID()}`,
+                    force: true,
+                  })
+                ).usage
+          return c.json<AskAeraResponseDto>(
+            await remember({
+              workspaceId: workspace.id,
+              recognized: true,
+              kind: 'open',
+              answer: agent.answer,
+              periodDays: 'days' in agent.route.period ? agent.route.period.days : null,
+              sources: [],
+              aiRequests: spent,
+              context: { briefId: null, insightId: null, metricKeys: [], evidence: [] },
+              blocks: agent.blocks,
+              followUps: agent.followUps,
+            }),
+          )
+        }
+      } catch (error) {
+        await assertCurrentAskAccess()
+        console.error(
+          '[ask-agent] failed; using the current Ask path:',
+          error instanceof Error ? error.name : 'unknown',
+        )
+      }
+    }
+
     // User decision 12.11.2026: every data question is answered by the model, in its own
     // words, from all imported data. Core's computed answer for the question (metric,
     // changes, sources, products) is handed to the model as one more verified fact, so the
@@ -1107,6 +1239,8 @@ export function registerEffectiveEntitlementRoutes(
           question: message,
           ...(deps.askProductFacts ? { productReader: deps.askProductFacts } : {}),
           ...(deps.askCrm ? { crmReader: deps.askCrm } : {}),
+          ...(deps.askAccessPolicies ? { accessPolicies: deps.askAccessPolicies } : {}),
+          actorId: userId,
           ...(deps.askOwnerName ? { ownerName: deps.askOwnerName } : {}),
         })
         const history = deps.askHistory
