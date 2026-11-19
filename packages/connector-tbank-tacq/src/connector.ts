@@ -159,10 +159,18 @@ export function createTBankTacqConnector(
         )
         if (entry.currency && entry.currency !== config.currency)
           throw new ConnectorError('CURRENCY_MISMATCH', 'Acquiring currency differs from configured currency')
-        const confirmed = entry.providerStatus === 'Transaction' ||
+        // The currency entered in the connection form is a user's assertion,
+        // never provider evidence. If the operations API omits the currency,
+        // preserve the event for review but do not count it as verified revenue.
+        const currencyAttested = entry.currency !== null &&
+          entry.currency === config.currency
+        const confirmed = currencyAttested && (
+          entry.providerStatus === 'Transaction' ||
           entry.providerStatus === 'Completed'
-        // An operation without an explicit final status is visible but never counted
-        // as verified payment revenue. No card PAN, payer name or receipt PII stored.
+        )
+        // An operation without provider-confirmed currency and final status is
+        // visible but never counted as verified payment revenue.
+        // No card PAN, payer name or receipt PII stored.
         const payload = {
           amountMinor: entry.amountMinor,
           direction: entry.kind === 'sale' ? 'incoming' : 'refund',
