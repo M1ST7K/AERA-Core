@@ -191,7 +191,16 @@ export function createTBankTacqConnector(
 
     async testConnection(ctx) {
       try {
-        await owned(ctx)
+        const reader = await owned(ctx)
+        // Listing the selected terminal proves membership, but not the separately
+        // granted operations/get permission. A bounded, matured one-second read is
+        // required before Core creates a paid-data source. Empty is a valid proof.
+        const probeFrom = Math.floor((ctx.now().getTime() - DAY - PUBLISH_LAG) / 1000) * 1000
+        await reader.readOperations(
+          config.terminalKey,
+          new Date(probeFrom),
+          new Date(probeFrom + 1_000),
+        )
         return {
           ok: true,
           accountDescriptor: config.terminalKey,
