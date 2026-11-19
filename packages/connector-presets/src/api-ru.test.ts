@@ -906,6 +906,8 @@ const RU_FIXTURES: Record<string, Fixture> = {
       expect(r.headers['authorization']).toBe('Bearer tbank-tok-1')
       expect(r.url.searchParams.get('accountNumber')).toBe('40702810110000000001')
       expect(r.url.searchParams.get('to')).toBe(NOW.toISOString())
+      expect(r.url.searchParams.get('from')).toBe(HISTORY_FROM)
+      expect(r.url.searchParams.get('operationStatus')).toBe('Transaction')
     },
   },
   ecwid: {
@@ -1429,4 +1431,24 @@ it('SQNS crm3 API uses only a vault-stored manual Auth token for read-only proje
       currency: 'RUB',
     }),
   ).toThrow()
+})
+
+it('T-Bank first statement request includes a UTC from and confirmed-only filter', () => {
+  const preset = presetById('tbank')
+  expect(preset).toBeDefined()
+  const { config } = compilePreset(preset!, {
+    accountNumber: '40702810110000000001', token: 'fixture-only', currency: 'RUB',
+  })
+  expect(config.resources).toHaveLength(1)
+  expect(config.resources[0]).toMatchObject({
+    path: '/api/v1/statement',
+    updatedSinceParam: 'from',
+    query: {
+      accountNumber: '40702810110000000001',
+      from: '2023-06-01T00:00:00Z',
+      operationStatus: 'Transaction',
+      withBalances: 'false',
+    },
+    recordFilter: { path: 'typeOfOperation', values: ['Credit'] },
+  })
 })

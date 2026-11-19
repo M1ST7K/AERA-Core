@@ -1446,12 +1446,12 @@ const tbank: ApiPreset = {
   account: ['accountNumber'],
   docsUrl: 'https://developer.tbank.ru/docs/api/get-api-v-1-statement',
   reads: L(
-    'Поступления на расчётный счёт (в т.ч. возмещение по эквайрингу) как подтверждённые платежи.',
-    'Incoming credits to the business account (incl. acquiring settlements) as confirmed payments.',
+    'Подтверждённые банком поступления (Transaction) по выписке выбранного счёта, включая зачисленное возмещение по эквайрингу.',
+    'Bank-confirmed (Transaction) incoming statement credits, including settled acquiring payouts.',
   ),
   notes: L(
-    'Интернет-эквайринг T-Bank не отдаёт список операций; AERA читает зачисления по выписке.',
-    'T-Bank internet acquiring has no list method; AERA reads credits from the account statement.',
+    'AERA читает только разрешённые токеном операции по указанному счёту. Для выписки нужно право «Счета и выписки → Информация об операциях компании». Проверьте также список разрешённых IP. Другие права T-API не добавляют источники данных автоматически; авторизации и холды не считаются выручкой.',
+    'AERA imports only the selected account statement when the token grants statement read permission and allows the server IP. Other T-API grants are not silently imported. Pending authorizations never count as revenue.',
   ),
   fields: [
     text(
@@ -1465,8 +1465,8 @@ const tbank: ApiPreset = {
       'token',
       L('Токен T-API', 'T-API token'),
       L(
-        'Т-Бизнес → Интеграции → T-API → Выпустить токен с доступом только к выписке.',
-        'T-Business → Integrations → T-API → Issue a token with statement-only access.',
+        'Т-Бизнес → Интеграции → T-API → Выпустить токен с правом «Счета и выписки → Информация об операциях компании». Также разрешите IP сервера AERA либо отключите проверку IP, если это допускает Т-Банк.',
+        'T-Business → Integrations → T-API → Grant company statement read access and allow the AERA server IP (or disable the IP check if T-Bank permits it).',
       ),
     ),
     currencyField(),
@@ -1479,7 +1479,17 @@ const tbank: ApiPreset = {
         key: 'credits',
         entityType: 'payment',
         path: '/api/v1/statement',
-        query: { accountNumber: v['accountNumber']!, to: '{{now}}', withBalances: 'false' },
+        // The statement endpoint REQUIRES "from", including for the first-ever probe.
+        // Bank statement history begins in June 2023. Sync history/watermark replaces this
+        // floor via updatedSinceParam without altering the account identity.
+        // Only settled Transaction operations may count as confirmed revenue.
+        query: {
+          accountNumber: v['accountNumber']!,
+          from: '2023-06-01T00:00:00Z',
+          to: '{{now}}',
+          withBalances: 'false',
+          operationStatus: 'Transaction',
+        },
         responseRoot: 'operations',
         pagination: {
           kind: 'cursor',
