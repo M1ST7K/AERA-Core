@@ -237,7 +237,7 @@ describe('payment sources', () => {
   })
 
   describe('deduplicated total', () => {
-    it('counts the same payment seen in two sources once and reports it', () => {
+    it('does not invent a cross-source total from coincident amounts', () => {
       const result = run(
         [bank, erp],
         [
@@ -247,11 +247,11 @@ describe('payment sources', () => {
         ],
       )
       expect(result.total).toEqual({
-        paidMinor: 192000,
+        paidMinor: null,
         previousPaidMinor: null,
-        averagePaymentMinor: 96000,
+        averagePaymentMinor: null,
         previousAveragePaymentMinor: null,
-        duplicatesRemoved: 1,
+        duplicatesRemoved: 0,
       })
       // Per-source figures stay each source's own.
       expect(result.sources.map((s) => s.paidMinor)).toEqual([150000, 192000])
@@ -270,10 +270,11 @@ describe('payment sources', () => {
         ],
       )
       expect(result.total.duplicatesRemoved).toBe(0)
-      expect(result.total.paidMinor).toBe(1201)
+      expect(result.total.paidMinor).toBeNull()
+      expect(result.sources.map((s) => s.paidMinor)).toEqual([900, 301])
     })
 
-    it('matches one-to-one: three equal payments across two sources collapse to two', () => {
+    it('keeps all three equal but independently observed payments until a verified link exists', () => {
       const { kept, removed } = dedupePayments([
         {
           record: payment('bank', 5, '2026-11-05T09:00:00.000Z'),
@@ -291,8 +292,8 @@ describe('payment sources', () => {
           amount: 5,
         },
       ])
-      expect(kept).toHaveLength(2)
-      expect(removed).toHaveLength(1)
+      expect(kept).toHaveLength(3)
+      expect(removed).toHaveLength(0)
     })
 
     it('never merges payments whose amount is unknown', () => {
@@ -307,6 +308,30 @@ describe('payment sources', () => {
     })
   })
 
+
+  it('never treats a batch acquiring settlement as one of its constituent purchases', () => {
+    const card1 = payment('erp', 5000, '2026-11-05T11:00:00.000Z')
+    const card2 = payment('erp', 15000, '2026-11-05T12:00:00.000Z')
+    const settlement = payment('bank', 20000, '2026-11-06T08:00:00.000Z')
+    const result = run([bank, erp], [card1, card2, settlement])
+    expect(result.sources.map((source) => source.paidMinor)).toEqual([20000, 20000])
+    expect(result.total.paidMinor).toBeNull()
+    expect(result.total.averagePaymentMinor).toBeNull()
+    expect(result.total.duplicatesRemoved).toBe(0)
+  })
+
+  it('never merges distinct sales from separate sources with identical amount and time', () => {
+    const a = payment('bank', 6000, '2026-11-05T09:00:00.000Z')
+    const b = payment('erp', 6000, '2026-11-05T09:00:00.000Z')
+    const { kept, removed } = dedupePayments([
+      { record: a, at: Date.parse(a.occurredAt), amount: 6000 },
+      { record: b, at: Date.parse(b.occurredAt), amount: 6000 },
+    ])
+    expect(kept.map((candidate) => candidate.record.id)).toEqual([a.id, b.id])
+    expect(removed).toEqual([])
+    expect(run([bank, erp], [a, b]).total.paidMinor).toBeNull()
+  })
+
   describe('daily line', () => {
     const records = [
       payment('bank', 100, '2026-11-05T09:00:00.000Z'),
@@ -315,11 +340,11 @@ describe('payment sources', () => {
     ]
     it('follows the main source', () => {
       expect(run([bank, erp], records, 'erp').daily).toEqual([
-        { date: '2026-11-05', paidMinor: 100 },
-        { date: '2026-11-06', paidMinor: 50 },
+        { date: '2026-11-05', paidMinor: null },
+        { date: '2026-11-06', paidMinor: null },
       ])
     })
-    it('is the deduplicated total for all', () => {
+    it('marks unverified combined daily totals unknown without dropping customer sales', () => {
       expect(run([bank, erp], records, 'all').daily).toEqual([
         { date: '2026-11-05', paidMinor: 100 },
         { date: '2026-11-06', paidMinor: 50 },
