@@ -1107,6 +1107,57 @@ export class DrizzleTenantStore implements TenantStore {
         }
       },
 
+      async withScopedProviderRequestGate(scopeHash, intervalMs, send) {
+        if (!/^[a-f0-9]{64}$/.test(scopeHash) ||
+          !Number.isSafeInteger(intervalMs) || intervalMs < 100 || intervalMs > 60_000)
+          throw new Error('Invalid provider request budget')
+        const budget = s.providerRequestBudgets
+        // Never hold a transaction or a pool connection while sleeping or
+        // requesting the bank. A row lock serializes the actual HTTP start
+        // across workers and API replicas, not merely future reservations.
+        for (;;) {
+          const delayedUntil = await db.transaction(async (tx) => {
+            await tx.insert(budget).values({
+              scopeHash,
+              lastStartedAt: new Date(0).toISOString(),
+              blockedUntil: new Date(0).toISOString(),
+            }).onConflictDoNothing()
+            const [row] = await tx.select().from(budget)
+              .where(eq(budget.scopeHash, scopeHash)).for('update')
+            if (!row) throw new Error('Provider request budget unavailable')
+            const now = Date.now()
+            const earliest = Math.max(
+              Date.parse(row.lastStartedAt) + intervalMs,
+              Date.parse(row.blockedUntil),
+            )
+            if (earliest > now) return earliest
+            await tx.update(budget)
+              .set({ lastStartedAt: new Date(now).toISOString() })
+              .where(eq(budget.scopeHash, scopeHash))
+            return null
+          })
+          if (delayedUntil === null) break
+          const delay = delayedUntil - Date.now()
+          if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
+        }
+        const response = await send()
+        if (response.status === 429) {
+          // Conservative fixed cooldown, visible as RATE_LIMITED upstream.
+          // Another pending process observes it through the same row lock.
+          await db.transaction(async (tx) => {
+            const [row] = await tx.select().from(budget)
+              .where(eq(budget.scopeHash, scopeHash)).for('update')
+            if (!row) throw new Error('Provider request budget unavailable')
+            await tx.update(budget).set({
+              blockedUntil: new Date(
+                Math.max(Date.now() + 60_000, Date.parse(row.blockedUntil)),
+              ).toISOString(),
+            }).where(eq(budget.scopeHash, scopeHash))
+          })
+        }
+        return response
+      },
+
       async consumeOAuthState(input) {
         if (!validOAuthStateConsumption(input)) return false
         return db.transaction(async (tx) => {
