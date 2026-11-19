@@ -308,7 +308,6 @@ describe('payment sources', () => {
     })
   })
 
-
   it('never treats a batch acquiring settlement as one of its constituent purchases', () => {
     const card1 = payment('erp', 5000, '2026-11-05T11:00:00.000Z')
     const card2 = payment('erp', 15000, '2026-11-05T12:00:00.000Z')
@@ -340,14 +339,14 @@ describe('payment sources', () => {
     ]
     it('follows the main source', () => {
       expect(run([bank, erp], records, 'erp').daily).toEqual([
-        { date: '2026-11-05', paidMinor: null },
-        { date: '2026-11-06', paidMinor: null },
+        { date: '2026-11-05', paidMinor: 100 },
+        { date: '2026-11-06', paidMinor: 50 },
       ])
     })
     it('marks unverified combined daily totals unknown without dropping customer sales', () => {
       expect(run([bank, erp], records, 'all').daily).toEqual([
-        { date: '2026-11-05', paidMinor: 100 },
-        { date: '2026-11-06', paidMinor: 50 },
+        { date: '2026-11-05', paidMinor: null },
+        { date: '2026-11-06', paidMinor: null },
       ])
     })
   })
