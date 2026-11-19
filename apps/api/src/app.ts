@@ -8,6 +8,7 @@ import {
 } from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
 import type { AmoTransport } from '@aera/connector-amocrm'
+import type { TBankTransport } from '@aera/connector-tbank-tacq'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
@@ -310,6 +311,8 @@ export type ApiOptions = {
   amoTransport?: AmoTransport
   /** Test seam for catalog preset probes; production uses the hardened HTTP client. */
   restTransport?: RestTransport
+  /** Test-only merchant T-API transport. Production uses pinned business.tbank.ru. */
+  tacqTransport?: TBankTransport
   /** Owner-approved encrypted MoySklad archive; absent means every archive route is disabled. */
   moyskladArchive?: DrizzleMoyskladReadStore
   /** Native CRM totals for the metric catalog (home widgets, reports, exports). */
@@ -1307,6 +1310,7 @@ export function createApp(options: ApiOptions) {
     runtime: options.runtime,
     access,
     now,
+    ...(options.tacqTransport ? { tacqTransport: options.tacqTransport } : {}),
     ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
   })
   registerRevenueSourceRoutes(app, { access, now })
