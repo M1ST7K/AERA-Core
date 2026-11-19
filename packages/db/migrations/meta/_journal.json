@@ -869,6 +869,13 @@
       "when": 1795000004000,
       "tag": "0125_workspace_main_revenue_source",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1795000005000,
+      "tag": "0126_provider_request_gate",
+      "breakpoints": true
     }
   ]
 }
