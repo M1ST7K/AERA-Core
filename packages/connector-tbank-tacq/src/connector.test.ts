@@ -85,7 +85,7 @@ describe('T-Business merchant connector boundary', () => {
       const date = parsed.searchParams.get('from')!
       return json({ operations: date.startsWith('2026-11-17') ? [{
         rrn: 'RRN1', transactionDate: '2026-11-17T12:00:00Z',
-        amount: 900, type: 'Debit', operationStatus: 'Transaction',
+        amount: 900, type: 'Debit', operationStatus: 'Transaction', currency: 'RUB',
       }] : [] })
     }
     const connector = createTBankTacqConnector(
@@ -129,6 +129,27 @@ describe('T-Business merchant connector boundary', () => {
         direction: 'incoming', confirmed: true,
       },
     }])
+  })
+
+  it('does not verify payment revenue from a user-entered currency alone', async () => {
+    const connector = createTBankTacqConnector(
+      { terminalKey: 'TERM1', currency: 'RUB' },
+      {
+        transport: async (url) =>
+          new URL(url).pathname.endsWith('/terminals')
+            ? json({ terminals: [{ key: 'TERM1' }], last: true })
+            : json({ operations: [{
+              rrn: 'UNKNOWN-CURRENCY', transactionDate: '2026-11-17T12:00:00Z',
+              amount: 3_000, type: 'Debit', operationStatus: 'Transaction',
+            }] }),
+        now: () => TIME,
+        wait: async () => {},
+      },
+    )
+    const batch = await connector.runIncrementalSync(ctx(), null)
+    expect(batch.events[0]?.payload).toMatchObject({
+      amountMinor: 3_000, direction: 'incoming', currency: 'RUB', confirmed: false,
+    })
   })
 
   it('retains unknown confirmation and refund semantics; never invents revenue', async () => {
