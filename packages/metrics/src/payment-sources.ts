@@ -22,7 +22,11 @@ import {
  * same as the verified-revenue resolution does.
  */
 
-/** Payments seen in two different sources within this window with equal amounts are one payment. */
+/**
+ * The former 24-hour, amount-only dedup window was NOT an identity proof: it could
+ * silently drop a distinct sale, and could not reconcile a batch acquiring settlement.
+ * Kept for API compatibility with old callers; never use it to match real payments.
+ */
 export const PAYMENT_DEDUP_WINDOW_MS = 24 * 60 * 60 * 1000
 
 export type PaymentSourceHealth = 'ok' | 'attention'
@@ -120,54 +124,20 @@ function averagePayment(bucket: Bucket, hasForeignCurrency: boolean): number | n
 }
 
 /**
- * Removes the same payment observed in two sources. Conservative on purpose: two candidates match
- * only when they come from different connections, have the same currency and the same known
- * amount in minor units, and occurred within {@link PAYMENT_DEDUP_WINDOW_MS}. Matching is
- * one-to-one (closest in time first), so three equal payments across two sources collapse to two,
- * never to one. Of a pair the earlier one (then the lower connection id) is kept.
- * Payments with an unknown amount are never matched.
+ * The only safe default is NOT to deduplicate across different provider sources.
+ * Payment identity must be proved by a persisted, tenant-scoped reconciliation link
+ * and explicit payment-vs-settlement classification, which is not available here.
+ * Never join by amount, proximity, RRN alone or untrusted external references.
  */
 export function dedupePayments(candidates: readonly Candidate[]): {
   kept: Candidate[]
   removed: Candidate[]
 } {
-  const order = [...candidates].sort(
-    (a, b) =>
-      a.at - b.at ||
-      a.record.connectionId.localeCompare(b.record.connectionId) ||
-      a.record.id.localeCompare(b.record.id),
-  )
-  const byAmount = new Map<string, number[]>()
-  order.forEach((c, index) => {
-    if (c.amount === null) return
-    const key = `${c.record.attributes.amount!.currency}:${c.amount}`
-    byAmount.set(key, [...(byAmount.get(key) ?? []), index])
-  })
-
-  const pairs: Array<{ a: number; b: number; gap: number }> = []
-  for (const indexes of byAmount.values()) {
-    for (let i = 0; i < indexes.length; i += 1) {
-      for (let j = i + 1; j < indexes.length; j += 1) {
-        const a = order[indexes[i]!]!
-        const b = order[indexes[j]!]!
-        if (b.at - a.at > PAYMENT_DEDUP_WINDOW_MS) break
-        if (a.record.connectionId === b.record.connectionId) continue
-        pairs.push({ a: indexes[i]!, b: indexes[j]!, gap: b.at - a.at })
-      }
-    }
-  }
-  pairs.sort((x, y) => x.gap - y.gap || x.a - y.a || x.b - y.b)
-  const used = new Set<number>()
-  const removedIndexes = new Set<number>()
-  for (const pair of pairs) {
-    if (used.has(pair.a) || used.has(pair.b)) continue
-    used.add(pair.a)
-    used.add(pair.b)
-    removedIndexes.add(pair.b)
-  }
   return {
-    kept: order.filter((_, index) => !removedIndexes.has(index)),
-    removed: order.filter((_, index) => removedIndexes.has(index)),
+    kept: [...candidates].sort((a, b) =>
+      a.at - b.at || a.record.connectionId.localeCompare(b.record.connectionId) ||
+      a.record.id.localeCompare(b.record.id)),
+    removed: [],
   }
 }
 
@@ -224,6 +194,11 @@ export function computePaymentSources(input: {
   }
 
   const { kept, removed } = dedupePayments(candidates)
+  // A bank settlement may combine many card purchases, and two customers may pay
+  // the same price at the same time. Combining multiple payment feeds without
+  // authoritative links can both double-count and silently lose actual sales.
+  // Preserve verified per-source figures; the combined total stays unknown.
+  const multiSourceUnreconciled = sources.length > 1
   const total = { current: emptyBucket(), previous: emptyBucket() }
   for (const c of kept) {
     if (inCurrent(c)) add(total.current, c.amount)
@@ -260,14 +235,17 @@ export function computePaymentSources(input: {
       }
     }),
     total: {
-      paidMinor: valueOf(total.current),
-      previousPaidMinor: valueOf(total.previous),
-      averagePaymentMinor: averagePayment(total.current, foreignCurrent.size > 0),
-      previousAveragePaymentMinor: averagePayment(total.previous, foreignPrevious.size > 0),
+      paidMinor: multiSourceUnreconciled ? null : valueOf(total.current),
+      previousPaidMinor: multiSourceUnreconciled ? null : valueOf(total.previous),
+      averagePaymentMinor: multiSourceUnreconciled ? null : averagePayment(total.current, foreignCurrent.size > 0),
+      previousAveragePaymentMinor: multiSourceUnreconciled ? null : averagePayment(total.previous, foreignPrevious.size > 0),
       duplicatesRemoved,
     },
     daily: [...days.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, bucket]) => ({ date, paidMinor: valueOf(bucket) })),
+      .map(([date, bucket]) => ({
+        date,
+        paidMinor: multiSourceUnreconciled && input.mainSource === 'all' ? null : valueOf(bucket),
+      })),
   }
 }
