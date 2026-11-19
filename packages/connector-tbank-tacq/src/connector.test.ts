@@ -49,6 +49,32 @@ describe('T-Business merchant connector boundary', () => {
     expect(visited).toEqual(['/openapi/api/v1/tacq/terminals'])
   })
 
+  it('denies activation when terminal list is readable but operations grant is missing', async () => {
+    const visited: string[] = []
+    const connector = createTBankTacqConnector(
+      { terminalKey: 'TERM1', currency: 'RUB' },
+      {
+        transport: async (url) => {
+          const pathname = new URL(url).pathname
+          visited.push(pathname)
+          if (pathname.endsWith('/terminals'))
+            return json({ terminals: [{ key: 'TERM1' }], last: true })
+          return json({ error: 'not shared with the client' }, 403)
+        },
+        now: () => TIME,
+        wait: async () => {},
+      },
+    )
+    await expect(connector.testConnection(ctx())).resolves.toMatchObject({
+      ok: false,
+      code: 'AUTH_SCOPE_MISSING',
+    })
+    expect(visited).toEqual([
+      '/openapi/api/v1/tacq/terminals',
+      '/openapi/api/v1/tacq/operations/terminal/TERM1',
+    ])
+  })
+
   it('commits a durable daily cursor only after complete authorized reads', async () => {
     const requests: string[] = []
     const transport: TBankTransport = async (url) => {
@@ -82,6 +108,8 @@ describe('T-Business merchant connector boundary', () => {
     })
     expect(requests).toEqual([
       '/openapi/api/v1/tacq/terminals',
+      // Independent /operations/get grant is verified even if no sales occurred.
+      '/openapi/api/v1/tacq/operations/terminal/TERM1',
       '/openapi/api/v1/tacq/operations/terminal/TERM1',
       '/openapi/api/v1/tacq/operations/terminal/TERM1',
       '/openapi/api/v1/tacq/operations/terminal/TERM1',
