@@ -104,6 +104,7 @@ export class TBankTacqReader {
     private readonly transport: TBankTransport = fetchTBank,
     private readonly clock: () => number = Date.now,
     private readonly wait: (milliseconds: number) => Promise<void> = waitDefault,
+    private readonly scopedRequestGate?: (send: () => Promise<Response>) => Promise<Response>,
   ) {
     if (!token || token.trim() !== token || /[\r\n]/.test(token))
       throw new TBankTacqError('INVALID_INPUT')
@@ -125,10 +126,14 @@ export class TBankTacqReader {
       this.nextAllowedAt = this.clock() + ONE_SECOND_MS
       const url = new URL(`${ORIGIN}${path}`)
       for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
-      const response = await this.transport(url.href, {
+      const send = () => this.transport(url.href, {
         method: 'GET',
         headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/json' },
-      }).catch(() => { throw new TBankTacqError('PROVIDER_UNAVAILABLE') })
+      })
+      const response = await (this.scopedRequestGate
+        ? this.scopedRequestGate(send)
+        : send()
+      ).catch(() => { throw new TBankTacqError('PROVIDER_UNAVAILABLE') })
       if (response.status === 401) throw new TBankTacqError('AUTH_INVALID')
       if (response.status === 403) throw new TBankTacqError('AUTH_SCOPE_MISSING')
       if (response.status === 429) throw new TBankTacqError('RATE_LIMITED')
