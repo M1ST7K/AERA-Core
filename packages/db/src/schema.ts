@@ -2240,6 +2240,17 @@ export const airtableRequestBudgets = pgTable('airtable_request_budgets', {
 })
 
 /**
+ * Provider-neutral, distributed per-credential read budget. Only a one-way
+ * credential fingerprint is stored, never tokens or customer identifiers.
+ * Row locks fence HTTP starts across the API and background worker.
+ */
+export const providerRequestBudgets = pgTable('provider_request_budgets', {
+  scopeHash: text('scope_hash').primaryKey(),
+  lastStartedAt: tstz('last_started_at').notNull(),
+  blockedUntil: tstz('blocked_until').notNull(),
+})
+
+/**
  * A MoySklad Vendor callback proves only the account's installation lifecycle.
  * No tenant ownership is inferred until a separately authenticated AERA owner
  * proves the provider account and the first read. Tokens remain encrypted.
