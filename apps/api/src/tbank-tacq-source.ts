@@ -3,6 +3,7 @@ import {
   createTBankTacqConnector,
   parseTBankTacqConfig,
   type TBankTacqConfig,
+  type TBankTransport,
 } from '@aera/connector-tbank-tacq'
 import { isConnectorError } from '@aera/connector-sdk'
 import type { ActivatedSourceDto } from '@aera/contracts'
@@ -17,7 +18,7 @@ import type { SourceRouteDeps } from './sources'
 type Dependencies = Pick<
   SourceRouteDeps,
   'runtime' | 'now' | 'access' | 'onSyncEnqueued'
->
+> & { tacqTransport?: TBankTransport }
 
 function inputOf(body: Record<string, unknown>): {
   config: TBankTacqConfig
@@ -72,7 +73,9 @@ async function attestedSource(
     c.sourceIdentity === `tbank-tacq:${sourceIdentity}`
   )) throw new HttpError(409, 'SOURCE_ALREADY_CONNECTED', 'errors.conflict')
 
-  const connector = createTBankTacqConnector(config)
+  const connector = createTBankTacqConnector(config, {
+    ...(deps.tacqTransport ? { transport: deps.tacqTransport } : {}),
+  })
   const proof = await connector.testConnection({
     workspaceId: repo.workspaceId,
     connectionId: 'tbank-tacq-probe',
@@ -138,7 +141,9 @@ export function registerTBankTacqRoutes(app: Hono<Env>, deps: Dependencies) {
   app.post('/workspaces/:workspaceId/sources/tbank-tacq/test', async (c) => {
     const { repo, body } = await guarded(c)
     const { config, token } = inputOf(body)
-    const connector = createTBankTacqConnector(config)
+    const connector = createTBankTacqConnector(config, {
+    ...(deps.tacqTransport ? { transport: deps.tacqTransport } : {}),
+  })
     const proof = await connector.testConnection({
       workspaceId: repo.workspaceId,
       connectionId: 'tbank-tacq-probe',
