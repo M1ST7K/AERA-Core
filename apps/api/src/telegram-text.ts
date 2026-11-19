@@ -155,7 +155,10 @@ const UNAVAILABLE_EN: typeof UNAVAILABLE = {
 }
 
 /** Why a metric is `—`, in plain words. */
-function unavailableReason(metric: Pick<MetricResult, 'unavailableReason'>, lang: Lang): string {
+export function unavailableReason(
+  metric: Pick<MetricResult, 'unavailableReason'>,
+  lang: Lang,
+): string {
   return metric.unavailableReason
     ? pick(lang, UNAVAILABLE, UNAVAILABLE_EN)[metric.unavailableReason]
     : pick(lang, 'нет данных', 'no data')
@@ -993,7 +996,8 @@ const WORD_NUMBERS: Record<string, number> = {
   six: 6,
 }
 
-function periodOf(text: string): number {
+/** Days a question asks about (7 when it names no period). Also used by the Ask agent router. */
+export function periodOf(text: string): number {
   const number =
     '(\\d{1,3}|две|два|три|четыре|пять|шесть|(?<![a-z])(?:one|two|three|four|five|six))'
   const count = (m: RegExpMatchArray) => WORD_NUMBERS[m[1]!] ?? Number(m[1])

@@ -1,4 +1,4 @@
-import type { AiRequestUsage } from '@aera/domain'
+import type { AiRequestUsage, RevenueType, TrustClass } from '@aera/domain'
 
 export type AskAeraLocale = 'ru' | 'en'
 
@@ -36,7 +36,15 @@ export type AskAeraRequestDto = {
 export type AskAeraResponseDto = {
   workspaceId: string
   recognized: boolean
-  kind: 'help' | 'sources' | 'changes' | 'metric' | 'insight' | 'brief' | 'open' | 'confirmation_required'
+  kind:
+    | 'help'
+    | 'sources'
+    | 'changes'
+    | 'metric'
+    | 'insight'
+    | 'brief'
+    | 'open'
+    | 'confirmation_required'
   answer: string
   periodDays: number | null
   sources: AskAeraSourceDto[]
@@ -48,7 +56,141 @@ export type AskAeraResponseDto = {
    * report yet still show `answer`; clients that do render this structure instead.
    */
   investigation?: RevenueInvestigationDto
+  /**
+   * Typed answer blocks (ADR-025). Additive: `answer` stays the plain-text fallback for Telegram,
+   * MAX, MCP and older clients. Every number in a block comes from Core facts; unknown is null.
+   */
+  blocks?: AskBlockDto[]
+  /** Two to four follow-up questions that fit this answer; never more than four. */
+  followUps?: string[]
 }
+
+/** Units a block value can have. Money is integer minor units of `currency`. */
+export type AskBlockUnit = 'money' | 'count' | 'ratio' | 'days' | 'text'
+
+/**
+ * Revenue semantics of a money value; expected and paid never share one block (AGENTS.md 5).
+ * `DEAL_VALUE` is a CRM deal amount: a sales figure, never a payment.
+ */
+export type AskBlockRevenueType = RevenueType | 'DEAL_VALUE'
+
+export type AskBlockPeriodDto = {
+  from: string
+  to: string
+  /** Length in days when the period is a rolling window; null for a calendar range. */
+  days: number | null
+}
+
+/** «На Главную»: what the cabinet may pin. Mirrors a Home metric widget (metric-catalog-routes). */
+export type AskBlockPinDto = {
+  kind: 'metric_widget'
+  widget: {
+    /** Metric-catalog id, e.g. `a.verified_paid_revenue`. */
+    metricId: string
+    view: 'number' | 'line' | 'bar' | 'table'
+    days: '1' | '7' | '30' | '90' | '365'
+  }
+}
+
+export type AskBlockTrust = TrustClass
+
+export type AskMetricBlockDto = {
+  type: 'metric'
+  metricKey: string
+  label: string
+  value: number | null
+  unit: AskBlockUnit
+  currency: string | null
+  revenueType?: AskBlockRevenueType
+  comparison: number | null
+  /** value − comparison; null when either side is unknown. */
+  delta: number | null
+  trust: AskBlockTrust
+  period: AskBlockPeriodDto
+  comparisonPeriod: AskBlockPeriodDto | null
+  /** Why the value is null, in the answer language. */
+  unavailableReason?: string
+  pin?: AskBlockPinDto
+}
+
+export type AskChartPointDto = { t: string; v: number | null }
+
+export type AskChartSeriesDto = { key: string; label: string; points: AskChartPointDto[] }
+
+export type AskChartBlockDto = {
+  type: 'chart'
+  chart: 'line' | 'bar'
+  metricKey: string
+  label: string
+  unit: AskBlockUnit
+  currency: string | null
+  revenueType?: AskBlockRevenueType
+  /** One point per local day (`t` = YYYY-MM-DD); null is an unknown day, never zero. */
+  series: AskChartSeriesDto[]
+  comparisonSeries?: AskChartSeriesDto[]
+  period: AskBlockPeriodDto
+  pin?: AskBlockPinDto
+}
+
+export type AskTableColumnDto = {
+  key: string
+  label: string
+  unit?: AskBlockUnit
+  revenueType?: AskBlockRevenueType
+}
+
+export type AskTableBlockDto = {
+  type: 'table'
+  title: string | null
+  columns: AskTableColumnDto[]
+  rows: Array<Record<string, string | number | null>>
+  /** Currency of every money column of the table. */
+  currency: string | null
+  /** Rows that exist in total (may exceed `rows.length`); null when unknown. */
+  total: number | null
+  truncated: boolean
+  pin?: AskBlockPinDto
+}
+
+export type AskComparisonSideDto = {
+  label: string
+  period: AskBlockPeriodDto
+  value: number | null
+}
+
+export type AskComparisonBlockDto = {
+  type: 'comparison'
+  metricKey: string
+  label: string
+  unit: AskBlockUnit
+  currency: string | null
+  revenueType?: AskBlockRevenueType
+  a: AskComparisonSideDto
+  b: AskComparisonSideDto
+  /** a − b; null when either side is unknown. */
+  delta: number | null
+  /** delta / |b|; null when b is unknown or zero. */
+  deltaPct: number | null
+  trust: AskBlockTrust
+  pin?: AskBlockPinDto
+}
+
+export type AskTextBlockDto = { type: 'text'; md: string }
+
+/** Coverage notes set by Core, never by the model, and never omitted by it. */
+export type AskCaveatsBlockDto = {
+  type: 'caveats'
+  sources: AskAeraSourceDto[]
+  limitations: string[]
+}
+
+export type AskBlockDto =
+  | AskTextBlockDto
+  | AskMetricBlockDto
+  | AskChartBlockDto
+  | AskTableBlockDto
+  | AskComparisonBlockDto
+  | AskCaveatsBlockDto
 
 export type RevenueDriverDimension = 'channel' | 'source' | 'owner'
 

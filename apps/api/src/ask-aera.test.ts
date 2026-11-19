@@ -23,6 +23,7 @@ import {
   type DrizzleAskMoyskladNativeStore,
   type DrizzleAskSourceNativeStore,
 } from '@aera/db'
+import type { AskAeraResponseDto } from '@aera/contracts/ask-aera'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createApp } from './app'
 import {
@@ -132,6 +133,7 @@ async function setup(
     askProductFacts?: EffectiveEntitlementRouteDeps['askProductFacts']
     askCrm?: EffectiveEntitlementRouteDeps['askCrm']
     askAccessPolicies?: AccessPolicyStore
+    askAgent?: EffectiveEntitlementRouteDeps['askAgent']
   } = {},
 ) {
   const store = new MemoryTenantStore()
@@ -172,6 +174,7 @@ async function setup(
     ...(input.askProductFacts ? { askProductFacts: input.askProductFacts } : {}),
     ...(input.askCrm ? { askCrm: input.askCrm } : {}),
     ...(input.askAccessPolicies ? { askAccessPolicies: input.askAccessPolicies } : {}),
+    askAgent: input.askAgent ?? { enabled: false },
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
@@ -218,6 +221,51 @@ describe('Ask Aera HTTP route', () => {
     expect(response.status).toBe(200)
     expect(body).toMatchObject({ recognized: true, kind: 'metric' })
     expect(meter.consumeCalls).toBe(1)
+  })
+
+  it('adds typed blocks to a metric answer and keeps an unknown value null (ADR-025)', async () => {
+    const { app, workspaceId } = await setup()
+    const response = await ask(app, workspaceId, { message: 'выручка за неделю' })
+    const body = (await response.json()) as AskAeraResponseDto
+    expect(body.kind).toBe('metric')
+    const metric = body.blocks?.find((block) => block.type === 'metric')
+    expect(metric).toMatchObject({
+      type: 'metric',
+      metricKey: 'verified_paid_revenue',
+      value: null,
+      comparison: null,
+      delta: null,
+      unit: 'money',
+      revenueType: 'VERIFIED_PAID_REVENUE',
+      period: { days: 7 },
+      pin: { kind: 'metric_widget', widget: { metricId: 'a.verified_paid_revenue', days: '7' } },
+    })
+    expect(metric && 'unavailableReason' in metric && metric.unavailableReason).toBeTruthy()
+    expect(body.followUps?.length).toBeGreaterThanOrEqual(2)
+    expect(body.followUps!.length).toBeLessThanOrEqual(4)
+  })
+
+  it('answers through the agent only when the flag is on, with «—» for unknown and no credit', async () => {
+    const off = await setup()
+    const offBody = (await (
+      await ask(off.app, off.workspaceId, { message: 'Сколько мы заработали за неделю?' })
+    ).json()) as AskAeraResponseDto
+    // Today the regex cascade does not recognise «заработали»: the help text comes back.
+    expect(offBody.kind).toBe('help')
+
+    const on = await setup({ askAgent: { enabled: true, model: null } })
+    const response = await ask(on.app, on.workspaceId, {
+      message: 'Сколько мы заработали за неделю?',
+    })
+    const body = (await response.json()) as AskAeraResponseDto
+    expect(response.status).toBe(200)
+    expect(body.kind).toBe('open')
+    expect(body.blocks?.[0]).toMatchObject({ type: 'text' })
+    expect(body.answer).toContain('—')
+    expect(body.answer).not.toMatch(/\b0\s*₽/)
+    expect(body.blocks?.find((block) => block.type === 'metric')).toMatchObject({ value: null })
+    // Answered from Core facts without the model: free (owner decision on credits).
+    expect(on.meter.consumeCalls).toBe(0)
   })
 
   it('prompts for a separate CRM write confirmation without changing records or spending quota', async () => {

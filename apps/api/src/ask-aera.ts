@@ -74,6 +74,15 @@ import { askModelCrmReader, crmFactsText, type AskCrmReader } from './ask-aera-c
 import { recordFactsText } from './ask-aera-record-facts'
 import { recordValueEvent } from './value-events'
 import {
+  caveatsBlock,
+  followUpsFor,
+  historyLimitation,
+  investigationBlocks,
+  metricBlock,
+  trustLimitations,
+} from './ask-agent/blocks'
+import type { AskBlockDto } from '@aera/contracts/ask-aera'
+import {
   externalWriteConfirmationMessage,
   isExternalWriteRequest,
   isUnboundConfirmation,
@@ -958,6 +967,35 @@ export async function answerWorkspaceQuestion(input: {
         sources: [],
         aiRequests: null,
         context: emptyContext(),
+        blocks: [
+          {
+            type: 'table',
+            title:
+              input.locale === 'ru' ? 'Записи по источникам и типам' : 'Records by source and type',
+            columns: [
+              { key: 'source', label: input.locale === 'ru' ? 'Источник' : 'Source', unit: 'text' },
+              { key: 'type', label: input.locale === 'ru' ? 'Тип' : 'Type', unit: 'text' },
+              {
+                key: 'records',
+                label: input.locale === 'ru' ? 'Записей' : 'Records',
+                unit: 'count',
+              },
+            ],
+            rows: visible.map((item) => ({
+              source: item.connectionId,
+              type: item.canonicalType,
+              records: item.observedRecords,
+            })),
+            currency: null,
+            total: aggregate.rows.length,
+            truncated: cut,
+          },
+          {
+            type: 'caveats',
+            sources: [],
+            limitations: [telegramHtmlToPlainText(warning)],
+          },
+        ],
       },
     }
   }
@@ -1129,6 +1167,25 @@ export async function answerWorkspaceQuestion(input: {
   let kind: AskAeraResponseDto['kind'] = intent?.kind === 'changes' ? 'changes' : 'metric'
   let telegramHtml: string
   let investigation: RevenueInvestigationDto | undefined
+  let blocks: AskBlockDto[] = []
+  let followUps: string[] = []
+  const askedDays = intent && intent.kind !== 'sources' ? intent.days : days
+  const metricCards = (keys: readonly MetricKey[]): AskBlockDto[] => {
+    const cards = keys.map((key) => metricBlock(analysis, key, days, input.locale))
+    const caveats = caveatsBlock(
+      [],
+      [
+        ...trustLimitations(
+          keys.map((key) => analysis.current.metrics[key]),
+          input.locale,
+        ),
+        ...[historyLimitation(askedDays, days, input.locale)].filter(
+          (item): item is string => item !== null,
+        ),
+      ],
+    )
+    return [...cards, ...(caveats ? [caveats] : [])]
+  }
   if (intent?.kind === 'investigation' && !structured) {
     kind = 'changes'
     investigation = investigateRevenue(analysis, {
@@ -1138,6 +1195,8 @@ export async function answerWorkspaceQuestion(input: {
           : [],
     })
     telegramHtml = investigationText(investigation, days, input.locale)
+    blocks = investigationBlocks(investigation, days, input.locale)
+    followUps = followUpsFor('why', 'money', input.locale)
   } else if (insight) {
     kind = 'insight'
     telegramHtml = answerBoundInsight(analysis, insight, input.locale)
@@ -1147,10 +1206,21 @@ export async function answerWorkspaceQuestion(input: {
   } else if (requestedKeys.length > 0) {
     kind = 'metric'
     telegramHtml = answerBoundMetrics(analysis, requestedKeys, days, input.locale)
+    blocks = metricCards(requestedKeys)
   } else if (intent?.kind === 'changes') {
     telegramHtml = answerChanges(analysis, days, input.locale)
   } else if (intent?.kind === 'metric') {
     telegramHtml = answerMetric(analysis, intent, days, input.locale)
+    const key: MetricKey = intent.metric === 'revenue' ? 'verified_paid_revenue' : intent.metric
+    // «Выручка» is paid money; won-deal value is a separate card, never summed with it.
+    const extra: MetricKey[] =
+      intent.metric === 'revenue' &&
+      analysis.current.metrics[key].value === null &&
+      analysis.current.metrics.committed_revenue.value !== null
+        ? ['committed_revenue']
+        : []
+    blocks = metricCards([key, ...extra])
+    followUps = followUpsFor('number', key.includes('revenue') ? 'money' : 'deals', input.locale)
   } else {
     telegramHtml = questionHelp(input.locale)
     kind = 'help'
@@ -1188,6 +1258,8 @@ export async function answerWorkspaceQuestion(input: {
       aiRequests: quota.usage,
       context,
       ...(investigation ? { investigation } : {}),
+      ...(blocks.length ? { blocks } : {}),
+      ...(followUps.length ? { followUps } : {}),
     },
   }
 }
