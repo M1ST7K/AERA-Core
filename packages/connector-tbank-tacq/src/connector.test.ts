@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  createRawEnvelope, type ConnectorContext, type RawConnectorEvent,
+  createRawEnvelope, type ConnectorContext,
 } from '@aera/connector-sdk'
 import { createTBankTacqConnector, parseTBankTacqConfig } from './connector'
 import type { TBankTransport } from './reader'
@@ -73,13 +73,16 @@ describe('T-Business merchant connector boundary', () => {
     expect(first.events[0]?.payload).toMatchObject({
       amountMinor: 900, direction: 'incoming', confirmed: true, currency: 'RUB',
     })
-    const next = await connector.runIncrementalSync(ctx(), first.nextCursor)
-    expect(next.hasMore).toBe(false)
-    expect(JSON.parse(next.nextCursor!)).toMatchObject({
+    const second = await connector.runIncrementalSync(ctx(), first.nextCursor)
+    expect(second.hasMore).toBe(true)
+    const last = await connector.runIncrementalSync(ctx(), second.nextCursor)
+    expect(last.hasMore).toBe(false)
+    expect(JSON.parse(last.nextCursor!)).toMatchObject({
       phase: 'idle', from: '2026-11-19T18:00:00.000Z',
     })
     expect(requests).toEqual([
       '/openapi/api/v1/tacq/terminals',
+      '/openapi/api/v1/tacq/operations/terminal/TERM1',
       '/openapi/api/v1/tacq/operations/terminal/TERM1',
       '/openapi/api/v1/tacq/operations/terminal/TERM1',
     ])
