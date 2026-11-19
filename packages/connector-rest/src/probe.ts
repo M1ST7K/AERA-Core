@@ -276,7 +276,7 @@ export async function validateRestDraft(
       // Same rule as the sync: a skippable resource refused for missing read rights is sampled
       // as empty, so the source still connects and its other resources sync.
       if (
-        resource.availability?.onDenied === 'skip' &&
+        (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
         e instanceof ConnectorError &&
         e.code === 'AUTH_SCOPE_MISSING'
       ) {

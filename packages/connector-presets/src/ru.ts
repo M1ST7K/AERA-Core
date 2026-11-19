@@ -1450,8 +1450,8 @@ const tbank: ApiPreset = {
     'Incoming credits to the business account (incl. acquiring settlements) as confirmed payments.',
   ),
   notes: L(
-    'Интернет-эквайринг T-Bank не отдаёт список операций; AERA читает зачисления по выписке.',
-    'T-Bank internet acquiring has no list method; AERA reads credits from the account statement.',
+    'AERA читает подтверждённые поступления только при доступе к выписке. Если разрешены лишь сведения о счетах, подключение останется ограниченным — без выдуманной выручки.',
+    'AERA reads confirmed credits only with statement access. Account-details-only access allows a limited connection, never fabricated revenue.',
   ),
   fields: [
     text(
@@ -1465,8 +1465,8 @@ const tbank: ApiPreset = {
       'token',
       L('Токен T-API', 'T-API token'),
       L(
-        'Т-Бизнес → Интеграции → T-API → Выпустить токен с доступом только к выписке.',
-        'T-Business → Integrations → T-API → Issue a token with statement-only access.',
+        'Т-Бизнес → Интеграции → T-API. Разрешите чтение выписки для сумм поступлений; доступ к сведениям о счетах допускает ограниченное подключение без выручки.',
+        'T-Business → Integrations → T-API. Grant statement read for payment totals; account-info-only grants connect with no revenue.',
       ),
     ),
     currencyField(),
@@ -1479,7 +1479,19 @@ const tbank: ApiPreset = {
         key: 'credits',
         entityType: 'payment',
         path: '/api/v1/statement',
-        query: { accountNumber: v['accountNumber']!, to: '{{now}}', withBalances: 'false' },
+        // T-API requires "from" even on the very first probe, before any watermark exists.
+        // The endpoint's available history begins in June 2023; later syncs override
+        // this floor with updatedSinceParam = "from".
+        query: {
+          accountNumber: v['accountNumber']!,
+          from: '2023-06-01T00:00:00.000Z',
+          to: '{{now}}',
+          operationStatus: 'Transaction',
+          withBalances: 'false',
+        },
+        // Missing statement permission must not crash a source whose account-read grant
+        // was verified independently at activation. The denied dataset remains unknown.
+        onDenied: 'skip',
         responseRoot: 'operations',
         pagination: {
           kind: 'cursor',
@@ -1496,7 +1508,8 @@ const tbank: ApiPreset = {
     ],
     fieldMaps: {
       credits: {
-        amount: { path: 'operationAmount', unit: 'major' },
+        // The amount actually posted to the selected account, not an FX operation amount.
+        amount: { path: 'accountAmount', unit: 'major' },
         currency: { fixed: v['currency']! },
         confirmed: { always: true },
       },
