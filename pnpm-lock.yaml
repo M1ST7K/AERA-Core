@@ -59,6 +59,9 @@ importers:
       '@aera/connector-sdk':
         specifier: workspace:*
         version: link:../../packages/connector-sdk
+      '@aera/connector-tbank-tacq':
+        specifier: workspace:*
+        version: link:../../packages/connector-tbank-tacq
       '@aera/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
