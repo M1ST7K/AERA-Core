@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   buildEnvelope,
   ConnectorError,
@@ -94,19 +95,29 @@ export function createTBankTacqConnector(
 ): ConnectorDefinition {
   // Scoped to one connection/terminal instance; a credential rotation resets the reader.
   let activeToken: string | null = null
+  let activeGate: ConnectorContext['scopedRequestGate'] | undefined
   let reader: TBankTacqReader | null = null
   let attested = false
   const client = (ctx: ConnectorContext): TBankTacqReader => {
     const token = ctx.credentials['token']
     if (typeof token !== 'string' || !token.trim())
       throw new ConnectorError('AUTH_INVALID', 'T-Business token is unavailable')
-    if (!reader || activeToken !== token) {
+    // The probe and the worker may have different runtime contexts. Recreate
+    // the client if the distributed gate changes, never retain a probe-only
+    // unthrottled client when it is later used by the worker.
+    if (!reader || activeToken !== token || activeGate !== ctx.scopedRequestGate) {
       activeToken = token
+      activeGate = ctx.scopedRequestGate
+      const scopeHash = createHash('sha256').update('tbank-tacq:' + token).digest('hex')
+      const gate = ctx.scopedRequestGate
+        ? (send: () => Promise<Response>) => ctx.scopedRequestGate!(scopeHash, 1_100, send)
+        : undefined
       reader = new TBankTacqReader(
         token,
         options.transport,
         options.now ?? (() => ctx.now().getTime()),
         options.wait,
+        gate,
       )
       attested = false
     }
