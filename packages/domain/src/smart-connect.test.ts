@@ -101,6 +101,30 @@ describe('connection lifecycle', () => {
     ).toBe('CONNECTED')
   })
 
+  it('does not confuse scheduled retries with loading before any successful T-Business read', () => {
+    expect(
+      connectionLifecycle({
+        connection: health('degraded', { errorCount: 14, lastErrorCode: 'PROVIDER_UNAVAILABLE' }),
+        paused: false,
+        jobs: [job('dead_lettered', '2026-11-19T18:10:00.000Z'), job('queued', null, '2026-11-19T18:17:00.000Z')],
+      }),
+    ).toBe('DEGRADED')
+    expect(
+      connectionLifecycle({
+        connection: health('degraded', { lastErrorCode: 'PROVIDER_UNAVAILABLE' }),
+        paused: false,
+        jobs: [job('failed', '2026-11-19T18:10:00.000Z')],
+      }),
+    ).toBe('DEGRADED')
+    expect(
+      connectionLifecycle({
+        connection: health('healthy'),
+        paused: false,
+        jobs: [job('queued', null)],
+      }),
+    ).toBe('INITIAL_SYNC_RUNNING')
+  })
+
   it('does not call a source connected when its last sync failed or was partial', () => {
     const ok = job('succeeded', '2026-11-06T10:05:00.000Z')
     expect(

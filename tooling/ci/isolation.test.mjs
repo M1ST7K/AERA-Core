@@ -51,6 +51,7 @@ const compose = () => {
       api: {
         ...hardened,
         environment: {
+          NODE_EXTRA_CA_CERTS: '/opt/aera/certs/russian_trusted_root_ca.pem',
           AERA_ENV: 'production',
           DATABASE_URL: databaseUrl,
           AERA_CREDENTIALS_KEY: Buffer.alloc(32, 7).toString('base64'),
@@ -62,6 +63,7 @@ const compose = () => {
       worker: {
         ...hardened,
         environment: {
+          NODE_EXTRA_CA_CERTS: '/opt/aera/certs/russian_trusted_root_ca.pem',
           AERA_ENV: 'production',
           DATABASE_URL: databaseUrl,
           AERA_CREDENTIALS_KEY: Buffer.alloc(32, 7).toString('base64'),
@@ -198,6 +200,24 @@ for (const [name, mutate] of [
     'database receives application encryption key',
     (c) => {
       c.services.db.environment.AERA_CREDENTIALS_KEY = Buffer.alloc(32, 1).toString('base64')
+    },
+  ],
+  [
+    'API has no Russian provider CA',
+    (c) => {
+      delete c.services.api.environment.NODE_EXTRA_CA_CERTS
+    },
+  ],
+  [
+    'worker has no Russian provider CA',
+    (c) => {
+      delete c.services.worker.environment.NODE_EXTRA_CA_CERTS
+    },
+  ],
+  [
+    'worker has an incorrect provider CA path',
+    (c) => {
+      c.services.worker.environment.NODE_EXTRA_CA_CERTS = '/tmp/untrusted.pem'
     },
   ],
   [

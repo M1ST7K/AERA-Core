@@ -166,6 +166,14 @@ export function validateCompose(c) {
         Buffer.from(service.environment.AERA_CREDENTIALS_KEY, 'base64').length === 32,
       'application credentials key required',
     )
+    if (name === 'api' || name === 'worker') {
+      // API first-read and worker sync use the same provider TLS chain. Without this
+      // invariant a token may connect successfully but every import fails on TLS.
+      requireSafe(
+        service.environment.NODE_EXTRA_CA_CERTS === '/opt/aera/certs/russian_trusted_root_ca.pem',
+        'API and worker must both trust the packaged Russian TLS root',
+      )
+    }
     if (name === 'worker') {
       requireSafe(
         !service.environment.AERA_AUTH_PROVIDER &&
