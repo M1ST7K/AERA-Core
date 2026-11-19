@@ -40,6 +40,7 @@ import { HttpError, jsonObject, type Env } from './http'
 import { connectionDto } from './present'
 import { RateLimiter } from './rate-limit'
 import { activateRestSource, assertDraftValid, type SourceRouteDeps } from './sources'
+import { verifyTBankReadableAccess } from './tbank-preset-access'
 
 export type PresetRouteDeps = SourceRouteDeps &
   Pick<AmoRouteDeps, 'amoTransport' | 'amoOAuth'> & {
@@ -381,6 +382,15 @@ export function registerPresetRoutes(app: Hono<Env>, deps: PresetRouteDeps) {
         return presetErrorFields(error)
       }
     })()
+    // A limited T-API token may authorize bank-account details but not statements.
+    // Verify an actual provider read for the exact selected account before allowing
+    // the statement resource to be marked unavailable rather than inventing payments.
+    if (preset.id === 'tbank')
+      await verifyTBankReadableAccess(compiled.config, compiled.secrets, {
+        policy: deps.restEgress,
+        ...transport,
+        now: deps.now,
+      }).catch(presetErrorFields)
     // The existing probe: one live page of every resource, validated against the mapping.
     const draft = await validateRestDraft(
       {
