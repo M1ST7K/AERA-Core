@@ -55,11 +55,25 @@ describe('T-Bank T-API least-privilege read verification', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]?.url.pathname).toBe('/openapi/api/v1/statement')
     expect(calls[0]?.url.searchParams.get('accountNumber')).toBe(ACCOUNT)
-    expect(calls[0]?.url.searchParams.get('from')).toBe('2023-06-01T00:00:00Z')
+    expect(calls[0]?.url.searchParams.get('from')).toBe('2023-06-01T00:00:00.000Z')
     expect(calls[0]?.url.searchParams.get('to')).toBe(NOW.toISOString())
     expect(calls[0]?.url.searchParams.get('operationStatus')).toBe('Transaction')
     expect(calls[0]?.headers['authorization']).toBe('Bearer ' + TOKEN)
     expect(calls[0]?.url.href).not.toContain(TOKEN)
+  })
+
+  it('uses the incremental watermark and posted-account amount', async () => {
+    const source = compiled()
+    const { transport, calls } = mock(200)
+    const { createRestClient } = await import('@aera/connector-rest')
+    const client = createRestClient({ config: source.config, now: options.now, transport })
+    await client.fetchPage(source.config.resources[0]!, source.secrets, null, '2026-11-01T10:15:00.000Z')
+    expect(calls[0]?.url.searchParams.getAll('from')).toEqual(['2026-11-01T10:15:00.000Z'])
+    expect(source.fieldMaps['credits']).toMatchObject({
+      amount: { path: 'accountAmount', unit: 'major' },
+      currency: { fixed: 'RUB' },
+      confirmed: { always: true },
+    })
   })
 
   it('accepts bank-account details read rights when statement access is denied', async () => {

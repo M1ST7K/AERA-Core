@@ -1484,7 +1484,7 @@ const tbank: ApiPreset = {
         // this floor with updatedSinceParam = "from".
         query: {
           accountNumber: v['accountNumber']!,
-          from: '2023-06-01T00:00:00Z',
+          from: '2023-06-01T00:00:00.000Z',
           to: '{{now}}',
           operationStatus: 'Transaction',
           withBalances: 'false',
@@ -1508,7 +1508,8 @@ const tbank: ApiPreset = {
     ],
     fieldMaps: {
       credits: {
-        amount: { path: 'operationAmount', unit: 'major' },
+        // The amount actually posted to the selected account, not an FX operation amount.
+        amount: { path: 'accountAmount', unit: 'major' },
         currency: { fixed: v['currency']! },
         confirmed: { always: true },
       },
