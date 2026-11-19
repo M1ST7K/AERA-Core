@@ -199,6 +199,159 @@ function boardDocId(scope: 'personal' | 'company', userId: string): string {
   return scope === 'company' ? 'home:company' : `home:user:${userId}`
 }
 
+// ── Home widget layout: where each Home widget sits, per device class. ──
+// A separate document from the metric board above (its own version), so the two editors never
+// conflict. It stores placement and widget settings only, never a business number.
+
+/** Columns of the desktop (12) and tablet (6) grids; the phone is an ordered list. */
+export const LAYOUT_COLUMNS = { desktop: 12, tablet: 6 } as const
+export const MAX_LAYOUT_WIDGETS = 40
+export const MAX_LAYOUT_ROWS = 6
+const MAX_LAYOUT_Y = 255
+const MAX_LAYOUT_SETTINGS = 4
+/** Widget types are owned by the cabinet registry; Core only checks the shape. */
+const LAYOUT_TYPE = /^[a-z][a-z0-9-]{0,39}$/
+const SETTING_KEY = /^[a-z][A-Za-z0-9]{0,31}$/
+/** Identifiers and enum values only (a metric id, a period): no prose. */
+const SETTING_VALUE = /^[A-Za-z0-9_.:@=;-]{1,200}$/
+
+export type LayoutSettings = Record<string, string | boolean>
+export type GridLayoutItem = {
+  id: string
+  type: string
+  x: number
+  y: number
+  w: number
+  h: number
+  settings?: LayoutSettings
+}
+export type PhoneLayoutItem = {
+  id: string
+  type: string
+  size: 'small' | 'full'
+  h: number
+  settings?: LayoutSettings
+}
+export type HomeLayout = {
+  desktop: GridLayoutItem[]
+  /** Absent: the tablet grid is derived from the desktop one. */
+  tablet?: GridLayoutItem[]
+  phone: PhoneLayoutItem[]
+}
+export type HomeLayoutBoard = {
+  scope: 'personal' | 'company'
+  version: number
+  layout: HomeLayout
+  updatedAt: string
+  updatedBy: string
+}
+
+function layoutDocId(scope: 'personal' | 'company', userId: string): string {
+  return scope === 'company' ? 'home-layout:company' : `home-layout:user:${userId}`
+}
+
+function asLayoutBoard(document: WorkspaceDocument | undefined): HomeLayoutBoard | null {
+  return document ? (document.doc as unknown as HomeLayoutBoard) : null
+}
+
+const layoutInt = (value: unknown, min: number, max: number) =>
+  Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max
+
+function parseLayoutSettings(value: unknown, field: string): LayoutSettings | undefined {
+  if (value === undefined) return undefined
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(field)
+  const entries = Object.entries(value as Record<string, unknown>)
+  if (entries.length > MAX_LAYOUT_SETTINGS) invalid(field)
+  const out: LayoutSettings = {}
+  for (const [key, item] of entries) {
+    if (!SETTING_KEY.test(key)) invalid(`${field}.${key}`, 'UNSUPPORTED')
+    if (typeof item === 'boolean') out[key] = item
+    else if (typeof item === 'string' && SETTING_VALUE.test(item)) out[key] = item
+    else invalid(`${field}.${key}`)
+  }
+  return out
+}
+
+function layoutBase(raw: unknown, field: string, keys: readonly string[], ids: Set<string>) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) invalid(field)
+  const item = raw as Record<string, unknown>
+  for (const key of Object.keys(item)) if (!keys.includes(key)) invalid(field, 'UNSUPPORTED')
+  const id = item['id']
+  const type = item['type']
+  if (typeof id !== 'string' || !WIDGET_ID.test(id)) invalid(`${field}.id`)
+  if (ids.has(id)) invalid(`${field}.id`, 'DUPLICATE')
+  ids.add(id)
+  if (typeof type !== 'string' || !LAYOUT_TYPE.test(type)) invalid(`${field}.type`)
+  const settings = parseLayoutSettings(item['settings'], `${field}.settings`)
+  return { item, id, type, settings }
+}
+
+function parseGridItems(value: unknown, field: string, columns: number): GridLayoutItem[] {
+  if (!Array.isArray(value) || value.length > MAX_LAYOUT_WIDGETS) invalid(field)
+  const ids = new Set<string>()
+  const items = value.map((raw, index): GridLayoutItem => {
+    const at = `${field}.${index}`
+    const { item, id, type, settings } = layoutBase(
+      raw,
+      at,
+      ['id', 'type', 'x', 'y', 'w', 'h', 'settings'],
+      ids,
+    )
+    const { x, y, w, h } = item
+    if (!layoutInt(w, 1, columns)) invalid(`${at}.w`)
+    if (!layoutInt(x, 0, columns - (w as number))) invalid(`${at}.x`)
+    if (!layoutInt(y, 0, MAX_LAYOUT_Y)) invalid(`${at}.y`)
+    if (!layoutInt(h, 1, MAX_LAYOUT_ROWS)) invalid(`${at}.h`)
+    return {
+      id,
+      type,
+      x: x as number,
+      y: y as number,
+      w: w as number,
+      h: h as number,
+      ...(settings ? { settings } : {}),
+    }
+  })
+  // Widgets never overlap: the cabinet reflows them, Core refuses a layout that does not.
+  for (const [index, a] of items.entries())
+    for (const b of items.slice(index + 1))
+      if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)
+        invalid(`${field}.${index}`, 'OVERLAP')
+  return items
+}
+
+function parsePhoneItems(value: unknown, field: string): PhoneLayoutItem[] {
+  if (!Array.isArray(value) || value.length > MAX_LAYOUT_WIDGETS) invalid(field)
+  const ids = new Set<string>()
+  return value.map((raw, index): PhoneLayoutItem => {
+    const at = `${field}.${index}`
+    const { item, id, type, settings } = layoutBase(
+      raw,
+      at,
+      ['id', 'type', 'size', 'h', 'settings'],
+      ids,
+    )
+    const size = item['size']
+    if (size !== 'small' && size !== 'full') invalid(`${at}.size`)
+    if (!layoutInt(item['h'], 1, MAX_LAYOUT_ROWS)) invalid(`${at}.h`)
+    return { id, type, size, h: item['h'] as number, ...(settings ? { settings } : {}) }
+  })
+}
+
+export function parseHomeLayout(value: unknown): HomeLayout {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('layout')
+  const layout = value as Record<string, unknown>
+  for (const key of Object.keys(layout))
+    if (!['desktop', 'tablet', 'phone'].includes(key)) invalid(`layout.${key}`, 'UNSUPPORTED')
+  return {
+    desktop: parseGridItems(layout['desktop'], 'layout.desktop', LAYOUT_COLUMNS.desktop),
+    ...(layout['tablet'] !== undefined
+      ? { tablet: parseGridItems(layout['tablet'], 'layout.tablet', LAYOUT_COLUMNS.tablet) }
+      : {}),
+    phone: parsePhoneItems(layout['phone'], 'layout.phone'),
+  }
+}
+
 function asBoard(document: WorkspaceDocument | undefined): MetricBoard | null {
   return document ? (document.doc as unknown as MetricBoard) : null
 }
@@ -573,6 +726,79 @@ export function registerMetricCatalogRoutes(
   app.delete('/workspaces/:workspaceId/metric-boards/home/personal', async (c) => {
     const { repo } = await access(c, 'dashboard.layout.manage')
     await repo.deleteWorkspaceDocument(BOARD_COLLECTION, boardDocId('personal', c.get('userId')))
+    return c.body(null, 204)
+  })
+
+  // ── Home widget layout: the board's access rules, its own documents and versions. ──
+
+  app.get('/workspaces/:workspaceId/metric-boards/home-layout', async (c) => {
+    const { repo, role } = await access(c, 'analytics.read')
+    const userId = c.get('userId')
+    const [personal, company] = await Promise.all([
+      repo.getWorkspaceDocument(BOARD_COLLECTION, layoutDocId('personal', userId)),
+      repo.getWorkspaceDocument(BOARD_COLLECTION, layoutDocId('company', userId)),
+    ])
+    return c.json({
+      personal: asLayoutBoard(personal),
+      company: asLayoutBoard(company),
+      canEditCompany: workspaceRoleHasPermission(role, 'analytics.views.manage'),
+    })
+  })
+
+  const saveLayout = async (c: Context<Env>, scope: 'personal' | 'company') => {
+    const { repo } = await access(
+      c,
+      scope === 'company' ? 'analytics.views.manage' : 'dashboard.layout.manage',
+    )
+    const userId = c.get('userId')
+    const body = await jsonObject(c)
+    for (const key of Object.keys(body))
+      if (!['version', 'layout'].includes(key)) invalid(key, 'UNSUPPORTED')
+    const version = parseVersion(body['version'])
+    const layout = parseHomeLayout(body['layout'])
+    const id = layoutDocId(scope, userId)
+    const current = asLayoutBoard(await repo.getWorkspaceDocument(BOARD_COLLECTION, id))
+    if ((current?.version ?? 0) !== version)
+      throw new HttpError(409, 'VERSION_CONFLICT', 'errors.conflict', undefined, undefined)
+    const at = now().toISOString()
+    const board: HomeLayoutBoard = {
+      scope,
+      version: version + 1,
+      layout,
+      updatedAt: at,
+      updatedBy: userId,
+    }
+    await repo.putWorkspaceDocument({
+      workspaceId: repo.workspaceId,
+      collection: BOARD_COLLECTION,
+      id,
+      doc: board as unknown as Record<string, unknown>,
+      createdAt: at,
+      updatedAt: at,
+    })
+    if (scope === 'company')
+      await repo.appendAudit({
+        id: randomUUID(),
+        actorId: userId,
+        action: 'metric_board_changed',
+        targetType: 'workspace',
+        targetId: repo.workspaceId,
+        at,
+        details: { scope, kind: 'layout', widgets: layout.desktop.length },
+      })
+    return c.json({ board })
+  }
+
+  app.put('/workspaces/:workspaceId/metric-boards/home-layout/personal', (c) =>
+    saveLayout(c, 'personal'),
+  )
+  app.put('/workspaces/:workspaceId/metric-boards/home-layout/company', (c) =>
+    saveLayout(c, 'company'),
+  )
+
+  app.delete('/workspaces/:workspaceId/metric-boards/home-layout/personal', async (c) => {
+    const { repo } = await access(c, 'dashboard.layout.manage')
+    await repo.deleteWorkspaceDocument(BOARD_COLLECTION, layoutDocId('personal', c.get('userId')))
     return c.body(null, 204)
   })
 
