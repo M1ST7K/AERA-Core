@@ -16,7 +16,10 @@ import {
 import { MemoryTenantStore } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import {
+  MemoryAccessPolicyStore,
   MemoryAskAeraHistoryStore,
+  MemoryCrmStore,
+  type AccessPolicyStore,
   type DrizzleAskMoyskladNativeStore,
   type DrizzleAskSourceNativeStore,
 } from '@aera/db'
@@ -127,6 +130,8 @@ async function setup(
     sourceNativeRead?: EffectiveEntitlementRouteDeps['sourceNativeRead']
     role?: WorkspaceRole
     askProductFacts?: EffectiveEntitlementRouteDeps['askProductFacts']
+    askCrm?: EffectiveEntitlementRouteDeps['askCrm']
+    askAccessPolicies?: AccessPolicyStore
   } = {},
 ) {
   const store = new MemoryTenantStore()
@@ -165,6 +170,8 @@ async function setup(
     ...(input.sourceNativeGrants ? { sourceNativeGrants: input.sourceNativeGrants } : {}),
     ...(input.sourceNativeRead ? { sourceNativeRead: input.sourceNativeRead } : {}),
     ...(input.askProductFacts ? { askProductFacts: input.askProductFacts } : {}),
+    ...(input.askCrm ? { askCrm: input.askCrm } : {}),
+    ...(input.askAccessPolicies ? { askAccessPolicies: input.askAccessPolicies } : {}),
     now: () => NOW,
   })
   return { app, meter, workspaceId: id, store }
@@ -3105,5 +3112,280 @@ describe('ASK MoySklad stored catalog HTTP boundary', () => {
     } finally {
       spy.mockRestore()
     }
+  })
+})
+
+describe('Ask AERA CRM facts follow record access and mask contact PII for the model', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const OTHER = 'user_other'
+  const WS = 'ws_ask_aera'
+
+  function stubModel() {
+    const prompts: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as {
+          messages: Array<{ role: string; content: string }>
+        }
+        prompts.push(body.messages.map((message) => message.content).join('\n'))
+        return Response.json({ choices: [{ message: { content: 'Ответ модели.' } }] })
+      }),
+    )
+    return prompts
+  }
+
+  const record = (id: string, ownerUserId: string) => ({
+    id,
+    workspaceId: WS,
+    ownerUserId,
+    properties: {},
+    tagIds: [],
+    version: 1,
+    createdAt: '2026-10-10T09:00:00.000Z',
+    updatedAt: '2026-10-10T09:00:00.000Z',
+    createdBy: null,
+    updatedBy: null,
+    deletedAt: null,
+  })
+
+  async function crmFixture() {
+    const crm = new MemoryCrmStore()
+    await crm.insertPipeline(
+      {
+        id: 'pl_1',
+        workspaceId: WS,
+        name: 'Продажи',
+        position: 0,
+        isDefault: true,
+        archivedAt: null,
+        createdAt: '2026-09-01T00:00:00.000Z',
+        updatedAt: '2026-09-01T00:00:00.000Z',
+      },
+      [
+        {
+          id: 'st_new',
+          workspaceId: WS,
+          pipelineId: 'pl_1',
+          name: 'Новые',
+          position: 0,
+          kind: 'open',
+          probability: 50,
+          forecastCategory: 'pipeline',
+          createdAt: '2026-09-01T00:00:00.000Z',
+          updatedAt: '2026-09-01T00:00:00.000Z',
+        },
+      ],
+      [],
+    )
+    const deal = (id: string, name: string, owner: string, amountMinor: number) => ({
+      ...record(id, owner),
+      objectType: 'deal' as const,
+      name,
+      pipelineId: 'pl_1',
+      stageId: 'st_new',
+      amountMinor,
+      currency: 'RUB',
+      amountSource: 'manual' as const,
+      expectedCloseDate: null,
+      stageChangedAt: '2026-10-10T09:00:00.000Z',
+      closedAt: null,
+      lostReason: null,
+    })
+    await crm.insertRecord(deal('dl_mine', 'Альфа поставка', USER_ID, 1_000_000), [])
+    await crm.insertRecord(deal('dl_other', 'Бета контракт', OTHER, 99_900_000), [])
+    const contact = (
+      id: string,
+      owner: string,
+      firstName: string,
+      lastName: string,
+      email: string,
+      phone: string,
+    ) => ({
+      ...record(id, owner),
+      objectType: 'contact' as const,
+      firstName,
+      lastName,
+      email,
+      phone,
+      jobTitle: null,
+      primaryCompanyId: null,
+    })
+    await crm.insertRecord(
+      contact('ct_other', OTHER, 'Ольга', 'Смирнова', 'olga@client.ru', '+7 900 123-45-67'),
+      [],
+    )
+    await crm.insertRecord(
+      contact('ct_mine', USER_ID, 'Анна', 'Смирнова', 'anna@mine.ru', '8 900 765 43 21'),
+      [],
+    )
+    await crm.insertRecord(
+      {
+        ...record('co_other', OTHER),
+        objectType: 'company',
+        name: 'Смирнова и партнёры',
+        domain: null,
+        industry: null,
+        phone: '+7 495 111-22-33',
+      },
+      [],
+    )
+    return crm
+  }
+
+  async function restrictedPolicies(): Promise<AccessPolicyStore> {
+    const policies = new MemoryAccessPolicyStore()
+    const repo = policies.forWorkspace(WS)
+    const grant = (read: 'all' | 'own' | 'none') => ({
+      read,
+      create: 'own' as const,
+      update: 'own' as const,
+      delete: 'none' as const,
+      export: 'none' as const,
+    })
+    await repo.saveRecordPermissionSet({
+      id: 'pset_own',
+      workspaceId: WS,
+      name: 'Только свои',
+      description: '',
+      grants: { deal: grant('own'), contact: grant('own'), company: grant('none') },
+      createdAt: NOW.toISOString(),
+      updatedAt: NOW.toISOString(),
+    })
+    await repo.setAssignment(USER_ID, {
+      permissionSetId: 'pset_own',
+      assignedBy: 'user_owner',
+      assignedAt: NOW.toISOString(),
+    })
+    return policies
+  }
+
+  const QUESTION = 'Расскажи про Альфа, Бета и Смирнова'
+
+  it('a restricted admin gets only own deals and contacts in the model prompt (open question)', async () => {
+    const prompts = stubModel()
+    const { app, workspaceId } = await setup({
+      role: 'admin',
+      cloudRu: true,
+      askCrm: await crmFixture(),
+      askAccessPolicies: await restrictedPolicies(),
+    })
+    const response = await ask(app, workspaceId, { message: QUESTION, locale: 'ru' })
+    expect(response.status).toBe(200)
+    expect(prompts).toHaveLength(1)
+    const prompt = prompts[0]!
+    expect(prompt).toContain('Альфа поставка')
+    expect(prompt).toContain('Open deals: 1, known amount 10 000 ₽')
+    expect(prompt).toContain('Анна Смирнова')
+    expect(prompt).not.toContain('Бета контракт')
+    expect(prompt).not.toContain('999 000')
+    expect(prompt).not.toContain('Ольга')
+    expect(prompt).not.toContain('Смирнова и партнёры')
+    expect(prompt).not.toContain(OTHER)
+  })
+
+  it('a restricted admin gets the same scope on a deterministic answer that the model rewrites', async () => {
+    const prompts = stubModel()
+    const { app, workspaceId } = await setup({
+      role: 'admin',
+      cloudRu: true,
+      askCrm: await crmFixture(),
+      askAccessPolicies: await restrictedPolicies(),
+    })
+    const response = await ask(app, workspaceId, {
+      message: 'Какая выручка за последние 30 дней?',
+      locale: 'ru',
+    })
+    expect(response.status).toBe(200)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain('Альфа поставка')
+    expect(prompts[0]).not.toContain('Бета контракт')
+    expect(prompts[0]).not.toContain('999 000')
+  })
+
+  it('sends no raw contact email, phone or notes to the model, even for the owner', async () => {
+    const prompts = stubModel()
+    const { app, workspaceId } = await setup({
+      role: 'owner',
+      cloudRu: true,
+      askCrm: await crmFixture(),
+      askAccessPolicies: await restrictedPolicies(),
+    })
+    const response = await ask(app, workspaceId, { message: QUESTION, locale: 'ru' })
+    expect(response.status).toBe(200)
+    const prompt = prompts[0]!
+    for (const raw of [
+      'olga@client.ru',
+      'anna@mine.ru',
+      '+7 900 123-45-67',
+      '8 900 765 43 21',
+      '+7 495 111-22-33',
+    ])
+      expect(prompt).not.toContain(raw)
+    expect(prompt).toContain('[email]')
+    expect(prompt).toContain('[phone]')
+  })
+
+  it('the owner (permission sets never apply) still gets every deal and client with amounts', async () => {
+    const prompts = stubModel()
+    const { app, workspaceId } = await setup({
+      role: 'owner',
+      cloudRu: true,
+      askCrm: await crmFixture(),
+      askAccessPolicies: await restrictedPolicies(),
+    })
+    await ask(app, workspaceId, { message: QUESTION, locale: 'ru' })
+    const prompt = prompts[0]!
+    expect(prompt).toContain('Open deals: 2, known amount 1 009 000 ₽')
+    expect(prompt).toContain('Бета контракт — 999 000 ₽')
+    expect(prompt).toContain('Альфа поставка — 10 000 ₽')
+    expect(prompt).toContain('client Ольга Смирнова')
+    expect(prompt).toContain('client Анна Смирнова')
+    expect(prompt).toContain('company Смирнова и партнёры')
+  })
+
+  it('an admin without a permission set keeps the role default (every record)', async () => {
+    const prompts = stubModel()
+    const { app, workspaceId } = await setup({
+      role: 'admin',
+      cloudRu: true,
+      askCrm: await crmFixture(),
+      askAccessPolicies: new MemoryAccessPolicyStore(),
+    })
+    await ask(app, workspaceId, { message: QUESTION, locale: 'ru' })
+    expect(prompts[0]).toContain('Бета контракт')
+    expect(prompts[0]).toContain('Альфа поставка')
+  })
+
+  it('a member still gets no record-level CRM facts (unchanged by record scoping)', async () => {
+    const prompts = stubModel()
+    const { app, workspaceId } = await setup({
+      role: 'member',
+      cloudRu: true,
+      askCrm: await crmFixture(),
+      askAccessPolicies: new MemoryAccessPolicyStore(),
+    })
+    const response = await ask(app, workspaceId, { message: QUESTION, locale: 'ru' })
+    expect(response.status).toBe(200)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).not.toContain('Aera CRM')
+    expect(prompts[0]).not.toContain('Альфа поставка')
+    expect(prompts[0]).not.toContain('Бета контракт')
+    expect(prompts[0]).toContain(
+      'Connected source identities: restricted by workspace permissions.',
+    )
+  })
+
+  it('fails closed without the access policy store: no CRM records reach the model', async () => {
+    const prompts = stubModel()
+    const { app, workspaceId } = await setup({
+      role: 'owner',
+      cloudRu: true,
+      askCrm: await crmFixture(),
+    })
+    await ask(app, workspaceId, { message: QUESTION, locale: 'ru' })
+    expect(prompts[0]).not.toContain('Альфа поставка')
+    expect(prompts[0]).not.toContain('Бета контракт')
   })
 })

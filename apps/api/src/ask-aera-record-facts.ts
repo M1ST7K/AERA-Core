@@ -4,6 +4,7 @@ import {
   type Connection,
   type Money,
 } from '@aera/domain'
+import { askModelPersonText } from './ask-aera-model-pii'
 
 /**
  * Record-level facts from every connected integration for Ask AERA (user decision
@@ -82,9 +83,15 @@ export function recordFactsText(input: {
       `${r.connectionId}\u0000${ref.providerEntityType}\u0000${ref.providerEntityId}`,
     )
   }
-  const name = (r: CanonicalRecord) =>
-    r.attributes.displayLabel?.slice(0, 160) ??
-    `${TYPE_LABEL[r.canonicalType] ?? r.canonicalType} №${r.source.providerEntityId.slice(0, 24)}`
+  // A client's label is often their phone or email in the source: masked for the model.
+  const label = (r: CanonicalRecord, text: string) =>
+    r.canonicalType === 'customer' || r.canonicalType === 'lead' ? askModelPersonText(text) : text
+  const name = (r: CanonicalRecord) => {
+    const text = r.attributes.displayLabel?.slice(0, 160)
+    return text !== undefined
+      ? label(r, text)
+      : `${TYPE_LABEL[r.canonicalType] ?? r.canonicalType} №${r.source.providerEntityId.slice(0, 24)}`
+  }
   const day = (iso: string) => iso.slice(0, 10)
   const describe = (r: CanonicalRecord) => {
     const customer = r.canonicalType !== 'customer' ? related(r, 'customer') : undefined

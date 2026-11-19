@@ -12,6 +12,7 @@ import {
   type AiRequestMeter,
   type AiRequestUsage,
 } from '@aera/domain'
+import type { AccessPolicyStore } from '@aera/db'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { isMetricKey, siteTrafficForPeriod, type MetricKey } from '@aera/metrics'
 import { analyzeWorkspace, insightFingerprint, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -69,7 +70,7 @@ import {
   productQuestion,
   type AskProductFactsReader,
 } from './ask-aera-product-facts'
-import { crmFactsText, type AskCrmReader } from './ask-aera-crm-facts'
+import { askModelCrmReader, crmFactsText, type AskCrmReader } from './ask-aera-crm-facts'
 import { recordFactsText } from './ask-aera-record-facts'
 import { recordValueEvent } from './value-events'
 import {
@@ -1214,8 +1215,14 @@ export async function openQuestionFacts(input: {
   question?: string
   /** Owner-granted MoySklad archive reader for catalog, stock and per-item sales. */
   productReader?: AskProductFactsReader
-  /** Aera's own CRM: deals and clients kept in the cabinet. */
+  /**
+   * Aera's own CRM: deals and clients kept in the cabinet. Read only through the actor's record
+   * scope (`accessPolicies` + `actorId`); without both, no CRM records reach the facts.
+   */
   crmReader?: AskCrmReader
+  accessPolicies?: AccessPolicyStore
+  /** The asking member; the CRM record scope is resolved for this user. */
+  actorId?: string
   ownerName?: (userId: string) => Promise<string | null>
 }): Promise<{ facts: string; periodDays: number; sources: AskAeraSourceDto[] }> {
   const { analysis, days } = await windowAnalysis(input.repo, input.at, OPEN_QUESTION_DAYS)
@@ -1279,16 +1286,28 @@ export async function openQuestionFacts(input: {
       lines.push(recordFactsText({ records, connections, question, at: input.at }))
       if (input.crmReader) {
         try {
+          const crm =
+            input.accessPolicies && input.actorId && input.actorRole
+              ? await askModelCrmReader({
+                  reader: input.crmReader,
+                  policies: input.accessPolicies,
+                  workspaceId: input.repo.workspaceId,
+                  actorId: input.actorId,
+                  role: input.actorRole,
+                })
+              : null
           const workspace = await input.repo.getWorkspace()
           lines.push(
-            await crmFactsText({
-              reader: input.crmReader,
-              workspaceId: input.repo.workspaceId,
-              currency: workspace.baseCurrency,
-              question,
-              at: input.at,
-              ...(input.ownerName ? { ownerName: input.ownerName } : {}),
-            }),
+            crm === null
+              ? "Aera CRM facts: not available with this member's record access."
+              : await crmFactsText({
+                  reader: crm,
+                  workspaceId: input.repo.workspaceId,
+                  currency: workspace.baseCurrency,
+                  question,
+                  at: input.at,
+                  ...(input.ownerName ? { ownerName: input.ownerName } : {}),
+                }),
           )
         } catch (error) {
           console.error(

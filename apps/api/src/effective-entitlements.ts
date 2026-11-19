@@ -60,7 +60,11 @@ import {
 } from './ask-aera-source-native'
 import { parseRestConfig, REST_CONNECTOR_KEY } from '@aera/connector-rest'
 import { ASK_SOURCE_NATIVE_MAX_DAYS, ASK_SOURCE_NATIVE_PURPOSE } from '@aera/domain'
-import type { DrizzleAskMoyskladNativeStore, DrizzleAskSourceNativeStore } from '@aera/db'
+import type {
+  AccessPolicyStore,
+  DrizzleAskMoyskladNativeStore,
+  DrizzleAskSourceNativeStore,
+} from '@aera/db'
 import {
   validAskFieldConsentBody,
   validAskFieldInspectArgs,
@@ -127,6 +131,8 @@ export type EffectiveEntitlementRouteDeps = {
   askProductFacts?: AskProductFactsReader
   /** Aera's own CRM for Ask: totals counted in the database, matches searched there. */
   askCrm?: AskCrmReader
+  /** Record scopes (permission sets, teams) that limit `askCrm` to what the asker may read. */
+  askAccessPolicies?: AccessPolicyStore
   askOwnerName?: (userId: string) => Promise<string | null>
   /** First-party per-record field read with separate owner grant and audit. */
   askFieldReader?: AskFieldReadReader
@@ -1107,6 +1113,8 @@ export function registerEffectiveEntitlementRoutes(
           question: message,
           ...(deps.askProductFacts ? { productReader: deps.askProductFacts } : {}),
           ...(deps.askCrm ? { crmReader: deps.askCrm } : {}),
+          ...(deps.askAccessPolicies ? { accessPolicies: deps.askAccessPolicies } : {}),
+          actorId: userId,
           ...(deps.askOwnerName ? { ownerName: deps.askOwnerName } : {}),
         })
         const history = deps.askHistory

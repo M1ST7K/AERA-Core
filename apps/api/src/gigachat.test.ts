@@ -146,3 +146,30 @@ describe('llmUsageOf', () => {
     })
   })
 })
+
+describe('model prompt PII choke point', () => {
+  it('masks any email left in the facts but keeps amounts, dates and layout', async () => {
+    const bodies: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(String(init.body))
+        return Response.json({ choices: [{ message: { content: 'Ок.' } }] })
+      }),
+    )
+    await answerOpenWithCloudRu({
+      question: 'Кто клиент?',
+      facts:
+        'Open deals: 2, known amount 12 500 000 ₽\n\n- client Иван, ivan.petrov@corp.ru, updated 2026-11-19',
+      history: [],
+      locale: 'ru',
+      config,
+    })
+    const system = (JSON.parse(bodies[0]!) as { messages: Array<{ content: string }> }).messages[0]!
+      .content
+    expect(system).not.toContain('ivan.petrov@corp.ru')
+    expect(system).toContain(
+      'Open deals: 2, known amount 12 500 000 ₽\n\n- client Иван, [email], updated 2026-11-19',
+    )
+  })
+})
