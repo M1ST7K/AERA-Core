@@ -1479,7 +1479,15 @@ const tbank: ApiPreset = {
         key: 'credits',
         entityType: 'payment',
         path: '/api/v1/statement',
-        query: { accountNumber: v['accountNumber']!, to: '{{now}}', withBalances: 'false' },
+        // T-API requires from even on first-read probes, before a sync watermark exists.
+        // Incremental sync overrides from using updatedSinceParam below.
+        query: {
+          accountNumber: v['accountNumber']!,
+          from: '2023-06-01T00:00:00.000Z',
+          to: '{{now}}',
+          operationStatus: 'Transaction',
+          withBalances: 'false',
+        },
         responseRoot: 'operations',
         pagination: {
           kind: 'cursor',
@@ -1496,7 +1504,9 @@ const tbank: ApiPreset = {
     ],
     fieldMaps: {
       credits: {
-        amount: { path: 'operationAmount', unit: 'major' },
+        // Account credits must use the amount actually posted to the selected account,
+        // not the amount in the counterparty's operation currency.
+        amount: { path: 'accountAmount', unit: 'major' },
         currency: { fixed: v['currency']! },
         confirmed: { always: true },
       },
