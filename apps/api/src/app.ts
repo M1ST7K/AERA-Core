@@ -104,6 +104,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerTBankTacqRoutes } from './tbank-tacq-source'
 import { registerDirectAgencyRoutes } from './yandex-direct-agency'
 import { registerSignalSuppressionRoutes } from './signal-suppression'
 import { registerAuditLogRoutes } from './audit-log'
@@ -1301,6 +1302,12 @@ export function createApp(options: ApiOptions) {
     // Reconnecting a catalog source probes the provider through the same seam as creating it.
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
+  })
+  registerTBankTacqRoutes(app, {
+    runtime: options.runtime,
+    access,
+    now,
+    ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
   })
   registerRevenueSourceRoutes(app, { access, now })
   registerSignalSuppressionRoutes(app, { access, now })
