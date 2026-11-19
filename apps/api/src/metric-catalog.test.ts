@@ -190,6 +190,99 @@ describe('home boards', () => {
   })
 })
 
+describe('home widget layout', () => {
+  const layout = {
+    desktop: [
+      { id: 'revenue', type: 'revenue', x: 0, y: 0, w: 8, h: 3 },
+      { id: 'noticed', type: 'noticed', x: 8, y: 0, w: 4, h: 3 },
+      {
+        id: 'one',
+        type: 'metric',
+        x: 0,
+        y: 3,
+        w: 3,
+        h: 1,
+        settings: { metricId: 'crm.open_deals', days: '30' },
+      },
+    ],
+    phone: [
+      { id: 'revenue', type: 'revenue', size: 'full', h: 4 },
+      { id: 'one', type: 'metric', size: 'small', h: 1, settings: { metricId: 'crm.open_deals' } },
+    ],
+  }
+  const url = `${base}/metric-boards/home-layout`
+
+  it('keeps the layout in its own document, versioned apart from the metric board', async () => {
+    const empty = await (await get(url, member)).json()
+    expect(empty).toEqual({ personal: null, company: null, canEditCompany: false })
+    const saved = await send(`${url}/personal`, 'PUT', { version: 0, layout }, member)
+    expect(saved.status).toBe(200)
+    const { board } = (await saved.json()) as { board: { version: number; layout: unknown } }
+    expect(board.version).toBe(1)
+    expect(board.layout).toEqual(layout)
+    expect((await send(`${url}/personal`, 'PUT', { version: 0, layout }, member)).status).toBe(409)
+    // A layout save leaves the same user's metric board alone.
+    const metricBoard = (await (await get(`${base}/metric-boards/home`, member)).json()) as {
+      personal: unknown
+    }
+    expect(metricBoard.personal).toBeNull()
+    const again = (await (await get(url, member)).json()) as {
+      personal: { version: number; layout: unknown }
+    }
+    expect(again.personal.layout).toEqual(layout)
+    // Another user's layout is separate.
+    const other = (await (await get(url)).json()) as { personal: unknown; canEditCompany: boolean }
+    expect(other.personal).toBeNull()
+    expect(other.canEditCompany).toBe(true)
+    expect((await send(`${url}/personal`, 'DELETE', undefined, member)).status).toBe(204)
+    expect(((await (await get(url, member)).json()) as { personal: unknown }).personal).toBeNull()
+  })
+
+  it('lets only managers set the company default', async () => {
+    expect((await send(`${url}/company`, 'PUT', { version: 0, layout }, member)).status).toBe(403)
+    expect((await send(`${url}/company`, 'PUT', { version: 0, layout })).status).toBe(200)
+    const read = (await (await get(url, member)).json()) as {
+      company: { scope: string; layout: unknown }
+    }
+    expect(read.company.scope).toBe('company')
+    expect(read.company.layout).toEqual(layout)
+  })
+
+  it('accepts a tablet grid and rejects overlaps, sizes off the grid and unknown fields', async () => {
+    const ok = await send(`${url}/personal`, 'PUT', {
+      version: 0,
+      layout: { ...layout, tablet: [{ id: 'revenue', type: 'revenue', x: 0, y: 0, w: 6, h: 3 }] },
+    })
+    expect(ok.status).toBe(200)
+    const bad = (patch: Record<string, unknown>) =>
+      send(`${url}/personal`, 'PUT', { version: 1, layout: { ...layout, ...patch } })
+    const item = { id: 'a', type: 'revenue', x: 0, y: 0, w: 4, h: 2 }
+    for (const desktop of [
+      [item, { ...item, id: 'b', x: 2 }],
+      [item, { ...item, y: 2 }],
+      [{ ...item, w: 13 }],
+      [{ ...item, x: 10 }],
+      [{ ...item, h: 7 }],
+      [{ ...item, y: -1 }],
+      [{ ...item, type: 'Revenue Chart' }],
+      [{ ...item, value: 32_406_000 }],
+      [{ ...item, settings: { metricId: 'a b' } }],
+      [{ ...item, settings: { goal: 5 } }],
+    ])
+      expect((await bad({ desktop })).status).toBe(400)
+    expect((await bad({ tablet: [{ ...item, w: 7 }] })).status).toBe(400)
+    expect((await bad({ phone: [{ id: 'a', type: 'revenue', size: 'half', h: 1 }] })).status).toBe(
+      400,
+    )
+    expect((await bad({ extra: [] })).status).toBe(400)
+    expect((await send(`${url}/personal`, 'PUT', { version: 1, layout, widgets: [] })).status).toBe(
+      400,
+    )
+    const stored = (await (await get(url)).json()) as { personal: { version: number } }
+    expect(stored.personal.version).toBe(1)
+  })
+})
+
 describe('reports', () => {
   it('creates, edits, shares and deletes reports with access rules', async () => {
     const created = await send(`${base}/metric-reports`, 'POST', {
