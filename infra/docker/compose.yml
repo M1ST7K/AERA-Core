@@ -20,6 +20,11 @@ x-service-logging: &service-logging
     max-size: 10m
     max-file: '3'
 
+# Provider reads are performed in BOTH API (first-read) and worker (scheduled sync).
+# Share the same additive CA configuration to prevent one-sided TLS failures.
+x-russian-node-trust: &russian-node-trust
+  NODE_EXTRA_CA_CERTS: /opt/aera/certs/russian_trusted_root_ca.pem
+
 services:
   db:
     image: postgres:17-alpine
@@ -190,8 +195,7 @@ services:
     restart: unless-stopped
     env_file: /etc/aera/aera.env
     environment:
-      # MAX uses the Russian Trusted TLS root; retain Node's normal trust set.
-      NODE_EXTRA_CA_CERTS: /opt/aera/certs/russian_trusted_root_ca.pem
+      <<: *russian-node-trust
       POSTGRES_PASSWORD:
       AERA_WORKER_PORT:
       AERA_SYNC_INTERVAL_MS:
@@ -220,6 +224,7 @@ services:
     restart: unless-stopped
     env_file: /etc/aera/aera.env
     environment:
+      <<: *russian-node-trust
       POSTGRES_PASSWORD:
       AERA_OAUTH_STATE_SECRET:
       AERA_API_HOST:
