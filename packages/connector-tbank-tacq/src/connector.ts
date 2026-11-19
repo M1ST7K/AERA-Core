@@ -60,7 +60,8 @@ function cursorOf(raw: string | null, ctx: ConnectorContext): Cursor {
   const state = parsed as Record<string, unknown>
   if (state['v'] !== 1 || !['scan', 'idle'].includes(String(state['phase'])) ||
     typeof state['from'] !== 'string' || !Number.isFinite(Date.parse(state['from'])) ||
-    Date.parse(state['from']) % 1000 !== 0)
+    Date.parse(state['from']) % 1000 !== 0 ||
+    Date.parse(state['from']) > ctx.now().getTime())
     throw new ConnectorError('SYNC_CURSOR_INVALID', 'Invalid T-Business acquiring cursor')
   return state as Cursor
 }
