@@ -19,7 +19,7 @@ COPY --chown=node:node packages ./packages
 COPY --chown=node:node apps/api ./apps/api
 COPY --chown=node:node apps/worker ./apps/worker
 # Public Russian Trusted root CA, verified against the official government certificate.
-# Only the API service enables this additional Node.js trust anchor for MAX.
+# API and worker opt into this trust anchor for MAX and T-Business via NODE_EXTRA_CA_CERTS.
 COPY --chown=node:node infra/certs/russian_trusted_root_ca.pem /opt/aera/certs/russian_trusted_root_ca.pem
 
 RUN pnpm install --prod --frozen-lockfile --filter @aera/api... --filter @aera/worker...

@@ -140,9 +140,11 @@ export function connectionLifecycle(input: {
     finished.some((j) => j.state === 'succeeded' || j.state === 'partial') ||
     health.lastIncrementalSyncAt !== undefined ||
     health.lastWebhookAt !== undefined
+  // A queued retry after a failed initial read is not active data loading.
+  // Persisted degraded/rate-limited health takes precedence over job queue presence.
+  if (DEGRADED_STATUSES.has(health.status)) return 'DEGRADED'
   const running = input.jobs.some((j) => j.state === 'running' || j.state === 'queued')
   if (!everSucceeded) return running ? 'INITIAL_SYNC_RUNNING' : 'AUTHORIZED'
-  if (DEGRADED_STATUSES.has(health.status)) return 'DEGRADED'
   const last = [...finished].sort((a, b) =>
     (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''),
   )[0]

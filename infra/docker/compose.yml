@@ -220,6 +220,8 @@ services:
     restart: unless-stopped
     env_file: /etc/aera/aera.env
     environment:
+      # Bank statement sync runs in the worker; keep normal TLS validation with the trusted CA.
+      NODE_EXTRA_CA_CERTS: /opt/aera/certs/russian_trusted_root_ca.pem
       POSTGRES_PASSWORD:
       AERA_OAUTH_STATE_SECRET:
       AERA_API_HOST:

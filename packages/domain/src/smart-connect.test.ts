@@ -101,6 +101,23 @@ describe('connection lifecycle', () => {
     ).toBe('CONNECTED')
   })
 
+  it('shows a failed first-read retry as degraded, never actively loading', () => {
+    expect(
+      connectionLifecycle({
+        connection: health('degraded', { lastErrorCode: 'PROVIDER_UNAVAILABLE', errorCount: 14 }),
+        paused: false,
+        jobs: [job('queued', null, '2026-11-19T18:17:00.000Z')],
+      }),
+    ).toBe('DEGRADED')
+    expect(
+      connectionLifecycle({
+        connection: health('degraded', { lastErrorCode: 'PROVIDER_UNAVAILABLE' }),
+        paused: false,
+        jobs: [job('failed', '2026-11-19T18:10:00.000Z')],
+      }),
+    ).toBe('DEGRADED')
+  })
+
   it('does not call a source connected when its last sync failed or was partial', () => {
     const ok = job('succeeded', '2026-11-06T10:05:00.000Z')
     expect(
