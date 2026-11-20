@@ -134,6 +134,11 @@ async function attestedSource(
 }
 
 export function registerTBankTacqRoutes(app: Hono<Env>, deps: Dependencies) {
+  // Do not expose acquisition of customer bank scopes before authenticated
+  // owner first-read, migration QA and revenue reconciliation acceptance.
+  // A source created under this flag remains recoverable through the vault,
+  // but no NEW merchant credential can be accepted while the flag is false.
+  if (process.env.AERA_TBANK_TACQ_READ_ENABLED !== 'true') return
   const limiter = new RateLimiter(deps.now, 8, 60_000)
   const guarded = async (c: Context<Env>) => {
     const { repo } = await deps.access(c, 'integrations.manage')
