@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { createPgliteDb } from './index'
 import { workspaces } from './schema'
 import { DrizzleFiscalEvidenceStore } from './fiscal-evidence-store'
