@@ -63,6 +63,22 @@ function redactString(value: string, policy: McpPiiPolicy): string {
   return next.replace(/\s{2,}/g, ' ').trim()
 }
 
+/**
+ * Replaces email addresses and phone numbers inside free text with `[email]` / `[phone]`, with
+ * the same patterns as the MCP projection, keeping the text's layout (no whitespace folding).
+ * The phone pattern also matches long digit runs such as dates, so pass `phone: false` for text
+ * that carries amounts or dates.
+ */
+export function maskContactPiiInText(
+  value: string,
+  fields: { email: boolean; phone: boolean },
+): string {
+  let next = value
+  if (fields.email) next = next.replace(EMAIL, '[email]')
+  if (fields.phone) next = next.replace(PHONE, '[phone]')
+  return next
+}
+
 function redactName(value: string, level: McpPiiLevel): string | null {
   if (level === 'hidden') return null
   if (level === 'open') return value

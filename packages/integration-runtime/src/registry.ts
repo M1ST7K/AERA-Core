@@ -6,6 +6,7 @@ import {
   createTBankTacqConnector,
   parseTBankTacqConfig,
 } from '@aera/connector-tbank-tacq'
+import { TBANK_EACQ_KEY, createTBankEacqConnector, parseMerchantConfig } from './tbank-eacq'
 import {
   AMOCRM_CONNECTOR_KEY,
   amoOAuthClientId,
@@ -395,6 +396,9 @@ export function createBuiltinConnectorRegistry(
   )
   registry.register(TBANK_TACQ_KEY, (connection) =>
     createTBankTacqConnector(parseTBankTacqConfig(connection.config ?? {})),
+  )
+  registry.register(TBANK_EACQ_KEY, (connection) =>
+    createTBankEacqConnector(parseMerchantConfig(connection.config ?? {})),
   )
   registry.register(GENERIC_WEBHOOK_KEY, (connection) =>
     createGenericWebhookConnector({

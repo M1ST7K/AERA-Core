@@ -2240,9 +2240,8 @@ export const airtableRequestBudgets = pgTable('airtable_request_budgets', {
 })
 
 /**
- * Provider-neutral, distributed per-credential read budget. Only a one-way
- * credential fingerprint is stored, never tokens or customer identifiers.
- * Row locks fence HTTP starts across the API and background worker.
+ * Provider-neutral distributed per-credential read rate budget.
+ * A one-way fingerprint is stored, not merchant credentials.
  */
 export const providerRequestBudgets = pgTable('provider_request_budgets', {
   scopeHash: text('scope_hash').primaryKey(),
@@ -2343,3 +2342,49 @@ export const bitrix24Installations = pgTable('bitrix24_app_installations', {
 }, (t) => [
   check('bitrix24_app_token_digest_format', sql`${t.appTokenDigest} ~ '^[a-f0-9]{64}$'`),
 ])
+
+/**
+ * Fiscal receipts are evidence, NOT canonical payments. Never count their
+ * amounts again in the paid revenue metric. Only fields sanitized by the
+ * dedicated OFD adapter may be stored; no customer/cashier/marking PII or raw
+ * provider JSON. Owner-managed imports have no provider write credentials.
+ */
+export const fiscalEvidenceReceipts = pgTable(
+  'fiscal_evidence_receipts',
+  {
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** SHA-256 of OFD organisation and register identity, not an API secret. */
+    sourceKey: text('source_key').notNull(),
+    providerId: text('provider_id').notNull(),
+    kkmRegId: text('kkm_reg_id').notNull(),
+    fiscalDriveNumber: text('fiscal_drive_number').notNull(),
+    fiscalDocumentNumber: integer('fiscal_document_number').notNull(),
+    fiscalSign: text('fiscal_sign').notNull(),
+    operation: text('operation').notNull(),
+    totalMinor: bigint('total_minor', { mode: 'number' }).notNull(),
+    cashRegisterLocalTime: text('cash_register_local_time').notNull(),
+    ofdReceivedAtUtc: tstz('ofd_received_at_utc').notNull(),
+    fnsFlcStatus: text('fns_flc_status'),
+    fiscalValidity: text('fiscal_validity').notNull(),
+    itemsCoverage: text('items_coverage').notNull(),
+    items: jsonb('items').$type<Array<{
+      position: number
+      name: string
+      quantity: number
+      priceMinor: number
+      amountMinor: number
+      vatRateCode: number | null
+    }> | null>(),
+    importedAt: tstz('imported_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.sourceKey, t.providerId] }),
+    index('fiscal_evidence_workspace_time_idx')
+      .on(t.workspaceId, t.ofdReceivedAtUtc),
+    check('fiscal_evidence_nonnegative_total', sql`${t.totalMinor} >= 0`),
+    check('fiscal_evidence_validity', sql`${t.fiscalValidity} in ('accepted','not_confirmed')`),
+    check('fiscal_evidence_items_coverage', sql`${t.itemsCoverage} in ('provided','not_available')`),
+    check('fiscal_evidence_operation', sql`${t.operation} in ('sale','sale_refund','expense','expense_refund')`),
+  ],
+)

@@ -1,4 +1,5 @@
 import type { AskAeraLocale } from '@aera/contracts/ask-aera'
+import type { AccessPolicyStore } from '@aera/db'
 import type { AiRequestMeter, WorkspaceRole } from '@aera/domain'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import {
@@ -25,6 +26,8 @@ export type AskChannelModel = {
   cloudRu: CloudRuFoundationModelsConfig
   productReader?: AskProductFactsReader
   crmReader?: AskCrmReader
+  /** Record scopes that limit `crmReader` to what the asking member may read. */
+  accessPolicies?: AccessPolicyStore
   ownerName?: (userId: string) => Promise<string | null>
   onUsage?: (workspaceId: string, at: Date) => (usage: LlmUsage) => void
 }
@@ -90,6 +93,8 @@ export async function answerChannelQuestion(input: {
       ...(input.actorRole ? { actorRole: input.actorRole } : {}),
       ...(model.productReader ? { productReader: model.productReader } : {}),
       ...(model.crmReader ? { crmReader: model.crmReader } : {}),
+      ...(model.accessPolicies ? { accessPolicies: model.accessPolicies } : {}),
+      actorId: input.actorId,
       ...(model.ownerName ? { ownerName: model.ownerName } : {}),
     })
     const facts = coreFact

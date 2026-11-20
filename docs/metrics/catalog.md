@@ -210,3 +210,6 @@ Rules: a period before a source's first record is `null`, not 0; money is minor 
 summed across currencies; `values`, `rows` and `export` compute through one function, so a widget,
 a report and an export agree for the same period. Boards (`metric-boards/home`, personal and company)
 and reports (`metric-reports`) store only widget placement and metric ids in workspace documents.
+The Home widget layout (`metric-boards/home-layout`, personal and company default) is a separate
+versioned document: `{ desktop, tablet?, phone }` lists of `{ id, type, x, y, w, h | size, settings? }`
+on a 12- and 6-column grid (1–6 rows, no overlaps). Settings hold identifiers only, never numbers.

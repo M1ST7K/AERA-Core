@@ -871,6 +871,13 @@
       "breakpoints": true
     },
     {
+      "idx": 126,
+      "version": "7",
+      "when": 1795000005000,
+      "tag": "0126_fiscal_evidence_receipts",
+      "breakpoints": true
+    },
+    {
       "idx": 127,
       "version": "7",
       "when": 1795000006000,
