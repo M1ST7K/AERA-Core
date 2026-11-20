@@ -394,9 +394,13 @@ export function createBuiltinConnectorRegistry(
       options.oauthClients?.[amoOAuthClientId(connection.config ?? {})],
     ),
   )
-  registry.register(TBANK_TACQ_KEY, (connection) =>
-    createTBankTacqConnector(parseTBankTacqConfig(connection.config ?? {})),
-  )
+  registry.register(TBANK_TACQ_KEY, (connection) => {
+    // Closing the flag must stop EXISTING saved sources too, not just the
+    // owner credential-intake route. No T-API read can occur after a rollback.
+    if (process.env.AERA_TBANK_TACQ_READ_ENABLED !== 'true')
+      throw new ConnectorError('AUTH_INVALID', 'T-Bank trade acquiring is disabled')
+    return createTBankTacqConnector(parseTBankTacqConfig(connection.config ?? {}))
+  })
   registry.register(TBANK_EACQ_KEY, (connection) =>
     createTBankEacqConnector(parseMerchantConfig(connection.config ?? {})),
   )
