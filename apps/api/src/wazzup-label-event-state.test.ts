@@ -96,6 +96,22 @@ describe('Wazzup Label encrypted webhook delivery/channel evidence', () => {
     expect(docs.size).toBe(1)
     expect((await store.deliveryByMessage(repo, 'conn_one')).size).toBe(0)
   })
+  it('correlates request-only delivery only after signed request+message linkage', async () => {
+    const { repo } = repository()
+    const store = new WazzupLabelEventStore(KEY)
+    const requestId = '68a6e0ac-e56a-4f08-a3a0-f45bd73387fa'
+    const update = (message_id: string | null, request_id: string | null,
+      status: 'accepted' | 'delivered') =>
+      parseWazzupLabelDelivery(payload('message.status_update', {
+        message_id, request_id, status, reason: null,
+      }), NOW)
+    await store.delivery(repo, 'conn_one', update(null, requestId, 'delivered'), NOW)
+    expect((await store.deliveryByMessage(repo, 'conn_one')).size).toBe(0)
+    await store.delivery(repo, 'conn_one', update(MESSAGE_ID, requestId, 'accepted'), NOW)
+    expect((await store.deliveryByMessage(repo, 'conn_one')).get(MESSAGE_ID)).toBe('delivered')
+    expect((await store.deliveryByMessage(repo, 'conn_other')).size).toBe(0)
+  })
+
   it('returns only tenant-verified per-channel status and clears it on disconnect', async () => {
     const own = repository()
     const foreign = repository('ws_foreign')

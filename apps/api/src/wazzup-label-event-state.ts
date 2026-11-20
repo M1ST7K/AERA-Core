@@ -162,7 +162,14 @@ export class WazzupLabelEventStore {
           if (collection === CHANNEL && parsed['webhookId'] === value.webhookId) continue
           if (collection === DELIVERY) {
             const priority = (v: unknown) => MESSAGE_STATUSES.indexOf(v as WazzupDeliveryStatus)
-            if (priority(parsed['status']) >= priority((value as DeliveryUpdate).status)) continue
+            const updated = value as DeliveryUpdate
+            const olderRequest = parsed['requestId']
+            // Preserve an independently attested requestId linkage even if
+            // the provider emits the same status in the same second.
+            if (typeof olderRequest === 'string' && updated.requestId &&
+                olderRequest !== updated.requestId) return fail()
+            const newLink = olderRequest === null && typeof updated.requestId === 'string'
+            if (priority(parsed['status']) >= priority(updated.status) && !newLink) continue
           }
         }
       }
@@ -181,18 +188,47 @@ export class WazzupLabelEventStore {
     return this.save(repo, connectionId, CHANNEL, (value) => value.channelId, values, at)
   }
   async deliveryByMessage(repo: WorkspaceRepository, connectionId: string) {
-    const result = new Map<string, WazzupDeliveryStatus>()
     const docs = await repo.listWorkspaceDocuments(DELIVERY)
+    const entries: DeliveryUpdate[] = []
     for (const doc of docs.filter((item) => item.doc['connectionId'] === connectionId)) {
       const value = this.open(DELIVERY, repo.workspaceId, connectionId, doc.id, doc.doc['ciphertext'])
-      if (value['messageId'] === null && typeof value['requestId'] === 'string') continue
-      if (typeof value['messageId'] !== 'string' || !UUID.test(value['messageId']) ||
-          !MESSAGE_STATUSES.includes(value['status'] as WazzupDeliveryStatus) ||
-          this.id(DELIVERY, repo.workspaceId, connectionId, value['messageId']) !== doc.id)
+      const message = value['messageId']
+      const request = value['requestId']
+      const status = value['status']
+      const timestamp = value['timestamp']
+      if ((message !== null && (typeof message !== 'string' || !UUID.test(message))) ||
+          (request !== null && (typeof request !== 'string' || !UUID.test(request))) ||
+          (message === null && request === null) ||
+          !MESSAGE_STATUSES.includes(status as WazzupDeliveryStatus) ||
+          typeof timestamp !== 'number' || !Number.isSafeInteger(timestamp))
         return fail()
-      result.set(value['messageId'], value['status'] as WazzupDeliveryStatus)
+      const identity = message ?? 'request:' + request
+      if (this.id(DELIVERY, repo.workspaceId, connectionId, String(identity)) !== doc.id)
+        return fail()
+      entries.push(value as DeliveryUpdate)
     }
-    return result
+    // Only a Wazzup-signed event with BOTH identifiers can correlate a
+    // request-only status to a specific message. Ambiguous request IDs are
+    // deliberately never linked to multiple messages.
+    const links = new Map<string, string | null>()
+    for (const entry of entries) {
+      if (!entry.requestId || !entry.messageId) continue
+      if (links.has(entry.requestId) && links.get(entry.requestId) !== entry.messageId)
+        links.set(entry.requestId, null)
+      else if (!links.has(entry.requestId)) links.set(entry.requestId, entry.messageId)
+    }
+    const latest = new Map<string, { status: WazzupDeliveryStatus; timestamp: number }>()
+    const priority = (status: WazzupDeliveryStatus) => MESSAGE_STATUSES.indexOf(status)
+    for (const entry of entries) {
+      const messageId = entry.messageId ??
+        (entry.requestId ? links.get(entry.requestId) : null)
+      if (!messageId) continue
+      const prior = latest.get(messageId)
+      if (!prior || entry.timestamp > prior.timestamp ||
+          (entry.timestamp === prior.timestamp && priority(entry.status) > priority(prior.status)))
+        latest.set(messageId, { status: entry.status, timestamp: entry.timestamp })
+    }
+    return new Map([...latest].map(([messageId, data]) => [messageId, data.status]))
   }
   /** Per-provider-channel state; never infer it from account-level healthy. */
   async channelStatuses(repo: WorkspaceRepository, connectionId: string): Promise<Map<string, WazzupChannelStatus>> {
