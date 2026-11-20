@@ -9,6 +9,7 @@ import { RateLimiter } from './rate-limit'
 import {
   type WazzupLabelConfig,
   wazzupLabelCodeExchange,
+  wazzupLabelRefresh,
 } from './wazzup-label-oauth'
 import {
   startWazzupLabelGrant,
@@ -28,7 +29,10 @@ import {
 } from './wazzup-label-contacts-import'
 import { WazzupLabelContactSnapshot } from './wazzup-label-contact-snapshot'
 import { subscribeWazzupLabelWebhooks, deleteWazzupLabelWebhooks } from './wazzup-label-webhooks'
+import { reconcileWazzupLabelWebhooks } from './wazzup-label-webhook-reconcile'
 import { parseWazzupLabelMessageAdd, WazzupLabelMessageStore } from './wazzup-label-messages'
+import { parseWazzupLabelChannel, parseWazzupLabelDelivery, WazzupLabelEventStore } from './wazzup-label-event-state'
+import { WazzupLabelWebhookQueue, WazzupLabelQueueError } from './wazzup-label-webhook-queue'
 
 const PROVIDER_KEY = 'wazzup_label'
 const CAPABILITIES = defineCapabilities({ webhooks: true })
@@ -49,6 +53,10 @@ export type WazzupLabelRoutesDeps = {
   contacts?: (accessToken: string) => Promise<readonly WazzupContact[]>
   subscribe?: typeof subscribeWazzupLabelWebhooks
   unsubscribe?: typeof deleteWazzupLabelWebhooks
+  /** Testable fixed-host reconciliation; only authenticated owners can call it. */
+  reconcile?: typeof reconcileWazzupLabelWebhooks
+  /** Wake the durable webhook queue after HTTP receipt, never do heavy work inline. */
+  onWebhookQueued?: (workspaceId: string, connectionId: string) => void
 }
 
 /**
@@ -71,8 +79,11 @@ export function registerWazzupLabelRoutes(
   const limiter = new RateLimiter(now, 10, 60_000)
   const snapshot = new WazzupLabelContactSnapshot(deps.credentialsKeyBase64)
   const messages = new WazzupLabelMessageStore(deps.credentialsKeyBase64)
+  const eventState = new WazzupLabelEventStore(deps.credentialsKeyBase64)
+  const queue = new WazzupLabelWebhookQueue(deps.credentialsKeyBase64)
   const subscribe = deps.subscribe ?? subscribeWazzupLabelWebhooks
   const unsubscribe = deps.unsubscribe ?? deleteWazzupLabelWebhooks
+  const reconcile = deps.reconcile ?? reconcileWazzupLabelWebhooks
   const exchange = deps.exchange ?? exchangeWazzupLabelTokens
   const contacts = deps.contacts ?? readWazzupLabelContacts
 
@@ -302,6 +313,147 @@ export function registerWazzupLabelRoutes(
     }
   })
 
+
+  /**
+   * Called by the background runner: each event is replayed until its durable
+   * business effects commit. Per-connection DB lock serializes with disconnect,
+   * and individual stores make replay idempotent.
+   */
+  const processPending = async (workspaceId: string, connectionId: string): Promise<number> => {
+    const repo = await deps.runtime.store.forWorkspace(workspaceId)
+    return repo.withCredentialLock('wazzup-label-connection', async () => {
+      const initial = await repo.getConnection(connectionId)
+      if (!initial || initial.providerKey !== PROVIDER_KEY ||
+          initial.health.status === 'disconnected') {
+        await queue.clear(repo, connectionId)
+        return 0
+      }
+      return queue.drain(repo, connectionId, async ({ body, receivedAt }) => {
+        const at = new Date(receivedAt)
+        const event = body['event']
+        if (event === 'message.status_update') {
+          await eventState.delivery(repo, connectionId, parseWazzupLabelDelivery(body, at), at)
+          return
+        }
+        if (event === 'channel.status_update') {
+          await eventState.channels(repo, connectionId, parseWazzupLabelChannel(body, at), at)
+        } else if (event === 'message.add') {
+          await messages.append(repo, connectionId, parseWazzupLabelMessageAdd(body, at), at)
+        } else {
+          throw new WazzupLabelQueueError('corrupted')
+        }
+        // Recompute from authenticated archived inbound + last signed channel
+        // status; a disabled channel cannot remain falsely healthy after an
+        // unrelated inbound. A channel's mere existence is never proof.
+        const received = await messages.listAll(repo, connectionId)
+        const provenIds = new Set(received.filter((item) =>
+          item.direction === 'inbound').map((item) => item.channelId))
+        const states = await eventState.channelStatuses(repo, connectionId)
+        const active = [...provenIds].some((id) => states.get(id) !== 'disabled')
+        const fresh = await repo.getConnection(connectionId)
+        if (!fresh || fresh.health.status === 'disconnected')
+          throw new WazzupLabelQueueError('corrupted')
+        const desired = active ? 'healthy' : 'degraded'
+        if (fresh.health.status !== desired) {
+          await repo.saveConnection({
+            ...fresh,
+            health: {
+              ...fresh.health, status: desired,
+              ...(active ? { lastWebhookAt: at.toISOString(), errorCount: 0 } : {}),
+            },
+          })
+        }
+      })
+    })
+  }
+
+
+  // Explicit owner action: reconcile only subscription IDs encrypted in this
+  // exact tenant/source grant. This does not auto-enrol third-party webhooks.
+  app.post('/workspaces/:workspaceId/sources/wazzup-label/webhooks/reconcile', async (c) => {
+    const { repo, workspaceId } = await manage(c)
+    if (!limiter.allow(workspaceId + ':wazzup-reconcile'))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    return repo.withCredentialLock('wazzup-label-webhook-receipt', async () =>
+      repo.withCredentialLock('wazzup-label-connection', async () => {
+        const connection = await live(repo)
+        if (!connection) throw new HttpError(404, 'CONNECTION_NOT_FOUND', 'errors.connectionNotFound')
+        const ref = { workspaceId, connectionId: connection.id, providerKey: PROVIDER_KEY }
+        let stored: Awaited<ReturnType<typeof deps.runtime.vault.get>>
+        try { stored = await deps.runtime.vault.get(repo, ref) }
+        catch { throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict') }
+        if (typeof stored['webhookSecret'] !== 'string' ||
+            typeof stored['webhookSubscriptions'] !== 'string')
+          throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
+        let saved: Awaited<ReturnType<typeof subscribe>>
+        try {
+          const decoded: unknown = JSON.parse(stored['webhookSubscriptions'])
+          if (!Array.isArray(decoded)) throw new Error('bad list')
+          saved = decoded as Awaited<ReturnType<typeof subscribe>>
+        } catch {
+          throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
+        }
+        // Messaging also rotates this single-use refresh token. Re-evaluate the
+        // latest grant under the SAME source-scoped refresh lock it uses.
+        let credentials = stored
+        const expires = Date.parse(credentials['expiresAt'] ?? '')
+        if (!credentials['accessToken'] || !Number.isFinite(expires) ||
+            expires <= now().getTime() + 45_000) {
+          credentials = await repo.withCredentialLock(
+            'wazzup-label-refresh-' + connection.id, async () => {
+              const current = await deps.runtime.vault.get(repo, ref)
+              const expiry = Date.parse(current['expiresAt'] ?? '')
+              if (current['accessToken'] && Number.isFinite(expiry) &&
+                  expiry > now().getTime() + 45_000) return current
+              if (typeof current['refreshToken'] !== 'string')
+                throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
+              let tokens: Awaited<ReturnType<typeof exchange>>
+              try {
+                tokens = await exchange(
+                  wazzupLabelRefresh(deps.config, current['refreshToken']), now(),
+                )
+              } catch {
+                throw new HttpError(502, 'WAZZUP_LABEL_REFRESH_FAILED', 'errors.oauthExchangeFailed')
+              }
+              const rotated = {
+                ...current, accessToken: tokens.accessToken,
+                refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt,
+              }
+              await deps.runtime.vault.put(repo, ref, rotated, now().toISOString())
+              return rotated
+            },
+          )
+        }
+        const accessToken = credentials['accessToken']
+        if (!accessToken)
+          throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
+        const callback = 'https://api.aera-platform.ru/v1/webhooks/wazzup-label/' +
+          workspaceId + '/' + connection.id
+        let subscriptions: Awaited<ReturnType<typeof reconcile>>
+        try {
+          subscriptions = await reconcile(
+            accessToken, callback, 'Bearer ' + stored['webhookSecret'], saved,
+          )
+        } catch {
+          throw new HttpError(502, 'WAZZUP_LABEL_WEBHOOK_RECONCILE_FAILED', 'errors.oauthExchangeFailed')
+        }
+        // Do not clobber a newer token rotation performed by messaging while
+        // the external GET/PATCH/POST reconciliation was in flight.
+        await repo.withCredentialLock('wazzup-label-refresh-' + connection.id, async () => {
+          const latest = await deps.runtime.vault.get(repo, ref)
+          if (latest['webhookSecret'] !== stored['webhookSecret'])
+            throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
+          await deps.runtime.vault.put(repo, ref, {
+            ...latest, webhookSubscriptions: JSON.stringify(subscriptions),
+          }, now().toISOString())
+        })
+        c.header('Cache-Control', 'no-store')
+        // No provider credentials, subscription IDs, or callback secret in DTO.
+        return c.json({ reconciled: true, events: subscriptions.map((s) => s.event) })
+      }),
+    )
+  })
+
   // Wazzup sends provider events to this exact public callback with a 256-bit
   // per-connection Bearer secret we registered in the official /v2/webhooks.
   // Never accept a browser session or an account ID in place of that secret.
@@ -318,7 +470,9 @@ export function registerWazzupLabelRoutes(
     } catch {
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     }
-    return repo.withCredentialLock('wazzup-label-connection', async () => {
+    // Receipt and processing use separate locks. A large business batch must not
+    // delay Wazzup's HTTP acknowledgement or count as a provider timeout.
+    return repo.withCredentialLock('wazzup-label-webhook-receipt', async () => {
       const connection = await repo.getConnection(connectionId)
       if (!connection || connection.providerKey !== PROVIDER_KEY ||
           connection.health.status === 'disconnected')
@@ -349,40 +503,28 @@ export function registerWazzupLabelRoutes(
       } catch {
         throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
       }
-      const event = body['event']
-      // The provider may deliver status/dump events along with inbound messages.
-      // They are acknowledged but NEVER count as proof of a working WhatsApp channel.
-      if (event === 'message.status_update' || event === 'messages_dump.status_update')
-        return c.json({ ok: true })
-      if (event !== 'message.add')
-        throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
-      let verified: ReturnType<typeof parseWazzupLabelMessageAdd>
+      // Acknowledge only after a durable encrypted receipt. Heavy provider
+      // processing is performed by the independent crash-recoverable runner.
+      if (body['event'] === 'messages_dump.status_update') return c.json({ ok: true })
       try {
-        verified = parseWazzupLabelMessageAdd(body, now())
-      } catch {
-        throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
+        await queue.accept(repo, connectionId, body, now())
+      } catch (error) {
+        if (error instanceof WazzupLabelQueueError && error.reason === 'invalid')
+          throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
+        // Saturation and database failures must trigger provider retry, not false 200.
+        throw new HttpError(503, 'WEBHOOK_RETRY', 'errors.unavailable')
       }
-      const stored = await messages.append(repo, connectionId, verified, now())
-      // Authenticated, deduplicated inbound for any supported Wazzup channel
-      // proves delivery of at least one channel, not all channels on the account.
-      if (stored.imported > 0 && verified.some((m) => m.direction === 'inbound')) {
-        await repo.saveConnection({
-          ...connection,
-          health: {
-            ...connection.health,
-            status: 'healthy',
-            lastWebhookAt: now().toISOString(),
-            errorCount: 0,
-          },
-        })
-      }
+      // A notification failure must not turn an already committed webhook into a
+      // false-negative HTTP response; periodic recovery will replay it.
+      try { deps.onWebhookQueued?.(workspaceId, connectionId) } catch { /* durable */ }
       return c.json({ ok: true })
     })
   })
 
   app.post('/workspaces/:workspaceId/sources/wazzup-label/disconnect', async (c) => {
     const { repo, workspaceId, userId } = await manage(c)
-    return repo.withCredentialLock('wazzup-label-connection', async () => {
+    return repo.withCredentialLock('wazzup-label-webhook-receipt', async () =>
+      repo.withCredentialLock('wazzup-label-connection', async () => {
       const target = await live(repo)
       if (!target) return c.json({ connected: false })
       // Revoke the callback secret locally even if the external API is down.
@@ -406,6 +548,8 @@ export function registerWazzupLabelRoutes(
       })
       await snapshot.clear(repo)
       await messages.clear(repo, target.id)
+      await eventState.clear(repo, target.id)
+      await queue.clear(repo, target.id)
       await repo.appendAudit({
         id: randomUUID(),
         actorId: userId,
@@ -416,6 +560,9 @@ export function registerWazzupLabelRoutes(
         details: { providerKey: PROVIDER_KEY, localTokensRevoked: true, remoteSubscriptionsRevoked },
       })
       return c.json({ workspaceId, connected: false })
-    })
+      }),
+    )
   })
+  return { queue, processPending }
+
 }

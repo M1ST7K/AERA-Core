@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import type { CrmService } from './crm-service'
 import type { TeamTenantStore } from './team'
 import { WazzupLabelMessageStore, type WazzupInboundMessage, type WazzupLabelChatType } from './wazzup-label-messages'
+import { WazzupLabelEventStore, type WazzupDeliveryStatus } from './wazzup-label-event-state'
 
 /**
  * Read-only virtual Inbox over the *original encrypted* Wazzup Label documents.
@@ -16,7 +17,7 @@ export type LabelInboxMessage = {
   attachments: []
   authorUserId: null
   authorName: null
-  status: 'received' | 'unknown'
+  status: 'received' | 'unknown' | WazzupDeliveryStatus
   sentAt: string
 }
 export type LabelInboxConversation = {
@@ -82,6 +83,7 @@ const preview = (value: string) => value.replace(/\s+/g, ' ').trim().slice(0, 14
  */
 export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
   private readonly documents: WazzupLabelMessageStore
+  private readonly statusEvents: WazzupLabelEventStore
   private readonly key: Buffer
 
   constructor(
@@ -90,6 +92,7 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
     private readonly crm?: CrmService,
   ) {
     this.documents = new WazzupLabelMessageStore(credentialsKeyBase64)
+    this.statusEvents = new WazzupLabelEventStore(credentialsKeyBase64)
     this.key = createHmac('sha256', Buffer.from(credentialsKeyBase64, 'base64'))
       .update('AERA_WAZZUP_LABEL_VIRTUAL_INBOX_IDS_V1').digest()
   }
@@ -144,14 +147,23 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
       // A connected source can have zero archived events. Keep its channel row:
       // /inbox/channels will query customer-authorized /v2/channels to reveal
       // active messenger accounts without inventing a conversation or inbound.
-      const events = await this.documents.listAll(repo, source.id)
+      const [events, delivery, remoteChannelStates] = await Promise.all([
+        this.documents.listAll(repo, source.id),
+        this.statusEvents.deliveryByMessage(repo, source.id),
+        this.statusEvents.channelStatuses(repo, source.id),
+      ])
       const channelId = this.opaque([workspaceId, source.id], 'wlchannel_')
       const transports = new Set<string>()
+      const verifiedInboundChannels = new Set<string>()
       for (const event of events) {
         const sentAt = new Date(event.timestamp)
         if (!Number.isFinite(sentAt.getTime())) continue
         // Only an authenticated inbound event proves this particular transport.
-        if (event.direction === 'inbound') transports.add(event.chatType)
+        if (event.direction === 'inbound') {
+          verifiedInboundChannels.add(event.channelId)
+          if (remoteChannelStates.get(event.channelId) !== 'disabled')
+            transports.add(event.chatType)
+        }
         const id = this.opaque([
           workspaceId, source.id, event.channelId, event.chatType, event.chatId,
         ], 'wlchat_')
@@ -164,7 +176,7 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
           authorUserId: null,
           authorName: null,
           // An outbound message.add event is not a delivery acknowledgement.
-          status: direction === 'in' ? 'received' : 'unknown',
+          status: direction === 'in' ? 'received' : delivery.get(event.messageId) ?? 'unknown',
           sentAt: sentAt.toISOString(),
         }
         let group = groups.get(id)
@@ -200,7 +212,9 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
         id: channelId, provider: 'wazzup', source: 'wazzup_label',
         sourceConnectionId: source.id,
         name: 'Wazzup Label',
-        status: source.health.status === 'healthy' ? 'active' : 'error',
+        status: source.health.status === 'healthy' &&
+          [...verifiedInboundChannels].some((id) => remoteChannelStates.get(id) !== 'disabled')
+          ? 'active' : 'error',
         transports: [...transports],
         autoCreateDeal: false, lastInboundAt: source.health.lastWebhookAt ?? null,
         widgetUrl: null,

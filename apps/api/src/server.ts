@@ -106,6 +106,7 @@ import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
 import { wazzupLabelConfigFromEnv } from './wazzup-label-oauth'
 import { registerWazzupLabelRoutes } from './wazzup-label-routes'
+import { startWazzupLabelWebhookRunner } from './wazzup-label-webhook-queue'
 
 const config = loadApiConfig(process.env)
 const maxConfig = loadMaxRuntimeConfig(process.env, config.mode === 'production')
@@ -124,6 +125,8 @@ let stopMoyskladVendorActivation: (() => void) | undefined
 let stopCallAnalysis: (() => Promise<void>) | undefined
 let stopAiQuotaNotifications: (() => void) | undefined
 let stopNoticeChannels: (() => Promise<void>) | undefined
+let stopWazzupWebhookRunner: (() => Promise<void>) | undefined
+let wakeWazzupWebhook: ((workspaceId: string, connectionId: string) => void) | undefined
 let app
 let auth: AuthService
 let runtime: IntegrationRuntime
@@ -199,13 +202,20 @@ if (config.mode === 'production') {
   if (wazzupLabel) {
     if (!config.oauth?.stateSecret)
       throw new Error('Wazzup Label requires AERA OAuth state signing secret')
-    registerWazzupLabelRoutes(app, {
+    const labelRoutes = registerWazzupLabelRoutes(app, {
       auth,
       runtime,
       config: wazzupLabel,
       stateSecret: config.oauth.stateSecret,
       credentialsKeyBase64: config.production.credentialsKeyBase64,
+      onWebhookQueued: (workspaceId, connectionId) => wakeWazzupWebhook?.(workspaceId, connectionId),
     })
+    const runner = startWazzupLabelWebhookRunner(
+      runtime, labelRoutes.queue, labelRoutes.processPending,
+      (reason) => console.warn('[wazzup-label] ' + reason),
+    )
+    wakeWazzupWebhook = runner.notify
+    stopWazzupWebhookRunner = runner.stop
   }
 
   if (process.env['AERA_MOYSKLAD_ARCHIVE_ENABLED'] === 'true')
@@ -597,6 +607,7 @@ async function shutdown() {
   if (stopPolling) await stopPolling()
   if (stopCallAnalysis) await stopCallAnalysis()
   if (stopNoticeChannels) await stopNoticeChannels()
+  if (stopWazzupWebhookRunner) await stopWazzupWebhookRunner()
   if (close) await close()
   if (closeMachineDb) await closeMachineDb()
 }
