@@ -175,6 +175,27 @@ export type AskComparisonBlockDto = {
   pin?: AskBlockPinDto
 }
 
+/** One entity in a `records` block: a deal, client, task, chat, ticket, lead or event. */
+export type AskRecordItemDto = {
+  id: string
+  title: string
+  subtitle: string | null
+  fields: Array<{ label: string; value: string | number | null; unit?: AskBlockUnit }>
+  /** Cabinet path of the entity's own screen (relative, no host); null when it has none. */
+  href: string | null
+}
+
+export type AskRecordsBlockDto = {
+  type: 'records'
+  object: 'deal' | 'contact' | 'company' | 'task' | 'chat' | 'ticket' | 'lead' | 'event' | 'invoice'
+  title: string | null
+  items: AskRecordItemDto[]
+  /** Currency of every money field of the block. */
+  currency: string | null
+  total: number | null
+  truncated: boolean
+}
+
 export type AskTextBlockDto = { type: 'text'; md: string }
 
 /** Coverage notes set by Core, never by the model, and never omitted by it. */
@@ -190,6 +211,7 @@ export type AskBlockDto =
   | AskChartBlockDto
   | AskTableBlockDto
   | AskComparisonBlockDto
+  | AskRecordsBlockDto
   | AskCaveatsBlockDto
 
 export type RevenueDriverDimension = 'channel' | 'source' | 'owner'

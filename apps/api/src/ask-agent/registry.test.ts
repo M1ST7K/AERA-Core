@@ -70,6 +70,18 @@ const SAMPLE: Record<string, (ids: { deal: string }) => Record<string, unknown>>
   'deals.stale': () => ({}),
   'tasks.list': () => ({ mine: true }),
   'tasks.analytics': () => ({}),
+  'inbox.list': () => ({ attention: 'reply' }),
+  'calendar.events': () => ({ days: 7 }),
+  'service.tickets': () => ({ sla: 'breached', open: true }),
+  'service.sla': () => ({ days: 7 }),
+  'leads.list': () => ({ status: 'new' }),
+  'reminders.list': () => ({ minDaysOverdue: 7 }),
+  'reports.list': () => ({}),
+  'sources.list': () => ({}),
+  'marketing.channels': () => ({ period: { days: 30 } }),
+  'payments.top': () => ({ period: { days: 90 } }),
+  'sales.forecast': () => ({}),
+  'sales.plans': () => ({}),
 }
 
 async function routeStatus(tool: AskToolDefinition<Record<string, unknown>>, token: string) {
@@ -89,6 +101,10 @@ beforeAll(async () => {
   tokens.owner = owner
   tokens.admin = await addMember('usr_admin', 'admin')
   tokens.member = await addMember('usr_rep', 'member')
+  // The leads module answers only once automation is switched on for the workspace.
+  expect(
+    (await call('PUT', '/automation/settings', owner, { automationEnabled: true })).status,
+  ).toBe(200)
   const deal = await call('POST', '/crm/deals', owner, { name: 'Ромашка', amountMinor: 15_000_000 })
   ownerDealId = deal.body.record.id
 })
@@ -124,7 +140,7 @@ describe('Ask agent registry', () => {
           role,
           toolPermitted(tool, role),
         ])
-        expect(status, `${tool.name} as ${role}`).toBe(200)
+        expect(status, `${tool.name} as ${role}`).toBe(toolPermitted(tool, role) ? 200 : 403)
       }
   }, 120_000)
 
@@ -179,8 +195,8 @@ describe('Ask agent loopback executor', () => {
         },
       })
     const names = (result: Awaited<ReturnType<ReturnType<typeof executorFor>['call']>>) => {
-      const table = result.projection?.blocks.find((block) => block.type === 'table')
-      return table?.type === 'table' ? table.rows.map((row) => row['name']) : []
+      const records = result.projection?.blocks.find((block) => block.type === 'records')
+      return records?.type === 'records' ? records.items.map((item) => item.title) : []
     }
 
     const member = await executorFor(tokens.member, 'usr_rep', 'member').call('records.search', {

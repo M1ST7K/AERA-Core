@@ -66,7 +66,7 @@ export function createLoopbackExecutor(input: {
     return { tool, state, projection }
   }
 
-  return {
+  const executor: AskLoopbackExecutor = {
     async call(name, rawArgs) {
       const tool = askTool(name)
       if (!tool) return finish(name, 'invalid', null)
@@ -98,6 +98,21 @@ export function createLoopbackExecutor(input: {
         }
         if (response.status === 401 || response.status === 403) return finish(name, 'denied', null)
         if (response.status === 404) return finish(name, 'not_found', null)
+        // A period longer than the plan's history is refused by the route: ask once more for
+        // the longest window the plan has and say so, rather than answering nothing.
+        const period = args['period'] as { days?: number } | undefined
+        if (response.status === 400 && period?.days && period.days > HISTORY_FALLBACK_DAYS) {
+          const retry = await executor.call(name, {
+            ...args,
+            period: { days: HISTORY_FALLBACK_DAYS },
+          })
+          retry.projection?.limitations.push(
+            input.locale === 'ru'
+              ? `Доступная история короче запрошенной: показаны ${HISTORY_FALLBACK_DAYS} дн.`
+              : `Available history is shorter than asked: ${HISTORY_FALLBACK_DAYS} days shown.`,
+          )
+          return retry
+        }
         if (!response.ok) return finish(name, 'error', null)
         const projection = tool.project(await response.json(), args, ctx)
         return finish(name, 'ok', projection)
@@ -113,4 +128,8 @@ export function createLoopbackExecutor(input: {
       }
     },
   }
+  return executor
 }
+
+/** The shortest history any plan keeps (MVP entitlement): a safe window to fall back to. */
+const HISTORY_FALLBACK_DAYS = 90

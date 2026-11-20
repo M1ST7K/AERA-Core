@@ -285,7 +285,7 @@ export function investigationBlocks(
 /** Follow-ups fitted to the kind of answer (plan §3.4), not the static four suggestions. */
 export function followUpsFor(
   shape: 'number' | 'comparison' | 'list' | 'trend' | 'why' | 'table',
-  domain: 'money' | 'deals' | 'tasks' | 'other',
+  domain: string,
   locale: AskAeraLocale,
 ): string[] {
   const ru: Record<string, string[]> = {

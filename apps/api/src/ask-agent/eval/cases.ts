@@ -177,7 +177,7 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     question: 'Что с клиентом ООО «Вектор»?',
     handled: true,
     tools: ['records.search'],
-    blocks: ['text', 'table'],
+    blocks: ['text', 'records'],
     model: {
       planner: [plan([{ tool: 'records.search', args: { object: 'company', q: 'Вектор' } }])],
       // The model fails twice (no JSON): the deterministic composer writes the text.

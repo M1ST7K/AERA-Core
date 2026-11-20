@@ -194,8 +194,10 @@ describe('Ask agent eval (mock model), cases 1–15', () => {
       'usr_rep',
       'member',
     )
-    const table = own.answer?.blocks.find((block) => block.type === 'table')
-    expect(table?.type === 'table' ? table.rows.map((row) => row['name']) : []).toEqual(['Лютик'])
+    const records = own.answer?.blocks.find((block) => block.type === 'records')
+    expect(records?.type === 'records' ? records.items.map((item) => item.title) : []).toEqual([
+      'Лютик',
+    ])
   })
 
   it('rejects an answer that opens like a recent one and never prints a bare number', async () => {
