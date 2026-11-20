@@ -153,6 +153,27 @@ describe('T-Bank merchant EACQ receipt authenticity (separate from AERA billing)
     expect(calls).toEqual(['https://securepay.tinkoff.ru/v2/GetState'])
   })
 
+  it('bounds provider response bytes and never accepts a massive chunked JSON payload', async () => {
+    const c = createTBankEacqConnector({ terminalKey: TERMINAL }, {
+      transport: async () => new Response(' '.repeat(20 * 1024)),
+    })
+    await expect(c.testConnection(ctx())).resolves.toMatchObject({
+      ok: false, code: 'PROVIDER_UNAVAILABLE',
+    })
+  })
+
+  it('never accepts an oversized signed webhook body before a bank read', async () => {
+    let calls = 0
+    const c = createTBankEacqConnector({ terminalKey: TERMINAL }, {
+      transport: async () => { calls++; return Response.json(getState()) },
+    })
+    await expect(c.handleWebhook!(ctx(), {
+      headers: {}, body: JSON.stringify(notification()) + ' '.repeat(20 * 1024),
+      receivedAt: TIME,
+    })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(calls).toBe(0)
+  })
+
   it('does not invent historical enumeration from GetState', async () => {
     const c = createTBankEacqConnector({ terminalKey: TERMINAL }, {
       transport: async () => { throw new Error('should not enumerate unknown IDs') },
