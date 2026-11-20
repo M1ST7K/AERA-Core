@@ -126,6 +126,20 @@ describe('1-OFD fiscal evidence read boundary', () => {
     })
   })
 
+  it('accepts the official OFD document sample UTC date without milliseconds', async () => {
+    // The published API sample contains insertedAt: "1970-01-01T00:00:00Z".
+    const f = fixture({ docs: [document({ insertedAt: '2026-11-18T12:12:35Z' })] })
+    const batch = await new FirstOfdFiscalReader('read-only-key', f.transport)
+      .readDocuments(input)
+    expect(batch.receipts[0]?.ofdReceivedAtUtc).toBe('2026-11-18T12:12:35.000Z')
+  })
+
+  it('rejects calendar rollover instead of silently changing the receipt date', async () => {
+    const f = fixture({ docs: [document({ insertedAt: '2026-02-30T12:12:35Z' })] })
+    await expect(new FirstOfdFiscalReader('read-only-key', f.transport)
+      .readDocuments(input)).rejects.toMatchObject({ code: 'SCHEMA_CHANGED' })
+  })
+
   it('does not infer cash timestamps from the UTC OFD arrival instant', async () => {
     const f = fixture()
     const data = await new FirstOfdFiscalReader('read-only-key', f.transport)
