@@ -1014,7 +1014,7 @@ export async function bootstrapProductionApi(
     inbox: prodInboxStore,
     wazzupLabel: new WazzupLabelInboxProjection(store, config.credentialsKeyBase64, crmService),
     ...(wazzupLabelConfigFromEnv(process.env) ? {
-      labelMessaging: new WazzupLabelMessaging(runtime, wazzupLabelConfigFromEnv(process.env)!),
+      labelMessaging: new WazzupLabelMessaging(runtime, wazzupLabelConfigFromEnv(process.env)!, config.credentialsKeyBase64),
     } : {}),
     onStopWord: async (workspaceId, contactId) =>
       optOutContact(await store.forWorkspace(workspaceId), contactId, 'chat', now().toISOString()),
