@@ -109,6 +109,10 @@ describe('Wazzup Label encrypted webhook delivery/channel evidence', () => {
     expect((await store.deliveryByMessage(repo, 'conn_one')).size).toBe(0)
     await store.delivery(repo, 'conn_one', update(MESSAGE_ID, requestId, 'accepted'), NOW)
     expect((await store.deliveryByMessage(repo, 'conn_one')).get(MESSAGE_ID)).toBe('delivered')
+    // Provider may send a later message-only status; it must not erase the
+    // requestId bridge established by an earlier signed combined update.
+    await store.delivery(repo, 'conn_one', update(MESSAGE_ID, null, 'delivered'), NOW)
+    expect((await store.deliveryByMessage(repo, 'conn_one')).get(MESSAGE_ID)).toBe('delivered')
     expect((await store.deliveryByMessage(repo, 'conn_other')).size).toBe(0)
   })
 
