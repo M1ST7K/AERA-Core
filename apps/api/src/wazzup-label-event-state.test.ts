@@ -76,6 +76,17 @@ describe('Wazzup Label encrypted webhook delivery/channel evidence', () => {
     await store.clear(own.repo, 'conn_one')
     expect(own.docs.size).toBe(0)
   })
+  it('does not lose a read update with the same one-second provider timestamp', async () => {
+    const { repo } = repository()
+    const store = new WazzupLabelEventStore(KEY)
+    const make = (status: 'sent' | 'read') => parseWazzupLabelDelivery(payload(
+      'message.status_update', { message_id: MESSAGE_ID, request_id: null,
+        status, reason: null }), NOW)
+    await store.delivery(repo, 'conn_one', make('sent'), NOW)
+    await store.delivery(repo, 'conn_one', make('read'), NOW)
+    await store.delivery(repo, 'conn_one', make('sent'), NOW)
+    expect((await store.deliveryByMessage(repo, 'conn_one')).get(MESSAGE_ID)).toBe('read')
+  })
   it('persists request-id-only statuses without inventing delivered message bubbles', async () => {
     const { repo, docs } = repository()
     const store = new WazzupLabelEventStore(KEY)

@@ -357,18 +357,19 @@ export function registerWazzupLabelRoutes(
       if (event === 'messages_dump.status_update')
         return c.json({ ok: true })
       if (event === 'message.status_update') {
-        try {
-          const updates = parseWazzupLabelDelivery(body, now())
-          await eventState.delivery(repo, connectionId, updates, now())
-          return c.json({ ok: true })
-        } catch { throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody') }
+        let updates: ReturnType<typeof parseWazzupLabelDelivery>
+        try { updates = parseWazzupLabelDelivery(body, now()) }
+        catch { throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody') }
+        // Persist failures must return 5xx to request provider retry, never 200/400.
+        await eventState.delivery(repo, connectionId, updates, now())
+        return c.json({ ok: true })
       }
       if (event === 'channel.status_update') {
-        try {
-          const updates = parseWazzupLabelChannel(body, now())
-          await eventState.channels(repo, connectionId, updates, now())
-          return c.json({ ok: true })
-        } catch { throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody') }
+        let updates: ReturnType<typeof parseWazzupLabelChannel>
+        try { updates = parseWazzupLabelChannel(body, now()) }
+        catch { throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody') }
+        await eventState.channels(repo, connectionId, updates, now())
+        return c.json({ ok: true })
       }
       if (event !== 'message.add')
         throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')

@@ -156,8 +156,15 @@ export class WazzupLabelEventStore {
         const parsed = this.open(collection, repo.workspaceId, connectionId, id, old.doc['ciphertext'])
         const previousTimestamp = parsed['timestamp']
         // Retries and out-of-order events cannot downgrade delivered/read.
-        if (typeof previousTimestamp !== 'number' || previousTimestamp >= value.timestamp)
+        if (typeof previousTimestamp !== 'number' || previousTimestamp > value.timestamp)
           continue
+        if (previousTimestamp === value.timestamp) {
+          if (collection === CHANNEL && parsed['webhookId'] === value.webhookId) continue
+          if (collection === DELIVERY) {
+            const priority = (v: unknown) => MESSAGE_STATUSES.indexOf(v as WazzupDeliveryStatus)
+            if (priority(parsed['status']) >= priority((value as DeliveryUpdate).status)) continue
+          }
+        }
       }
       await repo.putWorkspaceDocument({
         workspaceId: repo.workspaceId, collection, id,
