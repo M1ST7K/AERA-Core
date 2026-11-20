@@ -194,6 +194,21 @@ export class WazzupLabelEventStore {
     }
     return result
   }
+  /** Per-provider-channel state; never infer it from account-level healthy. */
+  async channelStatuses(repo: WorkspaceRepository, connectionId: string): Promise<Map<string, WazzupChannelStatus>> {
+    const result = new Map<string, WazzupChannelStatus>()
+    for (const doc of await repo.listWorkspaceDocuments(CHANNEL)) {
+      if (doc.doc['connectionId'] !== connectionId) continue
+      const value = this.open(CHANNEL, repo.workspaceId, connectionId, doc.id, doc.doc['ciphertext'])
+      const id = value['channelId']
+      if (typeof id !== 'string' || !UUID.test(id) ||
+          !CHANNEL_STATUSES.includes(value['status'] as WazzupChannelStatus) ||
+          this.id(CHANNEL, repo.workspaceId, connectionId, id) !== doc.id)
+        return fail()
+      result.set(id, value['status'] as WazzupChannelStatus)
+    }
+    return result
+  }
   async clear(repo: WorkspaceRepository, connectionId: string) {
     for (const collection of [DELIVERY, CHANNEL]) {
       const docs = await repo.listWorkspaceDocuments(collection)

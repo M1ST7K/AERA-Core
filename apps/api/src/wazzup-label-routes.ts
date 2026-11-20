@@ -369,6 +369,20 @@ export function registerWazzupLabelRoutes(
         try { updates = parseWazzupLabelChannel(body, now()) }
         catch { throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody') }
         await eventState.channels(repo, connectionId, updates, now())
+        // A previously verified inbound cannot prove current availability after
+        // Wazzup reports channel disabled. Keep other proven channels intact.
+        const received = await messages.listAll(repo, connectionId)
+        const provenIds = new Set(received.filter((item) =>
+          item.direction === 'inbound').map((item) => item.channelId))
+        if (provenIds.size > 0) {
+          const channelStates = await eventState.channelStatuses(repo, connectionId)
+          const available = [...provenIds].some((id) => channelStates.get(id) !== 'disabled')
+          const targetStatus = available ? 'healthy' : 'degraded'
+          if (connection.health.status !== targetStatus)
+            await repo.saveConnection({
+              ...connection, health: { ...connection.health, status: targetStatus },
+            })
+        }
         return c.json({ ok: true })
       }
       if (event !== 'message.add')

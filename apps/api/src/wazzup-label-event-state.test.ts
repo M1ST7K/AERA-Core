@@ -96,4 +96,16 @@ describe('Wazzup Label encrypted webhook delivery/channel evidence', () => {
     expect(docs.size).toBe(1)
     expect((await store.deliveryByMessage(repo, 'conn_one')).size).toBe(0)
   })
+  it('returns only tenant-verified per-channel status and clears it on disconnect', async () => {
+    const own = repository()
+    const foreign = repository('ws_foreign')
+    const store = new WazzupLabelEventStore(KEY)
+    await store.channels(own.repo, 'conn_one', parseWazzupLabelChannel(payload(
+      'channel.status_update', { channel_id: CHANNEL_ID, status: 'disabled', reason: 'unauthorized' }), NOW), NOW)
+    expect((await store.channelStatuses(own.repo, 'conn_one')).get(CHANNEL_ID)).toBe('disabled')
+    expect((await store.channelStatuses(own.repo, 'conn_other')).size).toBe(0)
+    expect((await store.channelStatuses(foreign.repo, 'conn_one')).size).toBe(0)
+    await store.clear(own.repo, 'conn_one')
+    expect((await store.channelStatuses(own.repo, 'conn_one')).size).toBe(0)
+  })
 })

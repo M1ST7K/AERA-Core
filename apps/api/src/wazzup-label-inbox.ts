@@ -147,17 +147,23 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
       // A connected source can have zero archived events. Keep its channel row:
       // /inbox/channels will query customer-authorized /v2/channels to reveal
       // active messenger accounts without inventing a conversation or inbound.
-      const [events, delivery] = await Promise.all([
+      const [events, delivery, remoteChannelStates] = await Promise.all([
         this.documents.listAll(repo, source.id),
         this.statusEvents.deliveryByMessage(repo, source.id),
+        this.statusEvents.channelStatuses(repo, source.id),
       ])
       const channelId = this.opaque([workspaceId, source.id], 'wlchannel_')
       const transports = new Set<string>()
+      const verifiedInboundChannels = new Set<string>()
       for (const event of events) {
         const sentAt = new Date(event.timestamp)
         if (!Number.isFinite(sentAt.getTime())) continue
         // Only an authenticated inbound event proves this particular transport.
-        if (event.direction === 'inbound') transports.add(event.chatType)
+        if (event.direction === 'inbound') {
+          verifiedInboundChannels.add(event.channelId)
+          if (remoteChannelStates.get(event.channelId) !== 'disabled')
+            transports.add(event.chatType)
+        }
         const id = this.opaque([
           workspaceId, source.id, event.channelId, event.chatType, event.chatId,
         ], 'wlchat_')
@@ -206,7 +212,9 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
         id: channelId, provider: 'wazzup', source: 'wazzup_label',
         sourceConnectionId: source.id,
         name: 'Wazzup Label',
-        status: source.health.status === 'healthy' ? 'active' : 'error',
+        status: source.health.status === 'healthy' &&
+          [...verifiedInboundChannels].some((id) => remoteChannelStates.get(id) !== 'disabled')
+          ? 'active' : 'error',
         transports: [...transports],
         autoCreateDeal: false, lastInboundAt: source.health.lastWebhookAt ?? null,
         widgetUrl: null,
