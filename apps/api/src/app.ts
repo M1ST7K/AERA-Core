@@ -105,6 +105,8 @@ import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
 import { registerTBankEacqRoutes } from './tbank-eacq-source'
+import { registerFirstOfdFiscalRoutes } from './first-ofd-fiscal-routes'
+import type { DrizzleFiscalEvidenceStore } from '@aera/db'
 import { registerDirectAgencyRoutes } from './yandex-direct-agency'
 import { registerSignalSuppressionRoutes } from './signal-suppression'
 import { registerAuditLogRoutes } from './audit-log'
@@ -274,6 +276,8 @@ function selfTestOrders(at: Date) {
 
 export type ApiOptions = {
   runtime: IntegrationRuntime
+  /** Default-OFF: owner-only manual fiscal read; NEVER a payment source. */
+  firstOfdFiscal?: { store: DrizzleFiscalEvidenceStore; apiOrigin: string }
   auth: AuthService
   /** When enabled, every bearer request must prove its original website device, not just the session's metadata. */
   quickAccessRequestProof?: (authorization: string | undefined, deviceProof: string | undefined, path: string, method: string) => Promise<void>
@@ -1303,9 +1307,13 @@ export function createApp(options: ApiOptions) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
   })
-  // The EACQ merchant password may authorize writes at the bank; disabled unless
-  // explicitly enabled after a credential-safety and owner consent review.
+  // Default-OFF: merchant password can authorize bank-side writes.
   registerTBankEacqRoutes(app, { runtime: options.runtime, now, access })
+  if (options.firstOfdFiscal)
+    registerFirstOfdFiscalRoutes(app, {
+      ...options.firstOfdFiscal,
+      access, now,
+    })
   registerRevenueSourceRoutes(app, { access, now })
   registerSignalSuppressionRoutes(app, { access, now })
   registerAuditLogRoutes(app, { access })
@@ -1432,13 +1440,11 @@ export function createApp(options: ApiOptions) {
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
-    // A kill switch must also disable existing merchant webhook sources,
-    // not merely prevent creation of new ones.
+    // A kill switch disables both NEW and already registered merchant notifications.
     if (connection.providerKey === 'tbank-eacq' &&
       process.env.AERA_TBANK_EACQ_MERCHANT_READ_ENABLED !== 'true')
       throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
-    // Read bank notifications with a hard byte budget BEFORE allocating text;
-    // a Content-Length check alone is insufficient for chunked requests.
+    // Read internet-acquiring notifications with a bounded stream before JSON buffering.
     let body: string
     if (connection.providerKey === 'tbank-eacq') {
       const reader = c.req.raw.body?.getReader()
@@ -1468,8 +1474,6 @@ export function createApp(options: ApiOptions) {
         body,
         receivedAt: now().toISOString(),
       })
-      // T-Bank merchant notifications require plain text "OK" for successful
-      // processing. A JSON response causes endless retries at the bank.
       if (connection.providerKey === 'tbank-eacq') return c.text('OK', 200)
       return c.json({ accepted: stats.normalized, duplicates: stats.duplicates })
     } catch (err) {
