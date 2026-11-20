@@ -225,11 +225,16 @@ export function createTBankEacqConnector(
       const latest = await state(ctx, paymentId)
       const confirmed = latest.status === 'CONFIRMED' && latest.amountMinor > 0 &&
         latest.providerPaymentAt !== null
+      // GetState.Amount after a partial/full refund can mean the *remaining*
+      // captured amount (or zero), NOT the amount returned to the buyer.
+      // Preserve the state but never report remaining balance as refund money.
+      const isRefundState = ['REFUNDED', 'PARTIAL_REFUNDED',
+        'REVERSED', 'PARTIAL_REVERSED'].includes(latest.status)
       const payload: Record<string, unknown> = {
-        amountMinor: latest.amountMinor,
+        amountMinor: isRefundState ? null : latest.amountMinor,
+        remainingAmountMinor: isRefundState ? latest.amountMinor : null,
         currency: 'RUB',
-        direction: latest.status === 'REFUNDED' || latest.status === 'PARTIAL_REFUNDED'
-          ? 'refund' : 'incoming',
+        direction: isRefundState ? 'refund' : 'incoming',
         confirmed,
         bankStatus: latest.status,
         timeEvidence: latest.providerPaymentAt ? 'provider' : 'observed_only',
@@ -253,23 +258,30 @@ export function createTBankEacqConnector(
       const amountMinor = payload['amountMinor']
       const status = payload['bankStatus']
       const direction = payload['direction']
-      if (typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) ||
-        amountMinor < 0 || typeof status !== 'string' || !STATUS.has(status) ||
+      const refundState = typeof status === 'string' &&
+        ['REFUNDED', 'PARTIAL_REFUNDED', 'REVERSED', 'PARTIAL_REVERSED'].includes(status)
+      if (typeof status !== 'string' || !STATUS.has(status) ||
         (direction !== 'incoming' && direction !== 'refund') ||
         typeof payload['confirmed'] !== 'boolean' ||
+        (refundState !== (direction === 'refund')) ||
+        (refundState ? amountMinor !== null :
+          typeof amountMinor !== 'number' || !Number.isSafeInteger(amountMinor) ||
+          amountMinor < 0) ||
         (payload['confirmed'] === true &&
           (status !== 'CONFIRMED' || payload['timeEvidence'] !== 'provider' ||
-           amountMinor <= 0)))
+           typeof amountMinor !== 'number' || amountMinor <= 0)))
         return fail('NORMALIZATION_FAILED')
       return [buildEnvelope(envelope, {
         canonicalType: 'payment',
         attributes: {
-          amount: { amountMinor, currency: 'RUB' },
+          ...(refundState ? {} : { amount: { amountMinor: amountMinor as number, currency: 'RUB' } }),
           direction,
           confirmed: payload['confirmed'],
         },
         nativeStatus: status,
-        presentFields: ['amountMinor', 'currency', 'direction', 'confirmed'],
+        presentFields: refundState
+          ? ['direction', 'confirmed']
+          : ['amountMinor', 'currency', 'direction', 'confirmed'],
       })]
     },
   })
