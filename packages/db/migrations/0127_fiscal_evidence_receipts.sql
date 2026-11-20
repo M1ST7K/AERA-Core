@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS "fiscal_evidence_receipts" (
   "fiscal_document_number" integer NOT NULL,
   "fiscal_sign" text NOT NULL,
   "operation" text NOT NULL,
-  "total_minor" integer NOT NULL,
+  "total_minor" bigint NOT NULL,
   "cash_register_local_time" text NOT NULL,
   "ofd_received_at_utc" timestamptz NOT NULL,
   "fns_flc_status" text,
