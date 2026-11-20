@@ -404,6 +404,11 @@ export class IntegrationRuntime {
       // API/worker processes, not per source or per OAuth grant.
       providerRequestGate: <T>(baseId: string, send: () => Promise<T & { status: number }>) =>
         repo.withAirtableRequestGate(baseId, send),
+      scopedRequestGate: <T>(
+        scopeHash: string,
+        intervalMs: number,
+        send: () => Promise<T & { status: number }>,
+      ) => repo.withScopedProviderRequestGate(scopeHash, intervalMs, send),
       reloadCredentials: () => credentialStore.load(),
       ...(this.afterSuccessfulSync ? { afterSuccessfulSync: this.afterSuccessfulSync } : {}),
       now: this.now,
@@ -420,6 +425,11 @@ export class IntegrationRuntime {
       connectionId: connection.id,
       credentials: await credentialStore.load(),
       credentialStore,
+      scopedRequestGate: <T>(
+        scopeHash: string,
+        intervalMs: number,
+        send: () => Promise<T & { status: number }>,
+      ) => repo.withScopedProviderRequestGate(scopeHash, intervalMs, send),
       config: connection.config ?? {},
       historyFrom: this.now().toISOString(),
       now: this.now,

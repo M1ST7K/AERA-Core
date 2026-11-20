@@ -452,6 +452,17 @@ export interface WorkspaceRepository extends PlatformRepository {
     baseId: string,
     send: () => Promise<T>,
   ): Promise<T>
+  /**
+   * Distributed read-only provider cadence. `scopeHash` is a SHA-256 fingerprint
+   * of provider+credential (not a token or workspace identifier). PostgreSQL
+   * fences HTTP dispatch across API/worker; only a short row-lock transaction
+   * touches the DB, never an upstream network call.
+   */
+  withScopedProviderRequestGate<T extends { status: number }>(
+    scopeHash: string,
+    intervalMs: number,
+    send: () => Promise<T>,
+  ): Promise<T>
   /** Atomic, durable one-time OAuth callback acceptance in this workspace. No token is stored. */
   consumeOAuthState(input: OAuthStateConsumption): Promise<boolean>
 
@@ -1164,6 +1175,21 @@ export class MemoryTenantStore implements TenantStore {
             return response
           } finally {
             await new Promise((resolve) => setTimeout(resolve, 230))
+          }
+        })
+      },
+      withScopedProviderRequestGate: (scopeHash, intervalMs, send) => {
+        if (!/^[a-f0-9]{64}$/.test(scopeHash) ||
+          !Number.isSafeInteger(intervalMs) || intervalMs < 100 || intervalMs > 60_000)
+          throw new Error('Invalid provider request budget')
+        return memoryCredentialLock('provider-rate:' + scopeHash, async () => {
+          try {
+            const response = await send()
+            if (response.status === 429)
+              await new Promise((resolve) => setTimeout(resolve, 60_000))
+            return response
+          } finally {
+            await new Promise((resolve) => setTimeout(resolve, intervalMs))
           }
         })
       },

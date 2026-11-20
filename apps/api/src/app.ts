@@ -8,6 +8,7 @@ import {
 } from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
 import type { AmoTransport } from '@aera/connector-amocrm'
+import type { TBankTransport } from '@aera/connector-tbank-tacq'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
@@ -104,6 +105,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerTBankTacqRoutes } from './tbank-tacq-source'
 import { registerTBankEacqRoutes } from './tbank-eacq-source'
 import { registerFirstOfdFiscalRoutes } from './first-ofd-fiscal-routes'
 import type { DrizzleFiscalEvidenceStore } from '@aera/db'
@@ -314,6 +316,8 @@ export type ApiOptions = {
   amoTransport?: AmoTransport
   /** Test seam for catalog preset probes; production uses the hardened HTTP client. */
   restTransport?: RestTransport
+  /** Test-only T-API terminal transport; production uses pinned bank origin. */
+  tacqTransport?: TBankTransport
   /** Owner-approved encrypted MoySklad archive; absent means every archive route is disabled. */
   moyskladArchive?: DrizzleMoyskladReadStore
   /** Native CRM totals for the metric catalog (home widgets, reports, exports). */
@@ -1306,6 +1310,15 @@ export function createApp(options: ApiOptions) {
     // Reconnecting a catalog source probes the provider through the same seam as creating it.
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
+  })
+  // T-API trading grants are independent of bank statement grants.
+  // Owner intake stays OFF until authorized first-read/financial acceptance.
+  registerTBankTacqRoutes(app, {
+    runtime: options.runtime,
+    access,
+    now,
+    ...(options.tacqTransport ? { tacqTransport: options.tacqTransport } : {}),
+    ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
   })
   // Default-OFF: merchant password can authorize bank-side writes.
   registerTBankEacqRoutes(app, { runtime: options.runtime, now, access })

@@ -1481,7 +1481,8 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     // Keep arbitrary non-REST providers out of this route.
     if (connection.providerKey === REST_CONNECTOR_KEY) storedConfig(connection)
     else if (connection.providerKey !== 'generic-webhook' &&
-      connection.providerKey !== 'tbank-eacq')
+      connection.providerKey !== 'tbank-eacq' &&
+      connection.providerKey !== 'tbank-tacq')
       throw new HttpError(400, 'NOT_A_REST_SOURCE', 'errors.notRestSource')
     await runtime.removeConnection(repo, connection.id, c.get('userId'))
     return c.body(null, 204)
