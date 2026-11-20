@@ -145,6 +145,25 @@ describe('1-OFD fiscal evidence read boundary', () => {
       .readDocuments(input)).rejects.toMatchObject({ code: 'SCHEMA_CHANGED' })
   })
 
+  it('rejects impossible local fiscal dates without pretending they are UTC', async () => {
+    const f = fixture({ docs: [document({ transactionDate: '2026-02-30T14:12:35' })] })
+    await expect(new FirstOfdFiscalReader('read-only-key', f.transport)
+      .readDocuments(input)).rejects.toMatchObject({ code: 'SCHEMA_CHANGED' })
+  })
+
+  it('rejects invalid or reversed cash-register permission windows', async () => {
+    for (const timeGrant of [
+      '2026-02-30T00:00:00/2026-12-31T00:00:00',
+      '2026-12-31T00:00:00/2026-01-01T00:00:00',
+      '2026-11-01T24:00:00/2026-12-31T00:00:00',
+    ]) {
+      const f = fixture({ timeGrant })
+      await expect(new FirstOfdFiscalReader('read-only-key', f.transport)
+        .readDocuments(input)).rejects.toMatchObject({ code: 'ACCESS_DENIED' })
+      expect(f.calls.some((call) => call.path.endsWith('/documents'))).toBe(false)
+    }
+  })
+
   it('does not infer cash timestamps from the UTC OFD arrival instant', async () => {
     const f = fixture()
     const data = await new FirstOfdFiscalReader('read-only-key', f.transport)
