@@ -1,6 +1,6 @@
 # Фискальные документы и номенклатура: Первый ОФД
 
-**Статус:** Core draft/read adapter, не merged, не deployed, без реального договора/ключа или первого чтения. Никакие фискальные документы клиента не загружены.
+**Статус:** Core draft #572: read adapter + tenant-bound PGlite/PostgreSQL schema + owner-only manual import/list/delete API, НЕ merged, НЕ deployed, без реального договора/ключа или первого чтения. Данных клиента пока не загружено. Связанный отдельный Website draft (номер после открытия PR) — экран ввода ключа с явным consent, шесть языков, чеки и товары. Не выдавать это за production.
 
 ## Проверенный источник
 
@@ -18,11 +18,13 @@
 
 `packages/domain/src/records.ts::CanonicalRecord.attributes` не поддерживает `receipt.items[]`. Нельзя импортировать каждый чек как второй `payment`, иначе отдельные позиции потеряются, а банковская/эквайринговая продажа задвоится.
 
-`packages/integration-runtime/src/first-ofd.ts` — изолированный read adapter **ещё без активации, сохранения и интерфейса**. Для production нужны отдельные tenant-bound таблицы и read API `fiscal_receipts` + `fiscal_receipt_items`, связь с источником и owner-consent; идемпотентный cursor по OFD insertedAt и audit/data provenance. Вложения кассовых/провайдерских чеков должны быть отдельным evidence, не суммой verifiedRevenue. Авторитетная связь с EACQ/торговым эквайрингом — по доказанным provider/reference IDs, **не сумма/близость времени**.
+`packages/integration-runtime/src/first-ofd.ts` — изолированный read adapter. В `packages/db/src/schema.ts` добавлена **отдельная** таблица `fiscal_evidence_receipts` (PK workspace/source/provider ID, фискальная идентичность и `items` JSONB; без PII/raw docs), новая миграция `0127_fiscal_evidence_receipts` и repo `DrizzleFiscalEvidenceStore` с идемпотентным upsert, listing/cursor и owner revocation. В `apps/api/src/first-ofd-fiscal-routes.ts` POST `/workspaces/:id/fiscal/first-ofd/import` принимает one-shot key и explicit consent, GET `/receipts` возвращает 100 max/page и `coverage=unverified_no_pagination`, DELETE `/:sourceKey` удаляет данные только указанного workspace. Владелец должен обладать `integrations.manage`; source credential НЕ хранится (нельзя обещать фоновую постоянную синхронизацию). Активация **по умолчанию OFF**, только `AERA_FIRST_OFD_READ_ENABLED=true` и оператор-проверенный `AERA_FIRST_OFD_API_ORIGIN` на домене `*.1-ofd.ru`; пользовательский URL запрещён. Вся номенклатура — фискальное evidence, **никогда** в `payment` или проверенную выручку без авторитетной связи EACQ/торговых терминалов (не сумма/время). Для production всё ещё нужны подтверждённый host, owner consent/real first-read, encrypted credential storage если желательна регулярная авто-синхронизация, retention/audit, execution QA и API safety review.
 
 ## Блокеры и приёмка
 
 - [ ] Выяснить у владельца используемого им кассового/ОФД провайдера; Первый ОФД — **первый подтверждённый адаптер**, а не предположение об уже существующем аккаунте владельца. Получить API key и scope только через безопасную форму (никогда в чат/Obsidian).
 - [ ] Уточнить банковский API/endpoint host у провайдера; docs используют placeholder universal-api-host. Успешно проверить на merchant-granted test; URL сейчас фиксирован на домене официальной веб-документации `https://universal-api.1-ofd.ru`, это **не подтверждение production API host**.
-- [ ] Проверить API permission intervals на ККТ/организации, отсутствие pagination, задержки ФНС, отрицательные и частичные возвраты, локальное время кассы и clock skew; test fixtures в `first-ofd.test.ts` **не выполнены**.
-- [ ] Сделать отдельное хранение чеков/товаров и UI, owner E2E; тесты TypeScript/Vitest/Postgres migration; deploy только после разрешения, без смешивания Core/Website/Mobile/Desktop.
+- [ ] Оценить API permission intervals на ККТ/организации (в draft добавлен fail-closed grant interval check с осторожным 24h-margin при local без TZ), отсутствие pagination, задержки ФНС, отрицательные и частичные возвраты, локальное время кассы и clock skew; test fixtures в `first-ofd.test.ts` **не выполнены**.
+- [x] Код отдельного хранилища фискального evidence и owner API с выборкой/удалением создан в **draft**; Website экран в отдельной ветке. Не считать выполненным E2E/релизом.
+- [ ] **Миграции:** `0127` в #572 зависит от упорядочения с `0126_provider_request_gate` в ещё не merged Core #569; перед любым merge/release нужна явная проверка миграционного журнала и отсутствие пропуска `0126` (поздний merge с меньшим `when` может пропустить). Ни #569, ни #572 не merge автоматически.
+- [ ] TypeScript/Vitest/PGlite/PostgreSQL migration, API authentication/tenant isolation, owner E2E (Website + Core), подтверждённый OFD API host и legitimate read. Production deploy только с прямым разрешением владельца; Mobile/Desktop не трогать.
