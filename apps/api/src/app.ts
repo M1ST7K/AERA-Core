@@ -1421,7 +1421,6 @@ export function createApp(options: ApiOptions) {
 
   // Provider webhooks: authenticated by signature, never by session.
   app.post('/webhooks/:workspaceId/:connectionId', async (c) => {
-    const body = await c.req.text()
     const headers: Record<string, string> = {}
     c.req.raw.headers.forEach((value, key) => (headers[key] = value))
     let repo: WorkspaceRepository
@@ -1433,6 +1432,33 @@ export function createApp(options: ApiOptions) {
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    // A kill switch must also disable existing merchant webhook sources,
+    // not merely prevent creation of new ones.
+    if (connection.providerKey === 'tbank-eacq' &&
+      process.env.AERA_TBANK_EACQ_MERCHANT_READ_ENABLED !== 'true')
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    // Read bank notifications with a hard byte budget BEFORE allocating text;
+    // a Content-Length check alone is insufficient for chunked requests.
+    let body: string
+    if (connection.providerKey === 'tbank-eacq') {
+      const reader = c.req.raw.body?.getReader()
+      if (!reader) throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+      const chunks: Buffer[] = []
+      let size = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > 16 * 1024) {
+          await reader.cancel().catch(() => undefined)
+          throw new HttpError(413, 'VALIDATION_FAILED', 'errors.validation')
+        }
+        chunks.push(Buffer.from(value))
+      }
+      body = Buffer.concat(chunks).toString('utf8')
+    } else {
+      body = await c.req.text()
+    }
     // A frozen workspace takes no new data. Answer like an empty delivery so the provider keeps
     // the subscription and does not learn the commercial state.
     if ((await frozen(repo.workspaceId))?.frozen) return c.json({ accepted: 0, duplicates: 0 })
