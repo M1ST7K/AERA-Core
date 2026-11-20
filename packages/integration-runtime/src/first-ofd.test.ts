@@ -38,10 +38,14 @@ function fixture({
   docs = [document()],
   capabilities = 'universal-api.transactions | universal-api.nomenclature',
   status = 200,
+  timeGrant = '2026-01-01/2026-12-31',
+  accessToAllKkms = false,
 }: {
   docs?: unknown[]
   capabilities?: string
   status?: number
+  timeGrant?: string
+  accessToAllKkms?: boolean
 } = {}) {
   const calls: Array<{ path: string; method?: string; authorization: string | null }> = []
   const transport: FirstOfdTransport = async (url, init) => {
@@ -61,8 +65,9 @@ function fixture({
       .toBe('Bearer eeeeeeeeeeeeeeeeeeeeeeeeeeee')
     if (path.endsWith('/permissions')) {
       return Response.json({
-        capabilities, accessToAllKkms: false,
-        kkmTimePermissions: { [input.kkmRegId]: '2026-01-01/2026-12-31' },
+        capabilities, accessToAllKkms,
+        allKkmsPermissions: { globalInterval: timeGrant },
+        kkmTimePermissions: { [input.kkmRegId]: timeGrant },
       })
     }
     if (path.endsWith('/documents')) {
@@ -192,6 +197,37 @@ describe('1-OFD fiscal evidence read boundary', () => {
     const result = await new FirstOfdFiscalReader('read-only-key', unconfirmed.transport)
       .readDocuments(input)
     expect(result.receipts[0]!.fiscalValidity).toBe('not_confirmed')
+  })
+
+  it('rejects a historically valid key whose time grant excludes the requested period', async () => {
+    const f = fixture({ timeGrant: '2026-11-01T00:00:00/2026-11-10T00:00:00' })
+    await expect(new FirstOfdFiscalReader('read-only-key', f.transport)
+      .readDocuments(input)).rejects.toMatchObject({ code: 'ACCESS_DENIED' })
+    expect(f.calls.some((call) => call.path.endsWith('/documents'))).toBe(false)
+  })
+
+  it('does not read outside a broad all-registers consent window', async () => {
+    const accepted = fixture({ accessToAllKkms: true })
+    await expect(new FirstOfdFiscalReader('read-only-key', accepted.transport)
+      .readDocuments(input)).resolves.toHaveProperty('receipts')
+    const denied = fixture({
+      accessToAllKkms: true,
+      timeGrant: '2026-01-01T00:00:00/2026-11-17T00:00:00',
+    })
+    await expect(new FirstOfdFiscalReader('read-only-key', denied.transport)
+      .readDocuments(input)).rejects.toMatchObject({ code: 'ACCESS_DENIED' })
+  })
+
+  it('never forwards a token to non-OFD domains or untrusted origin redirects', () => {
+    expect(() => new FirstOfdFiscalReader(
+      'read-only-key', fixture().transport, 'https://universal-api.1-ofd.ru.evil.test',
+    )).toThrow()
+    expect(() => new FirstOfdFiscalReader(
+      'read-only-key', fixture().transport, 'http://universal-api.1-ofd.ru',
+    )).toThrow()
+    expect(() => new FirstOfdFiscalReader(
+      'read-only-key', fixture().transport, 'https://universal-api.1-ofd.ru/path',
+    )).toThrow()
   })
 
   it('requires explicit organisation/KKM scope and bounded windows', async () => {
