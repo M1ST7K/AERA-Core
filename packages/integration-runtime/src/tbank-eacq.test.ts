@@ -97,8 +97,20 @@ describe('T-Bank merchant EACQ receipt authenticity (separate from AERA billing)
     expect(events).toHaveLength(1)
     expect(events[0]?.payload).toMatchObject({
       bankStatus: 'REFUNDED', direction: 'refund', confirmed: false,
-      timeEvidence: 'observed_only',
+      timeEvidence: 'observed_only', amountMinor: null,
+      remainingAmountMinor: 1_500,
     })
+    // Remaining capture balance from GetState is NOT the returned money.
+    const event = events[0]!
+    const envelope = createRawEnvelope({
+      id: 'refund-raw', workspaceId: 'workspace-1', connectionId: 'connection-1',
+      providerKey: TBANK_EACQ_KEY, providerVersion: '0.1.0',
+      connectorVersion: '0.1.0', mappingVersion: null,
+      event, receivedAt: TIME,
+    })
+    const rows = await c.normalize({ envelope, payload: event.payload })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.attributes).not.toHaveProperty('amount')
     expect(JSON.stringify(events)).not.toContain('4321******1234')
     expect(JSON.stringify(events)).not.toContain('PII')
   })
