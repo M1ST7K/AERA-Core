@@ -389,6 +389,9 @@ export function createBuiltinConnectorRegistry(
       options.oauthClients?.[amoOAuthClientId(connection.config ?? {})],
     ),
   )
+  registry.register(TBANK_EACQ_KEY, (connection) =>
+    createTBankEacqConnector(parseMerchantConfig(connection.config ?? {})),
+  )
   registry.register(GENERIC_WEBHOOK_KEY, (connection) =>
     createGenericWebhookConnector({
       entityTypes: GENERIC_ENTITY_TYPES.filter(
