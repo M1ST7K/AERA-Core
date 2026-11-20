@@ -105,22 +105,13 @@ export class DrizzleFiscalEvidenceStore {
       items: row.items,
       importedAt: input.importedAt,
     }))
-    await this.db.insert(fiscalEvidenceReceipts)
+    // Exact fiscal identity is immutable. A later read cannot silently overwrite
+    // the original amount or basket if the provider changed its payload.
+    const inserted = await this.db.insert(fiscalEvidenceReceipts)
       .values(values)
-      .onConflictDoUpdate({
-        target: [
-          fiscalEvidenceReceipts.workspaceId,
-          fiscalEvidenceReceipts.sourceKey,
-          fiscalEvidenceReceipts.providerId,
-        ],
-        set: {
-          fiscalValidity: fiscalEvidenceReceipts.fiscalValidity,
-          // Existing fiscal identity must never be overwritten with a different
-          // receipt amount or basket; preserve the first attested snapshot.
-          importedAt: input.importedAt,
-        },
-      })
-    return { sourceKey, stored: values.length }
+      .onConflictDoNothing()
+      .returning({ providerId: fiscalEvidenceReceipts.providerId })
+    return { sourceKey, stored: inserted.length }
   }
 
   async list(input: {
