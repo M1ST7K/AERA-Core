@@ -314,6 +314,55 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     },
   )
 
+  it('persists authenticated channel and message status webhooks without faking a working channel', async () => {
+    const t = setup()
+    const first = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(first.authorizeUrl).searchParams.get('state')!
+    const linked = await t.complete('provider-code', state, first.nonce)
+    expect(linked.status).toBe(201)
+    const { connectionId } = await linked.json() as { connectionId: string }
+    const secret = t.vault.get(connectionId).credentials.webhookSecret
+    const target = '/v1/webhooks/wazzup-label/' + WORKSPACE + '/' + connectionId
+    const send = (event: string, data: Record<string, unknown>, auth = 'Bearer ' + secret) =>
+      t.app.request(target, {
+        method: 'POST',
+        headers: { authorization: auth, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          event, data: [data],
+          meta: {
+            idempotency_key: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
+            timestamp: Math.floor(NOW.getTime() / 1000),
+          },
+        }),
+      })
+    const message = {
+      message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+      request_id: null, status: 'read', reason: null,
+    }
+    const channel = {
+      channel_id: '5f3f029a-8e76-4203-9434-fd490f8db848',
+      status: 'disabled', reason: 'unauthorized',
+    }
+    const before = t.docs.size
+    expect((await send('message.status_update', message, 'Bearer wrong-secret')).status).toBe(401)
+    expect(t.docs.size).toBe(before)
+    expect((await send('message.status_update', message)).status).toBe(200)
+    expect((await send('message.status_update', message)).status).toBe(200)
+    expect((await send('channel.status_update', channel)).status).toBe(200)
+    expect((await send('channel.status_update', channel)).status).toBe(200)
+    expect((await send('message.status_update', { ...message, status: 'untrusted' })).status).toBe(400)
+    expect([...t.connections.values()][0].health.status).toBe('degraded')
+    expect(JSON.stringify([...t.docs.values()])).not.toContain(message.message_id)
+    expect(JSON.stringify([...t.docs.values()])).not.toContain(channel.channel_id)
+    const after = t.docs.size
+    expect(after).toBe(before + 2)
+    const status = await t.app.request(
+      '/v1/workspaces/' + WORKSPACE + '/sources/wazzup-label/status',
+      { headers: { authorization: 'Bearer owner-token' } },
+    )
+    expect(await status.json()).toMatchObject({ connected: false, phase: 'pending_channel' })
+  })
+
   it('owner can retrieve encrypted contacts and locally revoke all access', async () => {
     const t = setup()
     const start = await (await t.start()).json() as any
