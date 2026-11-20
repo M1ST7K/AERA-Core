@@ -2352,7 +2352,7 @@ export const fiscalEvidenceReceipts = pgTable(
     fiscalDocumentNumber: integer('fiscal_document_number').notNull(),
     fiscalSign: text('fiscal_sign').notNull(),
     operation: text('operation').notNull(),
-    totalMinor: integer('total_minor').notNull(),
+    totalMinor: bigint('total_minor', { mode: 'number' }).notNull(),
     cashRegisterLocalTime: text('cash_register_local_time').notNull(),
     ofdReceivedAtUtc: tstz('ofd_received_at_utc').notNull(),
     fnsFlcStatus: text('fns_flc_status'),
