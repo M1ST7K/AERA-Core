@@ -378,7 +378,9 @@ export function registerWazzupLabelRoutes(
     } catch {
       throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
     }
-    return repo.withCredentialLock('wazzup-label-connection', async () => {
+    // Receipt and processing use separate locks. A large business batch must not
+    // delay Wazzup's HTTP acknowledgement or count as a provider timeout.
+    return repo.withCredentialLock('wazzup-label-webhook-receipt', async () => {
       const connection = await repo.getConnection(connectionId)
       if (!connection || connection.providerKey !== PROVIDER_KEY ||
           connection.health.status === 'disconnected')
@@ -429,7 +431,8 @@ export function registerWazzupLabelRoutes(
 
   app.post('/workspaces/:workspaceId/sources/wazzup-label/disconnect', async (c) => {
     const { repo, workspaceId, userId } = await manage(c)
-    return repo.withCredentialLock('wazzup-label-connection', async () => {
+    return repo.withCredentialLock('wazzup-label-webhook-receipt', async () =>
+      repo.withCredentialLock('wazzup-label-connection', async () => {
       const target = await live(repo)
       if (!target) return c.json({ connected: false })
       // Revoke the callback secret locally even if the external API is down.
@@ -465,7 +468,8 @@ export function registerWazzupLabelRoutes(
         details: { providerKey: PROVIDER_KEY, localTokensRevoked: true, remoteSubscriptionsRevoked },
       })
       return c.json({ workspaceId, connected: false })
-    })
+      }),
+    )
   })
   return { queue, processPending }
 
