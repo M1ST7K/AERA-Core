@@ -43,6 +43,12 @@ describe('Wazzup Label durable fast-ACK queue', () => {
     const queue = new WazzupLabelWebhookQueue(KEY)
     expect(await queue.accept(repo, CONNECTION, inbound(), NOW)).toBe(true)
     expect(await queue.accept(repo, CONNECTION, inbound(), NOW)).toBe(false)
+    // A replaying attacker or upstream bug must not turn a changed event into
+    // an accepted duplicate just by reusing idempotency_key.
+    const altered = inbound()
+    altered.data[0].text = 'ALTERED_SECRET'
+    await expect(queue.accept(repo, CONNECTION, altered, NOW))
+      .rejects.toBeInstanceOf(WazzupLabelQueueError)
     expect(docs.size).toBe(1)
     const encoded = JSON.stringify([...docs.values()])
     expect(encoded).not.toContain('SECRET_BODY')
