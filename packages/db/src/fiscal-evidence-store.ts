@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, lt, or } from 'drizzle-orm'
 import { fiscalEvidenceReceipts } from './schema'
 import type { AeraDatabase } from './store'
 
@@ -118,6 +118,7 @@ export class DrizzleFiscalEvidenceStore {
     workspaceId: string
     sourceKey?: string
     limit?: number
+    cursor?: string
   }) {
     if (!input.workspaceId || input.workspaceId.length > 80 ||
       input.sourceKey !== undefined && !SOURCE_KEY.test(input.sourceKey))
@@ -125,15 +126,38 @@ export class DrizzleFiscalEvidenceStore {
     const limit = input.limit ?? 100
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw new Error('INVALID_FISCAL_SCOPE')
+    let cursor: { at: string; id: string } | null = null
+    if (input.cursor !== undefined) {
+      if (!/^[A-Za-z0-9_-]{8,400}$/.test(input.cursor))
+        throw new Error('INVALID_FISCAL_CURSOR')
+      try {
+        const value: unknown = JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8'))
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          const row = value as Record<string, unknown>
+          if (typeof row['at'] === 'string' && !Number.isNaN(Date.parse(row['at'])) &&
+            typeof row['id'] === 'string' && ID.test(row['id'])) {
+            cursor = { at: row['at'], id: row['id'] }
+          }
+        }
+      } catch { /* invalid cursor never widens the query */ }
+      if (!cursor) throw new Error('INVALID_FISCAL_CURSOR')
+    }
     const rows = await this.db.select().from(fiscalEvidenceReceipts)
       .where(and(
         eq(fiscalEvidenceReceipts.workspaceId, input.workspaceId),
         ...(input.sourceKey ? [eq(fiscalEvidenceReceipts.sourceKey, input.sourceKey)] : []),
+        ...(cursor ? [or(
+          lt(fiscalEvidenceReceipts.ofdReceivedAtUtc, cursor.at),
+          and(
+            eq(fiscalEvidenceReceipts.ofdReceivedAtUtc, cursor.at),
+            lt(fiscalEvidenceReceipts.providerId, cursor.id),
+          ),
+        )!] : []),
       ))
       .orderBy(desc(fiscalEvidenceReceipts.ofdReceivedAtUtc),
         desc(fiscalEvidenceReceipts.providerId))
       .limit(limit)
-    return rows.map((row) => ({
+    const receipts = rows.map((row) => ({
       sourceKey: row.sourceKey,
       providerId: row.providerId,
       kkmRegId: row.kkmRegId,
@@ -151,6 +175,15 @@ export class DrizzleFiscalEvidenceStore {
       linkedPaymentId: null as null,
       importedAt: row.importedAt,
     }))
+    const last = rows.at(-1)
+    return {
+      receipts,
+      nextCursor: last && rows.length === limit
+        ? Buffer.from(JSON.stringify({ at: last.ofdReceivedAtUtc, id: last.providerId }))
+          .toString('base64url')
+        : null,
+      coverage: 'unverified_no_pagination' as const,
+    }
   }
 
   async deleteSource(workspaceId: string, sourceKey: string): Promise<number> {
