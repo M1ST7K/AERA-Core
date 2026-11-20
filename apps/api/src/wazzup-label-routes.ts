@@ -393,27 +393,40 @@ export function registerWazzupLabelRoutes(
         } catch {
           throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
         }
+        // Messaging also rotates this single-use refresh token. Re-evaluate the
+        // latest grant under the SAME source-scoped refresh lock it uses.
         let credentials = stored
-        let accessToken = stored['accessToken']
-        const expiration = Date.parse(stored['expiresAt'] ?? '')
-        if (!accessToken || !Number.isFinite(expiration) ||
-            expiration <= now().getTime() + 45_000) {
-          if (typeof stored['refreshToken'] !== 'string')
-            throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
-          let tokens: Awaited<ReturnType<typeof exchange>>
-          try {
-            tokens = await exchange(wazzupLabelRefresh(deps.config, stored['refreshToken']), now())
-          } catch {
-            throw new HttpError(502, 'WAZZUP_LABEL_REFRESH_FAILED', 'errors.oauthExchangeFailed')
-          }
-          accessToken = tokens.accessToken
-          credentials = {
-            ...stored, accessToken: tokens.accessToken,
-            refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt,
-          }
-          // A rotated refresh token must be durable before another network call.
-          await deps.runtime.vault.put(repo, ref, credentials, now().toISOString())
+        const expires = Date.parse(credentials['expiresAt'] ?? '')
+        if (!credentials['accessToken'] || !Number.isFinite(expires) ||
+            expires <= now().getTime() + 45_000) {
+          credentials = await repo.withCredentialLock(
+            'wazzup-label-refresh-' + connection.id, async () => {
+              const current = await deps.runtime.vault.get(repo, ref)
+              const expiry = Date.parse(current['expiresAt'] ?? '')
+              if (current['accessToken'] && Number.isFinite(expiry) &&
+                  expiry > now().getTime() + 45_000) return current
+              if (typeof current['refreshToken'] !== 'string')
+                throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
+              let tokens: Awaited<ReturnType<typeof exchange>>
+              try {
+                tokens = await exchange(
+                  wazzupLabelRefresh(deps.config, current['refreshToken']), now(),
+                )
+              } catch {
+                throw new HttpError(502, 'WAZZUP_LABEL_REFRESH_FAILED', 'errors.oauthExchangeFailed')
+              }
+              const rotated = {
+                ...current, accessToken: tokens.accessToken,
+                refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt,
+              }
+              await deps.runtime.vault.put(repo, ref, rotated, now().toISOString())
+              return rotated
+            },
+          )
         }
+        const accessToken = credentials['accessToken']
+        if (!accessToken)
+          throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
         const callback = 'https://api.aera-platform.ru/v1/webhooks/wazzup-label/' +
           workspaceId + '/' + connection.id
         let subscriptions: Awaited<ReturnType<typeof reconcile>>
@@ -424,9 +437,16 @@ export function registerWazzupLabelRoutes(
         } catch {
           throw new HttpError(502, 'WAZZUP_LABEL_WEBHOOK_RECONCILE_FAILED', 'errors.oauthExchangeFailed')
         }
-        await deps.runtime.vault.put(repo, ref, {
-          ...credentials, webhookSubscriptions: JSON.stringify(subscriptions),
-        }, now().toISOString())
+        // Do not clobber a newer token rotation performed by messaging while
+        // the external GET/PATCH/POST reconciliation was in flight.
+        await repo.withCredentialLock('wazzup-label-refresh-' + connection.id, async () => {
+          const latest = await deps.runtime.vault.get(repo, ref)
+          if (latest['webhookSecret'] !== stored['webhookSecret'])
+            throw new HttpError(409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED', 'errors.conflict')
+          await deps.runtime.vault.put(repo, ref, {
+            ...latest, webhookSubscriptions: JSON.stringify(subscriptions),
+          }, now().toISOString())
+        })
         c.header('Cache-Control', 'no-store')
         // No provider credentials, subscription IDs, or callback secret in DTO.
         return c.json({ reconciled: true, events: subscriptions.map((s) => s.event) })
