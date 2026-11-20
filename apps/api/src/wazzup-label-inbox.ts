@@ -161,7 +161,8 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
         // Only an authenticated inbound event proves this particular transport.
         if (event.direction === 'inbound') {
           verifiedInboundChannels.add(event.channelId)
-          if (remoteChannelStates.get(event.channelId) !== 'disabled')
+          if (!remoteChannelStates.has(event.channelId) ||
+              remoteChannelStates.get(event.channelId) === 'active')
             transports.add(event.chatType)
         }
         const id = this.opaque([
@@ -213,7 +214,8 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
         sourceConnectionId: source.id,
         name: 'Wazzup Label',
         status: source.health.status === 'healthy' &&
-          [...verifiedInboundChannels].some((id) => remoteChannelStates.get(id) !== 'disabled')
+          [...verifiedInboundChannels].some((id) =>
+            !remoteChannelStates.has(id) || remoteChannelStates.get(id) === 'active')
           ? 'active' : 'error',
         transports: [...transports],
         autoCreateDeal: false, lastInboundAt: source.health.lastWebhookAt ?? null,
