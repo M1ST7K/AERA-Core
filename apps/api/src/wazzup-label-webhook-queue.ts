@@ -98,10 +98,16 @@ export class WazzupLabelWebhookQueue {
   async accept(repo: WorkspaceRepository, connectionId: string, body: Record<string, unknown>, at: Date) {
     const key = this.verifiedKey(body, at)
     const id = this.id(repo.workspaceId, connectionId, key)
+    // The provider idempotency key must not silently suppress a DIFFERENT
+    // payload. Store only a keyed digest (no plaintext PII) for exact retries.
+    const digest = createHmac('sha256', this.key).update(JSON.stringify(body)).digest('hex')
     const prior = await repo.getWorkspaceDocument(COLLECTION, id)
     if (prior) {
-      if (prior.doc['connectionId'] !== connectionId)
+      if (prior.doc['connectionId'] !== connectionId ||
+          typeof prior.doc['fingerprint'] !== 'string')
         throw new WazzupLabelQueueError('corrupted')
+      if (prior.doc['fingerprint'] !== digest)
+        throw new WazzupLabelQueueError('invalid')
       return false
     }
     const pending = await repo.listWorkspaceDocuments(COLLECTION)
@@ -110,7 +116,8 @@ export class WazzupLabelWebhookQueue {
     const when = at.toISOString()
     await repo.putWorkspaceDocument({
       workspaceId: repo.workspaceId, collection: COLLECTION, id,
-      doc: { connectionId, ciphertext: this.seal(repo.workspaceId, connectionId, id, body) },
+      doc: { connectionId, fingerprint: digest,
+        ciphertext: this.seal(repo.workspaceId, connectionId, id, body) },
       createdAt: when, updatedAt: when,
     })
     return true
