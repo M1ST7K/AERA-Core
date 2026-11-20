@@ -1,6 +1,7 @@
 import { googleAnalyticsTrafficMap, googleAnalyticsTrafficResource } from '@aera/connector-presets'
 import { CONNECTOR_OAUTH_APPLICATIONS } from '@aera/connector-presets/oauth-applications'
 import { aeraTrackingConnector } from '@aera/connector-aera-tracking'
+import { TBANK_EACQ_KEY, createTBankEacqConnector, parseMerchantConfig } from './tbank-eacq'
 import {
   AMOCRM_CONNECTOR_KEY,
   amoOAuthClientId,
@@ -387,6 +388,9 @@ export function createBuiltinConnectorRegistry(
       options.amoTransport,
       options.oauthClients?.[amoOAuthClientId(connection.config ?? {})],
     ),
+  )
+  registry.register(TBANK_EACQ_KEY, (connection) =>
+    createTBankEacqConnector(parseMerchantConfig(connection.config ?? {})),
   )
   registry.register(GENERIC_WEBHOOK_KEY, (connection) =>
     createGenericWebhookConnector({
