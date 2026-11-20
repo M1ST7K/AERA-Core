@@ -174,14 +174,22 @@ export class FirstOfdFiscalReader {
   constructor(
     private readonly apiKey: string,
     private readonly transport: FirstOfdTransport = productionTransport,
+    /** Server-only, provider-verified origin; never accept this from an API request. */
+    private readonly apiOrigin: string = ORIGIN,
   ) {
     if (!apiKey || apiKey.length > 4_096 || /[\u0000-\u001f\u007f]/.test(apiKey))
+      die('INVALID_INPUT')
+    const parsed = new URL(apiOrigin)
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password ||
+      parsed.pathname !== '/' || parsed.search || parsed.hash ||
+      !/^(?:[a-z0-9-]+\.)*1-ofd\.ru$/i.test(parsed.hostname) ||
+      parsed.port)
       die('INVALID_INPUT')
   }
 
   private async json(path: string, init: RequestInit): Promise<Record<string, unknown>> {
-    const url = new URL(path, ORIGIN)
-    if (url.origin !== ORIGIN) die('INVALID_INPUT')
+    const url = new URL(path, this.apiOrigin)
+    if (url.origin !== new URL(this.apiOrigin).origin) die('INVALID_INPUT')
     let response: Response
     try { response = await this.transport(url.href, init) } catch {
       return die('PROVIDER_UNAVAILABLE')
@@ -250,13 +258,31 @@ export class FirstOfdFiscalReader {
     if (!caps.has('universal-api.transactions')) die('ACCESS_DENIED')
     if (!caps.has('universal-api.nomenclature'))
       die('NOMENCLATURE_NOT_GRANTED')
-    const grants = permissions['kkmTimePermissions']
-    if (permissions['accessToAllKkms'] !== true) {
-      const selectedGrants = record(grants)
-      if (typeof selectedGrants[kkmRegId] !== 'string')
-        die('ACCESS_DENIED')
+    // Scope is bounded not just to an organisation, but also to an authorised
+    // cash-register and time period. Provider intervals may be LOCAL without a
+    // timezone; require a conservative one-day margin to avoid misinterpreting
+    // local wall clock as UTC. A wide grant allows normal historical reads.
+    const grantedInterval = permissions['accessToAllKkms'] === true
+      ? record(permissions['allKkmsPermissions'])['globalInterval']
+      : record(permissions['kkmTimePermissions'])[kkmRegId]
+    if (typeof grantedInterval !== 'string' || grantedInterval.length > 100)
+      die('ACCESS_DENIED')
+    const parts = grantedInterval.split('/')
+    if (parts.length !== 2) die('ACCESS_DENIED')
+    const parseGrant = (part: string): { at: number; hasTimezone: boolean } => {
+      const explicitTimezone = /(?:Z|[+-]\d\d:\d\d)$/i.test(part)
+      const text = explicitTimezone ? part : `${part}Z`
+      const at = Date.parse(text)
+      if (!Number.isFinite(at)) die('ACCESS_DENIED')
+      return { at, hasTimezone: explicitTimezone }
     }
-    const url = new URL(`/api/rent/v2/organisations/${organisationKey}/documents`, ORIGIN)
+    const grantStart = parseGrant(parts[0]!)
+    const grantEnd = parseGrant(parts[1]!)
+    const startMargin = grantStart.hasTimezone ? 0 : 86_400_000
+    const endMargin = grantEnd.hasTimezone ? 0 : 86_400_000
+    if (from < grantStart.at + startMargin || to > grantEnd.at - endMargin)
+      die('ACCESS_DENIED')
+    const url = new URL(`/api/rent/v2/organisations/${organisationKey}/documents`, this.apiOrigin)
     url.searchParams.set('kkmRegId', kkmRegId)
     url.searchParams.set('fromInsDate', new Date(from).toISOString())
     url.searchParams.set('toInsDate', new Date(to).toISOString())
