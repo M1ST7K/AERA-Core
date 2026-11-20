@@ -101,7 +101,7 @@ function setup() {
   app.onError((error, c) => error instanceof HttpError
     ? c.json({ error: { code: error.code } }, error.status)
     : c.json({ error: { code: 'INTERNAL' } }, 500))
-  registerWazzupLabelRoutes(app, {
+  const labelRoutes = registerWazzupLabelRoutes(app, {
     auth, runtime, config: cfg,
     stateSecret: 'server-only-signed-state-secret-long-enough-xyz',
     credentialsKeyBase64: Buffer.alloc(32, 11).toString('base64'),
@@ -120,7 +120,8 @@ function setup() {
       body: JSON.stringify({ code, state, nonce }),
     })
   }
-  return { start, complete, app, contacts, exchange, subscribe, unsubscribe, docs, vault, connections, actor }
+  return { start, complete, app, contacts, exchange, subscribe, unsubscribe, docs, vault, connections, actor,
+    processPending: labelRoutes.processPending }
 }
 
 describe('Wazzup Label HTTP owner OAuth through actual workspace repository contract', () => {
@@ -250,6 +251,8 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     })
     expect((await authenticated()).status).toBe(200)
     expect((await authenticated()).status).toBe(200)
+    expect([...t.connections.values()][0].health.status).toBe('degraded')
+    await t.processPending(WORKSPACE, connectionId)
     expect([...t.connections.values()][0].health.status).toBe('healthy')
     const docsAsText = JSON.stringify([...t.docs.values()])
     expect(docsAsText).not.toContain('PRIVATE WHATSAPP TEXT')
@@ -302,6 +305,7 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
       })
       expect((await deliver()).status).toBe(200)
       expect((await deliver()).status).toBe(200)
+      await t.processPending(WORKSPACE, connectionId)
       expect([...t.connections.values()][0].health.status).toBe('healthy')
       const encrypted = JSON.stringify([...t.docs.values()])
       expect(encrypted).not.toContain('SENSITIVE-MULTICHANNEL-MESSAGE')
@@ -330,7 +334,9 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
         body: JSON.stringify({
           event, data: [data],
           meta: {
-            idempotency_key: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
+            idempotency_key: event === 'channel.status_update'
+              ? 'a64d1d62-f058-4ae9-8415-218ccf3f78a0'
+              : '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
             timestamp: Math.floor(NOW.getTime() / 1000),
           },
         }),
@@ -351,6 +357,7 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     expect((await send('channel.status_update', channel)).status).toBe(200)
     expect((await send('channel.status_update', channel)).status).toBe(200)
     expect((await send('message.status_update', { ...message, status: 'untrusted' })).status).toBe(400)
+    await t.processPending(WORKSPACE, connectionId)
     expect([...t.connections.values()][0].health.status).toBe('degraded')
     expect(JSON.stringify([...t.docs.values()])).not.toContain(message.message_id)
     expect(JSON.stringify([...t.docs.values()])).not.toContain(channel.channel_id)
@@ -386,10 +393,12 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
       channel_id: channelId, direction: 'inbound', timestamp: NOW.getTime(),
       text: 'PRIVATE TEXT', recipient: { chat_type: 'whatsapp', chat_id: '79990001122' },
     }, '9ef07b18-e95f-4ba1-9981-63d95d8ed468')).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
     expect([...t.connections.values()][0].health.status).toBe('healthy')
     expect((await send('channel.status_update', {
       channel_id: channelId, status: 'disabled', reason: 'unauthorized',
     }, 'a64d1d62-f058-4ae9-8415-218ccf3f78a0')).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
     expect([...t.connections.values()][0].health.status).toBe('degraded')
     expect((await (await t.app.request(
       '/v1/workspaces/' + WORKSPACE + '/sources/wazzup-label/status',
@@ -398,6 +407,7 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     expect((await send('channel.status_update', {
       channel_id: channelId, status: 'active', reason: null,
     }, 'b8c35a32-7440-429f-b54b-0308d44bbb03')).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
     expect([...t.connections.values()][0].health.status).toBe('healthy')
   })
 

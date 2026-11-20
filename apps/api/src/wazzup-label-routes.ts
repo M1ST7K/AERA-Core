@@ -30,6 +30,7 @@ import { WazzupLabelContactSnapshot } from './wazzup-label-contact-snapshot'
 import { subscribeWazzupLabelWebhooks, deleteWazzupLabelWebhooks } from './wazzup-label-webhooks'
 import { parseWazzupLabelMessageAdd, WazzupLabelMessageStore } from './wazzup-label-messages'
 import { parseWazzupLabelChannel, parseWazzupLabelDelivery, WazzupLabelEventStore } from './wazzup-label-event-state'
+import { WazzupLabelWebhookQueue, WazzupLabelQueueError } from './wazzup-label-webhook-queue'
 
 const PROVIDER_KEY = 'wazzup_label'
 const CAPABILITIES = defineCapabilities({ webhooks: true })
@@ -50,6 +51,8 @@ export type WazzupLabelRoutesDeps = {
   contacts?: (accessToken: string) => Promise<readonly WazzupContact[]>
   subscribe?: typeof subscribeWazzupLabelWebhooks
   unsubscribe?: typeof deleteWazzupLabelWebhooks
+  /** Wake the durable webhook queue after HTTP receipt, never do heavy work inline. */
+  onWebhookQueued?: (workspaceId: string, connectionId: string) => void
 }
 
 /**
@@ -73,6 +76,7 @@ export function registerWazzupLabelRoutes(
   const snapshot = new WazzupLabelContactSnapshot(deps.credentialsKeyBase64)
   const messages = new WazzupLabelMessageStore(deps.credentialsKeyBase64)
   const eventState = new WazzupLabelEventStore(deps.credentialsKeyBase64)
+  const queue = new WazzupLabelWebhookQueue(deps.credentialsKeyBase64)
   const subscribe = deps.subscribe ?? subscribeWazzupLabelWebhooks
   const unsubscribe = deps.unsubscribe ?? deleteWazzupLabelWebhooks
   const exchange = deps.exchange ?? exchangeWazzupLabelTokens
@@ -304,6 +308,60 @@ export function registerWazzupLabelRoutes(
     }
   })
 
+
+  /**
+   * Called by the background runner: each event is replayed until its durable
+   * business effects commit. Per-connection DB lock serializes with disconnect,
+   * and individual stores make replay idempotent.
+   */
+  const processPending = async (workspaceId: string, connectionId: string): Promise<number> => {
+    const repo = await deps.runtime.store.forWorkspace(workspaceId)
+    return repo.withCredentialLock('wazzup-label-connection', async () => {
+      const initial = await repo.getConnection(connectionId)
+      if (!initial || initial.providerKey !== PROVIDER_KEY ||
+          initial.health.status === 'disconnected') {
+        await queue.clear(repo, connectionId)
+        return 0
+      }
+      return queue.drain(repo, connectionId, async ({ body, receivedAt }) => {
+        const at = new Date(receivedAt)
+        const event = body['event']
+        if (event === 'message.status_update') {
+          await eventState.delivery(repo, connectionId, parseWazzupLabelDelivery(body, at), at)
+          return
+        }
+        if (event === 'channel.status_update') {
+          await eventState.channels(repo, connectionId, parseWazzupLabelChannel(body, at), at)
+        } else if (event === 'message.add') {
+          await messages.append(repo, connectionId, parseWazzupLabelMessageAdd(body, at), at)
+        } else {
+          throw new WazzupLabelQueueError('corrupted')
+        }
+        // Recompute from authenticated archived inbound + last signed channel
+        // status; a disabled channel cannot remain falsely healthy after an
+        // unrelated inbound. A channel's mere existence is never proof.
+        const received = await messages.listAll(repo, connectionId)
+        const provenIds = new Set(received.filter((item) =>
+          item.direction === 'inbound').map((item) => item.channelId))
+        const states = await eventState.channelStatuses(repo, connectionId)
+        const active = [...provenIds].some((id) => states.get(id) !== 'disabled')
+        const fresh = await repo.getConnection(connectionId)
+        if (!fresh || fresh.health.status === 'disconnected')
+          throw new WazzupLabelQueueError('corrupted')
+        const desired = active ? 'healthy' : 'degraded'
+        if (fresh.health.status !== desired) {
+          await repo.saveConnection({
+            ...fresh,
+            health: {
+              ...fresh.health, status: desired,
+              ...(active ? { lastWebhookAt: at.toISOString(), errorCount: 0 } : {}),
+            },
+          })
+        }
+      })
+    })
+  }
+
   // Wazzup sends provider events to this exact public callback with a 256-bit
   // per-connection Bearer secret we registered in the official /v2/webhooks.
   // Never accept a browser session or an account ID in place of that secret.
@@ -351,62 +409,20 @@ export function registerWazzupLabelRoutes(
       } catch {
         throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
       }
-      const event = body['event']
-      // The provider may deliver status/dump events along with inbound messages.
-      // They are acknowledged but NEVER count as proof of a working WhatsApp channel.
-      if (event === 'messages_dump.status_update')
-        return c.json({ ok: true })
-      if (event === 'message.status_update') {
-        let updates: ReturnType<typeof parseWazzupLabelDelivery>
-        try { updates = parseWazzupLabelDelivery(body, now()) }
-        catch { throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody') }
-        // Persist failures must return 5xx to request provider retry, never 200/400.
-        await eventState.delivery(repo, connectionId, updates, now())
-        return c.json({ ok: true })
-      }
-      if (event === 'channel.status_update') {
-        let updates: ReturnType<typeof parseWazzupLabelChannel>
-        try { updates = parseWazzupLabelChannel(body, now()) }
-        catch { throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody') }
-        await eventState.channels(repo, connectionId, updates, now())
-        // A previously verified inbound cannot prove current availability after
-        // Wazzup reports channel disabled. Keep other proven channels intact.
-        const received = await messages.listAll(repo, connectionId)
-        const provenIds = new Set(received.filter((item) =>
-          item.direction === 'inbound').map((item) => item.channelId))
-        if (provenIds.size > 0) {
-          const channelStates = await eventState.channelStatuses(repo, connectionId)
-          const available = [...provenIds].some((id) => channelStates.get(id) !== 'disabled')
-          const targetStatus = available ? 'healthy' : 'degraded'
-          if (connection.health.status !== targetStatus)
-            await repo.saveConnection({
-              ...connection, health: { ...connection.health, status: targetStatus },
-            })
-        }
-        return c.json({ ok: true })
-      }
-      if (event !== 'message.add')
-        throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
-      let verified: ReturnType<typeof parseWazzupLabelMessageAdd>
+      // Acknowledge only after a durable encrypted receipt. Heavy provider
+      // processing is performed by the independent crash-recoverable runner.
+      if (body['event'] === 'messages_dump.status_update') return c.json({ ok: true })
       try {
-        verified = parseWazzupLabelMessageAdd(body, now())
-      } catch {
-        throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
+        await queue.accept(repo, connectionId, body, now())
+      } catch (error) {
+        if (error instanceof WazzupLabelQueueError && error.reason === 'invalid')
+          throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
+        // Saturation and database failures must trigger provider retry, not false 200.
+        throw new HttpError(503, 'WEBHOOK_RETRY', 'errors.unavailable')
       }
-      const stored = await messages.append(repo, connectionId, verified, now())
-      // Authenticated, deduplicated inbound for any supported Wazzup channel
-      // proves delivery of at least one channel, not all channels on the account.
-      if (stored.imported > 0 && verified.some((m) => m.direction === 'inbound')) {
-        await repo.saveConnection({
-          ...connection,
-          health: {
-            ...connection.health,
-            status: 'healthy',
-            lastWebhookAt: now().toISOString(),
-            errorCount: 0,
-          },
-        })
-      }
+      // A notification failure must not turn an already committed webhook into a
+      // false-negative HTTP response; periodic recovery will replay it.
+      try { deps.onWebhookQueued?.(workspaceId, connectionId) } catch { /* durable */ }
       return c.json({ ok: true })
     })
   })
@@ -438,6 +454,7 @@ export function registerWazzupLabelRoutes(
       await snapshot.clear(repo)
       await messages.clear(repo, target.id)
       await eventState.clear(repo, target.id)
+      await queue.clear(repo, target.id)
       await repo.appendAudit({
         id: randomUUID(),
         actorId: userId,
@@ -450,4 +467,6 @@ export function registerWazzupLabelRoutes(
       return c.json({ workspaceId, connected: false })
     })
   })
+  return { queue, processPending }
+
 }
