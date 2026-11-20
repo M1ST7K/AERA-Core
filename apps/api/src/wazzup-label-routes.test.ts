@@ -450,6 +450,39 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     expect(JSON.parse(t.vault.get(connectionId).credentials.webhookSubscriptions)).toHaveLength(4)
   })
 
+
+  it('preserves a refresh token rotated during external webhook reconciliation', async () => {
+    const t = setup()
+    const began = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(began.authorizeUrl).searchParams.get('state')!
+    const result = await t.complete('code', state, began.nonce)
+    const { connectionId } = await result.json() as { connectionId: string }
+    t.reconcile.mockImplementationOnce(async () => {
+      const old = t.vault.get(connectionId)
+      t.vault.set(connectionId, {
+        ...old, credentials: {
+          ...old.credentials, accessToken: 'new-access-from-messaging',
+          refreshToken: 'new-refresh-from-messaging', expiresAt: '2026-11-13T19:00:00.000Z',
+        },
+      })
+      return [
+        { event: 'message.add' as const, id: 'd6c04-7623-43ae-a024-7b36c4004c13' },
+        { event: 'message.status_update' as const, id: 'b0a26-10d9-4d47-8cda-892c9b471a05' },
+        { event: 'channel.status_update' as const, id: 'adf41f8b-33e4-4ef4-bb92-d2e7b0601255' },
+        { event: 'messages_dump.status_update' as const, id: 'dbf4-07bd-4c24-942b-27d5c820c879' },
+      ]
+    })
+    const reply = await t.app.request(
+      '/v1/workspaces/' + WORKSPACE + '/sources/wazzup-label/webhooks/reconcile',
+      { method: 'POST', headers: { authorization: 'Bearer owner-token' } },
+    )
+    expect(reply.status).toBe(200)
+    const saved = t.vault.get(connectionId).credentials
+    expect(saved.accessToken).toBe('new-access-from-messaging')
+    expect(saved.refreshToken).toBe('new-refresh-from-messaging')
+    expect(JSON.parse(saved.webhookSubscriptions)).toHaveLength(4)
+  })
+
   it('owner can retrieve encrypted contacts and locally revoke all access', async () => {
     const t = setup()
     const start = await (await t.start()).json() as any
