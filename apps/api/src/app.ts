@@ -104,6 +104,8 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerFirstOfdFiscalRoutes } from './first-ofd-fiscal-routes'
+import type { DrizzleFiscalEvidenceStore } from '@aera/db'
 import { registerDirectAgencyRoutes } from './yandex-direct-agency'
 import { registerSignalSuppressionRoutes } from './signal-suppression'
 import { registerAuditLogRoutes } from './audit-log'
@@ -273,6 +275,8 @@ function selfTestOrders(at: Date) {
 
 export type ApiOptions = {
   runtime: IntegrationRuntime
+  /** Default-OFF: owner-only manual fiscal read; NEVER a payment source. */
+  firstOfdFiscal?: { store: DrizzleFiscalEvidenceStore; apiOrigin: string }
   auth: AuthService
   /** When enabled, every bearer request must prove its original website device, not just the session's metadata. */
   quickAccessRequestProof?: (authorization: string | undefined, deviceProof: string | undefined, path: string, method: string) => Promise<void>
@@ -1302,6 +1306,11 @@ export function createApp(options: ApiOptions) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
   })
+  if (options.firstOfdFiscal)
+    registerFirstOfdFiscalRoutes(app, {
+      ...options.firstOfdFiscal,
+      access, now,
+    })
   registerRevenueSourceRoutes(app, { access, now })
   registerSignalSuppressionRoutes(app, { access, now })
   registerAuditLogRoutes(app, { access })

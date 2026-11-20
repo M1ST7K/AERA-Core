@@ -30,6 +30,7 @@ import {
   DrizzleExternalWriteApprovalStore,
   DrizzleMoyskladReadStore,
   DrizzleAskMoyskladNativeStore,
+  DrizzleFiscalEvidenceStore,
   DrizzleAskSourceNativeStore,
   MoyskladReadCipher,
   DrizzleCommerceBookStore,
@@ -908,6 +909,17 @@ export async function bootstrapProductionApi(
     process.env['AERA_ASK_REST_NATIVE_ENABLED'] === 'true'
       ? new DrizzleAskSourceNativeStore(pg.db)
       : undefined
+  // Default OFF. The vendor publishes a placeholder API hostname. Only an
+  // operator-approved 1-ofd.ru origin may receive an owner's one-shot API key.
+  const fiscalOrigin = process.env['AERA_FIRST_OFD_API_ORIGIN']?.trim()
+  const fiscalEnabled = process.env['AERA_FIRST_OFD_READ_ENABLED'] === 'true'
+  if (fiscalEnabled && (!fiscalOrigin ||
+    !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.1-ofd\.ru$/i.test(fiscalOrigin))) {
+    throw new Error('First OFD read requires a trusted, verified 1-ofd.ru API origin')
+  }
+  const firstOfdFiscal = fiscalEnabled && fiscalOrigin
+    ? { store: new DrizzleFiscalEvidenceStore(pg.db), apiOrigin: fiscalOrigin }
+    : undefined
   const app = createApp({
     metricCrm: crm,
     runtime,
@@ -918,6 +930,7 @@ export async function bootstrapProductionApi(
     quickAccessRequestProof: (authorization, deviceProof, path, method) =>
       quick.requireRequestProof(auth, authorization, deviceProof, path, method),
     ...(moyskladArchive ? { moyskladArchive } : {}),
+    ...(firstOfdFiscal ? { firstOfdFiscal } : {}),
     ...(askMoyskladNative ? { askMoyskladNative } : {}),
     // Core #348 reviewed CRM writes: off until security and legal review (runtime.env flag).
     ...(process.env['AERA_CRM_WRITES_ENABLED'] === 'true'
