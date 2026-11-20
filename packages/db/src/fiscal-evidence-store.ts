@@ -105,13 +105,59 @@ export class DrizzleFiscalEvidenceStore {
       items: row.items,
       importedAt: input.importedAt,
     }))
-    // Exact fiscal identity is immutable. A later read cannot silently overwrite
-    // the original amount or basket if the provider changed its payload.
-    const inserted = await this.db.insert(fiscalEvidenceReceipts)
-      .values(values)
-      .onConflictDoNothing()
-      .returning({ providerId: fiscalEvidenceReceipts.providerId })
-    return { sourceKey, stored: inserted.length }
+    // The fiscal identity, sum and basket are immutable; the FNS acceptance
+    // status is NOT. A later OFD read can confirm or reject an earlier document.
+    // Lock the existing row after insert conflict so concurrent owner reads
+    // cannot race the status update. A changed amount with the same fiscal ID
+    // is an integrity conflict, never an update to a "new payment".
+    return this.db.transaction(async (tx) => {
+      const inserted = await tx.insert(fiscalEvidenceReceipts)
+        .values(values)
+        .onConflictDoNothing()
+        .returning({ providerId: fiscalEvidenceReceipts.providerId })
+      const insertedIds = new Set(inserted.map((row) => row.providerId))
+      const sameItems = (
+        a: FiscalEvidenceItemRow[] | null,
+        b: FiscalEvidenceItemRow[] | null,
+      ) => JSON.stringify(a?.map((i) => [
+        i.position, i.name, i.quantity, i.priceMinor, i.amountMinor, i.vatRateCode,
+      ]) ?? null) === JSON.stringify(b?.map((i) => [
+        i.position, i.name, i.quantity, i.priceMinor, i.amountMinor, i.vatRateCode,
+      ]) ?? null)
+      for (const row of input.receipts) {
+        if (insertedIds.has(row.providerId)) continue
+        const scope = and(
+          eq(fiscalEvidenceReceipts.workspaceId, input.workspaceId),
+          eq(fiscalEvidenceReceipts.sourceKey, sourceKey),
+          eq(fiscalEvidenceReceipts.providerId, row.providerId),
+        )
+        const [previous] = await tx.select().from(fiscalEvidenceReceipts)
+          .where(scope).for('update').limit(1)
+        if (!previous ||
+          previous.kkmRegId !== row.kkmRegId ||
+          previous.fiscalDriveNumber !== row.fiscalDriveNumber ||
+          previous.fiscalDocumentNumber !== row.fiscalDocumentNumber ||
+          previous.fiscalSign !== row.fiscalSign ||
+          previous.operation !== row.operation ||
+          previous.totalMinor !== row.totalMinor ||
+          previous.cashRegisterLocalTime !== row.cashRegisterLocalTime ||
+          Date.parse(previous.ofdReceivedAtUtc) !== Date.parse(row.ofdReceivedAtUtc) ||
+          previous.itemsCoverage !== row.itemsCoverage ||
+          !sameItems(previous.items, row.items))
+          throw new Error('FISCAL_IDENTITY_CONFLICT')
+        if (previous.fnsFlcStatus !== row.fnsFlcStatus ||
+          previous.fiscalValidity !== row.fiscalValidity) {
+          await tx.update(fiscalEvidenceReceipts)
+            .set({
+              fnsFlcStatus: row.fnsFlcStatus,
+              fiscalValidity: row.fiscalValidity,
+              importedAt: input.importedAt,
+            })
+            .where(scope)
+        }
+      }
+      return { sourceKey, stored: inserted.length }
+    })
   }
 
   async list(input: {
