@@ -483,6 +483,41 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     expect(JSON.parse(saved.webhookSubscriptions)).toHaveLength(4)
   })
 
+
+  it('does not mark a QR/wait-for-password channel healthy after a verified inbound', async () => {
+    const t = setup()
+    const initial = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(initial.authorizeUrl).searchParams.get('state')!
+    const response = await t.complete('code', state, initial.nonce)
+    const { connectionId } = await response.json() as { connectionId: string }
+    const secret = t.vault.get(connectionId).credentials.webhookSecret
+    const url = '/v1/webhooks/wazzup-label/' + WORKSPACE + '/' + connectionId
+    const send = (body: object) => t.app.request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + secret },
+      body: JSON.stringify(body),
+    })
+    const channelId = '5f3f029a-8e76-4203-9434-fd490f8db848'
+    expect((await send({
+      event: 'message.add', data: [{
+        message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+        channel_id: channelId, direction: 'inbound', timestamp: NOW.getTime(),
+        text: 'HELLO', recipient: { chat_type: 'whatsapp', chat_id: '79990001122' },
+      }],
+      meta: { idempotency_key: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
+        timestamp: Math.floor(NOW.getTime() / 1000) },
+    })).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
+    expect([...t.connections.values()][0].health.status).toBe('healthy')
+    expect((await send({
+      event: 'channel.status_update', data: [{ channel_id: channelId, status: 'init', reason: 'qr' }],
+      meta: { idempotency_key: 'c69dff6c-e8c4-45f0-8f1b-55b965980c67',
+        timestamp: Math.floor(NOW.getTime() / 1000) },
+    })).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
+    expect([...t.connections.values()][0].health.status).toBe('degraded')
+  })
+
   it('owner can retrieve encrypted contacts and locally revoke all access', async () => {
     const t = setup()
     const start = await (await t.start()).json() as any
