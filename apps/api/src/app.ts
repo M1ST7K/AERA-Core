@@ -104,6 +104,7 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerTBankEacqRoutes } from './tbank-eacq-source'
 import { registerDirectAgencyRoutes } from './yandex-direct-agency'
 import { registerSignalSuppressionRoutes } from './signal-suppression'
 import { registerAuditLogRoutes } from './audit-log'
@@ -1302,6 +1303,9 @@ export function createApp(options: ApiOptions) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
   })
+  // The EACQ merchant password may authorize writes at the bank; disabled unless
+  // explicitly enabled after a credential-safety and owner consent review.
+  registerTBankEacqRoutes(app, { runtime: options.runtime, now, access })
   registerRevenueSourceRoutes(app, { access, now })
   registerSignalSuppressionRoutes(app, { access, now })
   registerAuditLogRoutes(app, { access })
@@ -1438,6 +1442,9 @@ export function createApp(options: ApiOptions) {
         body,
         receivedAt: now().toISOString(),
       })
+      // T-Bank merchant notifications require plain text "OK" for successful
+      // processing. A JSON response causes endless retries at the bank.
+      if (connection.providerKey === 'tbank-eacq') return c.text('OK', 200)
       return c.json({ accepted: stats.normalized, duplicates: stats.duplicates })
     } catch (err) {
       if (err instanceof ConnectorError && err.code === 'WEBHOOK_SIGNATURE_INVALID') {
