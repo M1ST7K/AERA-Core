@@ -9,7 +9,7 @@ import {
  * Wazzup may have other integrations on the same customer account:
  * never patch/delete an ID not already bound to this AERA connection.
  */
-const URL = new URL('/v2/webhooks', new URL(WAZZUP_LABEL_TOKEN).origin).toString()
+const WEBHOOK_URL = new URL('/v2/webhooks', new URL(WAZZUP_LABEL_TOKEN).origin).toString()
 const EVENTS = ['message.add', 'message.status_update', 'channel.status_update', 'messages_dump.status_update'] as const
 type Event = (typeof EVENTS)[number]
 const ID = /^[a-f0-9-]{8,64}$/i
@@ -86,7 +86,7 @@ function validateInput(token: string, callback: string, authorization: string,
 }
 async function request(fetcher: typeof fetch, token: string, method: 'GET' | 'PATCH' | 'POST',
   body?: unknown) {
-  const response = await fetcher(URL, {
+  const response = await fetcher(WEBHOOK_URL, {
     method,
     headers: {
       authorization: 'Bearer ' + token, accept: 'application/json',
