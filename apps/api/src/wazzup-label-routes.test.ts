@@ -77,6 +77,10 @@ function setup() {
     vault: {
       seal: (_ref: unknown, credentials: any) => ({ encrypted: 'fixture-envelope', credentials }),
       get: async (_repo: unknown, ref: { connectionId: string }) => vault.get(ref.connectionId)?.credentials,
+      put: async (_repo: unknown, ref: { connectionId: string }, credentials: any) => {
+        const existing = vault.get(ref.connectionId)
+        vault.set(ref.connectionId, { ...existing, credentials })
+      },
     },
   } as unknown as IntegrationRuntime
   const auth = {
@@ -97,6 +101,13 @@ function setup() {
     { event: 'messages_dump.status_update' as const, id: 'dbf4-07bd-4c24-942b-27d5c820c879' },
   ])
   const unsubscribe = vi.fn(async () => true)
+  const reconcile = vi.fn(async (_accessToken: string, _callbackUrl: string,
+    _callbackAuthorization: string, _saved: readonly { event: string; id: string }[]) => [
+    { event: 'message.add' as const, id: 'd6c04-7623-43ae-a024-7b36c4004c13' },
+    { event: 'message.status_update' as const, id: 'b0a26-10d9-4d47-8cda-892c9b471a05' },
+    { event: 'channel.status_update' as const, id: 'adf41f8b-33e4-4ef4-bb92-d2e7b0601255' },
+    { event: 'messages_dump.status_update' as const, id: 'dbf4-07bd-4c24-942b-27d5c820c879' },
+  ])
   const app = new Hono<Env>().basePath('/v1')
   app.onError((error, c) => error instanceof HttpError
     ? c.json({ error: { code: error.code } }, error.status)
@@ -105,7 +116,7 @@ function setup() {
     auth, runtime, config: cfg,
     stateSecret: 'server-only-signed-state-secret-long-enough-xyz',
     credentialsKeyBase64: Buffer.alloc(32, 11).toString('base64'),
-    now: () => NOW, exchange, contacts, subscribe, unsubscribe,
+    now: () => NOW, exchange, contacts, subscribe, unsubscribe, reconcile,
   })
   async function start(authorization = 'Bearer owner-token', workspaceId = WORKSPACE) {
     const response = await app.request(`/v1/workspaces/${workspaceId}/sources/wazzup-label/start`, {
@@ -120,7 +131,8 @@ function setup() {
       body: JSON.stringify({ code, state, nonce }),
     })
   }
-  return { start, complete, app, contacts, exchange, subscribe, unsubscribe, docs, vault, connections, actor,
+  return { start, complete, app, contacts, exchange, subscribe, unsubscribe, reconcile,
+    docs, vault, connections, actor,
     processPending: labelRoutes.processPending }
 }
 
@@ -409,6 +421,33 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     }, 'b8c35a32-7440-429f-b54b-0308d44bbb03')).status).toBe(200)
     await t.processPending(WORKSPACE, connectionId)
     expect([...t.connections.values()][0].health.status).toBe('healthy')
+  })
+
+
+  it('reconciles only a live owner-bound connection without exposing secrets', async () => {
+    const t = setup()
+    const initial = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const signed = new URL(initial.authorizeUrl).searchParams.get('state')!
+    const linked = await t.complete('code', signed, initial.nonce)
+    const { connectionId } = await linked.json() as { connectionId: string }
+    const route = '/v1/workspaces/' + WORKSPACE + '/sources/wazzup-label/webhooks/reconcile'
+    expect((await t.app.request(route, { method: 'POST',
+      headers: { authorization: 'Bearer intruder-token' } })).status).toBe(404)
+    expect(t.reconcile).not.toHaveBeenCalled()
+    const response = await t.app.request(route, { method: 'POST',
+      headers: { authorization: 'Bearer owner-token' } })
+    expect(response.status).toBe(200)
+    const dto = await response.json() as any
+    expect(dto.reconciled).toBe(true)
+    expect(dto.events).toHaveLength(4)
+    expect(JSON.stringify(dto)).not.toContain('Bearer')
+    expect(t.reconcile).toHaveBeenCalledOnce()
+    const args = t.reconcile.mock.calls[0]!
+    expect(args[0]).toBe(token)
+    expect(args[1]).toBe('https://api.aera-platform.ru/v1/webhooks/wazzup-label/' +
+      WORKSPACE + '/' + connectionId)
+    expect(args[2]).toBe('Bearer ' + t.vault.get(connectionId).credentials.webhookSecret)
+    expect(JSON.parse(t.vault.get(connectionId).credentials.webhookSubscriptions)).toHaveLength(4)
   })
 
   it('owner can retrieve encrypted contacts and locally revoke all access', async () => {
