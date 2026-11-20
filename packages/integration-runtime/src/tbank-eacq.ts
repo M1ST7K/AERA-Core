@@ -130,11 +130,26 @@ export function createTBankEacqConnector(
     if (response.status === 429) return fail('RATE_LIMITED')
     if (response.status === 401 || response.status === 403) return fail('AUTH_INVALID')
     if (!response.ok) return fail('PROVIDER_UNAVAILABLE')
-    // Prevent unbounded allocations by hostile upstreams.
+    // Content-Length can be missing or false (chunked response): limit the
+    // actual stream BEFORE buffering JSON from the bank.
     if (Number(response.headers.get('content-length') ?? '0') > MAX_BODY_BYTES)
       return fail('PROVIDER_UNAVAILABLE')
-    const txt = await response.text().catch(() => '')
-    if (Buffer.byteLength(txt) > MAX_BODY_BYTES) return fail('PROVIDER_UNAVAILABLE')
+    const stream = response.body?.getReader()
+    if (!stream) return fail('PROVIDER_SCHEMA_CHANGED')
+    const chunks: Buffer[] = []
+    let bytes = 0
+    for (;;) {
+      const { done, value } = await stream.read().catch(() =>
+        fail('PROVIDER_UNAVAILABLE'))
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > MAX_BODY_BYTES) {
+        await stream.cancel().catch(() => undefined)
+        return fail('PROVIDER_UNAVAILABLE')
+      }
+      chunks.push(Buffer.from(value))
+    }
+    const txt = Buffer.concat(chunks).toString('utf8')
     let body: Record<string, unknown>
     try { body = obj(JSON.parse(txt)) } catch { return fail('PROVIDER_SCHEMA_CHANGED') }
     if (body['Success'] !== true || String(body['ErrorCode'] ?? '') !== '0')
