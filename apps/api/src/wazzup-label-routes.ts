@@ -349,7 +349,10 @@ export function registerWazzupLabelRoutes(
         const provenIds = new Set(received.filter((item) =>
           item.direction === 'inbound').map((item) => item.channelId))
         const states = await eventState.channelStatuses(repo, connectionId)
-        const active = [...provenIds].some((id) => states.get(id) !== 'disabled')
+        const active = [...provenIds].some((id) => {
+          const state = states.get(id)
+          return state === undefined || state === 'active'
+        })
         const fresh = await repo.getConnection(connectionId)
         if (!fresh || fresh.health.status === 'disconnected')
           throw new WazzupLabelQueueError('corrupted')
