@@ -39,7 +39,7 @@ describe('fiscal evidence persistence is not a canonical payment ledger', () => 
         { id: 'fiscal_a', name: 'A', baseCurrency: 'RUB', timezone: 'UTC', locale: 'ru-RU' },
         { id: 'fiscal_b', name: 'B', baseCurrency: 'RUB', timezone: 'UTC', locale: 'ru-RU' },
       ])
-      const store = new DrizzleFiscalEvidenceStore(db)
+      const store = new DrizzleFiscalEvidenceStore(db as never)
       const first = await store.upsertBatch(input('fiscal_a'))
       expect(first.stored).toBe(2)
       const duplicate = await store.upsertBatch(input('fiscal_a'))
@@ -74,7 +74,7 @@ describe('fiscal evidence persistence is not a canonical payment ledger', () => 
         id: 'fiscal_safe', name: 'Safe', baseCurrency: 'RUB',
         timezone: 'UTC', locale: 'ru-RU',
       })
-      const store = new DrizzleFiscalEvidenceStore(db)
+      const store = new DrizzleFiscalEvidenceStore(db as never)
       await expect(store.upsertBatch(input('fiscal_safe', [
         { ...incoming(1), linkedPaymentId: 'bank_payment' as never },
       ]))).rejects.toThrow('INVALID_FISCAL_RECEIPT')
