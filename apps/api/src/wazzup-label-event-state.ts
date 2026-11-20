@@ -152,12 +152,23 @@ export class WazzupLabelEventStore {
     for (const value of values) {
       const id = this.id(collection, repo.workspaceId, connectionId, identity(value))
       const old = await repo.getWorkspaceDocument(collection, id)
+      let persisted: T = value
       if (old) {
         const parsed = this.open(collection, repo.workspaceId, connectionId, id, old.doc['ciphertext'])
         const previousTimestamp = parsed['timestamp']
         // Retries and out-of-order events cannot downgrade delivered/read.
         if (typeof previousTimestamp !== 'number' || previousTimestamp > value.timestamp)
           continue
+        if (collection === DELIVERY && typeof parsed['requestId'] === 'string') {
+          const incoming = value as DeliveryUpdate
+          if (incoming.requestId === null) {
+            // Later message-only status must not erase an earlier signed
+            // requestId/messageId bridge used for safe delivery correlation.
+            persisted = { ...value, requestId: parsed['requestId'] } as T
+          } else if (incoming.requestId !== parsed['requestId']) {
+            return fail()
+          }
+        }
         if (previousTimestamp === value.timestamp) {
           if (collection === CHANNEL && parsed['webhookId'] === value.webhookId) continue
           if (collection === DELIVERY) {
@@ -175,7 +186,7 @@ export class WazzupLabelEventStore {
       }
       await repo.putWorkspaceDocument({
         workspaceId: repo.workspaceId, collection, id,
-        doc: { connectionId, ciphertext: this.seal(collection, repo.workspaceId, connectionId, id, value) },
+        doc: { connectionId, ciphertext: this.seal(collection, repo.workspaceId, connectionId, id, persisted) },
         createdAt: old?.createdAt ?? at.toISOString(), updatedAt: at.toISOString(),
       })
     }
