@@ -4,7 +4,8 @@ import { toMinorUnits } from '@aera/connector-sdk'
 const ORIGIN = 'https://universal-api.1-ofd.ru'
 const ORGANISATION = /^\d{10,12}(?:\.\d{9})?$/
 const KKM = /^\d{1,32}$/
-const UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/
+// Provider samples include ISO UTC timestamps WITHOUT fractional seconds.
+const UTC = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/
 const LOCAL = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?$/
 const DOCUMENT_LIMIT = 2_000
 const RESPONSE_BYTES = 5 * 1024 * 1024
@@ -77,9 +78,14 @@ const rub = (v: unknown): number => {
   const minor = toMinorUnits(v, 'major', 'RUB')
   return minor !== undefined && minor >= 0 ? minor : die('SCHEMA_CHANGED')
 }
-const utc = (v: unknown): string =>
-  typeof v === 'string' && UTC.test(v) && Number.isFinite(Date.parse(v))
-    ? new Date(v).toISOString() : die('SCHEMA_CHANGED')
+const utc = (v: unknown): string => {
+  if (typeof v !== 'string' || !UTC.test(v) || !Number.isFinite(Date.parse(v)))
+    return die('SCHEMA_CHANGED')
+  const normalized = new Date(v).toISOString()
+  // Date.parse may normalize invalid calendar dates, never silently accept them.
+  if (normalized.slice(0, 10) !== v.slice(0, 10)) return die('SCHEMA_CHANGED')
+  return normalized
+}
 const local = (v: unknown): string =>
   typeof v === 'string' && LOCAL.test(v) ? v : die('SCHEMA_CHANGED')
 
