@@ -29,6 +29,7 @@ import {
 import { WazzupLabelContactSnapshot } from './wazzup-label-contact-snapshot'
 import { subscribeWazzupLabelWebhooks, deleteWazzupLabelWebhooks } from './wazzup-label-webhooks'
 import { parseWazzupLabelMessageAdd, WazzupLabelMessageStore } from './wazzup-label-messages'
+import { parseWazzupLabelChannel, parseWazzupLabelDelivery, WazzupLabelEventStore } from './wazzup-label-event-state'
 
 const PROVIDER_KEY = 'wazzup_label'
 const CAPABILITIES = defineCapabilities({ webhooks: true })
@@ -71,6 +72,7 @@ export function registerWazzupLabelRoutes(
   const limiter = new RateLimiter(now, 10, 60_000)
   const snapshot = new WazzupLabelContactSnapshot(deps.credentialsKeyBase64)
   const messages = new WazzupLabelMessageStore(deps.credentialsKeyBase64)
+  const eventState = new WazzupLabelEventStore(deps.credentialsKeyBase64)
   const subscribe = deps.subscribe ?? subscribeWazzupLabelWebhooks
   const unsubscribe = deps.unsubscribe ?? deleteWazzupLabelWebhooks
   const exchange = deps.exchange ?? exchangeWazzupLabelTokens
@@ -352,8 +354,22 @@ export function registerWazzupLabelRoutes(
       const event = body['event']
       // The provider may deliver status/dump events along with inbound messages.
       // They are acknowledged but NEVER count as proof of a working WhatsApp channel.
-      if (event === 'message.status_update' || event === 'messages_dump.status_update')
+      if (event === 'messages_dump.status_update')
         return c.json({ ok: true })
+      if (event === 'message.status_update') {
+        try {
+          const updates = parseWazzupLabelDelivery(body, now())
+          await eventState.delivery(repo, connectionId, updates, now())
+          return c.json({ ok: true })
+        } catch { throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody') }
+      }
+      if (event === 'channel.status_update') {
+        try {
+          const updates = parseWazzupLabelChannel(body, now())
+          await eventState.channels(repo, connectionId, updates, now())
+          return c.json({ ok: true })
+        } catch { throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody') }
+      }
       if (event !== 'message.add')
         throw new HttpError(400, 'WEBHOOK_INVALID', 'errors.invalidBody')
       let verified: ReturnType<typeof parseWazzupLabelMessageAdd>
@@ -406,6 +422,7 @@ export function registerWazzupLabelRoutes(
       })
       await snapshot.clear(repo)
       await messages.clear(repo, target.id)
+      await eventState.clear(repo, target.id)
       await repo.appendAudit({
         id: randomUUID(),
         actorId: userId,

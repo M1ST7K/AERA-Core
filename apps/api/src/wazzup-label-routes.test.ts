@@ -93,6 +93,7 @@ function setup() {
   const subscribe = vi.fn(async () => [
     { event: 'message.add' as const, id: 'd6c04-7623-43ae-a024-7b36c4004c13' },
     { event: 'message.status_update' as const, id: 'b0a26-10d9-4d47-8cda-892c9b471a05' },
+    { event: 'channel.status_update' as const, id: 'adf41f8b-33e4-4ef4-bb92-d2e7b0601255' },
     { event: 'messages_dump.status_update' as const, id: 'dbf4-07bd-4c24-942b-27d5c820c879' },
   ])
   const unsubscribe = vi.fn(async () => true)
