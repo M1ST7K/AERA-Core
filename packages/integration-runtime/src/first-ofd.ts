@@ -86,8 +86,16 @@ const utc = (v: unknown): string => {
   if (normalized.slice(0, 10) !== v.slice(0, 10)) return die('SCHEMA_CHANGED')
   return normalized
 }
-const local = (v: unknown): string =>
-  typeof v === 'string' && LOCAL.test(v) ? v : die('SCHEMA_CHANGED')
+const local = (v: unknown): string => {
+  if (typeof v !== 'string' || !LOCAL.test(v)) return die('SCHEMA_CHANGED')
+  // Interpret the wall-clock components as UTC ONLY to validate the calendar.
+  // Never serialize the resulting instant as a paidAt or OFD UTC timestamp.
+  const asUtc = Date.parse(v + 'Z')
+  if (!Number.isFinite(asUtc) ||
+    new Date(asUtc).toISOString().slice(0, 19) !== v.slice(0, 19))
+    return die('SCHEMA_CHANGED')
+  return v
+}
 
 function sanitizeReceipt(value: unknown, organisation: string, cashRegister: string): FiscalReceipt {
   const document = record(value)
@@ -270,14 +278,23 @@ export class FirstOfdFiscalReader {
     const parts = grantedInterval.split('/')
     if (parts.length !== 2) die('ACCESS_DENIED')
     const parseGrant = (part: string): { at: number; hasTimezone: boolean } => {
+      if (!/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)?)?$/.test(part))
+        return die('ACCESS_DENIED')
+      const hasTime = part.includes('T')
       const explicitTimezone = /(?:Z|[+-]\d\d:\d\d)$/i.test(part)
-      const text = explicitTimezone ? part : `${part}Z`
+      const wall = hasTime ? part.slice(0, 19) : part + 'T00:00:00'
+      const validationInstant = Date.parse(wall + 'Z')
+      if (!Number.isFinite(validationInstant) ||
+        new Date(validationInstant).toISOString().slice(0, 19) !== wall)
+        return die('ACCESS_DENIED')
+      const text = explicitTimezone ? part : hasTime ? part + 'Z' : wall + 'Z'
       const at = Date.parse(text)
-      if (!Number.isFinite(at)) die('ACCESS_DENIED')
+      if (!Number.isFinite(at)) return die('ACCESS_DENIED')
       return { at, hasTimezone: explicitTimezone }
     }
     const grantStart = parseGrant(parts[0]!)
     const grantEnd = parseGrant(parts[1]!)
+    if (grantEnd.at <= grantStart.at) die('ACCESS_DENIED')
     const startMargin = grantStart.hasTimezone ? 0 : 86_400_000
     const endMargin = grantEnd.hasTimezone ? 0 : 86_400_000
     if (from < grantStart.at + startMargin || to > grantEnd.at - endMargin)
