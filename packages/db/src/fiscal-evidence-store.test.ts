@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createPgliteDb } from './index'
 import { workspaces } from './schema'
-import { DrizzleFiscalEvidenceStore } from './fiscal-evidence-store'
+import { DrizzleFiscalEvidenceStore, type FiscalEvidenceRowInput } from './fiscal-evidence-store'
 import { createHash } from 'node:crypto'
 
 const incoming = (serial: number) => ({
@@ -23,7 +23,10 @@ const incoming = (serial: number) => ({
   }],
   linkedPaymentId: null as null,
 })
-const input = (workspaceId: string, receipts = [incoming(1), incoming(2)]) => ({
+const input = (
+  workspaceId: string,
+  receipts: FiscalEvidenceRowInput[] = [incoming(1), incoming(2)],
+) => ({
   workspaceId,
   organisationKey: '1234567890.123456789',
   kkmRegId: '111112222233344',
@@ -65,6 +68,44 @@ describe('fiscal evidence persistence is not a canonical payment ledger', () => 
     } finally {
       await close()
     }
+  })
+
+  it('refreshes FNS acceptance or rejection without changing the fiscal receipt or counting a new sale', async () => {
+    const { db, close } = await createPgliteDb()
+    try {
+      await db.insert(workspaces).values({
+        id: 'fiscal_status', name: 'Status', baseCurrency: 'RUB',
+        timezone: 'UTC', locale: 'ru-RU',
+      })
+      const store = new DrizzleFiscalEvidenceStore(db as never)
+      const base = incoming(1)
+      const pending = { ...base, fnsFlcStatus: 'WARNING',
+        fiscalValidity: 'not_confirmed' as const }
+      expect((await store.upsertBatch(input('fiscal_status', [pending]))).stored).toBe(1)
+      expect((await store.list({ workspaceId: 'fiscal_status' })).receipts[0])
+        .toMatchObject({ fiscalValidity: 'not_confirmed', totalMinor: 10_000 })
+
+      const accepted = { ...base, fnsFlcStatus: 'OK', fiscalValidity: 'accepted' as const }
+      expect((await store.upsertBatch(input('fiscal_status', [accepted]))).stored).toBe(0)
+      expect((await store.list({ workspaceId: 'fiscal_status' })).receipts[0])
+        .toMatchObject({ fiscalValidity: 'accepted', fnsFlcStatus: 'OK',
+          totalMinor: 10_000, items: [{ name: 'Товар', amountMinor: 10_000 }] })
+
+      expect((await store.upsertBatch(input('fiscal_status', [
+        { ...base, fnsFlcStatus: 'ERROR', fiscalValidity: 'not_confirmed' },
+      ]))).stored).toBe(0)
+      expect((await store.list({ workspaceId: 'fiscal_status' })).receipts[0])
+        .toMatchObject({ fiscalValidity: 'not_confirmed', fnsFlcStatus: 'ERROR' })
+
+      await expect(store.upsertBatch(input('fiscal_status', [
+        { ...base, totalMinor: 99_999 },
+      ]))).rejects.toThrow('FISCAL_IDENTITY_CONFLICT')
+      const after = await store.list({ workspaceId: 'fiscal_status' })
+      expect(after.receipts).toHaveLength(1)
+      expect(after.receipts[0]).toMatchObject({
+        fiscalValidity: 'not_confirmed', totalMinor: 10_000,
+      })
+    } finally { await close() }
   })
 
   it('rejects untrusted provider payload and corrupt cursors before any write', async () => {
