@@ -1480,7 +1480,8 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     // could revoke their webhook secret or remove the placeholder from the UI.
     // Keep arbitrary non-REST providers out of this route.
     if (connection.providerKey === REST_CONNECTOR_KEY) storedConfig(connection)
-    else if (connection.providerKey !== 'generic-webhook')
+    else if (connection.providerKey !== 'generic-webhook' &&
+      connection.providerKey !== 'tbank-tacq')
       throw new HttpError(400, 'NOT_A_REST_SOURCE', 'errors.notRestSource')
     await runtime.removeConnection(repo, connection.id, c.get('userId'))
     return c.body(null, 204)
