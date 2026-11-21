@@ -50,6 +50,8 @@ describe('tenant-bound source detail metadata queries', () => {
     const current = journal.entries.at(-1)
     expect(current).toMatchObject({ idx: 128, tag: '0128_source_detail_scoped_indices' })
     expect(current!.when).toBeGreaterThan(journal.entries.at(-2)!.when)
+    expect((migration.match(/--> statement-breakpoint/g) ?? []).length).toBe(2)
+    expect(migration.match(/CREATE INDEX IF NOT EXISTS/g)).toHaveLength(3)
     expect(migration).not.toMatch(/DROP TABLE|ALTER TABLE|UPDATE /)
   })
 })
