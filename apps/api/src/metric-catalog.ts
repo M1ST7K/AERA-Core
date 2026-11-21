@@ -1128,7 +1128,9 @@ export async function metricRows(
     const measure = metric.measure.slice('products.'.length)
     const top = new TopMetricRows<MetricRow>(productValueRank)
     for (const card of facts.cards) {
-      if (measure !== 'sku_total' && card.archived) continue
+      // Historical sale/return documents remain financial facts even after a card is archived.
+      const historical = ['sold_units', 'sales_revenue', 'returned_units', 'returns_amount'].includes(measure)
+      if (measure !== 'sku_total' && !historical && card.archived) continue
       if (measure === 'out_of_stock' && card.kind !== 'product' && card.kind !== 'variant') continue
       const s = stock.get(card.id)
       const sales = sold.get(card.id)
