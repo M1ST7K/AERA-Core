@@ -2106,6 +2106,37 @@ export class DrizzleTenantStore implements TenantStore {
           details: r.details as AuditEntry['details'],
         }))
       },
+      async listAuditPage(actions, limit, offset) {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid audit page')
+        if (!actions.length) return { entries: [], total: 0 }
+        const where = and(W(s.auditLog), inArray(s.auditLog.action, [...actions]))
+        // Explicit column projection: sensitive JSON details never leave PostgreSQL for this feed.
+        const [rows, totals] = await Promise.all([
+          db.select({
+            id: s.auditLog.id,
+            actorId: s.auditLog.actorId,
+            action: s.auditLog.action,
+            targetType: s.auditLog.targetType,
+            targetId: s.auditLog.targetId,
+            at: s.auditLog.at,
+          }).from(s.auditLog).where(where)
+            .orderBy(desc(s.auditLog.at), desc(s.auditLog.id))
+            .limit(limit).offset(offset),
+          db.select({ total: count() }).from(s.auditLog).where(where),
+        ])
+        const total = Number(totals[0]?.total ?? 0)
+        if (!Number.isSafeInteger(total) || total < 0) throw new Error('Invalid audit total')
+        return {
+          entries: rows.map((row) => ({
+            ...row,
+            action: row.action as AuditEntry['action'],
+            targetType: row.targetType as AuditEntry['targetType'],
+            at: iso(row.at),
+          })),
+          total,
+        }
+      },
 
       async saveSyncJob(job) {
         rejectCrossWorkspace(workspaceId, job.workspaceId)

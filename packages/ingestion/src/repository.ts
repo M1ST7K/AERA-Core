@@ -606,6 +606,12 @@ export interface WorkspaceRepository extends PlatformRepository {
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
   /** Target-specific source detail avoids loading the entire workspace audit log. */
   listAudit(target?: Pick<AuditEntry, 'targetType' | 'targetId'>): Promise<AuditEntry[]>
+  /** Security/admin feed returns only display-safe columns, never opaque audit details. */
+  listAuditPage(
+    actions: readonly AuditEntry['action'][],
+    limit: number,
+    offset: number,
+  ): Promise<{ entries: Array<Pick<AuditEntry, 'id' | 'actorId' | 'action' | 'targetType' | 'targetId' | 'at'>>; total: number }>
 
   /**
    * Unfenced upsert, for jobs nobody holds a lease on. Rejects with ActiveSyncJobExistsError
@@ -1654,6 +1660,18 @@ export class MemoryTenantStore implements TenantStore {
         .filter((entry) => target === undefined ||
           (entry.targetType === target.targetType && entry.targetId === target.targetId))
         .map(clone),
+      listAuditPage: async (actions, limit, offset) => {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid audit page')
+        const rows = d.audit
+          .filter((entry) => actions.includes(entry.action))
+          .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+        return {
+          entries: rows.slice(offset, offset + limit).map(({ id, actorId, action, targetType, targetId, at }) =>
+            ({ id, actorId, action, targetType, targetId, at })),
+          total: rows.length,
+        }
+      },
 
       saveSyncJob: async (job) => {
         if (job.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')

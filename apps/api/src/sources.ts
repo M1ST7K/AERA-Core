@@ -1199,19 +1199,11 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.get('/workspaces/:workspaceId/audit', async (c) => {
     const { repo } = await access(c, 'workspace.update')
     const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
-    const entries = (await repo.listAudit())
-      .filter((entry) => isSecurityAdminAuditAction(entry.action))
-      .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+    const page = await repo.listAuditPage([...SECURITY_ADMIN_AUDIT_ACTIONS], limit, offset)
     return c.json({
-      items: entries.slice(offset, offset + limit).map((entry) => ({
-        id: entry.id,
-        actorId: entry.actorId,
-        action: entry.action,
-        targetType: entry.targetType,
-        targetId: entry.targetId,
-        at: entry.at,
-      })),
-      total: entries.length,
+      // The repository selects only these public feed columns; details are never fetched.
+      items: page.entries,
+      total: page.total,
       limit,
       offset,
     })

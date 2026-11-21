@@ -63,7 +63,17 @@ function appWith(reads: { jobs?: SyncJob[]; audit?: AuditEntry[] } = {}) {
         .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
       return { jobs: jobs.slice(offset, offset + limit), total: jobs.length }
     },
-    listAudit: async () => reads.audit ?? [],
+    listAudit: async () => { throw new Error('Unbounded audit read is forbidden here') },
+    listAuditPage: async (actions: readonly AuditEntry['action'][], limit: number, offset: number) => {
+      const entries = (reads.audit ?? [])
+        .filter((entry) => actions.includes(entry.action))
+        .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+      return {
+        entries: entries.slice(offset, offset + limit).map(({ id, actorId, action, targetType, targetId, at }) =>
+          ({ id, actorId, action, targetType, targetId, at })),
+        total: entries.length,
+      }
+    },
   } as unknown as WorkspaceRepository
   const app = new Hono<Env>()
   registerSourceRoutes(app, {
@@ -131,6 +141,22 @@ describe('Layer A operational read routes', () => {
     expect(body.limit).toBe(2)
     expect(body.offset).toBe(2500)
     expect(permissions).toEqual(['integrations.read'])
+  })
+
+  it('paginates the approved security actions without disclosing audit JSON details', async () => {
+    const security = Array.from({ length: 1250 }, (_, i) =>
+      audit('security_' + String(i).padStart(4, '0'), 'role_changed',
+        new Date(Date.parse('2026-11-01T00:00:00.000Z') + i * 1000).toISOString()))
+    const ordinary = Array.from({ length: 1400 }, (_, i) =>
+      audit('sync_' + i, 'manual_sync', '2026-11-04T00:00:00.000Z'))
+    const { app, permissions } = appWith({ audit: [...security, ...ordinary] })
+    const response = await app.request('/workspaces/ws_1/audit?limit=2&offset=1249')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { items: Array<{ id: string; details?: unknown }>; total: number }
+    expect(body.items.map((entry) => entry.id)).toEqual(['security_0000'])
+    expect(body.total).toBe(1250)
+    expect(body.items.every((entry) => !('details' in entry))).toBe(true)
+    expect(permissions).toEqual(['workspace.update'])
   })
 
   it('returns a safe recent security/admin feed under workspace.update', async () => {

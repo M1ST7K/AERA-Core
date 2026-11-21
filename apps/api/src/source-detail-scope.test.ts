@@ -12,7 +12,7 @@ describe('tenant-bound source detail metadata queries', () => {
     expect(routes).toContain('repo.listDataQualityIssues(connection.id)')
     expect(routes).toContain('repo.listLinkRules(connection.id)')
     // The workspace-wide audit feed must stay independent and still support no-arg queries.
-    expect(routes).toContain('repo.listAudit()')
+    expect(routes).toContain('repo.listAuditPage([...SECURITY_ADMIN_AUDIT_ACTIONS], limit, offset)')
   })
 
   it('keeps unscoped repository callers backward compatible, scopes SQL by tenant plus target', () => {
@@ -105,3 +105,22 @@ describe('memory and SQL scoped-read parity', () => {
   })
 })
 
+
+
+describe('admin audit feed projection and DB paging', () => {
+  it('filters approved action codes and selects no details column', () => {
+    const db = read('packages/db/src/store.ts')
+    const src = read('apps/api/src/sources.ts')
+    const memory = read('packages/ingestion/src/repository.ts')
+    expect(db).toContain('inArray(s.auditLog.action, [...actions])')
+    expect(db).toContain('and(W(s.auditLog), inArray(s.auditLog.action, [...actions]))')
+    expect(db).toContain('orderBy(desc(s.auditLog.at), desc(s.auditLog.id))')
+    expect(db).toContain('.limit(limit).offset(offset)')
+    expect(db).toContain('id: s.auditLog.id')
+    expect(db).toContain('at: s.auditLog.at')
+    const projected = db.slice(db.indexOf('async listAuditPage('), db.indexOf('async saveSyncJob(', db.indexOf('async listAuditPage(')))
+    expect(projected).not.toContain('details: s.auditLog.details')
+    expect(src).toContain('const page = await repo.listAuditPage(')
+    expect(memory).toContain('listAuditPage: async (actions, limit, offset)')
+  })
+})
