@@ -638,52 +638,48 @@ function sourceValue(ctx: ValueContext, selection: SourceSelection, withSeries: 
   const { metric, field } = selection
   const base = ctx.workspace.baseCurrency
   const records = sourceRecords(ctx, selection, index)
-  const earliest = records.reduce<string | null>((min, record) => {
+  let earliest: string | null = null
+  let currentTotal = 0
+  let previousTotal = 0
+  let currentBasis = 0
+  let previousBasis = 0
+  const points = withSeries ? new Map<string, number>() : null
+  // One pass instead of earliest + two periods + series. First observation is
+  // scoped to the selected field/currency/direction, not an unrelated source row.
+  for (const record of records) {
     const at = recordTime(record)
-    return min === null || at < min ? at : min
-  }, null)
-  const sum = (period: Period) => {
-    let total = 0
-    let basis = 0
-    for (const record of records) {
-      const at = recordTime(record)
-      if (!inPeriod(at, period)) continue
-      if (field === 'count') {
-        total += 1
-        basis += 1
-        continue
-      }
+    let add = 1
+    if (field !== 'count') {
       const read = readField(record, field)
       if (!matchesCurrency(read, metric, base)) continue
-      total += read!.value
-      basis += 1
+      add = read!.value
     }
-    // A period before the source's first record is unknown, not zero.
-    if (basis === 0 && (earliest === null || earliest > period.from)) return { value: null, basis }
-    return { value: total, basis }
-  }
-  const current = sum(ctx.period)
-  const previous = sum(ctx.comparison)
-  let series: MetricPoint[] | null = null
-  if (withSeries) {
-    const points = new Map<string, number>()
-    for (const record of records) {
-      const at = recordTime(record)
-      if (!inPeriod(at, ctx.period)) continue
-      const day = localDay(at, ctx.workspace.timezone)
-      const add =
-        field === 'count'
-          ? 1
-          : (() => {
-              const read = readField(record, field)
-              return matchesCurrency(read, metric, base) ? read!.value : null
-            })()
-      if (add === null) continue
-      points.set(day, (points.get(day) ?? 0) + add)
+    if (earliest === null || at < earliest) earliest = at
+    if (inPeriod(at, ctx.period)) {
+      currentTotal += add
+      currentBasis += 1
+      if (points) {
+        const day = localDay(at, ctx.workspace.timezone)
+        points.set(day, (points.get(day) ?? 0) + add)
+      }
     }
-    series = seriesOf(points)
+    if (inPeriod(at, ctx.comparison)) {
+      previousTotal += add
+      previousBasis += 1
+    }
   }
-  return { value: current.value, comparison: previous.value, basis: current.basis, series }
+  // No matching-field observation yet is unknown; after its first read,
+  // a quiet period may legitimately have zero matching records.
+  const current = currentBasis === 0 && (earliest === null || earliest > ctx.period.from)
+    ? null : currentTotal
+  const previous = previousBasis === 0 && (earliest === null || earliest > ctx.comparison.from)
+    ? null : previousTotal
+  return {
+    value: current,
+    comparison: previous,
+    basis: currentBasis,
+    series: points ? seriesOf(points) : null,
+  }
 }
 
 type CrmQueryCache = {
