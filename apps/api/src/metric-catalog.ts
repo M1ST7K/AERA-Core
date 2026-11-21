@@ -505,8 +505,9 @@ export function buildCatalog(input: CatalogInput): CatalogMetric[] {
   }
 
   // 4. Products: catalog, stock and sales of each product source.
+  const connectionsById = new Map(input.connections.map((connection) => [connection.id, connection]))
   for (const facts of input.products) {
-    const connection = input.connections.find((item) => item.id === facts.connectionId)
+    const connection = connectionsById.get(facts.connectionId)
     if (!connection) continue
     const state = connectionState(connection, now)
     for (const def of PRODUCT_MEASURES) {
@@ -593,7 +594,32 @@ function sourceSelection(metric: CatalogMetric): SourceSelection | null {
   return { metric, type: type as CanonicalType, field: rest.join('.') }
 }
 
-function sourceRecords(ctx: ValueContext, selection: SourceSelection): CanonicalRecord[] {
+type SourceRecordIndex = Map<string, Map<CanonicalType, CanonicalRecord[]>>
+
+/** Build once per values request; never share canonical rows between workspaces or requests. */
+function indexSourceRecords(records: readonly CanonicalRecord[]): SourceRecordIndex {
+  const index: SourceRecordIndex = new Map()
+  for (const record of records) {
+    if (record.deleted) continue
+    let types = index.get(record.connectionId)
+    if (!types) {
+      types = new Map()
+      index.set(record.connectionId, types)
+    }
+    const rows = types.get(record.canonicalType)
+    if (rows) rows.push(record)
+    else types.set(record.canonicalType, [record])
+  }
+  return index
+}
+
+function sourceRecords(
+  ctx: ValueContext,
+  selection: SourceSelection,
+  index?: SourceRecordIndex,
+): CanonicalRecord[] {
+  // The drill-down path may read one metric; values requests pass a shared index.
+  if (index) return index.get(selection.metric.connectionId ?? '')?.get(selection.type) ?? []
   return ctx.records.filter(
     (record) =>
       !record.deleted &&
@@ -608,10 +634,10 @@ function matchesCurrency(read: FieldRead, metric: CatalogMetric, base: string): 
   return (read.currency ?? base) === metric.currency
 }
 
-function sourceValue(ctx: ValueContext, selection: SourceSelection, withSeries: boolean) {
+function sourceValue(ctx: ValueContext, selection: SourceSelection, withSeries: boolean, index: SourceRecordIndex) {
   const { metric, field } = selection
   const base = ctx.workspace.baseCurrency
-  const records = sourceRecords(ctx, selection)
+  const records = sourceRecords(ctx, selection, index)
   const earliest = records.reduce<string | null>((min, record) => {
     const at = recordTime(record)
     return min === null || at < min ? at : min
@@ -660,24 +686,41 @@ function sourceValue(ctx: ValueContext, selection: SourceSelection, withSeries: 
   return { value: current.value, comparison: previous.value, basis: current.basis, series }
 }
 
-async function crmValue(ctx: ValueContext, metric: CatalogMetric) {
+type CrmQueryCache = {
+  stages: Promise<Map<string, CrmStage>> | null
+  totals: Map<string, ReturnType<AskCrmReader['dealTotals']>>
+  periods: Map<string, ReturnType<AskCrmReader['dealPeriodTotals']>>
+}
+
+/** Reuse identical aggregate queries only inside one metricValues request/actor scope. */
+function newCrmQueryCache(): CrmQueryCache {
+  return { stages: null, totals: new Map(), periods: new Map() }
+}
+
+async function crmValue(ctx: ValueContext, metric: CatalogMetric, cache: CrmQueryCache) {
   const reader = ctx.crm
   if (!reader) return { value: null, comparison: null, basis: null }
   const workspaceId = ctx.workspace.id
   const currency = ctx.workspace.baseCurrency
-  const stages = new Map((await reader.listStages(workspaceId)).map((stage) => [stage.id, stage]))
+  cache.stages ??= reader.listStages(workspaceId).then((items) => new Map(items.map((stage) => [stage.id, stage])))
+  const stages = await cache.stages
   const kind = (stageId: string) => stages.get(stageId)?.kind ?? 'open'
   const measure = metric.measure.slice('crm.'.length)
   const owners = metric.filter?.ownerUserId ? [metric.filter.ownerUserId] : undefined
+  const ownerKey = metric.filter?.ownerUserId ?? null
   const inPipeline = (stageId: string) =>
     !metric.filter?.pipelineId || stages.get(stageId)?.pipelineId === metric.filter.pipelineId
   if (measure === 'open_deals' || measure === 'open_amount') {
-    const totals = (
-      await reader.dealTotals(workspaceId, {
+    const key = JSON.stringify([workspaceId, currency, ownerKey])
+    let query = cache.totals.get(key)
+    if (!query) {
+      query = reader.dealTotals(workspaceId, {
         currency,
         ...(owners ? { ownerUserIds: owners } : {}),
       })
-    ).filter((row) => inPipeline(row.stageId))
+      cache.totals.set(key, query)
+    }
+    const totals = (await query).filter((row) => inPipeline(row.stageId))
     let count = 0
     let amount = 0
     for (const row of totals) {
@@ -688,14 +731,17 @@ async function crmValue(ctx: ValueContext, metric: CatalogMetric) {
     return { value: measure === 'open_deals' ? count : amount, comparison: null, basis: count }
   }
   const periodValue = async (period: Period) => {
-    const rows = (
-      await reader.dealPeriodTotals(workspaceId, {
+    const key = JSON.stringify([workspaceId, currency, ownerKey, period.from, period.to])
+    let query = cache.periods.get(key)
+    if (!query) {
+      query = reader.dealPeriodTotals(workspaceId, {
         ...period,
         currency,
         ...(owners ? { ownerUserIds: owners } : {}),
       })
-    ).filter((row) => inPipeline(row.stageId))
-    return crmPeriodMeasure(rows, kind, measure)
+      cache.periods.set(key, query)
+    }
+    return crmPeriodMeasure((await query).filter((row) => inPipeline(row.stageId)), kind, measure)
   }
   const current = await periodValue(ctx.period)
   const previous = await periodValue(ctx.comparison)
@@ -863,6 +909,9 @@ export async function metricValues(
 ): Promise<MetricValue[]> {
   const asOf = ctx.now.toISOString()
   const out: MetricValue[] = []
+  // Per-call caches: no global or cross-workspace sharing of CRM access or canonical rows.
+  const crmCache = newCrmQueryCache()
+  let sourceIndex: SourceRecordIndex | null = null
   for (const metric of metrics) {
     const base: Omit<MetricValue, 'value' | 'comparison' | 'basis' | 'series'> = {
       id: metric.id,
@@ -890,7 +939,7 @@ export async function metricValues(
       continue
     }
     if (metric.family === 'crm') {
-      const value = await crmValue(ctx, metric)
+      const value = await crmValue(ctx, metric, crmCache)
       out.push({ ...base, ...value, series: null })
       continue
     }
@@ -913,7 +962,8 @@ export async function metricValues(
       out.push({ ...base, value: null, comparison: null, basis: null, series: null })
       continue
     }
-    const value = sourceValue(ctx, selection, options.series)
+    sourceIndex ??= indexSourceRecords(ctx.records)
+    const value = sourceValue(ctx, selection, options.series, sourceIndex)
     out.push({
       ...base,
       ...value,
