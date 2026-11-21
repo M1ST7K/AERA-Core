@@ -346,3 +346,74 @@ describe('product monetary return detail parity', () => {
     expect(details.truncated).toBe(false)
   })
 })
+
+describe('product KPI source-grain parity', () => {
+  const productMetric = (measure: string, unit: CatalogMetric['unit'] = 'units'): CatalogMetric => ({
+    ...metric('source', 'records.payment', { connectionId: 'source_a' }),
+    id: 'p.source_a.' + measure, family: 'products',
+    measure: 'products.' + measure, unit, periodic: !['stock_units', 'stock_value', 'reserved_units'].includes(measure),
+  })
+  const product = (id: string, archived = false) => ({
+    id, name: id.toUpperCase(), kind: 'product', archived, article: null,
+    code: null, folder: null, salePrice: null, buyPrice: null,
+  })
+  const facts = (extra: Record<string, unknown>): ValueContext['products'][number] => ({
+    connectionId: 'source_a', builtAt: '2026-11-20T12:00:00.000Z',
+    cards: [], cardsTruncated: false, stock: null, lines: [],
+    documentsWithoutLines: 0, documentsTruncated: false, missing: [], ...extra,
+  } as ValueContext['products'][number])
+  const verify = async (data: ValueContext['products'][number], measure: string, expected: number, unit: CatalogMetric['unit'] = 'units') => {
+    const ctx = context({ products: [data] })
+    const selection = productMetric(measure, unit)
+    const [metricValue] = await metricValues(ctx, [selection], { series: false })
+    const detail = await metricRows(ctx, selection)
+    expect(metricValue?.value).toBe(expected)
+    expect(detail.truncated).toBe(false)
+    expect(detail.rows.reduce((sum, row) => sum + (row.value ?? 0), 0)).toBe(expected)
+    return { metricValue, detail }
+  }
+
+  it('stock units, reserves and money use the exact stock rows including archive and missing cards', async () => {
+    const store = facts({
+      cards: [product('active'), product('archived', true)],
+      stock: [
+        { id: 'active', stock: 4, reserve: 2, inTransit: 0, cost: 100 },
+        { id: 'archived', stock: 2, reserve: 3, inTransit: 0, cost: 50 },
+        { id: 'orphan', stock: 1, reserve: 7, inTransit: 0, cost: 60 },
+        { id: 'negative', stock: -3, reserve: 0, inTransit: 0, cost: 500 },
+        { id: 'unpriced', stock: 5, reserve: 1, inTransit: 0, cost: null },
+      ],
+    })
+    const units = await verify(store, 'stock_units', 9)
+    expect(units.detail.rows.some((row) => row.label === 'ORPHAN')).toBe(false)
+    expect(units.detail.rows.some((row) => row.label === 'orphan' && row.value === 1)).toBe(true)
+    expect(units.detail.rows.some((row) => row.label === 'ARCHIVED' && row.value === 2)).toBe(true)
+    await verify(store, 'reserved_units', 13)
+    const value = await verify(store, 'stock_value', 560, 'money')
+    expect(value.metricValue?.availability).toBe('partial')
+    expect(value.detail.rows.map((row) => [row.label, row.value])).toEqual([
+      ['ACTIVE', 400], ['ARCHIVED', 100], ['orphan', 60],
+    ])
+  })
+
+  it('sale and return row sums use all period line items, even without a catalog card', async () => {
+    const store = facts({
+      cards: [product('active'), product('archived', true)],
+      lines: [
+        { productId: 'active', kind: 'sale', at: '2026-11-12T12:00:00.000Z', units: 2, revenue: 1000 },
+        { productId: 'archived', kind: 'sale', at: '2026-11-13T12:00:00.000Z', units: 1, revenue: 400 },
+        { productId: 'orphan', kind: 'sale', at: '2026-11-14T12:00:00.000Z', units: 1, revenue: 200 },
+        { productId: 'archived', kind: 'return', at: '2026-11-16T12:00:00.000Z', units: 1, revenue: 100 },
+        { productId: 'orphan', kind: 'return', at: '2026-11-17T12:00:00.000Z', units: 2, revenue: 300 },
+        { productId: 'orphan', kind: 'return', at: '2026-11-01T12:00:00.000Z', units: 20, revenue: 9999 },
+      ],
+    })
+    const sold = await verify(store, 'sold_units', 4)
+    expect(sold.detail.rows.some((row) => row.label === 'ARCHIVED')).toBe(true)
+    expect(sold.detail.rows.some((row) => row.label === 'orphan')).toBe(true)
+    await verify(store, 'sales_revenue', 1600, 'money')
+    await verify(store, 'returned_units', 3)
+    const returned = await verify(store, 'returns_amount', 400, 'money')
+    expect(returned.detail.rows.map((row) => row.label)).toEqual(['orphan', 'ARCHIVED'])
+  })
+})
