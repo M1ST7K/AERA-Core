@@ -257,3 +257,39 @@ describe('stockout metrics must never invent zero inventory', () => {
     expect(limited.truncated).toBe(true)
   })
 })
+
+describe('bounded source detail ranking parity', () => {
+  const sourceMetric = metric('source', 'payment.amount.incoming', {
+    connectionId: 'source_a', unit: 'money', currency: 'RUB',
+  })
+
+  it('keeps the newest 2000 matching rows, never sorts irrelevant currency or source records', async () => {
+    const origin = Date.parse('2026-11-12T00:00:00.000Z')
+    const records = Array.from({ length: 12_000 }, (_, i) => {
+      const at = new Date(origin + (i % 3000) * 1000).toISOString()
+      const r = payment('record_' + i, i % 2 ? 'source_b' : 'source_a',
+        at, 'incoming', i, i % 3 ? 'RUB' : 'USD')
+      return { ...r, attributes: { ...r.attributes, displayLabel: 'record_' + i } }
+    })
+    const expected = records.filter((r) =>
+      !r.deleted && r.connectionId === 'source_a' && r.attributes.amount.currency === 'RUB'
+    ).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, MAX_METRIC_ROWS)
+    const result = await metricRows(context({ records: records as ValueContext['records'] }), sourceMetric)
+    expect(result.rows.map((r) => r.label)).toEqual(expected.map((r) => r.attributes.displayLabel))
+    expect(result.truncated).toBe(
+      records.filter((r) => r.connectionId === 'source_a' && r.attributes.amount.currency === 'RUB').length > MAX_METRIC_ROWS
+    )
+  })
+
+  it('keeps input order for equal time and respects exactly-2000 cap', async () => {
+    const records = Array.from({ length: MAX_METRIC_ROWS + 1 }, (_, i) =>
+      ({ ...payment('same_' + i, 'source_a', '2026-11-13T00:00:00.000Z', 'incoming', i, 'RUB'),
+        attributes: { direction: 'incoming', amount: { amountMinor: i, currency: 'RUB' }, displayLabel: 'same_' + i } }))
+    const ctx = context({ records: records as ValueContext['records'] })
+    const many = await metricRows(ctx, sourceMetric)
+    expect(many.truncated).toBe(true)
+    expect(many.rows.map((r) => r.label)).toEqual(records.slice(0, MAX_METRIC_ROWS).map((r) => r.attributes.displayLabel))
+    const exact = await metricRows(context({ records: records.slice(0, MAX_METRIC_ROWS) as ValueContext['records'] }), sourceMetric)
+    expect(exact.truncated).toBe(false)
+  })
+})
