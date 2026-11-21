@@ -1243,11 +1243,14 @@ export class DrizzleTenantStore implements TenantStore {
           })
       },
 
-      async listLinkRules() {
+      async listLinkRules(fromConnectionId) {
+        const where = fromConnectionId === undefined
+          ? W(s.crossConnectionLinkRules)
+          : and(W(s.crossConnectionLinkRules), eq(s.crossConnectionLinkRules.fromConnectionId, fromConnectionId))
         const rows = await db
           .select()
           .from(s.crossConnectionLinkRules)
-          .where(W(s.crossConnectionLinkRules))
+          .where(where)
         return rows.map((r) => ({ ...r, method: r.method as CrossConnectionLinkRule['method'] }))
       },
       async saveLinkRule(rule) {
@@ -1707,8 +1710,11 @@ export class DrizzleTenantStore implements TenantStore {
           .returning()
         return toIssue(row!)
       },
-      async listDataQualityIssues() {
-        const rows = await db.select().from(s.dataQualityIssues).where(W(s.dataQualityIssues))
+      async listDataQualityIssues(connectionId) {
+        const where = connectionId === undefined
+          ? W(s.dataQualityIssues)
+          : and(W(s.dataQualityIssues), eq(s.dataQualityIssues.connectionId, connectionId))
+        const rows = await db.select().from(s.dataQualityIssues).where(where)
         return rows.map(toIssue)
       },
       async clearDataQualityIssues(predicate) {
@@ -2080,11 +2086,18 @@ export class DrizzleTenantStore implements TenantStore {
       async appendAudit(entry: Omit<AuditEntry, 'workspaceId'>) {
         await db.insert(s.auditLog).values({ ...entry, workspaceId })
       },
-      async listAudit() {
+      async listAudit(target) {
+        const where = target === undefined
+          ? W(s.auditLog)
+          : and(
+              W(s.auditLog),
+              eq(s.auditLog.targetType, target.targetType),
+              eq(s.auditLog.targetId, target.targetId),
+            )
         const rows = await db
           .select()
           .from(s.auditLog)
-          .where(W(s.auditLog))
+          .where(where)
           .orderBy(asc(s.auditLog.at))
         return rows.map((r) => ({
           ...r,
@@ -2092,6 +2105,64 @@ export class DrizzleTenantStore implements TenantStore {
           at: iso(r.at),
           details: r.details as AuditEntry['details'],
         }))
+      },
+      async getConnectionAuditSummary(connectionId) {
+        const scoped = and(
+          W(s.auditLog),
+          eq(s.auditLog.targetType, 'connection'),
+          eq(s.auditLog.targetId, connectionId),
+        )
+        // Two index-backed single-row reads. Never pull the full source audit history.
+        const [created, grants] = await Promise.all([
+          db.select({ actorId: s.auditLog.actorId }).from(s.auditLog)
+            .where(and(scoped, eq(s.auditLog.action, 'connection_created')))
+            .orderBy(asc(s.auditLog.at), asc(s.auditLog.id))
+            .limit(1),
+          db.select({ grantedScopes: sql<string>`${s.auditLog.details}->>'grantedScopes'` })
+            .from(s.auditLog)
+            .where(and(
+              scoped,
+              inArray(s.auditLog.action, ['connection_created', 'credential_changed']),
+              sql`jsonb_typeof(${s.auditLog.details}->'grantedScopes') = 'string'`,
+            ))
+            .orderBy(desc(s.auditLog.at), desc(s.auditLog.id))
+            .limit(1),
+        ])
+        return {
+          createdBy: created[0]?.actorId ?? null,
+          grantedScopes: grants[0]?.grantedScopes ?? null,
+        }
+      },
+      async listAuditPage(actions, limit, offset) {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid audit page')
+        if (!actions.length) return { entries: [], total: 0 }
+        const where = and(W(s.auditLog), inArray(s.auditLog.action, [...actions]))
+        // Explicit column projection: sensitive JSON details never leave PostgreSQL for this feed.
+        const [rows, totals] = await Promise.all([
+          db.select({
+            id: s.auditLog.id,
+            actorId: s.auditLog.actorId,
+            action: s.auditLog.action,
+            targetType: s.auditLog.targetType,
+            targetId: s.auditLog.targetId,
+            at: s.auditLog.at,
+          }).from(s.auditLog).where(where)
+            .orderBy(desc(s.auditLog.at), desc(s.auditLog.id))
+            .limit(limit).offset(offset),
+          db.select({ total: count() }).from(s.auditLog).where(where),
+        ])
+        const total = Number(totals[0]?.total ?? 0)
+        if (!Number.isSafeInteger(total) || total < 0) throw new Error('Invalid audit total')
+        return {
+          entries: rows.map((row) => ({
+            ...row,
+            action: row.action as AuditEntry['action'],
+            targetType: row.targetType as AuditEntry['targetType'],
+            at: iso(row.at),
+          })),
+          total,
+        }
       },
 
       async saveSyncJob(job) {
@@ -2167,6 +2238,20 @@ export class DrizzleTenantStore implements TenantStore {
           .where(where)
           .orderBy(asc(s.syncJobs.startedAt))
         return rows.map(toSyncJob)
+      },
+      async listSyncJobsPage(connectionId, limit, offset) {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid sync-job page')
+        const where = and(W(s.syncJobs), eq(s.syncJobs.connectionId, connectionId))
+        const [rows, totals] = await Promise.all([
+          db.select().from(s.syncJobs).where(where)
+            .orderBy(desc(s.syncJobs.startedAt), desc(s.syncJobs.id))
+            .limit(limit).offset(offset),
+          db.select({ total: count() }).from(s.syncJobs).where(where),
+        ])
+        const total = Number(totals[0]?.total ?? 0)
+        if (!Number.isSafeInteger(total) || total < 0) throw new Error('Invalid sync-job total')
+        return { jobs: rows.map(toSyncJob), total }
       },
       async claimSyncJobs(claim) {
         if (claim.limit <= 0) return []
