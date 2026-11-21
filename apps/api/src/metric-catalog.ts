@@ -1054,6 +1054,57 @@ class TopMetricRows {
   }
 }
 
+/** The newest source drill-down rows, without allocating/sorting an unbounded array.
+ * The heap's root is the oldest retained row; identical timestamps preserve source order.
+ */
+type RecentSourceRow = { record: CanonicalRecord; at: string; read: NonNullable<FieldRead>; order: number }
+
+class TopRecentSourceRows {
+  private readonly heap: RecentSourceRow[] = []
+  private seen = 0
+
+  private older(a: RecentSourceRow, b: RecentSourceRow): boolean {
+    const order = a.at.localeCompare(b.at)
+    return order < 0 || (order === 0 && a.order > b.order)
+  }
+
+  add(record: CanonicalRecord, at: string, read: NonNullable<FieldRead>): void {
+    const candidate = { record, at, read, order: this.seen++ }
+    const heap = this.heap
+    if (heap.length < MAX_METRIC_ROWS) {
+      heap.push(candidate)
+      let index = heap.length - 1
+      while (index > 0) {
+        const parent = (index - 1) >> 1
+        if (!this.older(heap[index]!, heap[parent]!)) break
+        ;[heap[parent], heap[index]] = [heap[index]!, heap[parent]!]
+        index = parent
+      }
+      return
+    }
+    if (!this.older(heap[0]!, candidate)) return
+    heap[0] = candidate
+    let index = 0
+    while (index < heap.length) {
+      const left = index * 2 + 1
+      const right = left + 1
+      let oldest = index
+      if (left < heap.length && this.older(heap[left]!, heap[oldest]!)) oldest = left
+      if (right < heap.length && this.older(heap[right]!, heap[oldest]!)) oldest = right
+      if (oldest === index) break
+      ;[heap[index], heap[oldest]] = [heap[oldest]!, heap[index]!]
+      index = oldest
+    }
+  }
+
+  finish(): { rows: RecentSourceRow[]; truncated: boolean } {
+    return {
+      rows: this.heap.sort((a, b) => b.at.localeCompare(a.at) || a.order - b.order),
+      truncated: this.seen > MAX_METRIC_ROWS,
+    }
+  }
+}
+
 /** Order of a stage across pipelines, for funnel charts: pipeline order is not known here, so stage position. */
 function stagePosition(stage: { position: number } | undefined): number {
   return stage?.position ?? 9999
@@ -1069,31 +1120,33 @@ export async function metricRows(
     const selection = sourceSelection(metric)
     if (!selection) return { rows, truncated: false }
     const base = ctx.workspace.baseCurrency
-    const records = sourceRecords(ctx, selection)
-      .filter((record) => inPeriod(recordTime(record), ctx.period))
-      .sort((a, b) => recordTime(b).localeCompare(recordTime(a)))
-    for (const record of records) {
+    const newest = new TopRecentSourceRows()
+    for (const record of ctx.records) {
+      if (record.deleted || record.connectionId !== selection.metric.connectionId ||
+          record.canonicalType !== selection.type) continue
+      const at = recordTime(record)
+      if (!inPeriod(at, ctx.period)) continue
       const read =
         selection.field === 'count'
           ? { value: 1, currency: null }
           : readField(record, selection.field)
       if (selection.field !== 'count' && !matchesCurrency(read, metric, base)) continue
-      const a = record.attributes
-      rows.push({
-        date: localDay(recordTime(record), ctx.workspace.timezone),
-        label:
-          a.displayLabel ??
-          a.campaignName ??
-          a.landingPage ??
-          record.nativeStatus ??
-          record.canonicalType,
-        value: read?.value ?? null,
-        ...(record.nativeStatus ? { extra: { status: record.nativeStatus } } : {}),
-      })
-      // Need one more matching record to prove truncation; exactly 2000 is complete.
-      if (rows.length > MAX_METRIC_ROWS) return { rows: rows.slice(0, MAX_METRIC_ROWS), truncated: true }
+      newest.add(record, at, read!)
     }
-    return { rows, truncated: false }
+    const result = newest.finish()
+    return {
+      rows: result.rows.map(({ record, at, read }) => {
+        const a = record.attributes
+        return {
+          date: localDay(at, ctx.workspace.timezone),
+          label: a.displayLabel ?? a.campaignName ?? a.landingPage ??
+            record.nativeStatus ?? record.canonicalType,
+          value: read.value,
+          ...(record.nativeStatus ? { extra: { status: record.nativeStatus } } : {}),
+        }
+      }),
+      truncated: result.truncated,
+    }
   }
   if (metric.family === 'products') {
     const facts = ctx.products.find((item) => metric.connectionId === item.connectionId)
