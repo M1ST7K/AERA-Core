@@ -1154,44 +1154,45 @@ export async function metricRows(
       sold.set(line.productId, entry)
     }
     const top = new TopMetricRows<MetricRow>(productValueRank)
+    if (['sold_units', 'sales_revenue', 'returned_units', 'returns_amount'].includes(measure)) {
+      // Document lines are the source of truth for historical transactions.
+      // A product may have been archived or its card may not be in the catalog snapshot.
+      // Do not silently drop revenue/returns when a card is unavailable.
+      const cardsById = new Map(facts.cards.map((card) => [card.id, card]))
+      for (const [productId, sales] of sold) {
+        const value = measure === 'sold_units' ? sales.units
+          : measure === 'sales_revenue' ? sales.revenue
+            : measure === 'returned_units' ? sales.returned : sales.returnsAmount
+        if (!value) continue
+        const card = cardsById.get(productId)
+        const stockRow = stock.get(productId)
+        top.add({
+          date: null,
+          label: card?.name ?? productId,
+          value,
+          extra: {
+            article: card?.article ?? null, code: card?.code ?? null, folder: card?.folder ?? null,
+            stock: stockRow?.stock ?? null, salePrice: card?.salePrice ?? null,
+          },
+        })
+      }
+      return top.finish(facts.documentsTruncated || facts.documentsWithoutLines > 0)
+    }
     for (const card of facts.cards) {
-      // Historical sale/return documents remain financial facts even after a card is archived.
-      const historical = ['sold_units', 'sales_revenue', 'returned_units', 'returns_amount'].includes(measure)
-      if (measure !== 'sku_total' && !historical && card.archived) continue
+      if (measure !== 'sku_total' && card.archived) continue
       if (measure === 'out_of_stock' && card.kind !== 'product' && card.kind !== 'variant') continue
-      const s = stock.get(card.id)
-      const sales = sold.get(card.id)
-      const value =
-        measure === 'stock_units'
-          ? (s?.stock ?? null)
-          : measure === 'reserved_units'
-            ? (s?.reserve ?? null)
-            : measure === 'stock_value'
-              ? s && s.stock !== null && s.cost !== null
-                ? Math.round(s.stock * s.cost)
-                : null
-              : measure === 'sold_units'
-                ? (sales?.units ?? 0)
-                : measure === 'sales_revenue'
-                  ? (sales?.revenue ?? 0)
-                  : measure === 'returned_units'
-                    ? (sales?.returned ?? 0)
-                    : measure === 'returns_amount'
-                      ? (sales?.returnsAmount ?? 0)
-                      : measure === 'out_of_stock'
-                        ? 1
-                        : 1
-      if (measure === 'out_of_stock' && (s?.stock === null || s?.stock === undefined || s.stock > 0)) continue
-      if (['sold_units', 'sales_revenue', 'returned_units', 'returns_amount'].includes(measure) && !value) continue
+      const stockRow = stock.get(card.id)
+      if (measure === 'out_of_stock' &&
+          (stockRow?.stock === null || stockRow?.stock === undefined || stockRow.stock > 0)) continue
       top.add({
         date: null,
         label: card.name,
-        value,
+        value: 1,
         extra: {
           article: card.article,
           code: card.code,
           folder: card.folder,
-          stock: s?.stock ?? null,
+          stock: stockRow?.stock ?? null,
           salePrice: card.salePrice,
         },
       })
