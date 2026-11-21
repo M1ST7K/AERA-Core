@@ -19,7 +19,7 @@ describe('tenant-bound source detail metadata queries', () => {
     expect(api).toMatch(/listAudit\(target\?: Pick<AuditEntry, 'targetType' \| 'targetId'>\)/)
     expect(api).toContain('listDataQualityIssues(connectionId?: string)')
     expect(api).toContain('listLinkRules(fromConnectionId?: string)')
-    expect(sql).toContain('and(W(s.auditLog),') // audit-specific predicate must be layered over tenant isolation
+    expect(sql).toMatch(/and\(\s*W\(s\.auditLog\)/) // audit-specific predicate must be layered over tenant isolation
     expect(sql).toContain('eq(s.auditLog.targetType, target.targetType)')
     expect(sql).toContain('eq(s.auditLog.targetId, target.targetId)')
     expect(sql).toContain('and(W(s.dataQualityIssues), eq(s.dataQualityIssues.connectionId, connectionId))')
