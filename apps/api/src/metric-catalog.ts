@@ -978,6 +978,65 @@ export async function metricValues(
 
 export const MAX_METRIC_ROWS = 2000
 
+type RankedMetricRow = { row: MetricRow; order: number }
+
+/** Keep the best rows by descending value and stable input order.
+ * A bounded min-heap avoids materializing or sorting all source products.
+ * The root is always the worst retained row; ties keep the earlier card.
+ */
+class TopMetricRows {
+  private readonly heap: RankedMetricRow[] = []
+  private seen = 0
+
+  private score(value: number | null): number {
+    return value === null || Number.isNaN(value) ? Number.NEGATIVE_INFINITY : value
+  }
+
+  private worse(a: RankedMetricRow, b: RankedMetricRow): boolean {
+    const first = this.score(a.row.value)
+    const second = this.score(b.row.value)
+    return first < second || (first === second && a.order > b.order)
+  }
+
+  add(row: MetricRow): void {
+    const candidate = { row, order: this.seen++ }
+    const heap = this.heap
+    if (heap.length < MAX_METRIC_ROWS) {
+      heap.push(candidate)
+      let index = heap.length - 1
+      while (index > 0) {
+        const parent = (index - 1) >> 1
+        if (!this.worse(heap[index]!, heap[parent]!)) break
+        ;[heap[index], heap[parent]] = [heap[parent]!, heap[index]!]
+        index = parent
+      }
+      return
+    }
+    if (!this.worse(heap[0]!, candidate)) return
+    heap[0] = candidate
+    let index = 0
+    while (index < heap.length) {
+      const left = index * 2 + 1
+      const right = left + 1
+      let worst = index
+      if (left < heap.length && this.worse(heap[left]!, heap[worst]!)) worst = left
+      if (right < heap.length && this.worse(heap[right]!, heap[worst]!)) worst = right
+      if (worst === index) break
+      ;[heap[index], heap[worst]] = [heap[worst]!, heap[index]!]
+      index = worst
+    }
+  }
+
+  finish(upstreamTruncated: boolean): { rows: MetricRow[]; truncated: boolean } {
+    return {
+      rows: this.heap
+        .sort((a, b) => this.score(b.row.value) - this.score(a.row.value) || a.order - b.order)
+        .map((item) => item.row),
+      truncated: upstreamTruncated || this.seen > MAX_METRIC_ROWS,
+    }
+  }
+}
+
 /** Order of a stage across pipelines, for funnel charts: pipeline order is not known here, so stage position. */
 function stagePosition(stage: { position: number } | undefined): number {
   return stage?.position ?? 9999
@@ -1014,7 +1073,8 @@ export async function metricRows(
         value: read?.value ?? null,
         ...(record.nativeStatus ? { extra: { status: record.nativeStatus } } : {}),
       })
-      if (rows.length >= MAX_METRIC_ROWS) return { rows, truncated: true }
+      // Need one more matching record to prove truncation; exactly 2000 is complete.
+      if (rows.length > MAX_METRIC_ROWS) return { rows: rows.slice(0, MAX_METRIC_ROWS), truncated: true }
     }
     return { rows, truncated: false }
   }
@@ -1033,6 +1093,7 @@ export async function metricRows(
       sold.set(line.productId, entry)
     }
     const measure = metric.measure.slice('products.'.length)
+    const top = new TopMetricRows()
     for (const card of facts.cards) {
       if (measure !== 'sku_total' && card.archived) continue
       const s = stock.get(card.id)
@@ -1057,7 +1118,7 @@ export async function metricRows(
                       : 1
       if (measure === 'out_of_stock' && (value ?? 0) > 0) continue
       if (['sold_units', 'sales_revenue', 'returned_units'].includes(measure) && !value) continue
-      rows.push({
+      top.add({
         date: null,
         label: card.name,
         value,
@@ -1069,10 +1130,8 @@ export async function metricRows(
           salePrice: card.salePrice,
         },
       })
-      if (rows.length >= MAX_METRIC_ROWS) return { rows, truncated: true }
     }
-    rows.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
-    return { rows, truncated: facts.cardsTruncated }
+    return top.finish(facts.cardsTruncated)
   }
   if (metric.family === 'crm' && ctx.crm) {
     const workspaceId = ctx.workspace.id
