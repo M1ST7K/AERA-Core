@@ -94,6 +94,8 @@ describe('Layer A operational read routes', () => {
     expect(parsePageWindow('100', '25')).toEqual({ limit: 100, offset: 25 })
     expect(() => parsePageWindow('101', '0')).toThrow()
     expect(() => parsePageWindow('10', '-1')).toThrow()
+    expect(() => parsePageWindow('10', '9007199254740992')).toThrow()
+    expect(parsePageWindow('10', '9007199254740991')).toEqual({ limit: 10, offset: Number.MAX_SAFE_INTEGER })
   })
 
   it('recognizes only security/admin audit actions', () => {

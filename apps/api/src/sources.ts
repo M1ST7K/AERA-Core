@@ -126,11 +126,11 @@ const SECURITY_ADMIN_AUDIT_ACTIONS: ReadonlySet<AuditAction> = new Set([
 export function parsePageWindow(limitRaw?: string, offsetRaw?: string): PageWindow {
   const limit = limitRaw === undefined ? 50 : Number(limitRaw)
   const offset = offsetRaw === undefined ? 0 : Number(offsetRaw)
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
     throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
       limit: 'OUT_OF_RANGE',
     })
-  if (!Number.isInteger(offset) || offset < 0)
+  if (!Number.isSafeInteger(offset) || offset < 0)
     throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
       offset: 'OUT_OF_RANGE',
     })
