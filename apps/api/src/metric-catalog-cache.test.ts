@@ -289,6 +289,54 @@ describe('money and inventory drill-down integrity', () => {
     }
   })
 
+  it('propagates unread inventory and bounded provider stock pages without inventing zero', async () => {
+    const choose = (measure: string): CatalogMetric => ({
+      ...metric('source', 'records.payment', { connectionId: 'source_a' }),
+      id: 'p.source_a.' + measure, family: 'products', measure: 'products.' + measure,
+      unit: measure === 'stock_value' ? 'money' : 'units',
+    })
+    const card = (id: string) => ({
+      id, name: id, kind: 'product', archived: false,
+      article: null, code: null, folder: null, salePrice: null, buyPrice: null,
+    })
+    const facts = (stock: Array<{ id: string; stock: number | null; reserve: number | null; cost: number | null }>,
+      extra: Record<string, unknown> = {}) => ({
+      connectionId: 'source_a', cards: [card('a')], stock, cardsTruncated: false,
+      stockTruncated: false, lines: [], missing: [], documentsWithoutLines: 0,
+      documentsTruncated: false, ...extra,
+    }) as unknown as ValueContext['products'][number]
+
+    const unknownCost = facts([{ id: 'a', stock: 3, reserve: 0, cost: null }])
+    const [valuation] = await metricValues(context({ products: [unknownCost] }),
+      [choose('stock_value')], { series: false })
+    expect(valuation).toMatchObject({ value: null, basis: 0, availability: 'partial', reason: 'PARTIAL_SOURCE' })
+    expect((await metricRows(context({ products: [unknownCost] }), choose('stock_value'))).rows).toEqual([])
+
+    const freeItems = facts([{ id: 'a', stock: 3, reserve: 0, cost: 0 }])
+    const [freeValue] = await metricValues(context({ products: [freeItems] }),
+      [choose('stock_value')], { series: false })
+    expect(freeValue).toMatchObject({ value: 0, basis: 1, availability: 'ready' })
+
+    const noQuantities = facts([{ id: 'a', stock: null, reserve: null, cost: null }])
+    for (const measure of ['stock_units', 'reserved_units']) {
+      const [row] = await metricValues(context({ products: [noQuantities] }),
+        [choose(measure)], { series: false })
+      expect(row).toMatchObject({ value: null, basis: 0, availability: 'partial' })
+    }
+
+    const limited = facts([{ id: 'a', stock: 7, reserve: 2, cost: 100 }], { stockTruncated: true })
+    const [partial] = await metricValues(context({ products: [limited] }),
+      [choose('stock_units')], { series: false })
+    expect(partial).toMatchObject({ value: 7, basis: 1, availability: 'partial' })
+    const detail = await metricRows(context({ products: [limited] }), choose('stock_units'))
+    expect(detail.truncated).toBe(true)
+    expect(detail.rows).toHaveLength(1)
+    const missing = facts([], { cards: [], missing: ['product'] })
+    const [unknownDepletion] = await metricValues(context({ products: [missing] }),
+      [choose('out_of_stock')], { series: false })
+    expect(unknownDepletion).toMatchObject({ value: null, availability: 'partial' })
+  })
+
   it('counts verified empty products/variants as one, not their stock, and never labels unknown stock empty', async () => {
     const facts = {
       connectionId: 'source_a', cardsTruncated: false,

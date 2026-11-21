@@ -827,26 +827,30 @@ function productValue(ctx: ValueContext, metric: CatalogMetric, withSeries: bool
       let total = 0
       let basis = 0
       let unknownCost = 0
+      let unknownQuantity = 0
+      const stockTruncated = facts.stockTruncated === true
       for (const row of facts.stock) {
-        if (measure === 'stock_units' && row.stock !== null) {
-          total += row.stock
-          basis += 1
+        if (measure === 'stock_units') {
+          if (row.stock === null) unknownQuantity += 1
+          else { total += row.stock; basis += 1 }
         }
-        if (measure === 'reserved_units' && row.reserve !== null) {
-          total += row.reserve
-          basis += 1
+        if (measure === 'reserved_units') {
+          if (row.reserve === null) unknownQuantity += 1
+          else { total += row.reserve; basis += 1 }
         }
-        if (measure === 'stock_value' && row.stock !== null && row.stock > 0) {
-          if (row.cost === null) unknownCost += 1
-          else {
-            total += Math.round(row.stock * row.cost)
-            basis += 1
+        if (measure === 'stock_value') {
+          if (row.stock === null) unknownQuantity += 1
+          else if (row.stock > 0) {
+            if (row.cost === null) unknownCost += 1
+            else { total += Math.round(row.stock * row.cost); basis += 1 }
           }
         }
       }
       if (measure === 'out_of_stock') {
-        // A missing stock row or an unknown quantity is not evidence of zero stock.
-        // Count only verified product/variant quantities and mark incomplete coverage.
+        // A missing stock row, partial product catalog or unknown stock cannot
+        // certify zero out-of-stock products. Count only observed quantities.
+        const catalogIncomplete = facts.cardsTruncated ||
+          facts.missing.includes('product') || facts.missing.includes('variant')
         let unknownStock = 0
         for (const card of active) {
           if (card.kind !== 'product' && card.kind !== 'variant') continue
@@ -858,14 +862,23 @@ function productValue(ctx: ValueContext, metric: CatalogMetric, withSeries: bool
           basis += 1
           if (quantity <= 0) total += 1
         }
+        const incomplete = unknownStock > 0 || catalogIncomplete || stockTruncated
         return {
           ...empty,
-          value: basis > 0 || unknownStock === 0 ? total : null,
+          value: basis > 0 || !incomplete ? total : null,
           basis,
-          partial: unknownStock > 0 || facts.cardsTruncated,
+          partial: incomplete,
         }
       }
-      return { ...empty, value: total, basis, partial: unknownCost > 0 }
+      // A catalog containing only unread quantities/prices (or stopped at the
+      // provider page cap) has no trustworthy zero inventory or zero valuation.
+      const incomplete = unknownQuantity > 0 || unknownCost > 0 || stockTruncated
+      return {
+        ...empty,
+        value: basis > 0 || !incomplete ? total : null,
+        basis,
+        partial: incomplete,
+      }
     }
     default:
       break
@@ -1137,7 +1150,7 @@ export async function metricRows(
           },
         })
       }
-      return top.finish()
+      return top.finish(facts.stockTruncated === true)
     }
     const stock = new Map((facts.stock ?? []).map((row) => [row.id, row]))
     const sold = new Map<string, { units: number; revenue: number; returned: number; returnsAmount: number }>()

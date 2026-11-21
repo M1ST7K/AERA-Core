@@ -53,6 +53,8 @@ export type ProductFacts = {
   cards: ProductCard[]
   cardsTruncated: boolean
   stock: StockRow[] | null
+  /** True if provider stock pages hit the bounded read cap; totals are partial. */
+  stockTruncated?: boolean
   lines: SaleLine[]
   /** Sale/return documents in the window whose line items are not stored yet. */
   documentsWithoutLines: number
@@ -262,6 +264,7 @@ export async function loadProductFacts(input: {
     cards,
     cardsTruncated,
     stock,
+    stockTruncated: stockRead?.truncated ?? false,
     lines,
     documentsWithoutLines,
     documentsTruncated,
