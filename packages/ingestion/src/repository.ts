@@ -1229,7 +1229,10 @@ export class MemoryTenantStore implements TenantStore {
         d.authority = clone(policy)
       },
 
-      listLinkRules: async () => [...d.linkRules.values()].map(clone),
+      listLinkRules: async (fromConnectionId) =>
+        [...d.linkRules.values()]
+          .filter((rule) => fromConnectionId === undefined || rule.fromConnectionId === fromConnectionId)
+          .map(clone),
       saveLinkRule: async (rule) => {
         if (rule.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
         d.linkRules.set(rule.id, clone(rule))
@@ -1511,7 +1514,10 @@ export class MemoryTenantStore implements TenantStore {
         d.issues.set(key, issue)
         return clone(issue)
       },
-      listDataQualityIssues: async () => [...d.issues.values()].map(clone),
+      listDataQualityIssues: async (connectionId) =>
+        [...d.issues.values()]
+          .filter((issue) => connectionId === undefined || issue.connectionId === connectionId)
+          .map(clone),
       clearDataQualityIssues: async (predicate) => {
         for (const [key, issue] of d.issues) if (predicate(issue)) d.issues.delete(key)
       },
@@ -1644,7 +1650,10 @@ export class MemoryTenantStore implements TenantStore {
       appendAudit: async (entry) => {
         d.audit.push(Object.freeze({ ...clone(entry), workspaceId }))
       },
-      listAudit: async () => d.audit.map(clone),
+      listAudit: async (target) => d.audit
+        .filter((entry) => target === undefined ||
+          (entry.targetType === target.targetType && entry.targetId === target.targetId))
+        .map(clone),
 
       saveSyncJob: async (job) => {
         if (job.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')

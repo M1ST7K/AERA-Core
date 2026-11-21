@@ -1,3 +1,5 @@
+import { MemoryTenantStore } from '@aera/ingestion'
+import type { Workspace, CrossConnectionLinkRule } from '@aera/domain'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
@@ -55,3 +57,51 @@ describe('tenant-bound source detail metadata queries', () => {
     expect(migration).not.toMatch(/DROP TABLE|ALTER TABLE|UPDATE /)
   })
 })
+
+describe('memory and SQL scoped-read parity', () => {
+  it('honors optional selectors without mixing sources or workspaces, and keeps no-arg callers intact', async () => {
+    const store = new MemoryTenantStore()
+    for (const id of ['ws_1', 'ws_2']) {
+      await store.createWorkspace({
+        id, name: id, baseCurrency: 'RUB', timezone: 'UTC', locale: 'ru',
+        isDemo: true, entitlements: { businessSources: 3 },
+      } as unknown as Workspace)
+    }
+    const first = await store.forWorkspace('ws_1')
+    const second = await store.forWorkspace('ws_2')
+    const at = '2026-11-21T10:00:00.000Z'
+    for (const targetId of ['conn_a', 'conn_b']) {
+      await first.appendAudit({
+        id: 'aud_' + targetId, actorId: 'usr_1', action: 'connection_created',
+        targetType: 'connection', targetId, at, details: {},
+      })
+      await first.upsertDataQualityIssue({
+        section: 'sync_failures', code: 'RESOURCE_UNAVAILABLE', severity: 'high',
+        connectionId: targetId, affectedMetrics: [], messageKey: 'dq.sync',
+        messageParams: {}, recommendedActionKey: 'dq.grant',
+      }, at)
+      await first.saveLinkRule({
+        id: 'rule_' + targetId, workspaceId: 'ws_1', fromConnectionId: targetId,
+        field: 'reference', toConnectionId: 'target', toProviderEntityType: 'order', method: 'exact',
+      } as unknown as CrossConnectionLinkRule)
+    }
+    await second.appendAudit({
+      id: 'foreign', actorId: 'usr_2', action: 'connection_created',
+      targetType: 'connection', targetId: 'conn_a', at, details: {},
+    })
+
+    expect((await first.listAudit()).map((entry) => entry.id)).toEqual(['aud_conn_a', 'aud_conn_b'])
+    expect((await first.listAudit({ targetType: 'connection', targetId: 'conn_a' })).map((entry) => entry.id)).toEqual(['aud_conn_a'])
+    expect(await first.listAudit({ targetType: 'connection', targetId: 'missing' })).toEqual([])
+    expect((await first.listDataQualityIssues()).length).toBe(2)
+    expect((await first.listDataQualityIssues('conn_a')).map((issue) => issue.connectionId)).toEqual(['conn_a'])
+    expect(await first.listDataQualityIssues('missing')).toEqual([])
+    expect((await first.listLinkRules()).length).toBe(2)
+    expect((await first.listLinkRules('conn_b')).map((rule) => rule.id)).toEqual(['rule_conn_b'])
+    expect(await first.listLinkRules('missing')).toEqual([])
+    expect((await second.listAudit({ targetType: 'connection', targetId: 'conn_a' })).map((entry) => entry.id)).toEqual(['foreign'])
+    expect(await second.listLinkRules('conn_a')).toEqual([])
+    expect(await second.listDataQualityIssues('conn_a')).toEqual([])
+  })
+})
+
