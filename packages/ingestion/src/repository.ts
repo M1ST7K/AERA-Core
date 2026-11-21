@@ -473,7 +473,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   getAuthority(): Promise<SourceAuthorityPolicy | undefined>
   saveAuthority(policy: SourceAuthorityPolicy): Promise<void>
 
-  listLinkRules(): Promise<CrossConnectionLinkRule[]>
+  /** Optional connection scope is evaluated in SQL for source detail; no argument returns all. */
+  listLinkRules(fromConnectionId?: string): Promise<CrossConnectionLinkRule[]>
   saveLinkRule(rule: CrossConnectionLinkRule): Promise<void>
 
   /** People's answers on the payment check; one per payment, replaced on a new answer. */
@@ -527,7 +528,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   listCanonicalTimeline(query: CanonicalTimelineQuery): Promise<CanonicalTimelinePage>
 
   upsertDataQualityIssue(issue: DataQualityInput, at: string): Promise<DataQualityIssue>
-  listDataQualityIssues(): Promise<DataQualityIssue[]>
+  /** Optional source scope; workspace boundary is always applied by the repository. */
+  listDataQualityIssues(connectionId?: string): Promise<DataQualityIssue[]>
   clearDataQualityIssues(predicate: (issue: DataQualityIssue) => boolean): Promise<void>
 
   listAnalyticsViews(): Promise<AnalyticsView[]>
@@ -602,7 +604,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   setMailSlaPolicy(policy: StoredMailSlaPolicy): Promise<void>
 
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
-  listAudit(): Promise<AuditEntry[]>
+  /** Target-specific source detail avoids loading the entire workspace audit log. */
+  listAudit(target?: Pick<AuditEntry, 'targetType' | 'targetId'>): Promise<AuditEntry[]>
 
   /**
    * Unfenced upsert, for jobs nobody holds a lease on. Rejects with ActiveSyncJobExistsError

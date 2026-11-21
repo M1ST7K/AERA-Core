@@ -1243,11 +1243,14 @@ export class DrizzleTenantStore implements TenantStore {
           })
       },
 
-      async listLinkRules() {
+      async listLinkRules(fromConnectionId) {
+        const where = fromConnectionId === undefined
+          ? W(s.crossConnectionLinkRules)
+          : and(W(s.crossConnectionLinkRules), eq(s.crossConnectionLinkRules.fromConnectionId, fromConnectionId))
         const rows = await db
           .select()
           .from(s.crossConnectionLinkRules)
-          .where(W(s.crossConnectionLinkRules))
+          .where(where)
         return rows.map((r) => ({ ...r, method: r.method as CrossConnectionLinkRule['method'] }))
       },
       async saveLinkRule(rule) {
@@ -1707,8 +1710,11 @@ export class DrizzleTenantStore implements TenantStore {
           .returning()
         return toIssue(row!)
       },
-      async listDataQualityIssues() {
-        const rows = await db.select().from(s.dataQualityIssues).where(W(s.dataQualityIssues))
+      async listDataQualityIssues(connectionId) {
+        const where = connectionId === undefined
+          ? W(s.dataQualityIssues)
+          : and(W(s.dataQualityIssues), eq(s.dataQualityIssues.connectionId, connectionId))
+        const rows = await db.select().from(s.dataQualityIssues).where(where)
         return rows.map(toIssue)
       },
       async clearDataQualityIssues(predicate) {
@@ -2080,11 +2086,18 @@ export class DrizzleTenantStore implements TenantStore {
       async appendAudit(entry: Omit<AuditEntry, 'workspaceId'>) {
         await db.insert(s.auditLog).values({ ...entry, workspaceId })
       },
-      async listAudit() {
+      async listAudit(target) {
+        const where = target === undefined
+          ? W(s.auditLog)
+          : and(
+              W(s.auditLog),
+              eq(s.auditLog.targetType, target.targetType),
+              eq(s.auditLog.targetId, target.targetId),
+            )
         const rows = await db
           .select()
           .from(s.auditLog)
-          .where(W(s.auditLog))
+          .where(where)
           .orderBy(asc(s.auditLog.at))
         return rows.map((r) => ({
           ...r,

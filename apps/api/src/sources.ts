@@ -1122,9 +1122,9 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       repo.listSyncJobs(connection.id),
       repo.getMapping(connection.id),
       repo.listMappingVersions(connection.id),
-      repo.listLinkRules(),
-      repo.listDataQualityIssues(),
-      repo.listAudit(),
+      repo.listLinkRules(connection.id),
+      repo.listDataQualityIssues(connection.id),
+      repo.listAudit({ targetType: 'connection', targetId: connection.id }),
     ])
     const connectionAudit = audit.filter(
       (entry) => entry.targetType === 'connection' && entry.targetId === connection.id,

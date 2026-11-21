@@ -514,7 +514,9 @@ export const crossConnectionLinkRules = pgTable('cross_connection_link_rules', {
     .references(() => connections.id, { onDelete: 'cascade' }),
   toProviderEntityType: text('to_provider_entity_type').notNull(),
   method: text('method').notNull(),
-})
+}, (t) => [
+  index('cross_link_rules_workspace_from_idx').on(t.workspaceId, t.fromConnectionId),
+])
 
 /** A person's answer on the payment check; one row per payment (see PaymentDecision). */
 export const paymentDecisions = pgTable(
@@ -670,7 +672,10 @@ export const dataQualityIssues = pgTable(
     lastSeenAt: tstz('last_seen_at').notNull(),
     occurrences: integer('occurrences').notNull().default(1),
   },
-  (t) => [uniqueIndex('dq_issue_key_uq').on(t.workspaceId, t.issueKey)],
+  (t) => [
+    uniqueIndex('dq_issue_key_uq').on(t.workspaceId, t.issueKey),
+    index('data_quality_issues_ws_connection_idx').on(t.workspaceId, t.connectionId),
+  ],
 )
 
 /** Immutable to regular users (blueprint §89); the app role only has INSERT/SELECT. */
@@ -688,7 +693,10 @@ export const auditLog = pgTable(
     at: tstz('at').notNull(),
     details: jsonb('details').notNull(),
   },
-  (t) => [index('audit_log_workspace_time_idx').on(t.workspaceId, t.at)],
+  (t) => [
+    index('audit_log_workspace_time_idx').on(t.workspaceId, t.at),
+    index('audit_log_workspace_target_idx').on(t.workspaceId, t.targetType, t.targetId, t.at),
+  ],
 )
 
 export const syncJobs = pgTable(
