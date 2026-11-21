@@ -869,6 +869,9 @@ function productValue(ctx: ValueContext, metric: CatalogMetric, withSeries: bool
           }
         }
       }
+      // An entirely unknown acquisition cost is not a confirmed zero value.
+      if (measure === 'stock_value' && basis === 0 && unknownCost > 0)
+        return { ...empty, value: null, basis, partial: true }
       return { ...empty, value: total, basis, partial: unknownCost > 0 }
     }
     default:
