@@ -70,7 +70,8 @@ describe('request-local metric indexing', () => {
     ]
     const values = await metricValues(context({ records: records as ValueContext['records'] }), metrics, { series: true })
     expect(values.map((row) => row.value)).toEqual([2, 10_000, 6_000, 0, 7_000, null])
-    expect(values.map((row) => row.comparison)).toEqual([1, 0, 0, 1_000, null, null])
+    // A source's first record is inside comparison; an unmatched currency before first read is unknown, not 0.
+    expect(values.map((row) => row.comparison)).toEqual([1, null, null, 1_000, null, null])
     expect(values[1]?.series?.map((row) => row.value)).toEqual([10_000])
     expect(values[2]?.series?.map((row) => row.value)).toEqual([6_000])
     expect(values[3]?.series).toEqual([])
