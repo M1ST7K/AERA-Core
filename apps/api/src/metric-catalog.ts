@@ -819,10 +819,35 @@ function productValue(ctx: ValueContext, metric: CatalogMetric, withSeries: bool
       }
     case 'sku_active':
       return { ...empty, value: active.length, basis: active.length, partial: facts.cardsTruncated }
+    case 'out_of_stock': {
+      if (facts.stock === null) return empty
+      // Missing stock is unknown, not zero; services and archived products do not
+      // participate in the sellable inventory count. Match drill-down eligibility.
+      const saleable = active.filter((card) => card.kind === 'product' || card.kind === 'variant')
+      const catalogIncomplete = facts.cardsTruncated ||
+        facts.missing.includes('product') || facts.missing.includes('variant')
+      let outOfStock = 0
+      let known = 0
+      let unknown = 0
+      for (const card of saleable) {
+        const quantity = stockById.get(card.id)?.stock
+        if (quantity === null || quantity === undefined) {
+          unknown += 1
+          continue
+        }
+        known += 1
+        if (quantity <= 0) outOfStock += 1
+      }
+      return {
+        ...empty,
+        value: known > 0 || (saleable.length === 0 && !catalogIncomplete) ? outOfStock : null,
+        basis: known,
+        partial: unknown > 0 || catalogIncomplete,
+      }
+    }
     case 'stock_units':
     case 'reserved_units':
-    case 'stock_value':
-    case 'out_of_stock': {
+    case 'stock_value': {
       if (facts.stock === null) return empty
       let total = 0
       let basis = 0
@@ -843,14 +868,6 @@ function productValue(ctx: ValueContext, metric: CatalogMetric, withSeries: bool
             basis += 1
           }
         }
-      }
-      if (measure === 'out_of_stock') {
-        const products = active.filter((card) => card.kind === 'product' || card.kind === 'variant')
-        total = products.filter((card) => {
-          const row = stockById.get(card.id)
-          return row ? (row.stock ?? 0) <= 0 : true
-        }).length
-        basis = products.length
       }
       return { ...empty, value: total, basis, partial: unknownCost > 0 }
     }
@@ -1097,6 +1114,11 @@ export async function metricRows(
     for (const card of facts.cards) {
       if (measure !== 'sku_total' && card.archived) continue
       const s = stock.get(card.id)
+      // The metric counts only active products/variants with a confirmed stock
+      // value <= 0. Null/unread quantities are not evidence of stockout.
+      if (measure === 'out_of_stock' &&
+          ((card.kind !== 'product' && card.kind !== 'variant') ||
+            s?.stock === null || s?.stock === undefined || s.stock > 0)) continue
       const sales = sold.get(card.id)
       const value =
         measure === 'stock_units'
@@ -1114,9 +1136,8 @@ export async function metricRows(
                   : measure === 'returned_units'
                     ? (sales?.returned ?? 0)
                     : measure === 'out_of_stock'
-                      ? (s?.stock ?? null)
+                      ? 1
                       : 1
-      if (measure === 'out_of_stock' && (value ?? 0) > 0) continue
       if (['sold_units', 'sales_revenue', 'returned_units'].includes(measure) && !value) continue
       top.add({
         date: null,
