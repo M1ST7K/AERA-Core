@@ -213,6 +213,26 @@ describe('money and inventory drill-down integrity', () => {
     expect(detail.rows.reduce((sum, row) => sum + (row.value ?? 0), 0)).toBe(total?.value)
   })
 
+  it('keeps historical return amounts from archived product cards', async () => {
+    const facts = {
+      connectionId: 'source_a', cardsTruncated: false,
+      cards: [product('archived-sale', 'product', true), product('active-sale', 'variant')],
+      lines: [
+        { productId: 'archived-sale', at: '2026-11-14T10:00:00.000Z', kind: 'return', units: 2, revenue: 900 },
+        { productId: 'active-sale', at: '2026-11-14T10:00:00.000Z', kind: 'return', units: 1, revenue: 100 },
+      ],
+      stock: [], documentsWithoutLines: 0, documentsTruncated: false, missing: [],
+    } as unknown as ValueContext['products'][number]
+    const ctx = context({ products: [facts] })
+    const selected = inventoryMetric('returns_amount')
+    const [total] = await metricValues(ctx, [selected], { series: false })
+    const detail = await metricRows(ctx, selected)
+    expect(total?.value).toBe(1_000)
+    expect(detail.rows.map((row) => [row.label, row.value])).toEqual([
+      ['archived-sale', 900], ['active-sale', 100],
+    ])
+  })
+
   it('counts verified empty products/variants as one, not their stock, and never labels unknown stock empty', async () => {
     const facts = {
       connectionId: 'source_a', cardsTruncated: false,
