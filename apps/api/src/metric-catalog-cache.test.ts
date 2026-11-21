@@ -300,6 +300,39 @@ describe('money and inventory drill-down integrity', () => {
     }
   })
 
+  it('keeps provider sales/return coverage separate and unknown documents never turn into zero', async () => {
+    const make = (lines: Array<{ productId: string; at: string; kind: 'sale' | 'return'; units: number; revenue: number }>,
+      missing: string[], documentsWithoutLines = 0, documentsTruncated = false) => ({
+      connectionId: 'source_a', cards: [], stock: [], cardsTruncated: false,
+      stockTruncated: false, lines, missing, documentsWithoutLines, documentsTruncated,
+    }) as unknown as ValueContext['products'][number]
+    const line = (kind: 'sale' | 'return', revenue: number) => ({
+      productId: 'p', at: '2026-11-14T08:00:00.000Z', kind, units: 1, revenue,
+    })
+    const money = (measure: string): CatalogMetric => ({
+      ...metric('source', 'records.payment', { connectionId: 'source_a', unit: 'money', currency: 'RUB' }),
+      id: 'p.source_a.' + measure, family: 'products', measure: 'products.' + measure,
+    })
+    const onlySales = make([line('sale', 1250)], ['retailsalesreturn'])
+    const [sales, returns] = await metricValues(context({ products: [onlySales] }),
+      [money('sales_revenue'), money('returns_amount')], { series: true })
+    expect(sales).toMatchObject({ value: 1250, basis: 1, availability: 'ready' })
+    expect(returns).toMatchObject({ value: null, basis: 0, availability: 'partial', reason: 'PARTIAL_SOURCE' })
+    expect(returns?.series).toEqual([])
+    const partialSales = make([line('sale', 250)], ['demand'])
+    const [observed] = await metricValues(context({ products: [partialSales] }),
+      [money('sales_revenue')], { series: false })
+    expect(observed).toMatchObject({ value: 250, basis: 1, availability: 'partial' })
+    for (const scope of [make([], [], 1), make([], [], 0, true)]) {
+      const [unknown] = await metricValues(context({ products: [scope] }),
+        [money('returns_amount')], { series: false })
+      expect(unknown).toMatchObject({ value: null, basis: 0, availability: 'partial' })
+    }
+    const [zero] = await metricValues(context({ products: [make([], [])] }),
+      [money('returns_amount')], { series: false })
+    expect(zero).toMatchObject({ value: 0, basis: 0, availability: 'ready' })
+  })
+
   it('reconciles real historical sale/return lines without catalog cards', async () => {
     const facts = {
       connectionId: 'source_a', cardsTruncated: true,

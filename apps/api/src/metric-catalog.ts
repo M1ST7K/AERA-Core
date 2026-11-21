@@ -307,6 +307,23 @@ const PRODUCT_MEASURES: ReadonlyArray<{
   { measure: 'returns_amount', unit: 'money', periodic: true, aggregation: 'sum', needs: 'lines' },
 ]
 
+/** Sale and return evidence are separate; an unread provider collection means
+ * a missing line is UNKNOWN rather than a verified zero. Orders aren't paid sales.
+ */
+const PRODUCT_SALE_DOCUMENTS = ['demand', 'retaildemand'] as const
+const PRODUCT_RETURN_DOCUMENTS = ['salesreturn', 'retailsalesreturn'] as const
+
+function productLineKind(measure: string): 'sale' | 'return' | null {
+  if (measure === 'sold_units' || measure === 'sales_revenue') return 'sale'
+  if (measure === 'returned_units' || measure === 'returns_amount') return 'return'
+  return null
+}
+
+function missingProductDocuments(facts: ProductFacts, kind: 'sale' | 'return'): boolean {
+  const collections = kind === 'sale' ? PRODUCT_SALE_DOCUMENTS : PRODUCT_RETURN_DOCUMENTS
+  return collections.some((collection) => facts.missing.includes(collection))
+}
+
 /** A source whose last data is older than this is shown as stale (most sources sync daily). */
 export const CATALOG_STALE_AFTER_MS = 26 * 3_600_000
 /** Product sales lines are read for this many days back (same window Ask AERA uses). */
@@ -510,13 +527,18 @@ export function buildCatalog(input: CatalogInput): CatalogMetric[] {
     const connection = connectionsById.get(facts.connectionId)
     if (!connection) continue
     const state = connectionState(connection, now)
+    // Another kind of line does not prove this measure's document scope exists.
+    const hasSaleLines = facts.lines.some((line) => line.kind === 'sale')
+    const hasReturnLines = facts.lines.some((line) => line.kind === 'return')
     for (const def of PRODUCT_MEASURES) {
+      const lineKind = productLineKind(def.measure)
+      const missingLineEvidence = lineKind !== null &&
+        missingProductDocuments(facts, lineKind) &&
+        !(lineKind === 'sale' ? hasSaleLines : hasReturnLines)
       const missing =
         (def.needs === 'cards' && facts.cards.length === 0) ||
         (def.needs === 'stock' && facts.stock === null) ||
-        (def.needs === 'lines' &&
-          facts.lines.length === 0 &&
-          facts.missing.some((name) => name !== 'stock'))
+        (def.needs === 'lines' && missingLineEvidence)
       out.push({
         id: `p.${idPart(connection.id)}.${def.measure}`,
         family: 'products',
@@ -878,47 +900,43 @@ function productValue(ctx: ValueContext, metric: CatalogMetric, withSeries: bool
     default:
       break
   }
+  const kind = productLineKind(measure)
+  if (!kind) return empty
+  const partial = missingProductDocuments(facts, kind) ||
+    facts.documentsWithoutLines > 0 || facts.documentsTruncated
   const windowStart = ctx.now.getTime() - PRODUCT_LINE_WINDOW_DAYS * 86_400_000
   const lineSum = (period: Period) => {
-    if (Date.parse(period.from) < windowStart - 86_400_000) return null
+    if (Date.parse(period.from) < windowStart - 86_400_000) return { value: null, basis: 0 }
     let total = 0
+    let basis = 0
     for (const line of facts.lines) {
-      if (!inPeriod(line.at, period)) continue
-      if (measure === 'sold_units' && line.kind === 'sale') total += line.units
-      if (measure === 'sales_revenue' && line.kind === 'sale') total += line.revenue
-      if (measure === 'returned_units' && line.kind === 'return') total += line.units
-      if (measure === 'returns_amount' && line.kind === 'return') total += line.revenue
+      if (line.kind !== kind || !inPeriod(line.at, period)) continue
+      basis += 1
+      total += measure === 'sold_units' || measure === 'returned_units' ? line.units : line.revenue
     }
-    return total
+    // Truncated/unread documents without matching lines are not a certified zero.
+    return { value: basis > 0 || !partial ? total : null, basis }
   }
+  const current = lineSum(ctx.period)
+  const comparison = lineSum(ctx.comparison)
   let series: MetricPoint[] | null = null
   if (withSeries) {
     const points = new Map<string, number>()
     for (const line of facts.lines) {
-      if (!inPeriod(line.at, ctx.period)) continue
-      const sale = line.kind === 'sale'
-      const add =
-        measure === 'sold_units' && sale
-          ? line.units
-          : measure === 'sales_revenue' && sale
-            ? line.revenue
-            : measure === 'returned_units' && !sale
-              ? line.units
-              : measure === 'returns_amount' && !sale
-                ? line.revenue
-                : null
-      if (add === null) continue
+      if (line.kind !== kind || !inPeriod(line.at, ctx.period)) continue
       const day = localDay(line.at, ctx.workspace.timezone)
-      points.set(day, (points.get(day) ?? 0) + add)
+      const amount = measure === 'sold_units' || measure === 'returned_units'
+        ? line.units : line.revenue
+      points.set(day, (points.get(day) ?? 0) + amount)
     }
     series = seriesOf(points)
   }
   return {
-    value: lineSum(ctx.period),
-    comparison: lineSum(ctx.comparison),
-    basis: facts.lines.length,
+    value: current.value,
+    comparison: comparison.value,
+    basis: current.basis,
     series,
-    partial: facts.documentsWithoutLines > 0 || facts.documentsTruncated,
+    partial,
   }
 }
 
