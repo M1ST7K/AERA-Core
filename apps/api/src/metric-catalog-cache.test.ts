@@ -233,6 +233,62 @@ describe('money and inventory drill-down integrity', () => {
     ])
   })
 
+  it('reconciles inventory totals and details for archived or missing cards, without invented costs', async () => {
+    const facts = {
+      connectionId: 'source_a', cardsTruncated: true,
+      cards: [product('archived-stock', 'product', true), product('zero-stock', 'product')],
+      stock: [
+        { id: 'archived-stock', stock: 4, reserve: 1, cost: 100 },
+        { id: 'uncataloged-stock', stock: 2, reserve: 3, cost: 200 },
+        { id: 'zero-stock', stock: 0, reserve: 0, cost: 90 },
+        { id: 'unknown-cost', stock: 2, reserve: 0, cost: null },
+      ],
+      lines: [], documentsWithoutLines: 0, documentsTruncated: false, missing: [],
+    } as unknown as ValueContext['products'][number]
+    const ctx = context({ products: [facts] })
+    for (const [measure, expected] of [
+      ['stock_units', 8], ['reserved_units', 4], ['stock_value', 800],
+    ] as const) {
+      const selected = inventoryMetric(measure)
+      const [aggregate] = await metricValues(ctx, [selected], { series: false })
+      const detail = await metricRows(ctx, selected)
+      expect(aggregate?.value).toBe(expected)
+      expect(detail.truncated).toBe(false)
+      expect(detail.rows.reduce((sum, row) => sum + (row.value ?? 0), 0)).toBe(expected)
+      expect(detail.rows.some((row) => row.label === 'uncataloged-stock')).toBe(true)
+      expect(detail.rows.some((row) => row.label === 'archived-stock')).toBe(true)
+      if (measure === 'stock_value') {
+        expect(detail.rows).toHaveLength(2)
+        expect(aggregate?.availability).toBe('partial')
+      }
+    }
+  })
+
+  it('reconciles real historical sale/return lines without catalog cards', async () => {
+    const facts = {
+      connectionId: 'source_a', cardsTruncated: true,
+      cards: [product('archived-card', 'product', true)],
+      stock: [], documentsTruncated: false, documentsWithoutLines: 0, missing: [],
+      lines: [
+        { productId: 'archived-card', at: '2026-11-11T01:00:00.000Z', kind: 'return', units: 1, revenue: 200 },
+        { productId: 'not-in-catalog', at: '2026-11-12T01:00:00.000Z', kind: 'return', units: 2, revenue: 700 },
+        { productId: 'not-in-catalog', at: '2026-11-13T01:00:00.000Z', kind: 'sale', units: 3, revenue: 990 },
+      ],
+    } as unknown as ValueContext['products'][number]
+    const ctx = context({ products: [facts] })
+    for (const [measure, expected] of [
+      ['returns_amount', 900], ['returned_units', 3], ['sales_revenue', 990], ['sold_units', 3],
+    ] as const) {
+      const selected = inventoryMetric(measure)
+      const [aggregate] = await metricValues(ctx, [selected], { series: false })
+      const detail = await metricRows(ctx, selected)
+      expect(aggregate?.value).toBe(expected)
+      expect(detail.rows.reduce((sum, row) => sum + (row.value ?? 0), 0)).toBe(expected)
+      expect(detail.rows.some((row) => row.label === 'not-in-catalog')).toBe(true)
+      expect(detail.truncated).toBe(false)
+    }
+  })
+
   it('counts verified empty products/variants as one, not their stock, and never labels unknown stock empty', async () => {
     const facts = {
       connectionId: 'source_a', cardsTruncated: false,
