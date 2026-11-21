@@ -58,7 +58,7 @@ import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { STALE_AFTER_SECONDS } from '@aera/metrics'
 import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
-import { connectionDto, issueDto, latestJobs, sourceDescription, syncJobDto } from './present'
+import { connectionDto, issueDto, sourceDescription, syncJobDto } from './present'
 import { RateLimiter } from './rate-limit'
 import {
   MOYSKLAD_READ_COLLECTIONS,
@@ -126,11 +126,11 @@ const SECURITY_ADMIN_AUDIT_ACTIONS: ReadonlySet<AuditAction> = new Set([
 export function parsePageWindow(limitRaw?: string, offsetRaw?: string): PageWindow {
   const limit = limitRaw === undefined ? 50 : Number(limitRaw)
   const offset = offsetRaw === undefined ? 0 : Number(offsetRaw)
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
     throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
       limit: 'OUT_OF_RANGE',
     })
-  if (!Number.isInteger(offset) || offset < 0)
+  if (!Number.isSafeInteger(offset) || offset < 0)
     throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
       offset: 'OUT_OF_RANGE',
     })
@@ -1117,43 +1117,29 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
-    const [recordCount, jobs, mapping, versions, rules, issues, audit] = await Promise.all([
+    const [recordCount, jobPage, mapping, versions, rules, issues, auditSummary] = await Promise.all([
       repo.countActiveCanonicalRecords(connection.id),
-      repo.listSyncJobs(connection.id),
+      repo.listSyncJobsPage(connection.id, 10, 0),
       repo.getMapping(connection.id),
       repo.listMappingVersions(connection.id),
-      repo.listLinkRules(),
-      repo.listDataQualityIssues(),
-      repo.listAudit(),
+      repo.listLinkRules(connection.id),
+      repo.listDataQualityIssues(connection.id),
+      repo.getConnectionAuditSummary(connection.id),
     ])
-    const connectionAudit = audit.filter(
-      (entry) => entry.targetType === 'connection' && entry.targetId === connection.id,
-    )
-    const created = connectionAudit
-      .filter((entry) => entry.action === 'connection_created')
-      .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))[0]
-    const scopeEntry = connectionAudit
-      .filter(
-        (entry) =>
-          (entry.action === 'connection_created' || entry.action === 'credential_changed') &&
-          typeof entry.details['grantedScopes'] === 'string',
-      )
-      .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
     const source = sourceDescription(connection)
-    const recent = [...jobs]
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
-      .slice(0, 10)
+    // Database returns the newest ten in a stable order; never load the full history.
+    const recent = jobPage.jobs
     return c.json<ConnectionOperationsDetailDto>({
       connection: connectionDto(
         connection,
         recordCount,
         now(),
-        latestJobs(jobs).get(connection.id),
+        recent[0],
       ),
-      owner: created ? { id: created.actorId } : null,
+      owner: auditSummary.createdBy ? { id: auditSummary.createdBy } : null,
       grantedScopes:
         source?.authKind === 'oauth2'
-          ? grantedScopesFromAudit(scopeEntry?.details['grantedScopes'])
+          ? grantedScopesFromAudit(auditSummary.grantedScopes)
           : [],
       source,
       mapping: mapping
@@ -1171,7 +1157,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         createdBy: v.createdBy,
       })),
       jobs: recent.map(syncJobDto),
-      jobsTotal: jobs.length,
+      jobsTotal: jobPage.total,
       freshnessTargetSeconds: STALE_AFTER_SECONDS,
       linkRules: rules
         .filter((r) => r.fromConnectionId === connection.id)
@@ -1188,12 +1174,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
-    const jobs = [...(await repo.listSyncJobs(connection.id))].sort(
-      (a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id),
-    )
+    const page = await repo.listSyncJobsPage(connection.id, limit, offset)
     return c.json({
-      items: jobs.slice(offset, offset + limit).map(syncJobDto),
-      total: jobs.length,
+      items: page.jobs.map(syncJobDto),
+      total: page.total,
       limit,
       offset,
     })
@@ -1202,19 +1186,11 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.get('/workspaces/:workspaceId/audit', async (c) => {
     const { repo } = await access(c, 'workspace.update')
     const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
-    const entries = (await repo.listAudit())
-      .filter((entry) => isSecurityAdminAuditAction(entry.action))
-      .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+    const page = await repo.listAuditPage([...SECURITY_ADMIN_AUDIT_ACTIONS], limit, offset)
     return c.json({
-      items: entries.slice(offset, offset + limit).map((entry) => ({
-        id: entry.id,
-        actorId: entry.actorId,
-        action: entry.action,
-        targetType: entry.targetType,
-        targetId: entry.targetId,
-        at: entry.at,
-      })),
-      total: entries.length,
+      // The repository selects only these public feed columns; details are never fetched.
+      items: page.entries,
+      total: page.total,
       limit,
       offset,
     })
