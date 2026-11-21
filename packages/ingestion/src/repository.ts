@@ -606,6 +606,12 @@ export interface WorkspaceRepository extends PlatformRepository {
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
   /** Target-specific source detail avoids loading the entire workspace audit log. */
   listAudit(target?: Pick<AuditEntry, 'targetType' | 'targetId'>): Promise<AuditEntry[]>
+  /** Bounded source-detail projection: oldest creator + newest valid OAuth grant.
+   * Neither full audit history nor opaque details are returned to the route. */
+  getConnectionAuditSummary(connectionId: string): Promise<{
+    createdBy: string | null
+    grantedScopes: string | null
+  }>
   /** Security/admin feed returns only display-safe columns, never opaque audit details. */
   listAuditPage(
     actions: readonly AuditEntry['action'][],
@@ -1660,6 +1666,22 @@ export class MemoryTenantStore implements TenantStore {
         .filter((entry) => target === undefined ||
           (entry.targetType === target.targetType && entry.targetId === target.targetId))
         .map(clone),
+      getConnectionAuditSummary: async (connectionId) => {
+        const events = d.audit.filter((entry) =>
+          entry.targetType === 'connection' && entry.targetId === connectionId)
+        const created = events.filter((entry) => entry.action === 'connection_created')
+          .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))[0]
+        const latestGrant = events
+          .filter((entry) =>
+            (entry.action === 'connection_created' || entry.action === 'credential_changed') &&
+            typeof entry.details['grantedScopes'] === 'string')
+          .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
+        const scopes = latestGrant?.details['grantedScopes']
+        return {
+          createdBy: created?.actorId ?? null,
+          grantedScopes: typeof scopes === 'string' ? scopes : null,
+        }
+      },
       listAuditPage: async (actions, limit, offset) => {
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
             !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid audit page')

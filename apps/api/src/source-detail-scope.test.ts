@@ -8,7 +8,8 @@ const read = (path: string) => readFileSync(path, 'utf8')
 describe('tenant-bound source detail metadata queries', () => {
   it('requests only the selected connection audit, DQ, and outbound rules', () => {
     const routes = read('apps/api/src/sources.ts')
-    expect(routes).toContain("repo.listAudit({ targetType: 'connection', targetId: connection.id })")
+    expect(routes).toContain('repo.getConnectionAuditSummary(connection.id)')
+    expect(routes).not.toContain("repo.listAudit({ targetType: 'connection', targetId: connection.id })")
     expect(routes).toContain('repo.listDataQualityIssues(connection.id)')
     expect(routes).toContain('repo.listLinkRules(connection.id)')
     // The workspace-wide audit feed must stay independent and still support no-arg queries.
@@ -58,7 +59,60 @@ describe('tenant-bound source detail metadata queries', () => {
   })
 })
 
+  it('uses two tenant-scoped LIMIT 1 audit projections instead of fetching source history', () => {
+    const sqlStore = read('packages/db/src/store.ts')
+    const start = sqlStore.indexOf('async getConnectionAuditSummary(')
+    const end = sqlStore.indexOf('async listAuditPage(', start)
+    const projection = sqlStore.slice(start, end)
+    expect(start).toBeGreaterThan(-1)
+    expect(projection).toContain("eq(s.auditLog.targetType, 'connection')")
+    expect(projection).toContain('eq(s.auditLog.targetId, connectionId)')
+    expect(projection).toContain("eq(s.auditLog.action, 'connection_created')")
+    expect(projection).toContain('jsonb_typeof(')
+    expect(projection).toContain("= 'string'")
+    expect(projection.match(/\\.limit\\(1\\)/g)).toHaveLength(2)
+    expect(projection).not.toContain('.select()')
+    expect(projection).not.toContain('details: s.auditLog.details')
+  })
+
 describe('memory and SQL scoped-read parity', () => {
+  it('summarizes earliest owner and latest string scopes with deterministic ties and tenant isolation', async () => {
+    const store = new MemoryTenantStore()
+    for (const id of ['ws_one', 'ws_two']) {
+      await store.createWorkspace({
+        id, name: id, baseCurrency: 'RUB', timezone: 'UTC', locale: 'ru',
+        isDemo: true, entitlements: { businessSources: 3 },
+      } as unknown as Workspace)
+    }
+    const one = await store.forWorkspace('ws_one')
+    const two = await store.forWorkspace('ws_two')
+    const add = async (
+      repo: typeof one, id: string, actorId: string, action: 'connection_created' | 'credential_changed',
+      targetId: string, at: string, details: Record<string, unknown>,
+    ) => repo.appendAudit({ id, actorId, action, targetType: 'connection', targetId, at,
+      details: details as unknown as Parameters<typeof repo.appendAudit>[0]['details'] })
+    const t0 = '2026-11-20T10:00:00.000Z'
+    const t1 = '2026-11-21T10:00:00.000Z'
+    const t2 = '2026-11-22T10:00:00.000Z'
+    await add(one, 'created_z', 'actor_z', 'connection_created', 'conn_a', t0, {})
+    await add(one, 'created_a', 'actor_a', 'connection_created', 'conn_a', t0, { grantedScopes: 'old.read' })
+    await add(one, 'scope_a', 'actor_b', 'credential_changed', 'conn_a', t1, { grantedScopes: 'read.items' })
+    await add(one, 'scope_z', 'actor_c', 'credential_changed', 'conn_a', t1, { grantedScopes: 'read.orders' })
+    await add(one, 'scope_invalid', 'actor_d', 'credential_changed', 'conn_a', t2, { grantedScopes: 123 })
+    await add(one, 'created_b', 'actor_e', 'connection_created', 'conn_b', t0, {})
+    await add(two, 'created_other', 'foreign_actor', 'connection_created', 'conn_a', t0,
+      { grantedScopes: 'foreign.read' })
+    expect(await one.getConnectionAuditSummary('conn_a'))
+      .toEqual({ createdBy: 'actor_a', grantedScopes: 'read.orders' })
+    expect(await one.getConnectionAuditSummary('conn_b'))
+      .toEqual({ createdBy: 'actor_e', grantedScopes: null })
+    expect(await one.getConnectionAuditSummary('missing'))
+      .toEqual({ createdBy: null, grantedScopes: null })
+    expect(await two.getConnectionAuditSummary('conn_a'))
+      .toEqual({ createdBy: 'foreign_actor', grantedScopes: 'foreign.read' })
+  })
+
+
   it('honors optional selectors without mixing sources or workspaces, and keeps no-arg callers intact', async () => {
     const store = new MemoryTenantStore()
     for (const id of ['ws_1', 'ws_2']) {

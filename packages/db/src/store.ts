@@ -2106,6 +2106,33 @@ export class DrizzleTenantStore implements TenantStore {
           details: r.details as AuditEntry['details'],
         }))
       },
+      async getConnectionAuditSummary(connectionId) {
+        const scoped = and(
+          W(s.auditLog),
+          eq(s.auditLog.targetType, 'connection'),
+          eq(s.auditLog.targetId, connectionId),
+        )
+        // Two index-backed single-row reads. Never pull the full source audit history.
+        const [created, grants] = await Promise.all([
+          db.select({ actorId: s.auditLog.actorId }).from(s.auditLog)
+            .where(and(scoped, eq(s.auditLog.action, 'connection_created')))
+            .orderBy(asc(s.auditLog.at), asc(s.auditLog.id))
+            .limit(1),
+          db.select({ grantedScopes: sql<string>`${s.auditLog.details}->>'grantedScopes'` })
+            .from(s.auditLog)
+            .where(and(
+              scoped,
+              inArray(s.auditLog.action, ['connection_created', 'credential_changed']),
+              sql`jsonb_typeof(${s.auditLog.details}->'grantedScopes') = 'string'`,
+            ))
+            .orderBy(desc(s.auditLog.at), desc(s.auditLog.id))
+            .limit(1),
+        ])
+        return {
+          createdBy: created[0]?.actorId ?? null,
+          grantedScopes: grants[0]?.grantedScopes ?? null,
+        }
+      },
       async listAuditPage(actions, limit, offset) {
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
             !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid audit page')

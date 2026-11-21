@@ -1117,28 +1117,15 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
-    const [recordCount, jobPage, mapping, versions, rules, issues, audit] = await Promise.all([
+    const [recordCount, jobPage, mapping, versions, rules, issues, auditSummary] = await Promise.all([
       repo.countActiveCanonicalRecords(connection.id),
       repo.listSyncJobsPage(connection.id, 10, 0),
       repo.getMapping(connection.id),
       repo.listMappingVersions(connection.id),
       repo.listLinkRules(connection.id),
       repo.listDataQualityIssues(connection.id),
-      repo.listAudit({ targetType: 'connection', targetId: connection.id }),
+      repo.getConnectionAuditSummary(connection.id),
     ])
-    const connectionAudit = audit.filter(
-      (entry) => entry.targetType === 'connection' && entry.targetId === connection.id,
-    )
-    const created = connectionAudit
-      .filter((entry) => entry.action === 'connection_created')
-      .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))[0]
-    const scopeEntry = connectionAudit
-      .filter(
-        (entry) =>
-          (entry.action === 'connection_created' || entry.action === 'credential_changed') &&
-          typeof entry.details['grantedScopes'] === 'string',
-      )
-      .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
     const source = sourceDescription(connection)
     // Database returns the newest ten in a stable order; never load the full history.
     const recent = jobPage.jobs
@@ -1149,10 +1136,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         now(),
         recent[0],
       ),
-      owner: created ? { id: created.actorId } : null,
+      owner: auditSummary.createdBy ? { id: auditSummary.createdBy } : null,
       grantedScopes:
         source?.authKind === 'oauth2'
-          ? grantedScopesFromAudit(scopeEntry?.details['grantedScopes'])
+          ? grantedScopesFromAudit(auditSummary.grantedScopes)
           : [],
       source,
       mapping: mapping
