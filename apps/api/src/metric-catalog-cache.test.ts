@@ -51,6 +51,42 @@ const payment = (id: string, connectionId: string, at: string, direction: string
   attributes: { direction, amount: { amountMinor: value, currency } },
 })
 
+describe('metric-specific evidence for unknown versus zero', () => {
+  it('does not treat older USD/other operation records as evidence that a RUB field has begun', async () => {
+    const records = [
+      payment('old_usd', 'source_a', '2026-11-02T10:00:00.000Z', 'incoming', 400, 'USD'),
+      payment('old_rub_refund', 'source_a', '2026-11-03T10:00:00.000Z', 'refund', 80, 'RUB'),
+      payment('new_rub', 'source_a', '2026-11-15T10:00:00.000Z', 'incoming', 250, 'RUB'),
+    ]
+    const metrics = [
+      metric('source', 'payment.amount.incoming', { connectionId: 'source_a', unit: 'money', currency: 'RUB' }),
+      metric('source', 'payment.amount.incoming', { connectionId: 'source_a', unit: 'money', currency: 'USD' }),
+      metric('source', 'payment.amount.incoming', { connectionId: 'source_a', unit: 'money', currency: 'EUR' }),
+      metric('source', 'payment.amount.refund', { connectionId: 'source_a', unit: 'money', currency: 'RUB' }),
+      metric('source', 'payment.amount.refund', { connectionId: 'source_a', unit: 'money', currency: 'USD' }),
+    ]
+    const values = await metricValues(context({ records: records as ValueContext['records'] }), metrics, { series: true })
+    expect(values.map((row) => row.value)).toEqual([250, 0, null, 0, null])
+    expect(values.map((row) => row.comparison)).toEqual([null, 400, null, 80, null])
+    expect(values.map((row) => row.basis)).toEqual([1, 0, 0, 0, 0])
+    expect(values[0]?.series).toMatchObject([{ value: 250 }])
+    expect(values[2]).toMatchObject({ value: null, comparison: null, availability: 'no_data' })
+    expect(values[4]).toMatchObject({ value: null, comparison: null, availability: 'no_data' })
+  })
+
+  it('keeps an observed true zero, and returns unknown in periods before the first matching fact', async () => {
+    const source = [
+      payment('first_zero', 'source_a', '2026-11-12T08:00:00.000Z', 'incoming', 0, 'RUB'),
+      payment('before', 'source_b', '2026-11-02T00:00:00.000Z', 'incoming', 900, 'RUB'),
+    ]
+    const [value] = await metricValues(context({ records: source as ValueContext['records'] }), [
+      metric('source', 'payment.amount.incoming', { connectionId: 'source_a', unit: 'money', currency: 'RUB' }),
+    ], { series: true })
+    expect(value).toMatchObject({ value: 0, basis: 1, comparison: null, availability: 'ready' })
+    expect(value?.series?.reduce((sum, day) => sum + day.value, 0)).toBe(0)
+  })
+})
+
 describe('request-local metric indexing', () => {
   it('keeps source IDs, payment directions, currencies, deleted rows, comparisons, unknown and daily series separate', async () => {
     const records = [
