@@ -44,7 +44,8 @@ describe('tenant-bound source detail metadata queries', () => {
       expect(migration).toContain('CREATE INDEX IF NOT EXISTS "' + name + '"')
       expect(migration).toContain('ON "' + table + '"')
     }
-    expect(schema).toContain('t.workspaceId, t.targetType, t.targetId, t.at')
+    expect(schema).toContain('t.workspaceId, t.targetType, t.targetId, t.at, t.id')
+    expect(migration).toContain('"workspace_id", "target_type", "target_id", "at", "id"')
     expect(schema).toContain('t.workspaceId, t.connectionId')
     expect(schema).toContain('t.workspaceId, t.fromConnectionId')
     const journal = JSON.parse(read('packages/db/migrations/meta/_journal.json')) as {

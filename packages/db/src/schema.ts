@@ -695,7 +695,7 @@ export const auditLog = pgTable(
   },
   (t) => [
     index('audit_log_workspace_time_idx').on(t.workspaceId, t.at),
-    index('audit_log_workspace_target_idx').on(t.workspaceId, t.targetType, t.targetId, t.at),
+    index('audit_log_workspace_target_idx').on(t.workspaceId, t.targetType, t.targetId, t.at, t.id),
   ],
 )
 
