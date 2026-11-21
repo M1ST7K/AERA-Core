@@ -429,3 +429,44 @@ describe('bounded source row selection', () => {
     expect(noFalseTruncation.truncated).toBe(false)
   })
 })
+
+describe('consolidated Core PR #579 edge-case parity', () => {
+  it('keeps an evidenced empty product catalog at zero, but an unread catalog at null', async () => {
+    const selected: CatalogMetric = {
+      ...metric('source', 'records.payment', { connectionId: 'source_a' }),
+      id: 'p.source_a.out_of_stock', family: 'products',
+      measure: 'products.out_of_stock', unit: 'count',
+    }
+    const base = {
+      connectionId: 'source_a', cards: [], stock: [], stockTruncated: false,
+      cardsTruncated: false, lines: [], documentsWithoutLines: 0,
+      documentsTruncated: false, missing: [],
+    } as unknown as ValueContext['products'][number]
+    const [complete] = await metricValues(context({ products: [base] }), [selected], { series: false })
+    expect(complete).toMatchObject({ value: 0, basis: 0, availability: 'ready' })
+    const [unknown] = await metricValues(context({ products: [{ ...base, missing: ['product'] }] }), [selected], { series: false })
+    expect(unknown).toMatchObject({ value: null, basis: 0, availability: 'partial' })
+  })
+
+  it('retains the latest matching 2000 of 12000 mixed source/currency records and stable ties', async () => {
+    const selected = metric('source', 'payment.amount.incoming', {
+      connectionId: 'source_a', unit: 'money', currency: 'RUB',
+    })
+    const origin = Date.parse('2026-11-12T00:00:00.000Z')
+    const records = Array.from({ length: 12_000 }, (_, i) => ({
+      ...payment('record_' + i, i % 2 ? 'source_b' : 'source_a',
+        new Date(origin + (i % 3000) * 1000).toISOString(),
+        'incoming', i, i % 3 ? 'RUB' : 'USD'),
+      attributes: {
+        direction: 'incoming', amount: { amountMinor: i, currency: i % 3 ? 'RUB' : 'USD' },
+        displayLabel: 'record_' + i,
+      },
+    }))
+    const expected = records.filter((r) =>
+      !r.deleted && r.connectionId === 'source_a' && r.attributes.amount.currency === 'RUB'
+    ).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, MAX_METRIC_ROWS)
+    const actual = await metricRows(context({ records: records as ValueContext['records'] }), selected)
+    expect(actual.rows.map((r) => r.label)).toEqual(expected.map((r) => r.attributes.displayLabel))
+    expect(actual.truncated).toBe(true)
+  })
+})
