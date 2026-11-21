@@ -845,12 +845,25 @@ function productValue(ctx: ValueContext, metric: CatalogMetric, withSeries: bool
         }
       }
       if (measure === 'out_of_stock') {
-        const products = active.filter((card) => card.kind === 'product' || card.kind === 'variant')
-        total = products.filter((card) => {
-          const row = stockById.get(card.id)
-          return row ? (row.stock ?? 0) <= 0 : true
-        }).length
-        basis = products.length
+        // A missing stock row or an unknown quantity is not evidence of zero stock.
+        // Count only verified product/variant quantities and mark incomplete coverage.
+        let unknownStock = 0
+        for (const card of active) {
+          if (card.kind !== 'product' && card.kind !== 'variant') continue
+          const quantity = stockById.get(card.id)?.stock
+          if (quantity === null || quantity === undefined) {
+            unknownStock += 1
+            continue
+          }
+          basis += 1
+          if (quantity <= 0) total += 1
+        }
+        return {
+          ...empty,
+          value: basis > 0 || unknownStock === 0 ? total : null,
+          basis,
+          partial: unknownStock > 0 || facts.cardsTruncated,
+        }
       }
       return { ...empty, value: total, basis, partial: unknownCost > 0 }
     }
@@ -978,27 +991,25 @@ export async function metricValues(
 
 export const MAX_METRIC_ROWS = 2000
 
-type RankedMetricRow = { row: MetricRow; order: number }
+type RankedTopRow<T> = { row: T; order: number }
 
-/** Keep the best rows by descending value and stable input order.
- * A bounded min-heap avoids materializing or sorting all source products.
- * The root is always the worst retained row; ties keep the earlier card.
+/** Bounded stable top-K shared by source recency and product value drill-down.
+ * A full sort of all source records was O(n log n) with O(n) temporary memory;
+ * this heap keeps only MAX_METRIC_ROWS, O(n log K) time and O(K) memory.
+ * rank(a,b) > 0 means a is better; equal ranks keep earlier source input order.
  */
-class TopMetricRows {
-  private readonly heap: RankedMetricRow[] = []
+class TopMetricRows<T> {
+  private readonly heap: RankedTopRow<T>[] = []
   private seen = 0
 
-  private score(value: number | null): number {
-    return value === null || Number.isNaN(value) ? Number.NEGATIVE_INFINITY : value
+  constructor(private readonly rank: (a: T, b: T) => number) {}
+
+  private worse(a: RankedTopRow<T>, b: RankedTopRow<T>): boolean {
+    const order = this.rank(a.row, b.row)
+    return order < 0 || (order === 0 && a.order > b.order)
   }
 
-  private worse(a: RankedMetricRow, b: RankedMetricRow): boolean {
-    const first = this.score(a.row.value)
-    const second = this.score(b.row.value)
-    return first < second || (first === second && a.order > b.order)
-  }
-
-  add(row: MetricRow): void {
+  add(row: T): void {
     const candidate = { row, order: this.seen++ }
     const heap = this.heap
     if (heap.length < MAX_METRIC_ROWS) {
@@ -1027,14 +1038,27 @@ class TopMetricRows {
     }
   }
 
-  finish(upstreamTruncated: boolean): { rows: MetricRow[]; truncated: boolean } {
+  finish(upstreamTruncated = false): { rows: T[]; truncated: boolean } {
     return {
       rows: this.heap
-        .sort((a, b) => this.score(b.row.value) - this.score(a.row.value) || a.order - b.order)
+        .sort((a, b) => {
+          const rank = this.rank(a.row, b.row)
+          return rank !== 0 ? -rank : a.order - b.order
+        })
         .map((item) => item.row),
       truncated: upstreamTruncated || this.seen > MAX_METRIC_ROWS,
     }
   }
+}
+
+type RecentSourceRow = { record: CanonicalRecord; at: string; read: FieldRead }
+function sourceTimeRank(a: RecentSourceRow, b: RecentSourceRow): number {
+  return a.at.localeCompare(b.at)
+}
+function productValueRank(a: MetricRow, b: MetricRow): number {
+  const first = a.value === null || Number.isNaN(a.value) ? Number.NEGATIVE_INFINITY : a.value
+  const second = b.value === null || Number.isNaN(b.value) ? Number.NEGATIVE_INFINITY : b.value
+  return first === second ? 0 : first > second ? 1 : -1
 }
 
 /** Order of a stage across pipelines, for funnel charts: pipeline order is not known here, so stage position. */
@@ -1052,50 +1076,60 @@ export async function metricRows(
     const selection = sourceSelection(metric)
     if (!selection) return { rows, truncated: false }
     const base = ctx.workspace.baseCurrency
-    const records = sourceRecords(ctx, selection)
-      .filter((record) => inPeriod(recordTime(record), ctx.period))
-      .sort((a, b) => recordTime(b).localeCompare(recordTime(a)))
-    for (const record of records) {
-      const read =
-        selection.field === 'count'
-          ? { value: 1, currency: null }
-          : readField(record, selection.field)
+    const top = new TopMetricRows<RecentSourceRow>(sourceTimeRank)
+    // Scan once; do not allocate and sort every source record merely to show 2000.
+    for (const record of ctx.records) {
+      if (record.deleted || record.connectionId !== selection.metric.connectionId ||
+          record.canonicalType !== selection.type) continue
+      const at = recordTime(record)
+      if (!inPeriod(at, ctx.period)) continue
+      const read: FieldRead = selection.field === 'count'
+        ? { value: 1, currency: null }
+        : readField(record, selection.field)
       if (selection.field !== 'count' && !matchesCurrency(read, metric, base)) continue
-      const a = record.attributes
-      rows.push({
-        date: localDay(recordTime(record), ctx.workspace.timezone),
-        label:
-          a.displayLabel ??
-          a.campaignName ??
-          a.landingPage ??
-          record.nativeStatus ??
-          record.canonicalType,
-        value: read?.value ?? null,
-        ...(record.nativeStatus ? { extra: { status: record.nativeStatus } } : {}),
-      })
-      // Need one more matching record to prove truncation; exactly 2000 is complete.
-      if (rows.length > MAX_METRIC_ROWS) return { rows: rows.slice(0, MAX_METRIC_ROWS), truncated: true }
+      top.add({ record, at, read })
     }
-    return { rows, truncated: false }
+    const ranked = top.finish()
+    return {
+      rows: ranked.rows.map(({ record, at, read }) => {
+        const attributes = record.attributes
+        return {
+          date: localDay(at, ctx.workspace.timezone),
+          label:
+            attributes.displayLabel ??
+            attributes.campaignName ??
+            attributes.landingPage ??
+            record.nativeStatus ??
+            record.canonicalType,
+          value: read?.value ?? null,
+          ...(record.nativeStatus ? { extra: { status: record.nativeStatus } } : {}),
+        }
+      }),
+      truncated: ranked.truncated,
+    }
   }
   if (metric.family === 'products') {
     const facts = ctx.products.find((item) => metric.connectionId === item.connectionId)
     if (!facts) return { rows, truncated: false }
     const stock = new Map((facts.stock ?? []).map((row) => [row.id, row]))
-    const sold = new Map<string, { units: number; revenue: number; returned: number }>()
+    const sold = new Map<string, { units: number; revenue: number; returned: number; returnsAmount: number }>()
     for (const line of facts.lines) {
       if (!inPeriod(line.at, ctx.period)) continue
-      const entry = sold.get(line.productId) ?? { units: 0, revenue: 0, returned: 0 }
+      const entry = sold.get(line.productId) ?? { units: 0, revenue: 0, returned: 0, returnsAmount: 0 }
       if (line.kind === 'sale') {
         entry.units += line.units
         entry.revenue += line.revenue
-      } else entry.returned += line.units
+      } else {
+        entry.returned += line.units
+        entry.returnsAmount += line.revenue
+      }
       sold.set(line.productId, entry)
     }
     const measure = metric.measure.slice('products.'.length)
-    const top = new TopMetricRows()
+    const top = new TopMetricRows<MetricRow>(productValueRank)
     for (const card of facts.cards) {
       if (measure !== 'sku_total' && card.archived) continue
+      if (measure === 'out_of_stock' && card.kind !== 'product' && card.kind !== 'variant') continue
       const s = stock.get(card.id)
       const sales = sold.get(card.id)
       const value =
@@ -1113,11 +1147,13 @@ export async function metricRows(
                   ? (sales?.revenue ?? 0)
                   : measure === 'returned_units'
                     ? (sales?.returned ?? 0)
-                    : measure === 'out_of_stock'
-                      ? (s?.stock ?? null)
-                      : 1
-      if (measure === 'out_of_stock' && (value ?? 0) > 0) continue
-      if (['sold_units', 'sales_revenue', 'returned_units'].includes(measure) && !value) continue
+                    : measure === 'returns_amount'
+                      ? (sales?.returnsAmount ?? 0)
+                      : measure === 'out_of_stock'
+                        ? 1
+                        : 1
+      if (measure === 'out_of_stock' && (s?.stock === null || s?.stock === undefined || s.stock > 0)) continue
+      if (['sold_units', 'sales_revenue', 'returned_units', 'returns_amount'].includes(measure) && !value) continue
       top.add({
         date: null,
         label: card.name,

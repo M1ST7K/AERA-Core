@@ -178,3 +178,94 @@ describe('catalog row cap correctness', () => {
     expect(upstream.rows).toHaveLength(10)
   })
 })
+
+describe('money and inventory drill-down integrity', () => {
+  const product = (id: string, kind: 'product' | 'variant' | 'service', archived = false) => ({
+    id, kind, name: id, archived, article: null, code: null, folder: null, salePrice: null,
+  })
+  const inventoryMetric = (measure: string): CatalogMetric => ({
+    ...metric('source', 'records.payment', { connectionId: 'source_a' }),
+    id: 'p.source_a.' + measure, family: 'products',
+    measure: 'products.' + measure,
+    unit: measure === 'returns_amount' ? 'money' : 'count',
+  })
+
+  it('uses real return amounts, never placeholder ones, in rows and total', async () => {
+    const facts = {
+      connectionId: 'source_a',
+      cards: [product('first', 'product'), product('second', 'variant'), product('third', 'service')],
+      lines: [
+        { productId: 'first', at: '2026-11-14T10:00:00.000Z', kind: 'return', units: 2, revenue: 755 },
+        { productId: 'second', at: '2026-11-15T10:00:00.000Z', kind: 'return', units: 1, revenue: 245 },
+        { productId: 'third', at: '2026-11-16T10:00:00.000Z', kind: 'sale', units: 1, revenue: 900 },
+      ],
+      stock: [], cardsTruncated: false, documentsWithoutLines: 0, documentsTruncated: false,
+      missing: [],
+    } as unknown as ValueContext['products'][number]
+    const ctx = context({ products: [facts] })
+    const selected = inventoryMetric('returns_amount')
+    const [total] = await metricValues(ctx, [selected], { series: false })
+    const detail = await metricRows(ctx, selected)
+    expect(total?.value).toBe(1_000)
+    expect(detail.rows.map((row) => [row.label, row.value])).toEqual([
+      ['first', 755], ['second', 245],
+    ])
+    expect(detail.rows.reduce((sum, row) => sum + (row.value ?? 0), 0)).toBe(total?.value)
+  })
+
+  it('counts verified empty products/variants as one, not their stock, and never labels unknown stock empty', async () => {
+    const facts = {
+      connectionId: 'source_a', cardsTruncated: false,
+      cards: [
+        product('empty', 'product'), product('negative', 'variant'), product('positive', 'product'),
+        product('unknown', 'product'), product('no_row', 'variant'),
+        product('service', 'service'), product('archived', 'product', true),
+      ],
+      stock: [
+        { id: 'empty', stock: 0 }, { id: 'negative', stock: -2 }, { id: 'positive', stock: 5 },
+        { id: 'unknown', stock: null }, { id: 'service', stock: 0 }, { id: 'archived', stock: 0 },
+      ],
+      lines: [], documentsWithoutLines: 0, documentsTruncated: false, missing: [],
+    } as unknown as ValueContext['products'][number]
+    const ctx = context({ products: [facts] })
+    const selected = inventoryMetric('out_of_stock')
+    const [total] = await metricValues(ctx, [selected], { series: false })
+    const detail = await metricRows(ctx, selected)
+    expect(total).toMatchObject({ value: 2, basis: 3, availability: 'partial', reason: 'PARTIAL_SOURCE' })
+    expect(detail.rows.map((row) => [row.label, row.value])).toEqual([['empty', 1], ['negative', 1]])
+    expect(detail.rows.reduce((sum, row) => sum + (row.value ?? 0), 0)).toBe(total?.value)
+
+    const noKnown = { ...facts, stock: [] } as unknown as ValueContext['products'][number]
+    const [unknown] = await metricValues(context({ products: [noKnown] }), [selected], { series: false })
+    expect(unknown).toMatchObject({ value: null, basis: 0, availability: 'partial' })
+    expect((await metricRows(context({ products: [noKnown] }), selected)).rows).toEqual([])
+  })
+})
+
+describe('bounded source row selection', () => {
+  it('keeps latest matching rows with stable equal-time order and ignores other currencies for the limit', async () => {
+    const at = '2026-11-16T12:00:00.000Z'
+    const records = Array.from({ length: MAX_METRIC_ROWS + 505 }, (_, i) =>
+      payment('record_' + i, 'source_a', i < 4 ? at :
+        new Date(Date.parse('2026-11-11T00:00:00.000Z') + i * 1_000).toISOString(),
+        'incoming', i + 1, 'RUB'))
+    records.push(payment('usd', 'source_a', '2026-11-19T12:00:00.000Z', 'incoming', 99, 'USD'))
+    records.push(payment('deleted', 'source_a', '2026-11-19T12:00:00.000Z', 'incoming', 99, 'RUB', true))
+    const selected = metric('source', 'payment.amount.incoming', {
+      connectionId: 'source_a', unit: 'money', currency: 'RUB',
+    })
+    const eligible = records.filter((row) => !row.deleted && row.attributes.amount.currency === 'RUB')
+    const expected = eligible.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
+      .slice(0, MAX_METRIC_ROWS).map((row) => row.attributes.amount.amountMinor)
+    const actual = await metricRows(context({ records: records as ValueContext['records'] }), selected)
+    expect(actual.truncated).toBe(true)
+    expect(actual.rows.map((row) => row.value)).toEqual(expected)
+    expect(actual.rows.slice(0, 4).map((row) => row.value)).toEqual([1, 2, 3, 4])
+
+    // One non-matching currency after 2000 valid rows is not proof of truncation.
+    const exactly = [...sourceRecords(MAX_METRIC_ROWS), payment('other', 'source_a', at, 'incoming', 5, 'USD')]
+    const noFalseTruncation = await metricRows(context({ records: exactly as ValueContext['records'] }), selected)
+    expect(noFalseTruncation.rows).toHaveLength(MAX_METRIC_ROWS)
+    expect(noFalseTruncation.truncated).toBe(false)
+  })
+})
