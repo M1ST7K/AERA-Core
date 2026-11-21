@@ -1,0 +1,123 @@
+import { describe, expect, it, vi } from 'vitest'
+import { metricValues, type CatalogMetric, type ValueContext } from './metric-catalog'
+
+const period = { from: '2026-11-10T00:00:00.000Z', to: '2026-11-20T00:00:00.000Z' }
+const comparison = { from: '2026-11-01T00:00:00.000Z', to: period.from }
+
+const metric = (family: 'source' | 'crm', measure: string, options: {
+  connectionId?: string
+  unit?: 'count' | 'money' | 'ratio'
+  currency?: string
+  owner?: string
+  pipeline?: string
+} = {}): CatalogMetric => ({
+  id: family === 'crm' ? `crm.${measure}` : `s.${options.connectionId}.${measure}`,
+  family,
+  measure: family === 'crm' ? `crm.${measure}` : measure,
+  group: 'money',
+  unit: options.unit ?? 'count',
+  currency: options.currency ?? null,
+  aggregation: 'sum',
+  periodic: true,
+  connectionId: options.connectionId ?? null,
+  sourceName: null,
+  providerKey: null,
+  series: family === 'source',
+  rows: true,
+  availability: 'ready',
+  reason: null,
+  lastSyncAt: null,
+  trust: 'OBSERVED',
+  ...(options.owner || options.pipeline ? { filter: {
+    ...(options.owner ? { ownerUserId: options.owner } : {}),
+    ...(options.pipeline ? { pipelineId: options.pipeline } : {}),
+  } } : {}),
+})
+
+const context = (extra: Partial<ValueContext> = {}): ValueContext => ({
+  workspace: { id: 'workspace_one', baseCurrency: 'RUB', timezone: 'UTC' },
+  records: [],
+  analysis: null,
+  crm: null,
+  products: [],
+  period,
+  comparison,
+  now: new Date('2026-11-20T12:00:00.000Z'),
+  ...extra,
+} as ValueContext)
+
+const payment = (id: string, connectionId: string, at: string, direction: string, value: number, currency: string, deleted = false) => ({
+  id, connectionId, occurredAt: at, canonicalType: 'payment', deleted,
+  attributes: { direction, amount: { amountMinor: value, currency } },
+})
+
+describe('request-local metric indexing', () => {
+  it('keeps source IDs, payment directions, currencies, deleted rows, comparisons, unknown and daily series separate', async () => {
+    const records = [
+      payment('a_rub', 'source_a', '2026-11-13T12:00:00.000Z', 'incoming', 10_000, 'RUB'),
+      payment('a_usd', 'source_a', '2026-11-13T14:00:00.000Z', 'incoming', 6_000, 'USD'),
+      payment('a_refund', 'source_a', '2026-11-04T10:00:00.000Z', 'refund', 1_000, 'RUB'),
+      payment('b_rub', 'source_b', '2026-11-14T12:00:00.000Z', 'incoming', 7_000, 'RUB'),
+      payment('deleted', 'source_a', '2026-11-15T12:00:00.000Z', 'incoming', 900_000, 'RUB', true),
+    ]
+    const metrics = [
+      metric('source', 'records.payment', { connectionId: 'source_a' }),
+      metric('source', 'payment.amount.incoming', { connectionId: 'source_a', unit: 'money', currency: 'RUB' }),
+      metric('source', 'payment.amount.incoming', { connectionId: 'source_a', unit: 'money', currency: 'USD' }),
+      metric('source', 'payment.amount.refund', { connectionId: 'source_a', unit: 'money', currency: 'RUB' }),
+      metric('source', 'payment.amount.incoming', { connectionId: 'source_b', unit: 'money', currency: 'RUB' }),
+      metric('source', 'records.payment', { connectionId: 'source_absent' }),
+    ]
+    const values = await metricValues(context({ records: records as ValueContext['records'] }), metrics, { series: true })
+    expect(values.map((row) => row.value)).toEqual([2, 10_000, 6_000, 0, 7_000, null])
+    expect(values.map((row) => row.comparison)).toEqual([1, 0, 0, 1_000, null, null])
+    expect(values[1]?.series?.map((row) => row.value)).toEqual([10_000])
+    expect(values[2]?.series?.map((row) => row.value)).toEqual([6_000])
+    expect(values[3]?.series).toEqual([])
+    expect(values[5]?.availability).toBe('no_data')
+    expect(values[5]?.reason).toBe('NO_DATA_IN_PERIOD')
+  })
+
+  it('shares CRM stage and aggregate queries only for identical workspace/owner/period; filters pipelines after the read', async () => {
+    const listStages = vi.fn(async () => [
+      { id: 'stage_open_a', kind: 'open', pipelineId: 'pipeline_a' },
+      { id: 'stage_open_b', kind: 'open', pipelineId: 'pipeline_b' },
+      { id: 'stage_won', kind: 'won', pipelineId: 'pipeline_a' },
+      { id: 'stage_lost', kind: 'lost', pipelineId: 'pipeline_a' },
+    ])
+    const dealTotals = vi.fn(async (_workspaceId: string, options: { ownerUserIds?: string[] }) => [
+      { stageId: 'stage_open_a', count: options.ownerUserIds ? 1 : 3, amountMinor: options.ownerUserIds ? 200 : 1_200 },
+      { stageId: 'stage_open_b', count: 2, amountMinor: 500 },
+    ])
+    const dealPeriodTotals = vi.fn(async (_workspaceId: string, options: { from: string; ownerUserIds?: string[] }) => [
+      { stageId: 'stage_won', created: 3, closed: options.ownerUserIds ? 1 : 2,
+        closedAmountMinor: options.ownerUserIds ? 100 : 1_000, closedAmountUnknown: 0, cycleDaysSum: 2, cycleCount: 1 },
+      { stageId: 'stage_lost', created: 1, closed: 1,
+        closedAmountMinor: 0, closedAmountUnknown: 0, cycleDaysSum: 1, cycleCount: 1 },
+    ])
+    const ctx = context({ crm: { listStages, dealTotals, dealPeriodTotals } as unknown as ValueContext['crm'] })
+    const metrics = [
+      metric('crm', 'open_deals'),
+      metric('crm', 'open_amount', { unit: 'money', currency: 'RUB' }),
+      metric('crm', 'won_deals'),
+      metric('crm', 'won_amount', { unit: 'money', currency: 'RUB' }),
+      metric('crm', 'win_rate', { unit: 'ratio' }),
+      metric('crm', 'open_deals', { pipeline: 'pipeline_a' }),
+      metric('crm', 'open_deals', { owner: 'user_one' }),
+      metric('crm', 'won_deals', { owner: 'user_one' }),
+    ]
+    const values = await metricValues(ctx, metrics, { series: false })
+    expect(values.map((row) => row.value)).toEqual([5, 1_700, 2, 1_000, 2 / 3, 3, 3, 1])
+    expect(listStages).toHaveBeenCalledTimes(1)
+    expect(dealTotals).toHaveBeenCalledTimes(2)
+    expect(dealPeriodTotals).toHaveBeenCalledTimes(4)
+    expect(dealTotals.mock.calls[1]?.[1]).toMatchObject({ ownerUserIds: ['user_one'] })
+    expect(dealPeriodTotals.mock.calls.slice(2).map((row) => row[1]?.ownerUserIds)).toEqual([['user_one'], ['user_one']])
+
+    // Repeating the entire request must start from fresh scoped reads, never cache across actors.
+    await metricValues(ctx, metrics, { series: false })
+    expect(listStages).toHaveBeenCalledTimes(2)
+    expect(dealTotals).toHaveBeenCalledTimes(4)
+    expect(dealPeriodTotals).toHaveBeenCalledTimes(8)
+  })
+})
