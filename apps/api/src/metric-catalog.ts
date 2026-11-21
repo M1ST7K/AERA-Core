@@ -1135,9 +1135,7 @@ export async function metricRows(
                   ? (sales?.revenue ?? 0)
                   : measure === 'returned_units'
                     ? (sales?.returned ?? 0)
-                    : measure === 'out_of_stock'
-                      ? 1
-                      : 1
+                    : 1
       if (['sold_units', 'sales_revenue', 'returned_units'].includes(measure) && !value) continue
       top.add({
         date: null,
