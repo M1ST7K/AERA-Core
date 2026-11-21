@@ -79,6 +79,27 @@ describe('request-local metric indexing', () => {
     expect(values[5]?.reason).toBe('NO_DATA_IN_PERIOD')
   })
 
+  it('does not infer zero RUB income from old USD or refund observations in the same source', async () => {
+    const records = [
+      payment('old_usd', 'source_a', '2026-10-20T12:00:00.000Z', 'incoming', 9_000, 'USD'),
+      payment('old_refund', 'source_a', '2026-11-04T12:00:00.000Z', 'refund', 300, 'RUB'),
+      payment('new_rub', 'source_a', '2026-11-13T12:00:00.000Z', 'incoming', 1_200, 'RUB'),
+      payment('unrelated_workspace_source', 'source_b', '2026-11-02T12:00:00.000Z', 'incoming', 500, 'RUB'),
+    ] as ValueContext['records']
+    const items = [
+      metric('source', 'payment.amount.incoming', { connectionId: 'source_a', unit: 'money', currency: 'RUB' }),
+      metric('source', 'payment.amount.incoming', { connectionId: 'source_a', unit: 'money', currency: 'USD' }),
+      metric('source', 'payment.amount.refund', { connectionId: 'source_a', unit: 'money', currency: 'RUB' }),
+    ]
+    const result = await metricValues(context({ records }), items, { series: true })
+    expect(result.map((item) => [item.value, item.comparison])).toEqual([
+      [1_200, null], [0, 0], [0, 300],
+    ])
+    expect(result.map((item) => item.basis)).toEqual([1, 0, 0])
+    expect(result[0]?.series?.reduce((sum, day) => sum + day.value, 0)).toBe(1_200)
+    expect(result[1]?.series).toEqual([])
+  })
+
   it('shares CRM stage and aggregate queries only for identical workspace/owner/period; filters pipelines after the read', async () => {
     const listStages = vi.fn(async () => [
       { id: 'stage_open_a', kind: 'open', pipelineId: 'pipeline_a' },
