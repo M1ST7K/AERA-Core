@@ -621,6 +621,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   insertSyncJobUnlessPending(job: SyncJob): Promise<{ job: SyncJob; created: boolean }>
   getSyncJob(jobId: string): Promise<SyncJob | undefined>
   listSyncJobs(connectionId?: string): Promise<SyncJob[]>
+  /** Bounded, tenant-scoped descending history for source detail and paginated UI. */
+  listSyncJobsPage(connectionId: string, limit: number, offset: number): Promise<{ jobs: SyncJob[]; total: number }>
   /**
    * Atomically moves due queued/rate-limited jobs, and running jobs whose lease has expired,
    * to running under a new lease held by `claim.leaseOwner`.
@@ -1666,6 +1668,13 @@ export class MemoryTenantStore implements TenantStore {
       },
       listSyncJobs: async (connectionId) =>
         d.jobs.filter((j) => !connectionId || j.connectionId === connectionId).map(clone),
+      listSyncJobsPage: async (connectionId, limit, offset) => {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid sync-job page')
+        const jobs = d.jobs.filter((j) => j.connectionId === connectionId)
+          .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
+        return { jobs: jobs.slice(offset, offset + limit).map(clone), total: jobs.length }
+      },
       claimSyncJobs: async (claim) => {
         if (claim.limit <= 0) return []
         const due = d.jobs

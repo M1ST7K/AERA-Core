@@ -2181,6 +2181,20 @@ export class DrizzleTenantStore implements TenantStore {
           .orderBy(asc(s.syncJobs.startedAt))
         return rows.map(toSyncJob)
       },
+      async listSyncJobsPage(connectionId, limit, offset) {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid sync-job page')
+        const where = and(W(s.syncJobs), eq(s.syncJobs.connectionId, connectionId))
+        const [rows, totals] = await Promise.all([
+          db.select().from(s.syncJobs).where(where)
+            .orderBy(desc(s.syncJobs.startedAt), desc(s.syncJobs.id))
+            .limit(limit).offset(offset),
+          db.select({ total: count() }).from(s.syncJobs).where(where),
+        ])
+        const total = Number(totals[0]?.total ?? 0)
+        if (!Number.isSafeInteger(total) || total < 0) throw new Error('Invalid sync-job total')
+        return { jobs: rows.map(toSyncJob), total }
+      },
       async claimSyncJobs(claim) {
         if (claim.limit <= 0) return []
         const due = and(

@@ -58,7 +58,7 @@ import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { STALE_AFTER_SECONDS } from '@aera/metrics'
 import type { Context, Hono } from 'hono'
 import { HttpError, jsonObject, type Env } from './http'
-import { connectionDto, issueDto, latestJobs, sourceDescription, syncJobDto } from './present'
+import { connectionDto, issueDto, sourceDescription, syncJobDto } from './present'
 import { RateLimiter } from './rate-limit'
 import {
   MOYSKLAD_READ_COLLECTIONS,
@@ -1117,9 +1117,9 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
-    const [recordCount, jobs, mapping, versions, rules, issues, audit] = await Promise.all([
+    const [recordCount, jobPage, mapping, versions, rules, issues, audit] = await Promise.all([
       repo.countActiveCanonicalRecords(connection.id),
-      repo.listSyncJobs(connection.id),
+      repo.listSyncJobsPage(connection.id, 10, 0),
       repo.getMapping(connection.id),
       repo.listMappingVersions(connection.id),
       repo.listLinkRules(connection.id),
@@ -1140,15 +1140,14 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       )
       .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
     const source = sourceDescription(connection)
-    const recent = [...jobs]
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
-      .slice(0, 10)
+    // Database returns the newest ten in a stable order; never load the full history.
+    const recent = jobPage.jobs
     return c.json<ConnectionOperationsDetailDto>({
       connection: connectionDto(
         connection,
         recordCount,
         now(),
-        latestJobs(jobs).get(connection.id),
+        recent[0],
       ),
       owner: created ? { id: created.actorId } : null,
       grantedScopes:
@@ -1171,7 +1170,7 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
         createdBy: v.createdBy,
       })),
       jobs: recent.map(syncJobDto),
-      jobsTotal: jobs.length,
+      jobsTotal: jobPage.total,
       freshnessTargetSeconds: STALE_AFTER_SECONDS,
       linkRules: rules
         .filter((r) => r.fromConnectionId === connection.id)
@@ -1188,12 +1187,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
     const { limit, offset } = parsePageWindow(c.req.query('limit'), c.req.query('offset'))
-    const jobs = [...(await repo.listSyncJobs(connection.id))].sort(
-      (a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id),
-    )
+    const page = await repo.listSyncJobsPage(connection.id, limit, offset)
     return c.json({
-      items: jobs.slice(offset, offset + limit).map(syncJobDto),
-      total: jobs.length,
+      items: page.jobs.map(syncJobDto),
+      total: page.total,
       limit,
       offset,
     })

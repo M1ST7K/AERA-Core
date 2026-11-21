@@ -56,7 +56,13 @@ function appWith(reads: { jobs?: SyncJob[]; audit?: AuditEntry[] } = {}) {
   const permissions: WorkspacePermission[] = []
   const repo = {
     getConnection: async () => connection,
-    listSyncJobs: async () => reads.jobs ?? [],
+    // The paginated route must never load every job from the repository.
+    listSyncJobs: async () => { throw new Error('Unbounded sync-job read is forbidden here') },
+    listSyncJobsPage: async (connectionId: string, limit: number, offset: number) => {
+      const jobs = (reads.jobs ?? []).filter((item) => item.connectionId === connectionId)
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
+      return { jobs: jobs.slice(offset, offset + limit), total: jobs.length }
+    },
     listAudit: async () => reads.audit ?? [],
   } as unknown as WorkspaceRepository
   const app = new Hono<Env>()
@@ -109,6 +115,22 @@ describe('Layer A operational read routes', () => {
     expect(first.items.map((entry) => entry.id)).toEqual(['job_b'])
     expect(second.items.map((entry) => entry.id)).toEqual(['job_a'])
     expect(permissions).toEqual(['integrations.read', 'integrations.read'])
+  })
+
+  it('returns a small selected sync-job page with the full count and no full-history read', async () => {
+    const jobs = Array.from({ length: 2501 }, (_, i) =>
+      job('job_' + String(i).padStart(5, '0'), new Date(Date.parse('2026-11-02T00:00:00.000Z') + i * 1000).toISOString()))
+    // A job from a different connection must not affect page totals or rows.
+    jobs.push({ ...job('foreign', '2026-11-03T00:00:00.000Z'), connectionId: 'other_conn' })
+    const { app, permissions } = appWith({ jobs })
+    const response = await app.request('/workspaces/ws_1/connections/conn_1/jobs?limit=2&offset=2500')
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { items: Array<{ id: string }>; total: number; limit: number; offset: number }
+    expect(body.items.map((row) => row.id)).toEqual(['job_00000'])
+    expect(body.total).toBe(2501)
+    expect(body.limit).toBe(2)
+    expect(body.offset).toBe(2500)
+    expect(permissions).toEqual(['integrations.read'])
   })
 
   it('returns a safe recent security/admin feed under workspace.update', async () => {
