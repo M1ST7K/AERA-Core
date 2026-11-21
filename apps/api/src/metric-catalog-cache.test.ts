@@ -165,8 +165,9 @@ describe('catalog row cap correctness', () => {
   })
 
   it('preserves earlier equal-ranked product cards and honors upstream archive truncation', async () => {
-    const facts = productFacts(MAX_METRIC_ROWS + 1)
-    facts.stock = facts.stock.map((item, i) => ({ ...item, stock: i < 2 ? 100_000 : i }))
+    const original = productFacts(MAX_METRIC_ROWS + 1)
+    const facts = { ...original, stock: (original.stock ?? []).map((item, i) =>
+      ({ ...item, stock: i < 2 ? 100_000 : i })) }
     const result = await metricRows(context({ products: [facts] }), productMetric)
     expect(result.rows.slice(0, 2).map((row) => row.label)).toEqual(['Product 0', 'Product 1'])
     expect(result.truncated).toBe(true)
