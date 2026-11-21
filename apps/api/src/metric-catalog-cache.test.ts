@@ -178,3 +178,82 @@ describe('catalog row cap correctness', () => {
     expect(upstream.rows).toHaveLength(10)
   })
 })
+
+
+describe('stockout metrics must never invent zero inventory', () => {
+  const stockout: CatalogMetric = {
+    ...metric('source', 'records.payment', { connectionId: 'source_a' }),
+    id: 'p.source_a.out_of_stock',
+    family: 'products',
+    measure: 'products.out_of_stock',
+    unit: 'count',
+    periodic: false,
+  }
+  const product = (id: string, kind = 'product', archived = false) => ({
+    id, kind, name: id, archived, article: null, code: null, folder: null, salePrice: null, buyPrice: null,
+  })
+  const inventory = (
+    cards: Array<ReturnType<typeof product>>,
+    stock: Array<{ id: string; stock: number | null }> | null,
+    missing: string[] = [],
+    cardsTruncated = false,
+  ) => ({
+    connectionId: 'source_a', builtAt: '2026-11-20T12:00:00.000Z',
+    cards, cardsTruncated,
+    stock: stock?.map((row) => ({ ...row, reserve: null, inTransit: null, cost: null })) ?? null,
+    lines: [], documentsWithoutLines: 0, documentsTruncated: false, missing,
+  }) as unknown as ValueContext['products'][number]
+  const read = async (facts: ValueContext['products'][number]) => {
+    const ctx = context({ products: [facts] })
+    const [value] = await metricValues(ctx, [stockout], { series: false })
+    return { value, ...(await metricRows(ctx, stockout)) }
+  }
+
+  it('counts only verified nonpositive product/variant stock and gives each row value 1', async () => {
+    const facts = inventory([
+      product('out_zero'), product('out_negative', 'variant'),
+      product('available'), product('unread'), product('missing'),
+      product('archived', 'product', true), product('service', 'service'),
+    ], [
+      { id: 'out_zero', stock: 0 }, { id: 'out_negative', stock: -2 },
+      { id: 'available', stock: 12 }, { id: 'unread', stock: null },
+      { id: 'archived', stock: 0 }, { id: 'service', stock: 0 },
+    ])
+    const result = await read(facts)
+    expect(result.value).toMatchObject({
+      value: 2, basis: 3, availability: 'partial', reason: 'PARTIAL_SOURCE',
+    })
+    expect(result.rows.map((r) => [r.label, r.value])).toEqual([
+      ['out_zero', 1], ['out_negative', 1],
+    ])
+    expect(result.truncated).toBe(false)
+    expect(result.rows.reduce((n, r) => n + (r.value ?? 0), 0)).toBe(result.value?.value)
+  })
+
+  it('reports null rather than a made-up stockout when all quantities are absent', async () => {
+    for (const stock of [[], [{ id: 'unread', stock: null }]]) {
+      const result = await read(inventory([product('unread')], stock))
+      expect(result.value).toMatchObject({
+        value: null, basis: 0, availability: 'partial', reason: 'PARTIAL_SOURCE',
+      })
+      expect(result.rows).toEqual([])
+    }
+    const unavailable = await read(inventory([product('unread')], null, ['stock']))
+    expect(unavailable.value?.value).toBeNull()
+    const unreadCatalog = await read(inventory([], [], ['product']))
+    expect(unreadCatalog.value?.value).toBeNull()
+    expect(unreadCatalog.value?.availability).toBe('partial')
+  })
+
+  it('preserves true zero for a fully observed stocked catalog and respects upstream truncation', async () => {
+    const ready = await read(inventory([product('available')], [{ id: 'available', stock: 10 }]))
+    expect(ready.value).toMatchObject({ value: 0, basis: 1, availability: 'ready' })
+    expect(ready.rows).toEqual([])
+    const empty = await read(inventory([], []))
+    expect(empty.value).toMatchObject({ value: 0, basis: 0, availability: 'ready' })
+    const limited = await read(inventory([product('out')], [{ id: 'out', stock: 0 }], [], true))
+    expect(limited.value).toMatchObject({ value: 1, availability: 'partial' })
+    expect(limited.rows).toHaveLength(1)
+    expect(limited.truncated).toBe(true)
+  })
+})
