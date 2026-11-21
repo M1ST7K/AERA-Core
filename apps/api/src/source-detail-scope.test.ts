@@ -44,6 +44,12 @@ describe('tenant-bound source detail metadata queries', () => {
     expect(schema).toContain('t.workspaceId, t.targetType, t.targetId, t.at')
     expect(schema).toContain('t.workspaceId, t.connectionId')
     expect(schema).toContain('t.workspaceId, t.fromConnectionId')
+    const journal = JSON.parse(read('packages/db/migrations/meta/_journal.json')) as {
+      entries: Array<{ idx: number; tag: string; when: number }>
+    }
+    const current = journal.entries.at(-1)
+    expect(current).toMatchObject({ idx: 128, tag: '0128_source_detail_scoped_indices' })
+    expect(current!.when).toBeGreaterThan(journal.entries.at(-2)!.when)
     expect(migration).not.toMatch(/DROP TABLE|ALTER TABLE|UPDATE /)
   })
 })
