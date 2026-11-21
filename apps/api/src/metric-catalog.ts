@@ -1154,62 +1154,68 @@ export async function metricRows(
   if (metric.family === 'products') {
     const facts = ctx.products.find((item) => metric.connectionId === item.connectionId)
     if (!facts) return { rows, truncated: false }
-    const stock = new Map((facts.stock ?? []).map((row) => [row.id, row]))
-    const sold = new Map<string, { units: number; revenue: number; returned: number; returnRevenue: number }>()
-    for (const line of facts.lines) {
-      if (!inPeriod(line.at, ctx.period)) continue
-      const entry = sold.get(line.productId) ?? { units: 0, revenue: 0, returned: 0, returnRevenue: 0 }
-      if (line.kind === 'sale') {
-        entry.units += line.units
-        entry.revenue += line.revenue
-      } else {
-        entry.returned += line.units
-        entry.returnRevenue += line.revenue
-      }
-      sold.set(line.productId, entry)
-    }
     const measure = metric.measure.slice('products.'.length)
+    const cardsById = new Map(facts.cards.map((card) => [card.id, card]))
+    const stockById = new Map((facts.stock ?? []).map((row) => [row.id, row]))
     const top = new TopMetricRows()
-    for (const card of facts.cards) {
-      if (measure !== 'sku_total' && card.archived) continue
-      const s = stock.get(card.id)
-      // The metric counts only active products/variants with a confirmed stock
-      // value <= 0. Null/unread quantities are not evidence of stockout.
-      if (measure === 'out_of_stock' &&
-          ((card.kind !== 'product' && card.kind !== 'variant') ||
-            s?.stock === null || s?.stock === undefined || s.stock > 0)) continue
-      const sales = sold.get(card.id)
-      const value =
-        measure === 'stock_units'
-          ? (s?.stock ?? null)
-          : measure === 'reserved_units'
-            ? (s?.reserve ?? null)
-            : measure === 'stock_value'
-              ? s && s.stock !== null && s.cost !== null
-                ? Math.round(s.stock * s.cost)
-                : null
-              : measure === 'sold_units'
-                ? (sales?.units ?? 0)
-                : measure === 'sales_revenue'
-                  ? (sales?.revenue ?? 0)
-                  : measure === 'returned_units'
-                    ? (sales?.returned ?? 0)
-                    : measure === 'returns_amount'
-                      ? (sales?.returnRevenue ?? 0)
-                      : 1
-      if (['sold_units', 'sales_revenue', 'returned_units', 'returns_amount'].includes(measure) && !value) continue
+    // Labels are optional metadata. A missing/archived catalog card must never
+    // erase a real stock row or sale/return line from the monetary drill-down.
+    const add = (productId: string, value: number) => {
+      const card = cardsById.get(productId)
       top.add({
         date: null,
-        label: card.name,
+        label: card?.name ?? productId,
         value,
         extra: {
-          article: card.article,
-          code: card.code,
-          folder: card.folder,
-          stock: s?.stock ?? null,
-          salePrice: card.salePrice,
+          article: card?.article ?? null,
+          code: card?.code ?? null,
+          folder: card?.folder ?? null,
+          stock: stockById.get(productId)?.stock ?? null,
+          salePrice: card?.salePrice ?? null,
         },
       })
+    }
+
+    if (measure === 'sku_total' || measure === 'sku_active') {
+      for (const card of facts.cards) {
+        if (measure === 'sku_active' && card.archived) continue
+        add(card.id, 1)
+      }
+    } else if (measure === 'out_of_stock') {
+      // Only confirmed nonpositive stock of active sellable SKUs is a stockout.
+      for (const card of facts.cards) {
+        if (card.archived || (card.kind !== 'product' && card.kind !== 'variant')) continue
+        const quantity = stockById.get(card.id)?.stock
+        if (quantity !== null && quantity !== undefined && quantity <= 0) add(card.id, 1)
+      }
+    } else if (measure === 'stock_units' || measure === 'reserved_units' || measure === 'stock_value') {
+      // The aggregate reads the stock rows, not the catalog. Keep the same grain:
+      // archived and not-yet-catalogued IDs still contribute to totals.
+      for (const row of facts.stock ?? []) {
+        if (measure === 'stock_units' && row.stock !== null) add(row.id, row.stock)
+        if (measure === 'reserved_units' && row.reserve !== null) add(row.id, row.reserve)
+        if (measure === 'stock_value' && row.stock !== null && row.stock > 0 && row.cost !== null)
+          add(row.id, Math.round(row.stock * row.cost))
+      }
+    } else if (measure === 'sold_units' || measure === 'sales_revenue' ||
+               measure === 'returned_units' || measure === 'returns_amount') {
+      const kind = measure === 'sold_units' || measure === 'sales_revenue' ? 'sale' : 'return'
+      const units = measure === 'sold_units' || measure === 'returned_units'
+      const amounts = new Map<string, number>()
+      for (const line of facts.lines) {
+        if (line.kind !== kind || !inPeriod(line.at, ctx.period)) continue
+        amounts.set(line.productId, (amounts.get(line.productId) ?? 0) +
+          (units ? line.units : line.revenue))
+      }
+      // Keep the previous catalog order for equal-valued rows, while including
+      // archived or source-only product IDs, even when cards were truncated.
+      for (const card of facts.cards) {
+        const amount = amounts.get(card.id)
+        if (amount === undefined) continue
+        if (amount !== 0) add(card.id, amount)
+        amounts.delete(card.id)
+      }
+      for (const [productId, amount] of amounts) if (amount !== 0) add(productId, amount)
     }
     return top.finish(facts.cardsTruncated)
   }
