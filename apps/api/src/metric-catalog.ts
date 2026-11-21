@@ -1155,14 +1155,17 @@ export async function metricRows(
     const facts = ctx.products.find((item) => metric.connectionId === item.connectionId)
     if (!facts) return { rows, truncated: false }
     const stock = new Map((facts.stock ?? []).map((row) => [row.id, row]))
-    const sold = new Map<string, { units: number; revenue: number; returned: number }>()
+    const sold = new Map<string, { units: number; revenue: number; returned: number; returnRevenue: number }>()
     for (const line of facts.lines) {
       if (!inPeriod(line.at, ctx.period)) continue
-      const entry = sold.get(line.productId) ?? { units: 0, revenue: 0, returned: 0 }
+      const entry = sold.get(line.productId) ?? { units: 0, revenue: 0, returned: 0, returnRevenue: 0 }
       if (line.kind === 'sale') {
         entry.units += line.units
         entry.revenue += line.revenue
-      } else entry.returned += line.units
+      } else {
+        entry.returned += line.units
+        entry.returnRevenue += line.revenue
+      }
       sold.set(line.productId, entry)
     }
     const measure = metric.measure.slice('products.'.length)
@@ -1191,8 +1194,10 @@ export async function metricRows(
                   ? (sales?.revenue ?? 0)
                   : measure === 'returned_units'
                     ? (sales?.returned ?? 0)
-                    : 1
-      if (['sold_units', 'sales_revenue', 'returned_units'].includes(measure) && !value) continue
+                    : measure === 'returns_amount'
+                      ? (sales?.returnRevenue ?? 0)
+                      : 1
+      if (['sold_units', 'sales_revenue', 'returned_units', 'returns_amount'].includes(measure) && !value) continue
       top.add({
         date: null,
         label: card.name,
