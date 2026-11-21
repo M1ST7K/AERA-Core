@@ -1111,6 +1111,34 @@ export async function metricRows(
   if (metric.family === 'products') {
     const facts = ctx.products.find((item) => metric.connectionId === item.connectionId)
     if (!facts) return { rows, truncated: false }
+    const measure = metric.measure.slice('products.'.length)
+    // Inventory totals sum the provider's stock rows, including archived or not-yet-loaded
+    // cards. Drill-down must use the same set, not only the visible active card catalog.
+    if (measure === 'stock_units' || measure === 'reserved_units' || measure === 'stock_value') {
+      if (facts.stock === null) return { rows, truncated: false }
+      const cardsById = new Map(facts.cards.map((card) => [card.id, card]))
+      const top = new TopMetricRows<MetricRow>(productValueRank)
+      for (const stockRow of facts.stock) {
+        const value = measure === 'stock_units'
+          ? stockRow.stock
+          : measure === 'reserved_units'
+            ? stockRow.reserve
+            : stockRow.stock !== null && stockRow.stock > 0 && stockRow.cost !== null
+              ? Math.round(stockRow.stock * stockRow.cost) : null
+        if (value === null) continue
+        const card = cardsById.get(stockRow.id)
+        top.add({
+          date: null,
+          label: card?.name ?? stockRow.id,
+          value,
+          extra: {
+            article: card?.article ?? null, code: card?.code ?? null, folder: card?.folder ?? null,
+            stock: stockRow.stock, salePrice: card?.salePrice ?? null,
+          },
+        })
+      }
+      return top.finish()
+    }
     const stock = new Map((facts.stock ?? []).map((row) => [row.id, row]))
     const sold = new Map<string, { units: number; revenue: number; returned: number; returnsAmount: number }>()
     for (const line of facts.lines) {
@@ -1125,7 +1153,6 @@ export async function metricRows(
       }
       sold.set(line.productId, entry)
     }
-    const measure = metric.measure.slice('products.'.length)
     const top = new TopMetricRows<MetricRow>(productValueRank)
     for (const card of facts.cards) {
       // Historical sale/return documents remain financial facts even after a card is archived.
