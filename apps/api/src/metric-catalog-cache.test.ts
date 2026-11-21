@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { metricValues, type CatalogMetric, type ValueContext } from './metric-catalog'
+import { MAX_METRIC_ROWS, metricRows, metricValues, type CatalogMetric, type ValueContext } from './metric-catalog'
 
 const period = { from: '2026-11-10T00:00:00.000Z', to: '2026-11-20T00:00:00.000Z' }
 const comparison = { from: '2026-11-01T00:00:00.000Z', to: period.from }
@@ -119,5 +119,60 @@ describe('request-local metric indexing', () => {
     expect(listStages).toHaveBeenCalledTimes(2)
     expect(dealTotals).toHaveBeenCalledTimes(4)
     expect(dealPeriodTotals).toHaveBeenCalledTimes(8)
+  })
+})
+
+describe('catalog row cap correctness', () => {
+  const sourceMetric = metric('source', 'records.payment', { connectionId: 'source_a' })
+  const productMetric: CatalogMetric = {
+    ...metric('source', 'records.payment', { connectionId: 'source_a' }),
+    id: 'p.source_a.stock_units', family: 'products', measure: 'products.stock_units', unit: 'units',
+  }
+  const sourceRecords = (count: number) => Array.from({ length: count }, (_, i) =>
+    payment('p_' + i, 'source_a', new Date(Date.parse('2026-11-12T00:00:00.000Z') + i * 1_000).toISOString(),
+      'incoming', 1, 'RUB'))
+
+  it('reports exactly 2000 source matches as complete, but the 2001st makes them truncated', async () => {
+    for (const count of [MAX_METRIC_ROWS - 1, MAX_METRIC_ROWS, MAX_METRIC_ROWS + 1]) {
+      const records = sourceRecords(count) as ValueContext['records']
+      const result = await metricRows(context({ records }), sourceMetric)
+      expect(result.rows).toHaveLength(Math.min(count, MAX_METRIC_ROWS))
+      expect(result.truncated).toBe(count > MAX_METRIC_ROWS)
+    }
+  })
+
+  const productFacts = (count: number, cardsTruncated = false) => ({
+    connectionId: 'source_a',
+    cards: Array.from({ length: count }, (_, i) => ({
+      id: 'product_' + i, name: 'Product ' + i, archived: false,
+      article: null, code: null, folder: null, salePrice: null,
+    })),
+    stock: Array.from({ length: count }, (_, i) => ({
+      id: 'product_' + i, stock: i, reserve: 0, cost: 5,
+    })),
+    lines: [], cardsTruncated,
+  }) as unknown as ValueContext['products'][number]
+
+  it('selects the highest valued 2000 products and sorts before returning a truncated list', async () => {
+    for (const count of [MAX_METRIC_ROWS - 1, MAX_METRIC_ROWS, MAX_METRIC_ROWS + 1]) {
+      const result = await metricRows(context({ products: [productFacts(count)] }), productMetric)
+      expect(result.rows).toHaveLength(Math.min(count, MAX_METRIC_ROWS))
+      expect(result.truncated).toBe(count > MAX_METRIC_ROWS)
+      expect(result.rows[0]?.value).toBe(count - 1)
+      expect(result.rows.at(-1)?.value).toBe(Math.max(0, count - MAX_METRIC_ROWS))
+      expect(result.rows.every((row, i, rows) => i === 0 || (rows[i - 1]!.value ?? -Infinity) >= (row.value ?? -Infinity))).toBe(true)
+    }
+  })
+
+  it('preserves earlier equal-ranked product cards and honors upstream archive truncation', async () => {
+    const facts = productFacts(MAX_METRIC_ROWS + 1)
+    facts.stock = facts.stock.map((item, i) => ({ ...item, stock: i < 2 ? 100_000 : i }))
+    const result = await metricRows(context({ products: [facts] }), productMetric)
+    expect(result.rows.slice(0, 2).map((row) => row.label)).toEqual(['Product 0', 'Product 1'])
+    expect(result.truncated).toBe(true)
+
+    const upstream = await metricRows(context({ products: [productFacts(10, true)] }), productMetric)
+    expect(upstream.truncated).toBe(true)
+    expect(upstream.rows).toHaveLength(10)
   })
 })
