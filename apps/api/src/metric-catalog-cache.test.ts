@@ -245,6 +245,25 @@ describe('stockout metrics must never invent zero inventory', () => {
     expect(unreadCatalog.value?.availability).toBe('partial')
   })
 
+  it('distinguishes unknown stock acquisition value from a confirmed zero cost', async () => {
+    const valueMetric: CatalogMetric = {
+      ...stockout, id: 'p.source_a.stock_value', measure: 'products.stock_value', unit: 'money',
+    }
+    const card = product('priced')
+    const asStock = (cost: number | null) => ({
+      ...inventory([card], [{ id: 'priced', stock: 5 }]),
+      stock: [{ id: 'priced', stock: 5, reserve: 0, inTransit: 0, cost }],
+    })
+    const unknown = await metricValues(context({ products: [asStock(null)] }), [valueMetric], { series: false })
+    expect(unknown[0]).toMatchObject({
+      value: null, basis: 0, availability: 'partial', reason: 'PARTIAL_SOURCE',
+    })
+    const noCost = await metricValues(context({ products: [asStock(0)] }), [valueMetric], { series: false })
+    expect(noCost[0]).toMatchObject({ value: 0, basis: 1, availability: 'ready' })
+    const known = await metricValues(context({ products: [asStock(70)] }), [valueMetric], { series: false })
+    expect(known[0]).toMatchObject({ value: 350, basis: 1, availability: 'ready' })
+  })
+
   it('preserves true zero for a fully observed stocked catalog and respects upstream truncation', async () => {
     const ready = await read(inventory([product('available')], [{ id: 'available', stock: 10 }]))
     expect(ready.value).toMatchObject({ value: 0, basis: 1, availability: 'ready' })
