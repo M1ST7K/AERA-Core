@@ -59,6 +59,7 @@ describe('tenant-bound source detail metadata queries', () => {
   })
 })
 
+describe('bounded connection audit summary SQL', () => {
   it('uses two tenant-scoped LIMIT 1 audit projections instead of fetching source history', () => {
     const sqlStore = read('packages/db/src/store.ts')
     const start = sqlStore.indexOf('async getConnectionAuditSummary(')
@@ -70,10 +71,12 @@ describe('tenant-bound source detail metadata queries', () => {
     expect(projection).toContain("eq(s.auditLog.action, 'connection_created')")
     expect(projection).toContain('jsonb_typeof(')
     expect(projection).toContain("= 'string'")
-    expect(projection.match(/\\.limit\\(1\\)/g)).toHaveLength(2)
+    expect(projection.match(/\.limit\(1\)/g)).toHaveLength(2)
     expect(projection).not.toContain('.select()')
     expect(projection).not.toContain('details: s.auditLog.details')
   })
+
+})
 
 describe('memory and SQL scoped-read parity', () => {
   it('summarizes earliest owner and latest string scopes with deterministic ties and tenant isolation', async () => {
