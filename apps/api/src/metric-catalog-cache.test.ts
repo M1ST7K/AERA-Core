@@ -312,3 +312,37 @@ describe('bounded source detail ranking parity', () => {
     expect(exact.truncated).toBe(false)
   })
 })
+
+describe('product monetary return detail parity', () => {
+  it('shows actual returned minor currency amounts rather than counting every catalog card', async () => {
+    const facts = {
+      connectionId: 'source_a', builtAt: '2026-11-20T12:00:00.000Z',
+      cards: [
+        { id: 'item_a', name: 'A', kind: 'product', archived: false, article: null, code: null, folder: null, salePrice: null, buyPrice: null },
+        { id: 'item_b', name: 'B', kind: 'variant', archived: false, article: null, code: null, folder: null, salePrice: null, buyPrice: null },
+        { id: 'item_no_returns', name: 'No returns', kind: 'product', archived: false, article: null, code: null, folder: null, salePrice: null, buyPrice: null },
+      ],
+      cardsTruncated: false, stock: null, documentsWithoutLines: 0, documentsTruncated: false, missing: [],
+      lines: [
+        { productId: 'item_a', at: '2026-11-12T12:00:00.000Z', kind: 'sale', revenue: 9_000, units: 3 },
+        { productId: 'item_a', at: '2026-11-13T12:00:00.000Z', kind: 'return', revenue: 450, units: 1 },
+        { productId: 'item_b', at: '2026-11-14T12:00:00.000Z', kind: 'return', revenue: 1_200, units: 2 },
+        { productId: 'item_b', at: '2026-11-01T12:00:00.000Z', kind: 'return', revenue: 10_000, units: 4 },
+      ],
+    } as ValueContext['products'][number]
+    const returnsMetric: CatalogMetric = {
+      ...metric('source', 'records.payment', { connectionId: 'source_a' }),
+      id: 'p.source_a.returns_amount', family: 'products', measure: 'products.returns_amount',
+      unit: 'money', currency: 'RUB', periodic: true,
+    }
+    const ctx = context({ products: [facts] })
+    const [aggregate] = await metricValues(ctx, [returnsMetric], { series: false })
+    const details = await metricRows(ctx, returnsMetric)
+    expect(aggregate?.value).toBe(1650)
+    expect(details.rows.map((row) => [row.label, row.value])).toEqual([
+      ['B', 1200], ['A', 450],
+    ])
+    expect(details.rows.reduce((total, row) => total + (row.value ?? 0), 0)).toBe(aggregate?.value)
+    expect(details.truncated).toBe(false)
+  })
+})
