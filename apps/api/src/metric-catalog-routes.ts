@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { CanonicalRecord, CrmStage, Period, WorkspacePermission, WorkspaceRole } from '@aera/domain'
+import type {
+  CanonicalRecord,
+  CrmStage,
+  Period,
+  Workspace,
+  WorkspacePermission,
+  WorkspaceRole,
+} from '@aera/domain'
 import { workspaceRoleHasPermission } from '@aera/domain'
 import type { WorkspaceDocument, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -406,8 +413,7 @@ export function registerMetricCatalogRoutes(
 ): void {
   const { access, now } = deps
 
-  const periodsFor = async (c: Context<Env>, repo: WorkspaceRepository) => {
-    const workspace = await repo.getWorkspace()
+  const periodsFor = (c: Context<Env>, workspace: Workspace) => {
     try {
       return parsePeriods(c.req.query(), now(), workspace.entitlements.historyDays)
     } catch (error) {
@@ -444,9 +450,8 @@ export function registerMetricCatalogRoutes(
     return facts
   }
 
-  const crmState = async (repo: WorkspaceRepository) => {
+  const crmState = async (repo: WorkspaceRepository, workspace: Workspace) => {
     if (!deps.crm) return null
-    const workspace = await repo.getWorkspace()
     try {
       const stages: CrmStage[] = await deps.crm.listStages(repo.workspaceId)
       const totals = await deps.crm.dealTotals(repo.workspaceId, {
@@ -467,12 +472,14 @@ export function registerMetricCatalogRoutes(
     c: Context<Env>,
     repo: WorkspaceRepository,
     requestedIds?: readonly string[],
+    workspacePromise = repo.getWorkspace(),
   ) =>
     buildContext(
       repo,
-      await periodsFor(c, repo),
+      periodsFor(c, await workspacePromise),
       (records) => deps.analysisFor(c, repo, records),
       requestedIds,
+      workspacePromise,
     )
 
   const buildContext = async (
@@ -480,6 +487,7 @@ export function registerMetricCatalogRoutes(
     periods: { period: Period; comparison: Period },
     analysisOf: (records: CanonicalRecord[]) => Promise<WorkspaceAnalysis>,
     requestedIds?: readonly string[],
+    workspacePromise = repo.getWorkspace(),
   ) => {
     const needs = (prefix: string) =>
       requestedIds === undefined || requestedIds.some((id) => id.startsWith(prefix))
@@ -492,11 +500,11 @@ export function registerMetricCatalogRoutes(
     const connectionsPromise =
       withSources || withProducts ? repo.listConnections() : Promise.resolve([])
     const [workspace, connections, records, analysis, crm, products] = await Promise.all([
-      repo.getWorkspace(),
+      workspacePromise,
       connectionsPromise,
       recordsPromise,
       withAnalysis ? recordsPromise.then(analysisOf) : Promise.resolve(null),
-      needs('crm.') ? crmState(repo) : Promise.resolve(null),
+      needs('crm.') ? workspacePromise.then((workspace) => crmState(repo, workspace)) : Promise.resolve(null),
       withProducts
         ? connectionsPromise.then((items) => productFacts(repo, items))
         : Promise.resolve([]),
@@ -563,10 +571,9 @@ export function registerMetricCatalogRoutes(
   }
 
   /** Pipelines and deal owners a CRM widget can be narrowed to. Names of owners come from the team list. */
-  const dimensionsFor = async (repo: WorkspaceRepository) => {
+  const dimensionsFor = async (repo: WorkspaceRepository, workspace: Workspace) => {
     if (!deps.crm) return { pipelines: [], owners: [] }
     try {
-      const workspace = await repo.getWorkspace()
       const [pipelines, totals] = await Promise.all([
         deps.crm.listPipelines(repo.workspaceId),
         deps.crm.dealTotals(repo.workspaceId, { currency: workspace.baseCurrency }),
@@ -582,9 +589,10 @@ export function registerMetricCatalogRoutes(
 
   app.get('/workspaces/:workspaceId/metric-catalog', async (c) => {
     const { repo } = await access(c, 'analytics.read')
+    const workspacePromise = repo.getWorkspace()
     const [{ catalog, periods }, dimensions] = await Promise.all([
-      contextFor(c, repo),
-      dimensionsFor(repo),
+      contextFor(c, repo, undefined, workspacePromise),
+      workspacePromise.then((workspace) => dimensionsFor(repo, workspace)),
     ])
     return c.json({
       generatedAt: now().toISOString(),
