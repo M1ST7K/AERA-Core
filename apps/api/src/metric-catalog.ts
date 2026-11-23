@@ -596,6 +596,8 @@ export type ValueContext = {
   period: Period
   comparison: Period
   now: Date
+  /** Source grouping lives in this request only. Row-only drill-down does not allocate it. */
+  sourceIndex?: SourceRecordIndex
 }
 
 const FORMULAS: Record<CatalogFamily, string> = {
@@ -950,7 +952,6 @@ export async function metricValues(
   const out: MetricValue[] = []
   // Per-call caches: no global or cross-workspace sharing of CRM access or canonical rows.
   const crmCache = newCrmQueryCache()
-  let sourceIndex: SourceRecordIndex | null = null
   for (const metric of metrics) {
     const base: Omit<MetricValue, 'value' | 'comparison' | 'basis' | 'series'> = {
       id: metric.id,
@@ -1001,7 +1002,7 @@ export async function metricValues(
       out.push({ ...base, value: null, comparison: null, basis: null, series: null })
       continue
     }
-    sourceIndex ??= indexSourceRecords(ctx.records)
+    const sourceIndex = (ctx.sourceIndex ??= indexSourceRecords(ctx.records))
     const value = sourceValue(ctx, selection, options.series, sourceIndex)
     out.push({
       ...base,
@@ -1103,10 +1104,14 @@ export async function metricRows(
     if (!selection) return { rows, truncated: false }
     const base = ctx.workspace.baseCurrency
     const top = new TopMetricRows<RecentSourceRow>(sourceTimeRank)
-    // Scan once; do not allocate and sort every source record merely to show 2000.
-    for (const record of ctx.records) {
-      if (record.deleted || record.connectionId !== selection.metric.connectionId ||
-          record.canonicalType !== selection.type) continue
+    // Export already indexed the snapshot for metricValues: examine only this source/type.
+    // A standalone drill-down still scans once without allocating an O(N) index.
+    const indexed = ctx.sourceIndex
+    const candidates = indexed ? sourceRecords(ctx, selection, indexed) : ctx.records
+    for (const record of candidates) {
+      if (!indexed &&
+          (record.deleted || record.connectionId !== selection.metric.connectionId ||
+           record.canonicalType !== selection.type)) continue
       const at = recordTime(record)
       if (!inPeriod(at, ctx.period)) continue
       const read: FieldRead = selection.field === 'count'
