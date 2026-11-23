@@ -563,15 +563,29 @@ export function buildCatalog(input: CatalogInput): CatalogMetric[] {
   return out
 }
 
+// DateTimeFormat construction dominates source-series and 2000-row export formatting.
+// Cache only timezone -> formatter (never tenant/customer data), with a fixed upper bound.
+const LOCAL_DAY_FORMATTER_LIMIT = 32
+const localDayFormatters = new Map<string, Intl.DateTimeFormat>()
+
 /** Local calendar day (YYYY-MM-DD) of an ISO time in the workspace time zone. */
 export function localDay(iso: string, timeZone: string): string {
   try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date(iso))
+    let formatter = localDayFormatters.get(timeZone)
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+      if (localDayFormatters.size >= LOCAL_DAY_FORMATTER_LIMIT) {
+        const firstKey = localDayFormatters.keys().next().value
+        if (firstKey !== undefined) localDayFormatters.delete(firstKey)
+      }
+      localDayFormatters.set(timeZone, formatter)
+    }
+    return formatter.format(new Date(iso))
   } catch {
     return iso.slice(0, 10)
   }
