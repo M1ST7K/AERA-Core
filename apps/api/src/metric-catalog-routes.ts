@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { CrmStage, Period, WorkspacePermission, WorkspaceRole } from '@aera/domain'
+import type { CanonicalRecord, CrmStage, Period, WorkspacePermission, WorkspaceRole } from '@aera/domain'
 import { workspaceRoleHasPermission } from '@aera/domain'
 import type { WorkspaceDocument, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -395,7 +395,7 @@ export function registerMetricCatalogRoutes(
   deps: {
     access: Access
     now: () => Date
-    analysisFor: (c: Context<Env>, repo: WorkspaceRepository) => Promise<WorkspaceAnalysis>
+    analysisFor: (c: Context<Env>, repo: WorkspaceRepository, records?: CanonicalRecord[]) => Promise<WorkspaceAnalysis>
     crm?: AskCrmReader
     products?: AskProductFactsReader
   },
@@ -457,18 +457,21 @@ export function registerMetricCatalogRoutes(
 
   /** Everything a catalog and its values need, read once per request. */
   const contextFor = async (c: Context<Env>, repo: WorkspaceRepository) =>
-    buildContext(repo, await periodsFor(c, repo), () => deps.analysisFor(c, repo))
+    buildContext(repo, await periodsFor(c, repo), (records) => deps.analysisFor(c, repo, records))
 
   const buildContext = async (
     repo: WorkspaceRepository,
     periods: { period: Period; comparison: Period },
-    analysisOf: () => Promise<WorkspaceAnalysis>,
+    analysisOf: (records: CanonicalRecord[]) => Promise<WorkspaceAnalysis>,
   ) => {
+    // One canonical snapshot serves both the catalog and semantic analysis. Without this,
+    // each metric request selects and materializes the whole tenant's records twice.
+    const recordsPromise = repo.listRecords()
     const [workspace, connections, records, analysis, crm, products] = await Promise.all([
       repo.getWorkspace(),
       repo.listConnections(),
-      repo.listRecords(),
-      analysisOf(),
+      recordsPromise,
+      recordsPromise.then(analysisOf),
       crmState(repo),
       productFacts(repo),
     ])
@@ -510,8 +513,8 @@ export function registerMetricCatalogRoutes(
       const document = await repo.getWorkspaceDocument(REPORT_COLLECTION, reportId)
       if (!document) return null
       const report = asReport(document)
-      const { catalog, ctx } = await buildContext(repo, periods, () =>
-        analyzeWorkspace(repo, { ...periods, now: now() }),
+      const { catalog, ctx } = await buildContext(repo, periods, (records) =>
+        analyzeWorkspace(repo, { ...periods, now: now(), records }),
       )
       const { found, missing } = pick(
         catalog,

@@ -1,6 +1,6 @@
 import type { AuthSessionDto } from '@aera/contracts'
 import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from './bootstrap'
 import type { CatalogMetric, MetricValue } from './metric-catalog'
 
@@ -39,6 +39,29 @@ beforeAll(async () => {
 })
 
 describe('metric catalog', () => {
+  it('reads canonical records only once for values and semantic analysis', async () => {
+    const original = ctx.runtime.store.forWorkspace.bind(ctx.runtime.store)
+    let reads = 0
+    const scoped = vi.spyOn(ctx.runtime.store, 'forWorkspace').mockImplementation(async (workspaceId) => {
+      const repo = await original(workspaceId)
+      const listRecords = repo.listRecords.bind(repo)
+      return {
+        ...repo,
+        listRecords: async () => {
+          reads += 1
+          return listRecords()
+        },
+      }
+    })
+    try {
+      const res = await get(`${base}/metric-catalog/values?days=30&ids=crm.open_deals`)
+      expect(res.status).toBe(200)
+      expect(reads).toBe(1)
+    } finally {
+      scoped.mockRestore()
+    }
+  })
+
   it('lists analysis, CRM and every numeric field that arrived from a source', async () => {
     const res = await get(`${base}/metric-catalog?days=30`)
     expect(res.status).toBe(200)
