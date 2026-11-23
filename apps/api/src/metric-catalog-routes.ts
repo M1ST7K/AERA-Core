@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { CrmStage, Period, WorkspacePermission, WorkspaceRole } from '@aera/domain'
+import type { CanonicalRecord, CrmStage, Period, WorkspacePermission, WorkspaceRole } from '@aera/domain'
 import { workspaceRoleHasPermission } from '@aera/domain'
 import type { WorkspaceDocument, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -395,7 +395,7 @@ export function registerMetricCatalogRoutes(
   deps: {
     access: Access
     now: () => Date
-    analysisFor: (c: Context<Env>, repo: WorkspaceRepository) => Promise<WorkspaceAnalysis>
+    analysisFor: (c: Context<Env>, repo: WorkspaceRepository, records?: CanonicalRecord[]) => Promise<WorkspaceAnalysis>
     crm?: AskCrmReader
     products?: AskProductFactsReader
   },
@@ -463,34 +463,40 @@ export function registerMetricCatalogRoutes(
     c: Context<Env>,
     repo: WorkspaceRepository,
     requestedIds?: readonly string[],
-  ) => buildContext(repo, await periodsFor(c, repo), () => deps.analysisFor(c, repo), requestedIds)
+  ) => buildContext(repo, await periodsFor(c, repo), (records) => deps.analysisFor(c, repo, records), requestedIds)
 
   const buildContext = async (
     repo: WorkspaceRepository,
     periods: { period: Period; comparison: Period },
-    analysisOf: () => Promise<WorkspaceAnalysis>,
+    analysisOf: (records: CanonicalRecord[]) => Promise<WorkspaceAnalysis>,
     requestedIds?: readonly string[],
   ) => {
     const needs = (prefix: string) =>
       requestedIds === undefined || requestedIds.some((id) => id.startsWith(prefix))
+    const withAnalysis = needs('a.')
     const withSources = needs('s.')
     const withProducts = needs('p.')
-    const connectionsPromise = withSources || withProducts
-      ? repo.listConnections()
-      : Promise.resolve([])
+    // Analysis needs canonical records. Reuse the same request-local snapshot when a
+    // source metric is requested too; CRM and product-only requests skip it entirely.
+    const recordsPromise = withAnalysis || withSources ? repo.listRecords() : Promise.resolve([])
+    const connectionsPromise =
+      withSources || withProducts ? repo.listConnections() : Promise.resolve([])
     const [workspace, connections, records, analysis, crm, products] = await Promise.all([
       repo.getWorkspace(),
       connectionsPromise,
-      withSources ? repo.listRecords() : Promise.resolve([]),
-      needs('a.') ? analysisOf() : Promise.resolve(null),
+      recordsPromise,
+      withAnalysis ? recordsPromise.then(analysisOf) : Promise.resolve(null),
       needs('crm.') ? crmState(repo) : Promise.resolve(null),
-      withProducts ? connectionsPromise.then((items) => productFacts(repo, items)) : Promise.resolve([]),
+      withProducts
+        ? connectionsPromise.then((items) => productFacts(repo, items))
+        : Promise.resolve([]),
     ])
+    const sourceRecords = withSources ? records : []
     const at = now()
     const catalog = buildCatalog({
       workspace,
       connections,
-      records,
+      records: sourceRecords,
       analysis,
       crm,
       products,
@@ -498,7 +504,7 @@ export function registerMetricCatalogRoutes(
     })
     const ctx: ValueContext = {
       workspace,
-      records,
+      records: sourceRecords,
       analysis,
       crm: deps.crm ?? null,
       products,
@@ -528,7 +534,7 @@ export function registerMetricCatalogRoutes(
       const { catalog, ctx } = await buildContext(
         repo,
         periods,
-        () => analyzeWorkspace(repo, { ...periods, now: now() }),
+        (records) => analyzeWorkspace(repo, { ...periods, now: now(), records }),
         requestedIds,
       )
       const { found, missing } = pick(catalog, requestedIds)

@@ -37,18 +37,18 @@ function fixture() {
 }
 
 describe('metric catalog family-scoped reads', () => {
-  it('does not load canonical records or provider facts for analysis-only or CRM-only values', async () => {
+  it('loads one canonical snapshot for analysis and no extra snapshot for CRM values', async () => {
     const { repo, analysisFor, values } = fixture()
     const analysis = await values('a.verified_paid_revenue')
     expect(analysis.status).toBe(200)
     expect(analysisFor).toHaveBeenCalledOnce()
-    expect(repo.listRecords).not.toHaveBeenCalled()
+    expect(repo.listRecords).toHaveBeenCalledOnce()
     expect(repo.listConnections).not.toHaveBeenCalled()
 
     const crm = await values('crm.won_amount')
     expect(crm.status).toBe(200)
     expect(analysisFor).toHaveBeenCalledOnce()
-    expect(repo.listRecords).not.toHaveBeenCalled()
+    expect(repo.listRecords).toHaveBeenCalledOnce()
     expect(repo.listConnections).not.toHaveBeenCalled()
   })
 
