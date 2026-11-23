@@ -395,7 +395,11 @@ export function registerMetricCatalogRoutes(
   deps: {
     access: Access
     now: () => Date
-    analysisFor: (c: Context<Env>, repo: WorkspaceRepository, records?: CanonicalRecord[]) => Promise<WorkspaceAnalysis>
+    analysisFor: (
+      c: Context<Env>,
+      repo: WorkspaceRepository,
+      records?: CanonicalRecord[],
+    ) => Promise<WorkspaceAnalysis>
     crm?: AskCrmReader
     products?: AskProductFactsReader
   },
@@ -463,7 +467,13 @@ export function registerMetricCatalogRoutes(
     c: Context<Env>,
     repo: WorkspaceRepository,
     requestedIds?: readonly string[],
-  ) => buildContext(repo, await periodsFor(c, repo), (records) => deps.analysisFor(c, repo, records), requestedIds)
+  ) =>
+    buildContext(
+      repo,
+      await periodsFor(c, repo),
+      (records) => deps.analysisFor(c, repo, records),
+      requestedIds,
+    )
 
   const buildContext = async (
     repo: WorkspaceRepository,
