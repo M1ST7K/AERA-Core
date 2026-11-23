@@ -395,7 +395,11 @@ export function registerMetricCatalogRoutes(
   deps: {
     access: Access
     now: () => Date
-    analysisFor: (c: Context<Env>, repo: WorkspaceRepository, records?: CanonicalRecord[]) => Promise<WorkspaceAnalysis>
+    analysisFor: (
+      c: Context<Env>,
+      repo: WorkspaceRepository,
+      records?: CanonicalRecord[],
+    ) => Promise<WorkspaceAnalysis>
     crm?: AskCrmReader
     products?: AskProductFactsReader
   },

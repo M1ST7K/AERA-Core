@@ -42,7 +42,8 @@ describe('metric catalog', () => {
   it('reads canonical records only once for values and semantic analysis', async () => {
     const original = ctx.runtime.store.forWorkspace.bind(ctx.runtime.store)
     let reads = 0
-    const scoped = vi.spyOn(ctx.runtime.store, 'forWorkspace').mockImplementation(async (workspaceId) => {
+    const scoped = vi.spyOn(ctx.runtime.store, 'forWorkspace')
+    scoped.mockImplementation(async (workspaceId) => {
       const repo = await original(workspaceId)
       const listRecords = repo.listRecords.bind(repo)
       return {
