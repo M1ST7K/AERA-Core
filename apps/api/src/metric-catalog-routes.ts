@@ -504,7 +504,9 @@ export function registerMetricCatalogRoutes(
       connectionsPromise,
       recordsPromise,
       withAnalysis ? recordsPromise.then(analysisOf) : Promise.resolve(null),
-      needs('crm.') ? workspacePromise.then((workspace) => crmState(repo, workspace)) : Promise.resolve(null),
+      needs('crm.')
+        ? workspacePromise.then((workspace) => crmState(repo, workspace))
+        : Promise.resolve(null),
       withProducts
         ? connectionsPromise.then((items) => productFacts(repo, items))
         : Promise.resolve([]),
