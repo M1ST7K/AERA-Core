@@ -55,7 +55,7 @@ describe('metric catalog', () => {
       }
     })
     try {
-      const res = await get(`${base}/metric-catalog/values?days=30&ids=crm.open_deals`)
+      const res = await get(`${base}/metric-catalog/values?days=30&ids=a.verified_paid_revenue,s.missing.payment.count`)
       expect(res.status).toBe(200)
       expect(reads).toBe(1)
     } finally {
