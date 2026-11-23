@@ -45,6 +45,7 @@ import {
   workspacePermissionsForRole,
   workspaceRoleHasPermission,
   type BillingReader,
+  type CanonicalRecord,
   type OnboardingReader,
   type Workspace,
   type WorkspacePermission,
@@ -687,6 +688,7 @@ export function createApp(options: ApiOptions) {
   const analysisFor = async (
     c: Context<Env>,
     repo: WorkspaceRepository,
+    records?: CanonicalRecord[],
   ): Promise<WorkspaceAnalysis> => {
     const workspace = await repo.getWorkspace()
     const at = now()
@@ -697,6 +699,7 @@ export function createApp(options: ApiOptions) {
         ...periods,
         now: at,
         ...(filters ? { filters } : {}),
+        ...(records ? { records } : {}),
       })
     } catch (err) {
       if (err instanceof PeriodError)
