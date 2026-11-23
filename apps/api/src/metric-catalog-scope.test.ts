@@ -44,12 +44,14 @@ describe('metric catalog family-scoped reads', () => {
     expect(analysisFor).toHaveBeenCalledOnce()
     expect(repo.listRecords).toHaveBeenCalledOnce()
     expect(repo.listConnections).not.toHaveBeenCalled()
+    expect(repo.getWorkspace).toHaveBeenCalledOnce()
 
     const crm = await values('crm.won_amount')
     expect(crm.status).toBe(200)
     expect(analysisFor).toHaveBeenCalledOnce()
     expect(repo.listRecords).toHaveBeenCalledOnce()
     expect(repo.listConnections).not.toHaveBeenCalled()
+    expect(repo.getWorkspace).toHaveBeenCalledTimes(2)
   })
 
   it('loads records only for source ids and retains missing-id responses', async () => {
@@ -61,12 +63,14 @@ describe('metric catalog family-scoped reads', () => {
     })
     expect(repo.listRecords).toHaveBeenCalledOnce()
     expect(repo.listConnections).toHaveBeenCalledOnce()
+    expect(repo.getWorkspace).toHaveBeenCalledOnce()
     expect(analysisFor).not.toHaveBeenCalled()
 
     const product = await values('p.nonexistent.stock_units')
     expect(product.status).toBe(200)
     expect(repo.listConnections).toHaveBeenCalledTimes(2)
     expect(repo.listRecords).toHaveBeenCalledOnce()
+    expect(repo.getWorkspace).toHaveBeenCalledTimes(2)
     expect(analysisFor).not.toHaveBeenCalled()
   })
 
@@ -77,5 +81,6 @@ describe('metric catalog family-scoped reads', () => {
     expect(repo.listRecords).toHaveBeenCalledOnce()
     expect(repo.listConnections).toHaveBeenCalledOnce()
     expect(analysisFor).toHaveBeenCalledOnce()
+    expect(repo.getWorkspace).toHaveBeenCalledOnce()
   })
 })
