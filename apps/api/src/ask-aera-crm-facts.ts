@@ -288,7 +288,10 @@ export async function scopedRecipientContacts(input: {
   actorId: string
   role: WorkspaceRole
   contactIds: readonly string[]
+  /** Clients are contacts by default; an invoice may be linked to a company instead. */
+  objectType?: 'contact' | 'company'
 }): Promise<{ allowed: Set<string>; scope: 'all' | 'owned' | 'none' }> {
+  const objectType = input.objectType ?? 'contact'
   const ids = [...new Set(input.contactIds)]
   if (!input.policies) return { allowed: new Set(), scope: 'none' }
   const { actor, teams } = await loadAccessActor(
@@ -296,10 +299,10 @@ export async function scopedRecipientContacts(input: {
     input.actorId,
     input.role,
   )
-  const filter = recordListFilter(actor, 'contact', teams, 'read')
+  const filter = recordListFilter(actor, objectType, teams, 'read')
   if (filter.kind === 'none') return { allowed: new Set(), scope: 'none' }
   if (!input.crm?.getRecords) return { allowed: new Set(), scope: 'none' }
-  const records = ids.length ? await input.crm.getRecords(input.workspaceId, 'contact', ids) : []
+  const records = ids.length ? await input.crm.getRecords(input.workspaceId, objectType, ids) : []
   const live = records.filter((record) => !record.deletedAt)
   if (filter.kind === 'all')
     return { allowed: new Set(live.map((record) => record.id)), scope: 'all' }

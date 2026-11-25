@@ -1265,18 +1265,38 @@ export async function proposeAskSend(input: {
           'No mail channel for reminders is connected.',
         ),
       }
-    // Invoices are not tied to a client record here: reminders need access to every client.
-    if ((await input.scope([])).scope !== 'all')
-      return {
-        error: ru(
-          'Напоминания нескольким клиентам доступны при доступе ко всем клиентам.',
-          'Reminders to several clients need access to all clients.',
-        ),
-      }
     const due = (raw.due ?? []).filter(
       (item) => Number(item['daysOverdue'] ?? 0) >= intent.minDaysOverdue,
     )
-    const ready = due.filter(
+    // Record scope per recipient: the invoice's client (contact, else company); an invoice
+    // linked to no client needs access to every client.
+    const idOf = (item: Record<string, unknown>, key: string) =>
+      typeof item[key] === 'string' ? (item[key] as string) : null
+    const contacts = await input.scope(
+      due.flatMap((item) => (idOf(item, 'contactId') ? [idOf(item, 'contactId')!] : [])),
+      'contact',
+    )
+    const companies = await input.scope(
+      due.flatMap((item) =>
+        !idOf(item, 'contactId') && idOf(item, 'companyId') ? [idOf(item, 'companyId')!] : [],
+      ),
+      'company',
+    )
+    const inScope = due.filter((item) => {
+      const contactId = idOf(item, 'contactId')
+      const companyId = idOf(item, 'companyId')
+      if (contactId) return contacts.allowed.has(contactId)
+      if (companyId) return companies.allowed.has(companyId)
+      return contacts.scope === 'all'
+    })
+    if (due.length && !inScope.length)
+      return {
+        error: ru(
+          'Эти клиенты вне вашего доступа — напоминать им нельзя.',
+          'These clients are outside your access.',
+        ),
+      }
+    const ready = inScope.filter(
       (item) => item['blockedBy'] === null || item['blockedBy'] === undefined,
     )
     if (!ready.length)
@@ -1295,7 +1315,15 @@ export async function proposeAskSend(input: {
     return {
       tool: 'reminders.send',
       risk: 'T2',
-      args: { invoiceIds: ready.map((item) => String(item['invoiceId'])), subject, text },
+      args: {
+        invoiceIds: ready.map((item) => String(item['invoiceId'])),
+        recipients: ready.map((item) => ({
+          contactId: idOf(item, 'contactId'),
+          companyId: idOf(item, 'companyId'),
+        })),
+        subject,
+        text,
+      },
       preview: {
         title: ru('Отправить напоминания об оплате', 'Send payment reminders'),
         // The recipients and the exact text are in `message`; no separate count row.

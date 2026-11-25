@@ -745,6 +745,93 @@ describe('Ask sends to clients (T2)', () => {
     expect(reminders.text).toMatch(/Почта для напоминаний не подключена|нет доступа/)
   })
 
+  it('scope-checks every payment-reminder recipient through the invoice client', async () => {
+    const mails: Array<{ to: string }> = []
+    clock = new Date('2026-10-20T09:00:00.000Z')
+    api = await bootstrapDemoApi({
+      now: () => clock,
+      aiRequests: { getUsage: async () => usage, consume: async () => ({ allowed: true, usage }) },
+      billingReader: {
+        getSubscriptionAccess: async (workspaceId: string) => ({
+          workspaceId,
+          status: 'ACTIVE' as const,
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+      reminderMail: async (input: { to: string }) => {
+        mails.push(input)
+        return { acceptanceId: `acc_${mails.length}` }
+      },
+    })
+    ownerToken = (await api.auth.issueSession(DEMO_OWNER, 'test')).accessToken
+    const at = clock.toISOString()
+    await api.auth.store.ensureUser({
+      id: 'usr_rep',
+      email: 'rep@aera.invalid',
+      displayName: 'rep',
+      createdAt: at,
+      emailVerifiedAt: at,
+    })
+    await api.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'usr_rep',
+      role: 'member',
+    })
+    const repToken = (await api.auth.issueSession('usr_rep', 'test')).accessToken
+    // One client owned by the rep, one by the owner; an overdue invoice for each.
+    const mine = (
+      await req('POST', '/crm/contacts', repToken, { firstName: 'Свой', email: 'own@client.test' })
+    ).body.record
+    const other = (
+      await req('POST', '/crm/contacts', ownerToken, {
+        firstName: 'Чужой',
+        email: 'other@client.test',
+      })
+    ).body.record
+    const lines = [{ name: 'Работа', quantityMilli: 1000, unitPriceMinor: 9_600_000 }]
+    for (const [contact, email] of [
+      [mine.id, 'own@client.test'],
+      [other.id, 'other@client.test'],
+    ] as const) {
+      const draft = (
+        await req('POST', '/commerce/invoices', ownerToken, {
+          currency: 'RUB',
+          buyer: { name: email, email, taxId: null },
+          lines,
+          dueDate: '2026-10-21',
+          contactId: contact,
+        })
+      ).body
+      expect(
+        (await req('POST', `/commerce/invoices/${draft.id}/issue`, ownerToken, { version: 1 }))
+          .status,
+      ).toBeLessThan(300)
+    }
+    // Two weeks later both invoices are overdue.
+    clock = new Date('2026-11-05T09:00:00.000Z')
+    ownerToken = (await api.auth.issueSession(DEMO_OWNER, 'later')).accessToken
+    const lateRep = (await api.auth.issueSession('usr_rep', 'later')).accessToken
+    const own = { read: 'own', create: 'own', update: 'own', delete: 'none', export: 'none' }
+    const set = await req('POST', '/access/permission-sets', ownerToken, {
+      name: 'Свои клиенты',
+      grants: { contact: own, '*': { ...own, read: 'all' } },
+    })
+    await req('PUT', '/access/assignments/usr_rep', ownerToken, {
+      permissionSetId: set.body.permissionSet.permissionSetId,
+    })
+
+    const asRep = await ask('Напомни об оплате всем, кто просрочил неделю', lateRep)
+    expect(asRep.card?.preview.message?.to).toEqual([
+      { label: expect.stringContaining('own@client.test'), detail: 'own@client.test' },
+    ])
+    expect((await confirm(asRep.card!, lateRep)).status).toBe(200)
+    expect(mails.map((mail) => mail.to)).toEqual(['own@client.test'])
+
+    const asOwner = await ask('Напомни об оплате всем, кто просрочил неделю')
+    expect(asOwner.card?.preview.message?.to).toHaveLength(1)
+    expect((asOwner.card?.preview.message as { excluded?: number })?.excluded).toBe(1)
+  })
+
   it('saves a broadcast only as a draft and refuses to start one', async () => {
     const start = await ask('Запусти рассылку всем клиентам')
     expect(start.card).toBeUndefined()

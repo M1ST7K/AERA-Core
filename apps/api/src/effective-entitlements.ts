@@ -1070,19 +1070,41 @@ export function registerEffectiveEntitlementRoutes(
       )
     )
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
-    const contactIds = (record.args['contactIds'] as Array<string | null> | undefined) ?? []
-    const { allowed, scope } = await scopedRecipientContacts({
-      policies: deps.askAccessPolicies,
-      crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
-      workspaceId,
-      actorId: userId,
-      role: actorRole,
-      contactIds: contactIds.flatMap((id) => (id ? [id] : [])),
-    })
-    const outside =
+    const scoped = (ids: string[], objectType: 'contact' | 'company') =>
+      scopedRecipientContacts({
+        policies: deps.askAccessPolicies,
+        crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
+        workspaceId,
+        actorId: userId,
+        role: actorRole,
+        contactIds: ids,
+        objectType,
+      })
+    // Every recipient's client: chats carry contactIds, reminders carry contact/company links.
+    const recipients: Array<{ contactId: string | null; companyId: string | null }> =
       tool === 'reminders.send'
-        ? scope !== 'all'
-        : contactIds.some((id) => (id ? !allowed.has(id) : scope !== 'all'))
+        ? ((record.args['recipients'] as Array<{
+            contactId: string | null
+            companyId: string | null
+          }>) ?? [])
+        : ((record.args['contactIds'] as Array<string | null> | undefined) ?? []).map(
+            (contactId) => ({ contactId, companyId: null }),
+          )
+    const contacts = await scoped(
+      recipients.flatMap((item) => (item.contactId ? [item.contactId] : [])),
+      'contact',
+    )
+    const companies = await scoped(
+      recipients.flatMap((item) => (!item.contactId && item.companyId ? [item.companyId] : [])),
+      'company',
+    )
+    const outside = recipients.some((item) =>
+      item.contactId
+        ? !contacts.allowed.has(item.contactId)
+        : item.companyId
+          ? !companies.allowed.has(item.companyId)
+          : contacts.scope !== 'all',
+    )
     // A recipient left the person's scope since the card was shown: nothing is sent.
     if (outside) throw new HttpError(403, 'RECIPIENT_OUT_OF_SCOPE', 'errors.forbidden')
     const claimed = await deps.askActions!.claim({
@@ -1598,7 +1620,7 @@ export function registerEffectiveEntitlementRoutes(
         executor,
         locale,
         maxRecipients: ASK_SEND_MAX_RECIPIENTS,
-        scope: (contactIds) =>
+        scope: (contactIds, objectType) =>
           scopedRecipientContacts({
             policies: deps.askAccessPolicies,
             crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
@@ -1606,6 +1628,7 @@ export function registerEffectiveEntitlementRoutes(
             actorId: userId,
             role: actorRole,
             contactIds,
+            ...(objectType ? { objectType } : {}),
           }),
       })
       await assertCurrentAskAccess()
