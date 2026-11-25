@@ -91,8 +91,27 @@ match AND not expired RETURNING`). Only then the existing route runs in-process 
 - Negative tests per ADR-023: replay, double confirm, another user, other arguments, another
   session, expiry, lost permission, stale version, outside-system and client requests.
 
-Still to come: client-facing writes (T2: ≤20 recipients, exact text, 10-minute expiry, broadcasts
-as drafts only) and external-system writes through ADR-023 (T3).
+## Step 8 (2026-11-25, owner-approved): writes to clients
+
+T2 tools reach clients only from a confirmed card: `inbox.reply` (a message into existing
+conversations on a connected channel) and `reminders.send` (payment reminder e-mails for
+overdue invoices). A broadcast is only ever a draft (`broadcast.draft`, POST /broadcasts);
+Ask never calls /start and refuses «запусти рассылку».
+
+- The card lists every resolved recipient and the exact text (and subject); the text is part of
+  the hashed arguments, so an edit is a new card and the old one cannot send.
+- At most 20 recipients per confirmation; more is refused before a card exists. T2 cards expire
+  after 10 minutes.
+- Record scope per recipient (loadAccessActor + recordListFilter on each chat's client, the same
+  rule as GET /crm/contacts) at proposal and again at confirm; chats without a client record
+  and invoice reminders need access to all clients.
+- Confirm sends one request per recipient through the existing send route with idempotency key
+  `ask_<id>_<n>`; a refused recipient is counted, a lost permission stops, a timeout or 5xx is
+  recorded as `unknown` and never retried. Audit carries the counts.
+- Known gap: the native chat send route has no idempotency of its own; the single atomic claim
+  is what prevents a second send.
+
+External-system writes (T3) still go through ADR-023's own flow.
 
 ## Consequences
 
