@@ -50,6 +50,18 @@ miss most of the cabinet (tasks, deals beyond the top lists) and cannot be deriv
    credit regardless of steps, charged once after a model-written answer; an answer composed only
    from Core facts is free, and with no credits left the agent answers without the model.
 
+## Step 5 (2026-11-25): all read domains
+
+Read tools now also cover chats (`inbox.list`, titles only, never message texts), calendar,
+service desk (`service.tickets` with masked subjects, `service.sla`), leads, overdue invoices
+(`reminders.list`; balances are customer debt, not revenue), reports, sources (integrations.read),
+marketing channels (paid revenue by channel from the analytics explorer breakdown),
+`payments.top` (largest single payments, not per-client totals), `sales.forecast` (expected
+money only) and `sales.plans`. Entity lists use an additive `records` block with cabinet links.
+A period longer than the plan's history is retried once at 90 days with a caveat. The eval set
+covers cases 1–35; write requests, the media plan, broadcasts, «what happened» digests and
+identity questions still decline to the current Ask path.
+
 ## Pending actions (not implemented in this phase)
 
 Writes will be proposals stored in `ask_pending_actions` with a server-normalised argument hash,
