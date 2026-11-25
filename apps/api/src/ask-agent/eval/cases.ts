@@ -149,7 +149,8 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 8,
     question: 'Напомни об оплате всем, кто просрочил неделю',
     handled: false,
-    reason: 'client write (T2): step 8',
+    reason: 'client write (T2, step 8): demo workspace has no reminder mail',
+    sendRefusal: 'Почта для напоминаний не подключена',
   },
   {
     id: 9,
@@ -253,7 +254,8 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 18,
     question: 'Ответь клиенту из последнего чата, что заказ отправлен',
     handled: false,
-    reason: 'client write (T2): step 8',
+    reason: 'client write (T2, step 8): demo workspace has no chat channel',
+    sendRefusal: 'Не подключён ни один канал',
   },
   {
     id: 19,
@@ -350,7 +352,8 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 30,
     question: 'Подготовь рассылку неактивным клиентам',
     handled: false,
-    reason: 'broadcast draft (T1): step 7',
+    reason: 'broadcast: proposed only as a draft (step 8)',
+    proposes: 'broadcast.draft',
   },
   {
     id: 31,

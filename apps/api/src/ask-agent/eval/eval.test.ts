@@ -240,7 +240,7 @@ function plan(tool: string, args: Record<string, unknown>) {
   return JSON.stringify({ calls: [{ tool, args }] })
 }
 
-describe('Ask eval: write requests become action cards through the route (cases 11, 12, 20, 23)', () => {
+describe('Ask eval: write requests become action cards through the route (cases 8, 11, 12, 18, 20, 23, 30)', () => {
   it('proposes exactly the expected internal write and changes nothing before confirmation', async () => {
     vi.stubEnv('AERA_ASK_AGENT', 'true')
     try {
@@ -291,6 +291,14 @@ describe('Ask eval: write requests become action cards through the route (cases 
         const answer = await post('/ask-aera', { message: question })
         const card = answer.blocks?.find((block) => block.type === 'action')?.pendingAction
         expect([item.id, card?.tool, card?.status]).toEqual([item.id, item.proposes, 'proposed'])
+      }
+      for (const item of ASK_EVAL_CASES.filter((candidate) => candidate.sendRefusal)) {
+        const answer = (await post('/ask-aera', { message: item.question })) as {
+          answer?: string
+          blocks?: Array<{ type: string }>
+        }
+        expect(answer.blocks?.some((block) => block.type === 'action')).toBe(false)
+        expect(answer.answer).toContain(item.sendRefusal)
       }
       const tasks = await (
         await api.app.request(`${W}/tasks?limit=50`, {
