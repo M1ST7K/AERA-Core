@@ -452,6 +452,17 @@ export interface WorkspaceRepository extends PlatformRepository {
     baseId: string,
     send: () => Promise<T>,
   ): Promise<T>
+  /**
+   * Distributed read-only provider cadence. `scopeHash` is a SHA-256 fingerprint
+   * of provider+credential (not a token or workspace identifier). PostgreSQL
+   * fences HTTP dispatch across API/worker; only a short row-lock transaction
+   * touches the DB, never an upstream network call.
+   */
+  withScopedProviderRequestGate<T extends { status: number }>(
+    scopeHash: string,
+    intervalMs: number,
+    send: () => Promise<T>,
+  ): Promise<T>
   /** Atomic, durable one-time OAuth callback acceptance in this workspace. No token is stored. */
   consumeOAuthState(input: OAuthStateConsumption): Promise<boolean>
 
@@ -462,7 +473,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   getAuthority(): Promise<SourceAuthorityPolicy | undefined>
   saveAuthority(policy: SourceAuthorityPolicy): Promise<void>
 
-  listLinkRules(): Promise<CrossConnectionLinkRule[]>
+  /** Optional connection scope is evaluated in SQL for source detail; no argument returns all. */
+  listLinkRules(fromConnectionId?: string): Promise<CrossConnectionLinkRule[]>
   saveLinkRule(rule: CrossConnectionLinkRule): Promise<void>
 
   /** People's answers on the payment check; one per payment, replaced on a new answer. */
@@ -516,7 +528,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   listCanonicalTimeline(query: CanonicalTimelineQuery): Promise<CanonicalTimelinePage>
 
   upsertDataQualityIssue(issue: DataQualityInput, at: string): Promise<DataQualityIssue>
-  listDataQualityIssues(): Promise<DataQualityIssue[]>
+  /** Optional source scope; workspace boundary is always applied by the repository. */
+  listDataQualityIssues(connectionId?: string): Promise<DataQualityIssue[]>
   clearDataQualityIssues(predicate: (issue: DataQualityIssue) => boolean): Promise<void>
 
   listAnalyticsViews(): Promise<AnalyticsView[]>
@@ -591,7 +604,20 @@ export interface WorkspaceRepository extends PlatformRepository {
   setMailSlaPolicy(policy: StoredMailSlaPolicy): Promise<void>
 
   appendAudit(entry: Omit<AuditEntry, 'workspaceId'>): Promise<void>
-  listAudit(): Promise<AuditEntry[]>
+  /** Target-specific source detail avoids loading the entire workspace audit log. */
+  listAudit(target?: Pick<AuditEntry, 'targetType' | 'targetId'>): Promise<AuditEntry[]>
+  /** Bounded source-detail projection: oldest creator + newest valid OAuth grant.
+   * Neither full audit history nor opaque details are returned to the route. */
+  getConnectionAuditSummary(connectionId: string): Promise<{
+    createdBy: string | null
+    grantedScopes: string | null
+  }>
+  /** Security/admin feed returns only display-safe columns, never opaque audit details. */
+  listAuditPage(
+    actions: readonly AuditEntry['action'][],
+    limit: number,
+    offset: number,
+  ): Promise<{ entries: Array<Pick<AuditEntry, 'id' | 'actorId' | 'action' | 'targetType' | 'targetId' | 'at'>>; total: number }>
 
   /**
    * Unfenced upsert, for jobs nobody holds a lease on. Rejects with ActiveSyncJobExistsError
@@ -607,6 +633,8 @@ export interface WorkspaceRepository extends PlatformRepository {
   insertSyncJobUnlessPending(job: SyncJob): Promise<{ job: SyncJob; created: boolean }>
   getSyncJob(jobId: string): Promise<SyncJob | undefined>
   listSyncJobs(connectionId?: string): Promise<SyncJob[]>
+  /** Bounded, tenant-scoped descending history for source detail and paginated UI. */
+  listSyncJobsPage(connectionId: string, limit: number, offset: number): Promise<{ jobs: SyncJob[]; total: number }>
   /**
    * Atomically moves due queued/rate-limited jobs, and running jobs whose lease has expired,
    * to running under a new lease held by `claim.leaseOwner`.
@@ -1167,6 +1195,21 @@ export class MemoryTenantStore implements TenantStore {
           }
         })
       },
+      withScopedProviderRequestGate: (scopeHash, intervalMs, send) => {
+        if (!/^[a-f0-9]{64}$/.test(scopeHash) ||
+          !Number.isSafeInteger(intervalMs) || intervalMs < 100 || intervalMs > 60_000)
+          throw new Error('Invalid provider request budget')
+        return memoryCredentialLock('provider-rate:' + scopeHash, async () => {
+          try {
+            const response = await send()
+            if (response.status === 429)
+              await new Promise((resolve) => setTimeout(resolve, 60_000))
+            return response
+          } finally {
+            await new Promise((resolve) => setTimeout(resolve, intervalMs))
+          }
+        })
+      },
       consumeOAuthState: async (input) => {
         if (!validOAuthStateConsumption(input)) return false
         for (const [key, value] of d.oauthStateConsumptions)
@@ -1198,7 +1241,10 @@ export class MemoryTenantStore implements TenantStore {
         d.authority = clone(policy)
       },
 
-      listLinkRules: async () => [...d.linkRules.values()].map(clone),
+      listLinkRules: async (fromConnectionId) =>
+        [...d.linkRules.values()]
+          .filter((rule) => fromConnectionId === undefined || rule.fromConnectionId === fromConnectionId)
+          .map(clone),
       saveLinkRule: async (rule) => {
         if (rule.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
         d.linkRules.set(rule.id, clone(rule))
@@ -1480,7 +1526,10 @@ export class MemoryTenantStore implements TenantStore {
         d.issues.set(key, issue)
         return clone(issue)
       },
-      listDataQualityIssues: async () => [...d.issues.values()].map(clone),
+      listDataQualityIssues: async (connectionId) =>
+        [...d.issues.values()]
+          .filter((issue) => connectionId === undefined || issue.connectionId === connectionId)
+          .map(clone),
       clearDataQualityIssues: async (predicate) => {
         for (const [key, issue] of d.issues) if (predicate(issue)) d.issues.delete(key)
       },
@@ -1613,7 +1662,38 @@ export class MemoryTenantStore implements TenantStore {
       appendAudit: async (entry) => {
         d.audit.push(Object.freeze({ ...clone(entry), workspaceId }))
       },
-      listAudit: async () => d.audit.map(clone),
+      listAudit: async (target) => d.audit
+        .filter((entry) => target === undefined ||
+          (entry.targetType === target.targetType && entry.targetId === target.targetId))
+        .map(clone),
+      getConnectionAuditSummary: async (connectionId) => {
+        const events = d.audit.filter((entry) =>
+          entry.targetType === 'connection' && entry.targetId === connectionId)
+        const created = events.filter((entry) => entry.action === 'connection_created')
+          .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))[0]
+        const latestGrant = events
+          .filter((entry) =>
+            (entry.action === 'connection_created' || entry.action === 'credential_changed') &&
+            typeof entry.details['grantedScopes'] === 'string')
+          .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))[0]
+        const scopes = latestGrant?.details['grantedScopes']
+        return {
+          createdBy: created?.actorId ?? null,
+          grantedScopes: typeof scopes === 'string' ? scopes : null,
+        }
+      },
+      listAuditPage: async (actions, limit, offset) => {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid audit page')
+        const rows = d.audit
+          .filter((entry) => actions.includes(entry.action))
+          .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+        return {
+          entries: rows.slice(offset, offset + limit).map(({ id, actorId, action, targetType, targetId, at }) =>
+            ({ id, actorId, action, targetType, targetId, at })),
+          total: rows.length,
+        }
+      },
 
       saveSyncJob: async (job) => {
         if (job.workspaceId !== workspaceId) throw new Error('Cross-workspace write rejected')
@@ -1637,6 +1717,13 @@ export class MemoryTenantStore implements TenantStore {
       },
       listSyncJobs: async (connectionId) =>
         d.jobs.filter((j) => !connectionId || j.connectionId === connectionId).map(clone),
+      listSyncJobsPage: async (connectionId, limit, offset) => {
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+            !Number.isSafeInteger(offset) || offset < 0) throw new Error('Invalid sync-job page')
+        const jobs = d.jobs.filter((j) => j.connectionId === connectionId)
+          .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))
+        return { jobs: jobs.slice(offset, offset + limit).map(clone), total: jobs.length }
+      },
       claimSyncJobs: async (claim) => {
         if (claim.limit <= 0) return []
         const due = d.jobs

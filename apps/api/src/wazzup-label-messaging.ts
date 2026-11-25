@@ -2,6 +2,8 @@ import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { exchangeWazzupLabelTokens } from './wazzup-label-token-http'
 import { wazzupLabelRefresh, type WazzupLabelConfig } from './wazzup-label-oauth'
 import type { LabelInboxRecipient } from './wazzup-label-inbox'
+import { WazzupLabelMessageStore } from './wazzup-label-messages'
+import { WazzupLabelEventStore } from './wazzup-label-event-state'
 
 /**
  * Customer OAuth v2 only. The legacy Wazzup API-key connector must never
@@ -11,12 +13,10 @@ import type { LabelInboxRecipient } from './wazzup-label-inbox'
  * https://wazzup24.com/help/api/channels/
  * https://wazzup24.com/help/api/messages/
  */
-const CHANNELS_URL = 'https://tech.wazzup24.com/v2/channels'
-const MESSAGES_URL = 'https://tech.wazzup24.com/v2/messages'
+ const MESSAGES_URL = 'https://tech.wazzup24.com/v2/messages'
 const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i
 const MAX_BYTES = 64 * 1024
-const CHANNELS_TTL = 20_000
-
+ 
 export type LabelProviderChannel = Readonly<{
   id: string
   transport: string
@@ -63,25 +63,20 @@ async function safeJson(response: Response): Promise<Record<string, unknown>> {
   throw new WazzupLabelMessagingError('provider')
 }
 
-function transportMatches(chatType: string, transport: string): boolean {
-  if (chatType === 'whatsapp' || chatType === 'whatsgroup')
-    return transport === 'whatsapp' || transport === 'wapi'
-  if (chatType === 'telegram' || chatType === 'telegroup')
-    return transport === 'telegram' || transport === 'tgapi'
-  if (chatType === 'max' || chatType === 'maxgroup')
-    return transport === 'max' || transport === 'maxbot'
-  return chatType === transport
-}
-
 export class WazzupLabelMessaging {
-  private readonly cached = new Map<string, { until: number; channels: LabelProviderChannel[] }>()
+  private readonly messages: WazzupLabelMessageStore
+  private readonly events: WazzupLabelEventStore
 
   constructor(
     private readonly runtime: IntegrationRuntime,
     private readonly config: WazzupLabelConfig,
+    credentialsKeyBase64: string,
     private readonly transport: typeof fetch = fetch,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.messages = new WazzupLabelMessageStore(credentialsKeyBase64)
+    this.events = new WazzupLabelEventStore(credentialsKeyBase64)
+  }
 
   private async auth(workspaceId: string, sourceId: string): Promise<string> {
     try {
@@ -142,48 +137,58 @@ export class WazzupLabelMessaging {
     return safeJson(response)
   }
 
-  async channels(workspaceId: string, sourceId: string, fresh = false): Promise<LabelProviderChannel[]> {
-    // Never trust a cached list without first verifying the tenant/source.
-    // A foreign workspace must never disclose tenant lookup errors or channels.
+
+  /**
+   * Wazzup support says Label cannot call /v2/channels. Derive provenance
+   * exclusively from our authenticated inbound history plus signed channel
+   * status; never use a White Label-only endpoint or arbitrary browser IDs.
+   * A known inbound proves identity, not provider availability in real time.
+   */
+  async channels(workspaceId: string, sourceId: string): Promise<LabelProviderChannel[]> {
     try {
       const repo = await this.runtime.store.forWorkspace(workspaceId)
-      if (!(await repo.listConnections()).some((source) =>
-        source.id === sourceId && source.workspaceId === workspaceId &&
-        source.providerKey === 'wazzup_label' && source.health.status !== 'disconnected'))
-        throw new WazzupLabelMessagingError()
+      const source = (await repo.listConnections()).find((entry) =>
+        entry.id === sourceId && entry.workspaceId === workspaceId &&
+        entry.providerKey === 'wazzup_label' && entry.health.status !== 'disconnected')
+      if (!source) throw new WazzupLabelMessagingError()
+      const [messages, statuses] = await Promise.all([
+        this.messages.listAll(repo, sourceId), this.events.channelStatuses(repo, sourceId),
+      ])
+      const proven = new Map<string, LabelProviderChannel>()
+      for (const message of messages) {
+        if (message.direction !== 'inbound') continue
+        const transport = message.chatType === 'whatsgroup' ? 'whatsapp'
+          : message.chatType === 'telegroup' ? 'telegram'
+          : message.chatType === 'maxgroup' ? 'max' : message.chatType
+        const state = statuses.get(message.channelId)
+        proven.set(message.channelId, {
+          id: message.channelId, transport, name: 'Wazzup Label',
+          active: source.health.status === 'healthy' && state !== 'disabled' && state !== 'init',
+        })
+      }
+      return [...proven.values()]
     } catch {
       throw new WazzupLabelMessagingError()
     }
-    const key = workspaceId + ':' + sourceId
-    const hit = this.cached.get(key)
-    if (!fresh && hit && hit.until > this.now().getTime()) return hit.channels
-    const response = await this.request(workspaceId, sourceId, CHANNELS_URL, 'GET')
-    const data = response['data']
-    if (!Array.isArray(data) || data.length > 200)
-      throw new WazzupLabelMessagingError('provider')
-    const channels = data.flatMap((raw): LabelProviderChannel[] => {
-      const ch = record(raw)
-      if (!ch || typeof ch['channel_id'] !== 'string' || !UUID.test(ch['channel_id']) ||
-          typeof ch['transport'] !== 'string' || !/^[a-z]{2,24}$/.test(ch['transport']))
-        return []
-      return [{
-        id: ch['channel_id'], transport: ch['transport'],
-        name: typeof ch['name'] === 'string' ? ch['name'].slice(0, 100) : '',
-        // status replaces deprecated state; fall back only for older responses.
-        active: ch['status'] === 'active' ||
-          (ch['status'] === undefined && ch['state'] === 'active'),
-      }]
-    })
-    if (this.cached.size >= 256) this.cached.clear()
-    this.cached.set(key, { channels, until: this.now().getTime() + CHANNELS_TTL })
-    return channels
   }
 
+  /** Exact recipient was previously attested by a signed inbound message. */
   async canSend(workspaceId: string, address: LabelInboxRecipient): Promise<boolean> {
     try {
-      const channels = await this.channels(workspaceId, address.sourceConnectionId)
-      return channels.some((ch) => ch.id === address.channelId && ch.active &&
-        transportMatches(address.chatType, ch.transport))
+      const repo = await this.runtime.store.forWorkspace(workspaceId)
+      const sources = await repo.listConnections()
+      if (!sources.some((s) => s.id === address.sourceConnectionId &&
+          s.workspaceId === workspaceId && s.providerKey === 'wazzup_label' &&
+          s.health.status === 'healthy')) return false
+      const [events, statuses] = await Promise.all([
+        this.messages.listAll(repo, address.sourceConnectionId),
+        this.events.channelStatuses(repo, address.sourceConnectionId),
+      ])
+      if (statuses.get(address.channelId) === 'disabled' ||
+          statuses.get(address.channelId) === 'init') return false
+      return events.some((e) => e.direction === 'inbound' &&
+        e.channelId === address.channelId && e.chatId === address.chatId &&
+        e.chatType === address.chatType)
     } catch { return false }
   }
 
@@ -194,12 +199,11 @@ export class WazzupLabelMessaging {
       !/^[0-9A-Za-z_.:@-]{1,256}$/.test(address.chatId) ||
       text.trim() !== text || !text.length || text.length > 4000)
       throw new WazzupLabelMessagingError()
-    // Force fresh status per send. If revoked, never try a different account,
-    // an ambiguous channel, or the old API-key adapter as a fallback.
-    const active = (await this.channels(workspaceId, address.sourceConnectionId, true))
-      .some((ch) => ch.id === address.channelId && ch.active &&
-        transportMatches(address.chatType, ch.transport))
-    if (!active) throw new WazzupLabelMessagingError('inactive')
+    // Verify the exact tenant/source/channel/recipient from signed inbound
+    // data immediately before send; never rely on White Label channels API.
+    // A revoked token or removed channel will still fail at provider POST.
+    if (!(await this.canSend(workspaceId, address)))
+      throw new WazzupLabelMessagingError('inactive')
     const result = await this.request(workspaceId, address.sourceConnectionId, MESSAGES_URL, 'POST', {
       channel_id: address.channelId,
       recipient: { chat_type: address.chatType, chat_id: address.chatId },

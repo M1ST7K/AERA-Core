@@ -77,6 +77,10 @@ function setup() {
     vault: {
       seal: (_ref: unknown, credentials: any) => ({ encrypted: 'fixture-envelope', credentials }),
       get: async (_repo: unknown, ref: { connectionId: string }) => vault.get(ref.connectionId)?.credentials,
+      put: async (_repo: unknown, ref: { connectionId: string }, credentials: any) => {
+        const existing = vault.get(ref.connectionId)
+        vault.set(ref.connectionId, { ...existing, credentials })
+      },
     },
   } as unknown as IntegrationRuntime
   const auth = {
@@ -93,18 +97,26 @@ function setup() {
   const subscribe = vi.fn(async () => [
     { event: 'message.add' as const, id: 'd6c04-7623-43ae-a024-7b36c4004c13' },
     { event: 'message.status_update' as const, id: 'b0a26-10d9-4d47-8cda-892c9b471a05' },
+    { event: 'channel.status_update' as const, id: 'adf41f8b-33e4-4ef4-bb92-d2e7b0601255' },
     { event: 'messages_dump.status_update' as const, id: 'dbf4-07bd-4c24-942b-27d5c820c879' },
   ])
   const unsubscribe = vi.fn(async () => true)
+  const reconcile = vi.fn(async (_accessToken: string, _callbackUrl: string,
+    _callbackAuthorization: string, _saved: readonly { event: string; id: string }[]) => [
+    { event: 'message.add' as const, id: 'd6c04-7623-43ae-a024-7b36c4004c13' },
+    { event: 'message.status_update' as const, id: 'b0a26-10d9-4d47-8cda-892c9b471a05' },
+    { event: 'channel.status_update' as const, id: 'adf41f8b-33e4-4ef4-bb92-d2e7b0601255' },
+    { event: 'messages_dump.status_update' as const, id: 'dbf4-07bd-4c24-942b-27d5c820c879' },
+  ])
   const app = new Hono<Env>().basePath('/v1')
   app.onError((error, c) => error instanceof HttpError
     ? c.json({ error: { code: error.code } }, error.status)
     : c.json({ error: { code: 'INTERNAL' } }, 500))
-  registerWazzupLabelRoutes(app, {
+  const labelRoutes = registerWazzupLabelRoutes(app, {
     auth, runtime, config: cfg,
     stateSecret: 'server-only-signed-state-secret-long-enough-xyz',
     credentialsKeyBase64: Buffer.alloc(32, 11).toString('base64'),
-    now: () => NOW, exchange, contacts, subscribe, unsubscribe,
+    now: () => NOW, exchange, contacts, subscribe, unsubscribe, reconcile,
   })
   async function start(authorization = 'Bearer owner-token', workspaceId = WORKSPACE) {
     const response = await app.request(`/v1/workspaces/${workspaceId}/sources/wazzup-label/start`, {
@@ -119,7 +131,9 @@ function setup() {
       body: JSON.stringify({ code, state, nonce }),
     })
   }
-  return { start, complete, app, contacts, exchange, subscribe, unsubscribe, docs, vault, connections, actor }
+  return { start, complete, app, contacts, exchange, subscribe, unsubscribe, reconcile,
+    docs, vault, connections, actor,
+    processPending: labelRoutes.processPending }
 }
 
 describe('Wazzup Label HTTP owner OAuth through actual workspace repository contract', () => {
@@ -249,6 +263,8 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
     })
     expect((await authenticated()).status).toBe(200)
     expect((await authenticated()).status).toBe(200)
+    expect([...t.connections.values()][0].health.status).toBe('degraded')
+    await t.processPending(WORKSPACE, connectionId)
     expect([...t.connections.values()][0].health.status).toBe('healthy')
     const docsAsText = JSON.stringify([...t.docs.values()])
     expect(docsAsText).not.toContain('PRIVATE WHATSAPP TEXT')
@@ -301,6 +317,7 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
       })
       expect((await deliver()).status).toBe(200)
       expect((await deliver()).status).toBe(200)
+      await t.processPending(WORKSPACE, connectionId)
       expect([...t.connections.values()][0].health.status).toBe('healthy')
       const encrypted = JSON.stringify([...t.docs.values()])
       expect(encrypted).not.toContain('SENSITIVE-MULTICHANNEL-MESSAGE')
@@ -312,6 +329,194 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
       expect(await status.json()).toMatchObject({ connected: true, phase: 'connected' })
     },
   )
+
+  it('persists authenticated channel and message status webhooks without faking a working channel', async () => {
+    const t = setup()
+    const first = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(first.authorizeUrl).searchParams.get('state')!
+    const linked = await t.complete('provider-code', state, first.nonce)
+    expect(linked.status).toBe(201)
+    const { connectionId } = await linked.json() as { connectionId: string }
+    const secret = t.vault.get(connectionId).credentials.webhookSecret
+    const target = '/v1/webhooks/wazzup-label/' + WORKSPACE + '/' + connectionId
+    const send = (event: string, data: Record<string, unknown>, auth = 'Bearer ' + secret) =>
+      t.app.request(target, {
+        method: 'POST',
+        headers: { authorization: auth, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          event, data: [data],
+          meta: {
+            idempotency_key: event === 'channel.status_update'
+              ? 'a64d1d62-f058-4ae9-8415-218ccf3f78a0'
+              : '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
+            timestamp: Math.floor(NOW.getTime() / 1000),
+          },
+        }),
+      })
+    const message = {
+      message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+      request_id: null, status: 'read', reason: null,
+    }
+    const channel = {
+      channel_id: '5f3f029a-8e76-4203-9434-fd490f8db848',
+      status: 'disabled', reason: 'unauthorized',
+    }
+    const before = t.docs.size
+    expect((await send('message.status_update', message, 'Bearer wrong-secret')).status).toBe(401)
+    expect(t.docs.size).toBe(before)
+    expect((await send('message.status_update', message)).status).toBe(200)
+    expect((await send('message.status_update', message)).status).toBe(200)
+    expect((await send('channel.status_update', channel)).status).toBe(200)
+    expect((await send('channel.status_update', channel)).status).toBe(200)
+    expect((await send('message.status_update', { ...message, status: 'untrusted' })).status).toBe(400)
+    await t.processPending(WORKSPACE, connectionId)
+    expect([...t.connections.values()][0].health.status).toBe('degraded')
+    expect(JSON.stringify([...t.docs.values()])).not.toContain(message.message_id)
+    expect(JSON.stringify([...t.docs.values()])).not.toContain(channel.channel_id)
+    const after = t.docs.size
+    expect(after).toBe(before + 2)
+    const status = await t.app.request(
+      '/v1/workspaces/' + WORKSPACE + '/sources/wazzup-label/status',
+      { headers: { authorization: 'Bearer owner-token' } },
+    )
+    expect(await status.json()).toMatchObject({ connected: false, phase: 'pending_channel' })
+  })
+
+  it('marks verified inbound channel unavailable on signed disable and restores only when active', async () => {
+    const t = setup()
+    const begun = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(begun.authorizeUrl).searchParams.get('state')!
+    const linked = await t.complete('code', state, begun.nonce)
+    expect(linked.status).toBe(201)
+    const { connectionId } = await linked.json() as { connectionId: string }
+    const secret = t.vault.get(connectionId).credentials.webhookSecret
+    const url = '/v1/webhooks/wazzup-label/' + WORKSPACE + '/' + connectionId
+    const send = (event: string, data: Record<string, unknown>, webhookId: string) =>
+      t.app.request(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + secret },
+        body: JSON.stringify({ event, data: [data],
+          meta: { idempotency_key: webhookId, timestamp: Math.floor(NOW.getTime() / 1000) },
+        }),
+      })
+    const channelId = '5f3f029a-8e76-4203-9434-fd490f8db848'
+    expect((await send('message.add', {
+      message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+      channel_id: channelId, direction: 'inbound', timestamp: NOW.getTime(),
+      text: 'PRIVATE TEXT', recipient: { chat_type: 'whatsapp', chat_id: '79990001122' },
+    }, '9ef07b18-e95f-4ba1-9981-63d95d8ed468')).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
+    expect([...t.connections.values()][0].health.status).toBe('healthy')
+    expect((await send('channel.status_update', {
+      channel_id: channelId, status: 'disabled', reason: 'unauthorized',
+    }, 'a64d1d62-f058-4ae9-8415-218ccf3f78a0')).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
+    expect([...t.connections.values()][0].health.status).toBe('degraded')
+    expect((await (await t.app.request(
+      '/v1/workspaces/' + WORKSPACE + '/sources/wazzup-label/status',
+      { headers: { authorization: 'Bearer owner-token' } },
+    )).json()).toMatchObject({ connected: false, phase: 'pending_channel' })
+    expect((await send('channel.status_update', {
+      channel_id: channelId, status: 'active', reason: null,
+    }, 'b8c35a32-7440-429f-b54b-0308d44bbb03')).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
+    expect([...t.connections.values()][0].health.status).toBe('healthy')
+  })
+
+
+  it('reconciles only a live owner-bound connection without exposing secrets', async () => {
+    const t = setup()
+    const initial = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const signed = new URL(initial.authorizeUrl).searchParams.get('state')!
+    const linked = await t.complete('code', signed, initial.nonce)
+    const { connectionId } = await linked.json() as { connectionId: string }
+    const route = '/v1/workspaces/' + WORKSPACE + '/sources/wazzup-label/webhooks/reconcile'
+    expect((await t.app.request(route, { method: 'POST',
+      headers: { authorization: 'Bearer intruder-token' } })).status).toBe(404)
+    expect(t.reconcile).not.toHaveBeenCalled()
+    const response = await t.app.request(route, { method: 'POST',
+      headers: { authorization: 'Bearer owner-token' } })
+    expect(response.status).toBe(200)
+    const dto = await response.json() as any
+    expect(dto.reconciled).toBe(true)
+    expect(dto.events).toHaveLength(4)
+    expect(JSON.stringify(dto)).not.toContain('Bearer')
+    expect(t.reconcile).toHaveBeenCalledOnce()
+    const args = t.reconcile.mock.calls[0]!
+    expect(args[0]).toBe(token)
+    expect(args[1]).toBe('https://api.aera-platform.ru/v1/webhooks/wazzup-label/' +
+      WORKSPACE + '/' + connectionId)
+    expect(args[2]).toBe('Bearer ' + t.vault.get(connectionId).credentials.webhookSecret)
+    expect(JSON.parse(t.vault.get(connectionId).credentials.webhookSubscriptions)).toHaveLength(4)
+  })
+
+
+  it('preserves a refresh token rotated during external webhook reconciliation', async () => {
+    const t = setup()
+    const began = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(began.authorizeUrl).searchParams.get('state')!
+    const result = await t.complete('code', state, began.nonce)
+    const { connectionId } = await result.json() as { connectionId: string }
+    t.reconcile.mockImplementationOnce(async () => {
+      const old = t.vault.get(connectionId)
+      t.vault.set(connectionId, {
+        ...old, credentials: {
+          ...old.credentials, accessToken: 'new-access-from-messaging',
+          refreshToken: 'new-refresh-from-messaging', expiresAt: '2026-11-13T19:00:00.000Z',
+        },
+      })
+      return [
+        { event: 'message.add' as const, id: 'd6c04-7623-43ae-a024-7b36c4004c13' },
+        { event: 'message.status_update' as const, id: 'b0a26-10d9-4d47-8cda-892c9b471a05' },
+        { event: 'channel.status_update' as const, id: 'adf41f8b-33e4-4ef4-bb92-d2e7b0601255' },
+        { event: 'messages_dump.status_update' as const, id: 'dbf4-07bd-4c24-942b-27d5c820c879' },
+      ]
+    })
+    const reply = await t.app.request(
+      '/v1/workspaces/' + WORKSPACE + '/sources/wazzup-label/webhooks/reconcile',
+      { method: 'POST', headers: { authorization: 'Bearer owner-token' } },
+    )
+    expect(reply.status).toBe(200)
+    const saved = t.vault.get(connectionId).credentials
+    expect(saved.accessToken).toBe('new-access-from-messaging')
+    expect(saved.refreshToken).toBe('new-refresh-from-messaging')
+    expect(JSON.parse(saved.webhookSubscriptions)).toHaveLength(4)
+  })
+
+
+  it('does not mark a QR/wait-for-password channel healthy after a verified inbound', async () => {
+    const t = setup()
+    const initial = await (await t.start()).json() as { authorizeUrl: string; nonce: string }
+    const state = new URL(initial.authorizeUrl).searchParams.get('state')!
+    const response = await t.complete('code', state, initial.nonce)
+    const { connectionId } = await response.json() as { connectionId: string }
+    const secret = t.vault.get(connectionId).credentials.webhookSecret
+    const url = '/v1/webhooks/wazzup-label/' + WORKSPACE + '/' + connectionId
+    const send = (body: object) => t.app.request(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + secret },
+      body: JSON.stringify(body),
+    })
+    const channelId = '5f3f029a-8e76-4203-9434-fd490f8db848'
+    expect((await send({
+      event: 'message.add', data: [{
+        message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+        channel_id: channelId, direction: 'inbound', timestamp: NOW.getTime(),
+        text: 'HELLO', recipient: { chat_type: 'whatsapp', chat_id: '79990001122' },
+      }],
+      meta: { idempotency_key: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
+        timestamp: Math.floor(NOW.getTime() / 1000) },
+    })).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
+    expect([...t.connections.values()][0].health.status).toBe('healthy')
+    expect((await send({
+      event: 'channel.status_update', data: [{ channel_id: channelId, status: 'init', reason: 'qr' }],
+      meta: { idempotency_key: 'c69dff6c-e8c4-45f0-8f1b-55b965980c67',
+        timestamp: Math.floor(NOW.getTime() / 1000) },
+    })).status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
+    expect([...t.connections.values()][0].health.status).toBe('degraded')
+  })
 
   it('owner can retrieve encrypted contacts and locally revoke all access', async () => {
     const t = setup()
