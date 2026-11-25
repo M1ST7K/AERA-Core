@@ -62,8 +62,22 @@ export type AskAgentAnswer = {
 const norm = (text: string) => text.toLowerCase().replaceAll('ё', 'е')
 
 /** Domains this phase cannot answer: the current Ask path keeps them. */
+/** Questions this agent leaves to the current Ask path: causes (the revenue investigation),
+ * the media plan and broadcasts (no read tool yet) and digests of what happened. */
 const UNSUPPORTED =
-  /сч[её]т(?:а|ов)?(?![а-я])|инвойс|напомн|лид(?:ов|ы|а)?(?![а-я])|чат|переписк|календар|встреч|тикет|обращени|sla|источник|синхрониз|медиаплан|рассылк|директ|реклам|канал|клиент[а-я]*\s+(?:\S+\s+){0,3}плат|плат[а-я]*\s+(?:\S+\s+){0,3}клиент|почему|из-за чего/u
+  /почему|из-за чего|медиаплан|рассылк|что (?:важного )?(?:произошл|изменил|случил)/u
+
+/** Domains named outright; when one of them matches, the generic money/deals words do not. */
+const SPECIFIC_DOMAINS: Array<[AskToolDomain, RegExp]> = [
+  ['reminders', /сч[её]т(?:а|ов|у|ам)?(?![а-я])|инвойс|должник|задолженност/u],
+  ['marketing', /канал|директ|реклам|маркетинг|utm/u],
+  ['leads', /(?<![а-я])лид(?:ов|ы|а|ам|ами)?(?![а-я])/u],
+  ['chats', /чат|переписк|диалог|входящ|не ответили/u],
+  ['calendar', /календар|встреч|созвон/u],
+  ['service', /тикет|обращени|sla|жалу|сервис-?деск|поддержк/u],
+  ['sources', /источник|синхрониз|интеграц|подключени/u],
+  ['reports', /отч[её]т/u],
+]
 
 const MONTHS = [
   'январ',
@@ -82,7 +96,7 @@ const MONTHS = [
 
 /** Requests to change something: never planned here (writes come with pending actions, step 7). */
 const WRITE_INTENT =
-  /(?<![а-я])(?:переведи|перенеси|поставь|создай|удали|назначь|закрой|измени|отправь|напомни|ответь|перезапусти|запусти|подготовь|сделай|добавь|отметь)(?![а-я])/u
+  /(?<![а-я])(?:переведи|перенеси|поставь|создай|удали|назначь|закрой|измени|отправь|напомни|ответь|перезапусти|запусти|подготовь|сделай|добавь|отметь|закрепи|выстави|оплати)(?![а-я])/u
 
 /** Calendar months named in the question, latest year not in the future. */
 function namedMonths(text: string, at: Date): AskPeriodArg[] {
@@ -105,11 +119,16 @@ function namedMonths(text: string, at: Date): AskPeriodArg[] {
 export function routeQuestion(question: string, at: Date): AskRoute | null {
   const text = norm(question)
   if (UNSUPPORTED.test(text) || WRITE_INTENT.test(text)) return null
-  const domains: AskToolDomain[] = []
-  if (/задач|дела на|to-?do/u.test(text)) domains.push('tasks')
-  if (/сделк|воронк|этап|конверси|клиент|компани|завис/u.test(text)) domains.push('deals')
-  if (/выручк|заработ|оплат|денег|деньг|доход|чек|жд[её]м|получил|продаж/u.test(text))
-    domains.push('money')
+  const domains: AskToolDomain[] = SPECIFIC_DOMAINS.filter(([, pattern]) => pattern.test(text)).map(
+    ([domain]) => domain,
+  )
+  if (!domains.length) {
+    if (/задач|дела на|to-?do/u.test(text)) domains.push('tasks')
+    if (/сделк|воронк|этап|конверси|клиент|компани|завис|план|прогноз/u.test(text))
+      domains.push('deals')
+    if (/выручк|заработ|оплат|денег|деньг|доход|чек|жд[её]м|получил|продаж|плат/u.test(text))
+      domains.push('money')
+  }
   if (!domains.length) return null
   const periods = namedMonths(text, at)
   const answerType: AskAnswerType =
@@ -139,6 +158,54 @@ export function routeQuestion(question: string, at: Date): AskRoute | null {
 export function deterministicPlan(route: AskRoute, question: string, at: Date): AskPlannedCall[] {
   const text = norm(question)
   const calls: AskPlannedCall[] = []
+  if (route.domains.includes('money') && /кто из клиентов|больше всех|крупн/u.test(text)) {
+    calls.push({ tool: 'payments.top', args: { period: route.period } })
+    return calls
+  }
+  if (route.domains.includes('deals') && /план|прогноз|выполним/u.test(text)) {
+    calls.push({ tool: 'sales.plans', args: {} }, { tool: 'sales.forecast', args: {} })
+    return calls
+  }
+  const only = (domain: AskToolDomain) => route.domains.includes(domain)
+  if (only('reminders')) {
+    const days = /(\d{1,3})\s*(?:дн|день|дня)/u.exec(text)
+    calls.push({
+      tool: 'reminders.list',
+      args: /просроч/u.test(text) && days ? { minDaysOverdue: Number(days[1]) + 1 } : {},
+    })
+  }
+  if (only('marketing')) calls.push({ tool: 'marketing.channels', args: { period: route.period } })
+  if (only('leads'))
+    calls.push({ tool: 'leads.list', args: /нов/u.test(text) ? { status: 'new' } : {} })
+  if (only('chats'))
+    calls.push({
+      tool: 'inbox.list',
+      args: /не ответ|без ответ|ждут ответ/u.test(text)
+        ? { attention: 'reply' }
+        : route.mine
+          ? { mine: true }
+          : {},
+    })
+  if (only('calendar'))
+    calls.push({
+      tool: 'calendar.events',
+      args: { days: /сегодня/u.test(text) ? 1 : /месяц/u.test(text) ? 31 : 7 },
+    })
+  if (only('service')) {
+    if (/sla|наруш|просроч/u.test(text)) {
+      const days = 'days' in route.period ? route.period.days : 30
+      calls.push(
+        { tool: 'service.sla', args: { days: days <= 7 ? 7 : days <= 30 ? 30 : 90 } },
+        { tool: 'service.tickets', args: { sla: 'breached' } },
+      )
+    } else
+      calls.push({
+        tool: 'service.tickets',
+        args: { limit: 25, ...(route.mine ? { mine: true } : {}) },
+      })
+  }
+  if (only('sources')) calls.push({ tool: 'sources.list', args: {} })
+  if (only('reports')) calls.push({ tool: 'reports.list', args: {} })
   if (route.domains.includes('money')) {
     const metric = /жд[её]м|не получили|ожида/u.test(text)
       ? 'a.expected_revenue'
@@ -205,7 +272,23 @@ export function deterministicPlan(route: AskRoute, question: string, at: Date): 
 const routerOutputSchema = z
   .object({
     answerType: z.enum(['number', 'list', 'comparison', 'trend', 'table']),
-    domains: z.array(z.enum(['money', 'deals', 'tasks'])).max(3),
+    domains: z
+      .array(
+        z.enum([
+          'money',
+          'deals',
+          'tasks',
+          'chats',
+          'calendar',
+          'service',
+          'marketing',
+          'leads',
+          'reminders',
+          'reports',
+          'sources',
+        ]),
+      )
+      .max(3),
     periodDays: z.number().int().min(1).max(365).optional(),
   })
   .strict()
@@ -333,7 +416,7 @@ export async function runAskAgent(input: {
         temperature: 0,
         maxTokens: 120,
         system:
-          'Определи тип ответа и домены вопроса владельца бизнеса. Верни JSON {"answerType":"number|list|comparison|trend|table","domains":["money"|"deals"|"tasks"],"periodDays":N}. Пустой domains — если вопрос не про деньги, сделки или задачи.',
+          'Определи тип ответа и домены вопроса владельца бизнеса. Верни JSON {"answerType":"number|list|comparison|trend|table","domains":["money"|"deals"|"tasks"|"chats"|"calendar"|"service"|"marketing"|"leads"|"reminders"|"reports"|"sources"],"periodDays":N}. Пустой domains — если вопрос не про данные кабинета.',
         user: input.question,
       })
       usedModel = true

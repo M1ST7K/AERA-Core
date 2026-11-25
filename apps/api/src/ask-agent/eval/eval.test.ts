@@ -102,6 +102,7 @@ beforeAll(async () => {
   rep = (await ctx.auth.issueSession('usr_rep', 'test')).accessToken
   // Fictional CRM records for the demo workspace.
   await call('POST', '/crm/companies', owner, { name: 'Вектор', phone: '+7 900 000-00-00' })
+  await call('PUT', '/automation/settings', owner, { automationEnabled: true })
   await call('POST', '/crm/deals', owner, { name: 'Ромашка', amountMinor: 15_000_000 })
   await call('POST', '/crm/deals', rep, { name: 'Лютик', amountMinor: 4_000_000 })
   const set = await call('POST', '/access/permission-sets', owner, {
@@ -116,7 +117,7 @@ beforeAll(async () => {
   })
 })
 
-describe('Ask agent eval (mock model), cases 1–15', () => {
+describe('Ask agent eval (mock model), cases 1–35', () => {
   const results: Array<Record<string, unknown>> = []
   const answers: AskAgentAnswer[] = []
 
@@ -127,7 +128,8 @@ describe('Ask agent eval (mock model), cases 1–15', () => {
         // Declined before any tool call or model call: the current Ask path answers.
         expect(answer).toBeNull()
         expect(toolCalls).toEqual([])
-        expect(modelCalls).toEqual([])
+        // At most the router asks the model what the question is about; no plan, no facts.
+        expect(modelCalls.filter((stage) => stage !== 'router')).toEqual([])
         results.push({ case: item.id, handled: false, reason: item.reason, pass: true })
         return
       }
