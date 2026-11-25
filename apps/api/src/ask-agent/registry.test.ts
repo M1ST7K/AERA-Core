@@ -503,6 +503,54 @@ describe('Ask pending actions', () => {
     expect(off.body.error.code).toBe('ACTION_NOT_UNDERSTOOD')
   })
 
+  it("answers «Спросить про это» from the entity, only inside the asker's record scope", async () => {
+    const own = await req('POST', '/crm/deals', ownerToken, {
+      name: 'Ромашка',
+      amountMinor: 10_000_000,
+    })
+    const about = (id: string) => ({ surface: 'record', ref: { object: 'deal', id } })
+    const asked = await req('POST', '/ask-aera', ownerToken, {
+      message: 'Что с этой сделкой?',
+      about: about(own.body.record.id),
+    })
+    expect(asked.status).toBe(200)
+    expect(JSON.stringify(asked.body.blocks)).toContain('Ромашка')
+    // A member limited to own deals asks from the owner's deal: it is not read.
+    const set = await req('POST', '/access/permission-sets', ownerToken, {
+      name: 'Свои сделки',
+      grants: {
+        deal: { read: 'own', create: 'own', update: 'own', delete: 'none', export: 'none' },
+        '*': { read: 'all', create: 'own', update: 'own', delete: 'own', export: 'none' },
+      },
+    })
+    await req('PUT', '/access/assignments/usr_rep', ownerToken, {
+      permissionSetId: set.body.permissionSet.permissionSetId,
+    })
+    const foreign = await req('POST', '/ask-aera', repToken, {
+      message: 'Что с этой сделкой?',
+      about: about(own.body.record.id),
+    })
+    expect(JSON.stringify(foreign.body)).not.toContain('Ромашка')
+    expect(JSON.stringify(foreign.body.blocks ?? [])).toMatch(/недоступна/)
+    // Only identifiers are accepted.
+    expect(
+      (
+        await req('POST', '/ask-aera', ownerToken, {
+          message: 'x',
+          about: { surface: 'record', ref: { object: 'deal', id: 'a b' } },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req('POST', '/ask-aera', ownerToken, {
+          message: 'x',
+          about: { surface: 'record', amount: 1 },
+        })
+      ).status,
+    ).toBe(400)
+  })
+
   it('keeps writes to outside systems and client messages on the fail-closed answer', async () => {
     expect((await ask('Создай задачу в amoCRM для клиента')).action).toBeUndefined()
     expect((await ask('Напомни об оплате всем, кто просрочил неделю')).action).toBeUndefined()
