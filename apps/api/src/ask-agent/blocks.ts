@@ -53,6 +53,18 @@ export function analysisPin(
   return { kind: 'metric_widget', widget: { metricId: `a.${key}`, view, days: pinDays } }
 }
 
+/** A pin for any catalog metric (`crm.*`, `a.*`), optionally split like the Home widget. */
+export function catalogPin(
+  metricId: string,
+  days: number | null,
+  view: AskBlockPinDto['widget']['view'],
+  by?: NonNullable<AskBlockPinDto['widget']['by']>,
+): AskBlockPinDto | undefined {
+  const pinDays = PIN_DAYS.find((item) => Number(item) === days)
+  if (!pinDays || !/^(?:a|crm)\.[A-Za-z0-9_]{1,80}$/.test(metricId)) return undefined
+  return { kind: 'metric_widget', widget: { metricId, view, days: pinDays, ...(by ? { by } : {}) } }
+}
+
 export const delta = (a: number | null, b: number | null): number | null =>
   a === null || b === null ? null : a - b
 

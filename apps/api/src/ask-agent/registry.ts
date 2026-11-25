@@ -17,7 +17,7 @@ import {
 import { isMetricKey } from '@aera/metrics'
 import { z } from 'zod'
 import { metricLabel } from '../telegram-text'
-import { analysisPin, blockPeriod, delta } from './blocks'
+import { analysisPin, blockPeriod, catalogPin, delta } from './blocks'
 
 /**
  * Ask agent tool registry (ADR-025, plan §2.2). Every tool is a read of an EXISTING cabinet route:
@@ -338,6 +338,9 @@ const metricsValues: AskToolDefinition<{
             },
           ],
           period,
+          ...(analysisPin(measure, days, 'line')
+            ? { pin: analysisPin(measure, days, 'line')! }
+            : {}),
         })
       if (trust === 'DEGRADED')
         limitations.push(ru(ctx.locale, `${label}: данные неполные.`, `${label}: incomplete data.`))
@@ -504,6 +507,8 @@ const metricsBreakdown: AskToolDefinition<{
       })),
       { currency, total: rows.length, maxRows },
     )
+    const pin = catalogPin(args.metricId, periodDays(args.period), 'table', args.by)
+    if (pin) block.pin = pin
     return {
       blocks: body['supported'] === false ? [] : [block],
       facts: rows.slice(0, maxRows).map((row, index) => ({

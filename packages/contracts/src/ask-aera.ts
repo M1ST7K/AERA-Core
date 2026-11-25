@@ -89,6 +89,8 @@ export type AskBlockPinDto = {
     metricId: string
     view: 'number' | 'line' | 'bar' | 'table'
     days: '1' | '7' | '30' | '90' | '365'
+    /** CRM numbers only: the widget keeps this split (metric-catalog breakdown). */
+    by?: 'owner' | 'pipeline' | 'stage' | 'month' | 'lost_reason'
   }
 }
 
@@ -317,6 +319,8 @@ export type AskAeraHistoryMessageDto = {
   role: 'user' | 'assistant'
   text: string
   kind: string | null
+  /** The answer's typed blocks when the turn was saved with them (ADR-025 step 6). */
+  blocks?: AskBlockDto[]
   createdAt: string
   /** True for turns of the caller's current login session; only these reach the model. */
   currentSession: boolean

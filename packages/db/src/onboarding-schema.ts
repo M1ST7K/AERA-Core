@@ -2,6 +2,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -187,6 +188,8 @@ export const askAeraMessages = pgTable(
     role: text('role').notNull(),
     text: text('text').notNull(),
     kind: text('kind'),
+    /** Typed answer blocks (ADR-025) so history shows the cards again; null for older turns. */
+    blocks: jsonb('blocks'),
     createdAt: tstz('created_at').notNull(),
   },
   (table) => [

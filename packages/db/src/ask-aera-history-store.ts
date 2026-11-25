@@ -14,6 +14,7 @@ function toRecord(row: Row): AskAeraMessageRecord {
     role: row.role as AskAeraMessageRole,
     text: row.text,
     kind: row.kind,
+    blocks: Array.isArray(row.blocks) ? (row.blocks as unknown[]) : null,
     createdAt: new Date(row.createdAt).toISOString(),
   }
 }
@@ -23,7 +24,9 @@ export class DrizzleAskAeraHistoryStore implements AskAeraHistoryStore {
 
   async append(records: readonly AskAeraMessageRecord[]): Promise<void> {
     if (records.length === 0) return
-    await this.db.insert(askAeraMessages).values(records.map((record) => ({ ...record })))
+    await this.db
+      .insert(askAeraMessages)
+      .values(records.map((record) => ({ ...record, blocks: record.blocks ?? null })))
   }
 
   async listRecent(

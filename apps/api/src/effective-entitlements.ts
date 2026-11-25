@@ -1,5 +1,10 @@
 import type { AuthService } from '@aera/auth'
-import type { AskAeraHistoryDto, AskAeraLocale, AskAeraResponseDto } from '@aera/contracts/ask-aera'
+import type {
+  AskAeraHistoryDto,
+  AskAeraLocale,
+  AskAeraResponseDto,
+  AskBlockDto,
+} from '@aera/contracts/ask-aera'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
@@ -181,6 +186,14 @@ function optionalStringList(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })
     return item.trim()
   })
+}
+
+/**
+ * Blocks kept with a history turn. Only Core-built card data is stored; an action card keeps
+ * just its id (its live state is read from the pending-action store, never from history).
+ */
+function historyBlocks(blocks: readonly AskBlockDto[]): AskBlockDto[] {
+  return blocks.slice(0, 12)
 }
 
 /** Turns shown in the cabinet history. */
@@ -870,6 +883,7 @@ export function registerEffectiveEntitlementRoutes(
         role: message.role,
         text: message.text,
         kind: message.kind,
+        ...(message.blocks?.length ? { blocks: message.blocks as AskBlockDto[] } : {}),
         createdAt: message.createdAt,
         currentSession: message.sessionId === sessionId,
       })),
@@ -1041,6 +1055,10 @@ export function registerEffectiveEntitlementRoutes(
             // Keep the first-party history visible but explicitly mark grant
             // replies as source metadata so model-bound history excludes them.
             kind: isArchiveScopeAnswer ? 'sources' : response.kind,
+            // The cards come back with the history (ADR-025 step 6); grant/scope replies keep text only.
+            ...(response.blocks?.length && !isArchiveScopeAnswer
+              ? { blocks: historyBlocks(response.blocks) }
+              : {}),
             createdAt: new Date(at.getTime() + 1).toISOString(),
           },
         ])

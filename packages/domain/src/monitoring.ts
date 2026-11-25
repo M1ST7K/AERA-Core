@@ -150,6 +150,8 @@ export type AskAeraMessageRecord = {
   role: AskAeraMessageRole
   text: string
   kind: string | null
+  /** Typed answer blocks of an assistant turn (ADR-025); absent or null for older turns. */
+  blocks?: unknown[] | null
   createdAt: string
 }
 
