@@ -300,6 +300,56 @@ function evidenceBindKeys(value: unknown): string[] {
   return keys.filter(Boolean)
 }
 
+/** «Спросить про это» (ADR-025 step 9): identifiers only; Core reads the entity itself. */
+type AskAbout = {
+  surface: 'widget' | 'record' | 'task'
+  ref?: { object: 'deal' | 'contact' | 'company'; id: string }
+  metricId?: string
+  days?: number
+}
+
+function parseAskAbout(body: Record<string, unknown>): AskAbout | null {
+  const raw = body['about']
+  if (raw === undefined) return null
+  const fail = () => {
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { about: 'INVALID' })
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail()
+  const about = raw as Record<string, unknown>
+  if (Object.keys(about).some((key) => !['surface', 'ref', 'metricId', 'days'].includes(key)))
+    fail()
+  const surface = about['surface']
+  if (surface !== 'widget' && surface !== 'record' && surface !== 'task') fail()
+  const out: AskAbout = { surface: surface as AskAbout['surface'] }
+  if (about['ref'] !== undefined) {
+    const ref = about['ref'] as Record<string, unknown> | null
+    if (
+      !ref ||
+      typeof ref !== 'object' ||
+      !['deal', 'contact', 'company'].includes(String(ref['object'])) ||
+      typeof ref['id'] !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,80}$/.test(ref['id'])
+    )
+      fail()
+    out.ref = { object: ref!['object'] as 'deal' | 'contact' | 'company', id: ref!['id'] as string }
+  }
+  if (about['metricId'] !== undefined) {
+    if (
+      typeof about['metricId'] !== 'string' ||
+      !/^(?:a|crm)\.[A-Za-z0-9_]{1,80}$/.test(about['metricId'])
+    )
+      fail()
+    out.metricId = about['metricId'] as string
+  }
+  if (about['days'] !== undefined) {
+    const days = about['days']
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 365) fail()
+    out.days = days as number
+  }
+  if (!out.ref && !out.metricId) fail()
+  return out
+}
+
 function parseAskAeraContext(body: Record<string, unknown>): AskAeraQuestionContext {
   const briefId = stringField(body, 'briefId', { max: 80, optional: true })?.trim()
   const insightId = stringField(body, 'insightId', { max: 80, optional: true })?.trim()
@@ -1407,6 +1457,7 @@ export function registerEffectiveEntitlementRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { locale: 'INVALID' })
     const locale: AskAeraLocale = requestedLocale
     const askContext = parseAskAeraContext(body)
+    const about = parseAskAbout(body)
     const attachments = parseAskAttachments(body)
     // A question with files is always answered by the model from the files plus Core facts.
     // Write requests and questions about the assistant itself keep their fixed Core answers.
@@ -1826,8 +1877,11 @@ export function registerEffectiveEntitlementRoutes(
       Object.keys(askContext).length === 0 &&
       !askRestNativeQuestion(message) &&
       !askConsentedRecordDetailQuestion(message) &&
-      !coreResponse.investigation &&
-      (coreResponse.kind === 'help' || coreResponse.kind === 'metric') &&
+      // A question asked from an entity or widget is about it, whatever the cascade guessed.
+      (about
+        ? coreResponse.kind !== 'sources'
+        : !coreResponse.investigation &&
+          (coreResponse.kind === 'help' || coreResponse.kind === 'metric')) &&
       !isProductSalesRankingQuestion(message) &&
       !stockQuestion(message) &&
       moyskladCatalogQuestion(message) === null
@@ -1869,7 +1923,39 @@ export function registerEffectiveEntitlementRoutes(
               .filter((turn) => turn.role === 'assistant')
               .map((turn) => turn.text)
           : []
+        // The entity is read only inside the asker's record scope (permission sets included);
+        // an entity outside it is not read and the answer says so.
+        let aboutCalls: Array<{ tool: string; args: Record<string, unknown> }> = []
+        let aboutDenied = false
+        if (about?.ref) {
+          const { allowed } = await scopedRecipientContacts({
+            policies: deps.askAccessPolicies,
+            crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
+            workspaceId: workspace.id,
+            actorId: userId,
+            role: actorRole,
+            contactIds: [about.ref.id],
+            objectType: about.ref.object,
+          })
+          if (allowed.has(about.ref.id))
+            aboutCalls.push({
+              tool: 'records.get',
+              args: { object: about.ref.object, id: about.ref.id },
+            })
+          else aboutDenied = true
+        }
+        if (about?.metricId)
+          aboutCalls.push({
+            tool: 'metrics.values',
+            args: {
+              metricIds: [about.metricId],
+              period: { days: about.days ?? 30 },
+              series: true,
+            },
+          })
+        aboutCalls = aboutCalls.slice(0, 2)
         const agent = await runAskAgent({
+          ...(aboutCalls.length ? { about: { calls: aboutCalls } } : {}),
           question: message,
           locale,
           role: actorRole,
@@ -1895,6 +1981,13 @@ export function registerEffectiveEntitlementRoutes(
               }),
           }),
         })
+        if (agent && aboutDenied) {
+          const note =
+            locale === 'ru'
+              ? 'Запись, из которой задан вопрос, вам недоступна — ответ без неё.'
+              : 'The record the question was asked from is not available to you; answered without it.'
+          agent.blocks.push({ type: 'caveats', sources: [], limitations: [note] })
+        }
         if (agent) {
           await assertCurrentAskAccess()
           // One question is one credit whatever the number of steps; a Core-only answer is free.

@@ -31,6 +31,16 @@ export type AskAeraRequestDto = {
   metricKeys?: string[]
   /** Bind keys only. Client-supplied amounts are ignored. */
   evidence?: Array<string | { metricKey: string }>
+  /**
+   * «Спросить про это» (ADR-025 step 9): where the question was asked from. Identifiers only;
+   * Core reads the entity itself within the asker's record scope.
+   */
+  about?: {
+    surface: 'widget' | 'record' | 'task'
+    ref?: { object: 'deal' | 'contact' | 'company'; id: string }
+    metricId?: string
+    days?: number
+  }
 }
 
 export type AskAeraResponseDto = {

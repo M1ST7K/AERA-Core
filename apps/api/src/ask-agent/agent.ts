@@ -405,6 +405,11 @@ export async function runAskAgent(input: {
   model: AskAgentModel | null
   /** This session's recent assistant answers (newest last). */
   recentAnswers?: readonly string[]
+  /**
+   * «Спросить про это» (step 9): reads of the entity or metric the question was asked from,
+   * already scope-checked by the caller; they run first and the answer is about them.
+   */
+  about?: { calls: AskPlannedCall[] }
 }): Promise<AskAgentAnswer | null> {
   let route = routeQuestion(input.question, input.at)
   let usedModel = false
@@ -434,10 +439,23 @@ export async function runAskAgent(input: {
       /* the current Ask path answers */
     }
   }
+  const about = input.about?.calls ?? []
+  if (!route && about.length)
+    route = {
+      answerType: 'list',
+      domains: [],
+      period: { days: Math.min(365, Math.max(1, periodOf(text))) },
+      periods: [],
+      entities: [],
+      mine: false,
+    }
   if (!route) return null
 
-  const planned = await plan(route, input.question, input.role, input.model, input.at)
+  const planned = route.domains.length
+    ? await plan(route, input.question, input.role, input.model, input.at)
+    : { calls: [] as AskPlannedCall[], usedModel: false }
   usedModel ||= planned.usedModel
+  planned.calls = [...about, ...planned.calls].slice(0, 4)
   if (!planned.calls.length) return null
   const results = await Promise.all(
     planned.calls.map((call) => input.executor.call(call.tool, call.args)),

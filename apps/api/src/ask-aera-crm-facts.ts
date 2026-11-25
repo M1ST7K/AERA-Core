@@ -289,7 +289,7 @@ export async function scopedRecipientContacts(input: {
   role: WorkspaceRole
   contactIds: readonly string[]
   /** Clients are contacts by default; an invoice may be linked to a company instead. */
-  objectType?: 'contact' | 'company'
+  objectType?: 'contact' | 'company' | 'deal'
 }): Promise<{ allowed: Set<string>; scope: 'all' | 'owned' | 'none' }> {
   const objectType = input.objectType ?? 'contact'
   const ids = [...new Set(input.contactIds)]
