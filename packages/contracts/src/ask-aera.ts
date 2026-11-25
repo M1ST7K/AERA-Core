@@ -199,7 +199,13 @@ export type AskRecordsBlockDto = {
 }
 
 /** Internal writes Ask may propose (ADR-025 step 7, risk T1). Nothing here reaches a client. */
-export type AskActionTool = 'tasks.create' | 'reminders.create' | 'deal.move' | 'notes.create'
+export type AskActionTool =
+  | 'tasks.create'
+  | 'reminders.create'
+  | 'deal.move'
+  | 'deal.set_amount'
+  | 'notes.create'
+  | 'calendar.create'
 
 export type AskPendingActionStatus =
   'proposed' | 'confirmed' | 'rejected' | 'expired' | 'failed' | 'unknown' | 'superseded'

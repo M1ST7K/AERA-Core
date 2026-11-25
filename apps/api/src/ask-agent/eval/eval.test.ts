@@ -1,7 +1,7 @@
 import type { AuthSessionDto } from '@aera/contracts'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { writeFileSync } from 'node:fs'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from '../../bootstrap'
 import { runAskAgent, type AskAgentAnswer, type AskAgentModel } from '../agent'
 import { mixesRevenueTypes, openingOf } from '../compose'
@@ -239,3 +239,67 @@ describe('Ask agent eval (mock model), cases 1–35', () => {
 function plan(tool: string, args: Record<string, unknown>) {
   return JSON.stringify({ calls: [{ tool, args }] })
 }
+
+describe('Ask eval: write requests become action cards through the route (cases 11, 12, 20, 23)', () => {
+  it('proposes exactly the expected internal write and changes nothing before confirmation', async () => {
+    vi.stubEnv('AERA_ASK_AGENT', 'true')
+    try {
+      const usage = {
+        limit: 500,
+        used: 0,
+        remaining: 500,
+        periodStart: AT.toISOString(),
+        periodEnd: AT.toISOString(),
+      }
+      const api = await bootstrapDemoApi({
+        now: () => AT,
+        aiRequests: {
+          getUsage: async () => usage,
+          consume: async () => ({ allowed: true, usage }),
+        },
+        billingReader: {
+          getSubscriptionAccess: async (workspaceId: string) => ({
+            workspaceId,
+            status: 'ACTIVE' as const,
+            currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+          }),
+        },
+      })
+      const session = await api.app.request('/v1/auth/demo-session', { method: 'POST' })
+      const token = ((await session.json()) as AuthSessionDto).accessToken
+      const post = async (path: string, body: unknown) => {
+        const response = await api.app.request(`${W}${path}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        return (await response.json()) as {
+          blocks?: Array<{ type: string; pendingAction?: { tool: string; status: string } }>
+        }
+      }
+      await post('/crm/deals', { name: 'Ромашка', amountMinor: 10_000_000 })
+      const pipelines = await (
+        await api.app.request(`${W}/crm/pipelines`, {
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json()
+      const contract = (pipelines as { pipelines: Array<{ stages: Array<{ name: string }> }> })
+        .pipelines[0]!.stages[2]!.name
+      for (const item of ASK_EVAL_CASES.filter((candidate) => candidate.proposes)) {
+        const question =
+          item.id === 11 ? `Переведи сделку «Ромашка» на этап «${contract}»` : item.question
+        const answer = await post('/ask-aera', { message: question })
+        const card = answer.blocks?.find((block) => block.type === 'action')?.pendingAction
+        expect([item.id, card?.tool, card?.status]).toEqual([item.id, item.proposes, 'proposed'])
+      }
+      const tasks = await (
+        await api.app.request(`${W}/tasks?limit=50`, {
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json()
+      expect((tasks as { items: unknown[] }).items).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})

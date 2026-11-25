@@ -518,11 +518,24 @@ export type AskWriteIntent =
     }
   | { tool: 'deal.move'; dealName: string; stageName: string }
   | { tool: 'notes.create'; dealName: string; body: string }
+  | { tool: 'deal.set_amount'; dealName: string; amountMinor: number }
+  | {
+      tool: 'calendar.create'
+      title: string
+      day: number | null
+      minutes: number | null
+      dealName: string | null
+    }
 
 const DEAL_MOVE =
   /^\s*(?:переведи|перенеси|передвинь|перемести)\s+сделку\s+[«"]([^»"]{1,120})[»"]\s+(?:на|в)\s+(?:этап\s+)?[«"]?([^»"]{1,80}?)[»"]?[.!]?\s*$/iu
 const NOTE =
   /^\s*(?:добавь|оставь|запиши)\s+(?:заметку|комментарий)\s+(?:к|в|по|для)\s+сделк[еиуа]\s+[«"]([^»"]{1,120})[»"]\s*[:—–-]\s*([\s\S]{1,2000})$/iu
+const SET_AMOUNT =
+  /^\s*(?:поставь|установи|измени|смени|укажи)\s+сумму\s+сделки\s+[«"]([^»"]{1,120})[»"]\s+(?:на\s+)?(\d[\d\s]*(?:[.,]\d{1,2})?)\s*(?:₽|руб\S*|р\.?)?\s*$/iu
+const MEETING =
+  /^\s*(?:поставь|запланируй|назначь|создай|добавь)\s+(?:встречу|созвон)\s+([\s\S]{1,200})$/iu
+const WEEKDAYS = ['воскресень', 'понедельник', 'вторник', 'сред', 'четверг', 'пятниц', 'суббот']
 const REMINDER = /^\s*напомни\s+мне\s+([\s\S]{1,300})$/iu
 const TASK = /^\s*(?:создай|поставь|добавь)\s+(?:мне\s+)?задачу\s*[:—–-]?\s*([\s\S]{1,300})$/iu
 const DAY_WORDS: Record<string, number> = { сегодня: 0, завтра: 1, послезавтра: 2 }
@@ -533,10 +546,20 @@ function dueOf(text: string) {
   let rest = text
   let day: number | null = null
   let minutes: number | null = null
+  let weekdayIndex = -1
   const dayMatch = /(?<![а-яё])(послезавтра|сегодня|завтра)(?![а-яё])/iu.exec(rest)
   if (dayMatch) {
     day = DAY_WORDS[dayMatch[1]!.toLowerCase()] ?? null
     rest = rest.replace(dayMatch[0], ' ')
+  }
+  const weekday =
+    /(?:^|\s)(?:в|во)\s+(понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)(?=\s|$|[.,!])/iu.exec(
+      rest,
+    )
+  if (weekday && day === null) {
+    const wanted = WEEKDAYS.findIndex((stem) => weekday[1]!.toLowerCase().startsWith(stem))
+    weekdayIndex = wanted
+    rest = rest.replace(weekday[0], ' ')
   }
   const time = TIME.exec(rest)
   if (time) {
@@ -554,6 +577,7 @@ function dueOf(text: string) {
       .trim(),
     day,
     minutes,
+    weekday: weekdayIndex,
   }
 }
 
@@ -566,15 +590,44 @@ export function parseAskWriteIntent(message: string): AskWriteIntent | null {
   if (move) return { tool: 'deal.move', dealName: move[1]!.trim(), stageName: move[2]!.trim() }
   const note = NOTE.exec(message)
   if (note) return { tool: 'notes.create', dealName: note[1]!.trim(), body: note[2]!.trim() }
+  const amount = SET_AMOUNT.exec(message)
+  if (amount) {
+    const value = Number(amount[2]!.replace(/\s/g, '').replace(',', '.'))
+    return Number.isFinite(value) && value >= 0
+      ? {
+          tool: 'deal.set_amount',
+          dealName: amount[1]!.trim(),
+          amountMinor: Math.round(value * 100),
+        }
+      : null
+  }
+  const meeting = MEETING.exec(message)
+  if (meeting) {
+    const due = dueOf(meeting[1]!)
+    const deal = /[«"]([^»"]{1,120})[»"]/u.exec(meeting[1]!)
+    return due.title && due.minutes !== null
+      ? {
+          tool: 'calendar.create',
+          title: `${/встреч/iu.test(message) ? 'Встреча' : 'Созвон'} ${due.title}`.slice(0, 200),
+          day: due.day ?? (due.weekday >= 0 ? -1 - due.weekday : null),
+          minutes: due.minutes,
+          dealName: deal ? deal[1]!.trim() : null,
+        }
+      : null
+  }
   const reminder = REMINDER.exec(message)
   if (reminder) {
     const due = dueOf(reminder[1]!)
-    return due.title ? { tool: 'reminders.create', ...due } : null
+    return due.title
+      ? { tool: 'reminders.create', title: due.title, day: due.day, minutes: due.minutes }
+      : null
   }
   const task = TASK.exec(message)
   if (task) {
     const due = dueOf(task[1]!)
-    return due.title ? { tool: 'tasks.create', ...due } : null
+    return due.title
+      ? { tool: 'tasks.create', title: due.title, day: due.day, minutes: due.minutes }
+      : null
   }
   return null
 }
@@ -589,6 +642,13 @@ export type AskActionProposal = {
     consequence: string
   }
   editable: Array<{ key: 'title' | 'dueAt' | 'body' | 'stage'; label: string; value: string }>
+}
+
+/** Days until the next given weekday (0 = Sunday) from the workspace's local today; 7 if today. */
+function daysUntil(at: Date, weekday: number, timeZone: string): number {
+  const today = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(at)
+  const index = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(today)
+  return (weekday - index + 7) % 7 || 7
 }
 
 const ACTION_TTL_MS = 30 * 60_000
@@ -761,9 +821,84 @@ export async function proposeAskAction(input: {
       ],
     }
   }
+  if (intent.tool === 'calendar.create') {
+    // «в четверг» is stored as -1 - weekday; it becomes the next such day in the workspace zone.
+    const day =
+      intent.day === null
+        ? 0
+        : intent.day < 0
+          ? daysUntil(at, -1 - intent.day, timeZone)
+          : intent.day
+    const startsAt = zonedIso(at, day, intent.minutes ?? 10 * 60, timeZone)
+    if (Date.parse(startsAt) <= at.getTime())
+      return {
+        error: ru('Это время уже прошло. Укажите другое.', 'That time has passed. Pick another.'),
+      }
+    const endsAt = new Date(Date.parse(startsAt) + 60 * 60_000).toISOString()
+    const deal = intent.dealName ? await findDeal(executor, intent.dealName, locale) : null
+    const linked = deal && !('error' in deal) ? deal : null
+    return {
+      tool: 'calendar.create',
+      args: { title: intent.title, startsAt, endsAt, ...(linked ? { dealId: linked.id } : {}) },
+      preview: {
+        title: ru('Поставить встречу в календарь', 'Add a meeting to the calendar'),
+        changes: [
+          { field: ru('Встреча', 'Meeting'), before: null, after: intent.title },
+          { field: ru('Когда', 'When'), before: null, after: when(startsAt, timeZone, locale) },
+        ],
+        target: linked
+          ? { label: linked.name, href: `/work/records/deal/${encodeURIComponent(linked.id)}` }
+          : null,
+        consequence: ru(
+          'Встреча появится только в вашем календаре; приглашение клиенту не отправляется.',
+          'The meeting appears in your calendar only; no invitation is sent.',
+        ),
+      },
+      editable: [
+        { key: 'title', label: ru('Встреча', 'Meeting'), value: intent.title },
+        { key: 'dueAt', label: ru('Когда', 'When'), value: startsAt },
+      ],
+    }
+  }
   const deal = await findDeal(executor, intent.dealName, locale)
   if ('error' in deal) return deal
   const target = { label: deal.name, href: `/work/records/deal/${encodeURIComponent(deal.id)}` }
+  if (intent.tool === 'deal.set_amount') {
+    const raw = await executor.call('records.get', { object: 'deal', id: deal.id })
+    const record = ((raw.raw as { record?: Record<string, unknown> })?.record ?? {}) as Record<
+      string,
+      unknown
+    >
+    const currency = typeof record['currency'] === 'string' ? record['currency'] : 'RUB'
+    const money = (minor: unknown) =>
+      typeof minor === 'number'
+        ? new Intl.NumberFormat(locale === 'ru' ? 'ru-RU' : 'en-US', {
+            style: 'currency',
+            currency,
+            maximumFractionDigits: 0,
+          }).format(minor / 100)
+        : null
+    return {
+      tool: 'deal.set_amount',
+      args: { dealId: deal.id, amountMinor: intent.amountMinor, expectedVersion: deal.version },
+      preview: {
+        title: ru('Изменить сумму сделки', 'Change the deal value'),
+        changes: [
+          {
+            field: ru('Сумма сделки', 'Deal value'),
+            before: money(record['amountMinor']),
+            after: money(intent.amountMinor)!,
+          },
+        ],
+        target,
+        consequence: ru(
+          'Сумма сделки — это не оплата; выручка не меняется.',
+          'A deal value is not a payment; revenue does not change.',
+        ),
+      },
+      editable: [],
+    }
+  }
   if (intent.tool === 'notes.create')
     return {
       tool: 'notes.create',
@@ -880,6 +1015,40 @@ export async function reviseAskAction(input: {
       ],
     }
   }
+  if (tool === 'calendar.create') {
+    const title = patch['title'] === undefined ? String(args['title']) : text('title', 200)
+    const startRaw = patch['dueAt'] === undefined ? String(args['startsAt']) : text('dueAt', 40)
+    if (!title || !startRaw || Number.isNaN(Date.parse(startRaw))) return bad
+    const startsAt = new Date(startRaw).toISOString()
+    if (Date.parse(startsAt) <= input.at.getTime()) return bad
+    const endsAt = new Date(Date.parse(startsAt) + 60 * 60_000).toISOString()
+    const ru = (a: string, b: string) => (locale === 'ru' ? a : b)
+    return {
+      tool,
+      args: { ...args, title, startsAt, endsAt },
+      preview: {
+        title: ru('Поставить встречу в календарь', 'Add a meeting to the calendar'),
+        changes: [
+          { field: ru('Встреча', 'Meeting'), before: null, after: title },
+          {
+            field: ru('Когда', 'When'),
+            before: null,
+            after: when(startsAt, input.timeZone, locale),
+          },
+        ],
+        target: null,
+        consequence: ru(
+          'Встреча появится только в вашем календаре; приглашение клиенту не отправляется.',
+          'The meeting appears in your calendar only; no invitation is sent.',
+        ),
+      },
+      editable: [
+        { key: 'title', label: ru('Встреча', 'Meeting'), value: title },
+        { key: 'dueAt', label: ru('Когда', 'When'), value: startsAt },
+      ],
+    }
+  }
+  if (tool === 'deal.set_amount') return bad
   if (tool === 'notes.create') {
     const body = text('body', 2000)
     if (!body) return bad

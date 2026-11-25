@@ -183,6 +183,31 @@ export const ASK_WRITE_TOOLS = {
     href: (_body: Record<string, unknown>, args?: Record<string, unknown>) =>
       args?.['dealId'] ? `/work/records/deal/${encodeURIComponent(String(args['dealId']))}` : null,
   },
+  'deal.set_amount': {
+    requires: ['crm.write'],
+    method: 'PATCH',
+    request: (args: Record<string, unknown>) => ({
+      path: `/crm/deals/${encodeURIComponent(String(args['dealId']))}`,
+      body: { amountMinor: args['amountMinor'], expectedVersion: args['expectedVersion'] },
+    }),
+    href: (_body: Record<string, unknown>, args?: Record<string, unknown>) =>
+      args?.['dealId'] ? `/work/records/deal/${encodeURIComponent(String(args['dealId']))}` : null,
+  },
+  'calendar.create': {
+    requires: ['sales.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: '/calendar/events',
+      // No guest fields: the event stays in the person's own calendar, no invitation is sent.
+      body: {
+        title: args['title'],
+        kind: 'meeting',
+        startsAt: args['startsAt'],
+        endsAt: args['endsAt'],
+        ...(args['dealId'] ? { dealId: args['dealId'] } : {}),
+      },
+    }),
+    href: () => '/sales/calendar',
+  },
   'notes.create': {
     requires: ['notes.write'],
     request: (args: Record<string, unknown>) => ({
@@ -199,6 +224,7 @@ export const ASK_WRITE_TOOLS = {
   string,
   {
     requires: readonly WorkspacePermission[]
+    method?: 'PATCH'
     request: (args: Record<string, unknown>) => { path: string; body: Record<string, unknown> }
     href: (body: Record<string, unknown>, args?: Record<string, unknown>) => string | null
   }
@@ -238,7 +264,7 @@ export async function executeAskWrite(input: {
         input.app.request(
           url,
           {
-            method: 'POST',
+            method: ('method' in definition ? definition.method : undefined) ?? 'POST',
             headers: {
               authorization: input.authorization,
               'content-type': 'application/json',

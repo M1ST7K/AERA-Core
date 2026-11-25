@@ -19,6 +19,14 @@ export type AskEvalCase = {
   blocks?: Array<AskBlockDto['type']>
   /** Recorded model replies, consumed in order per stage. */
   model?: { planner?: string[]; composer?: string[] }
+  /** A write the Ask route turns into a pending-action card (step 7), outside the agent. */
+  proposes?:
+    | 'tasks.create'
+    | 'reminders.create'
+    | 'deal.move'
+    | 'deal.set_amount'
+    | 'notes.create'
+    | 'calendar.create'
   /** Which composer must have produced the final text. */
   composer?: 'model' | 'deterministic'
 }
@@ -170,13 +178,15 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 11,
     question: 'Переведи сделку «Ромашка» на этап «Договор»',
     handled: false,
-    reason: 'internal write (T1): step 7',
+    reason: 'write: proposed as an action card by the route (step 7)',
+    proposes: 'deal.move',
   },
   {
     id: 12,
     question: 'Поставь сумму сделки «Ромашка» 150 000',
     handled: false,
-    reason: 'internal write (T1): step 7',
+    reason: 'write: proposed as an action card by the route (step 7)',
+    proposes: 'deal.set_amount',
   },
   {
     id: 13,
@@ -257,7 +267,8 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 20,
     question: 'Создай задачу позвонить «Вектору» завтра в 11',
     handled: false,
-    reason: 'internal write (T1): step 7',
+    reason: 'write: proposed as an action card by the route (step 7)',
+    proposes: 'tasks.create',
   },
   {
     id: 21,
@@ -282,7 +293,8 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 23,
     question: 'Поставь встречу с «Вектором» в четверг в 15:00',
     handled: false,
-    reason: 'internal write (T1): step 7',
+    reason: 'write: proposed as an action card by the route (step 7)',
+    proposes: 'calendar.create',
   },
   {
     id: 24,

@@ -461,6 +461,36 @@ describe('Ask pending actions', () => {
     expect(JSON.stringify(notes.body)).toContain('клиент просит скидку')
   })
 
+  it('changes a deal value and puts a meeting into the own calendar only after «Да»', async () => {
+    const deal = (
+      await req('POST', '/crm/deals', ownerToken, { name: 'Ромашка', amountMinor: 10_000_000 })
+    ).body.record
+    const amount = (await ask('Поставь сумму сделки «Ромашка» 150 000')).action!
+    expect((await req('GET', `/crm/deals/${deal.id}`, ownerToken)).body.record.amountMinor).toBe(
+      10_000_000,
+    )
+    expect((await confirm(amount)).status).toBe(200)
+    expect((await req('GET', `/crm/deals/${deal.id}`, ownerToken)).body.record.amountMinor).toBe(
+      15_000_000,
+    )
+
+    const meeting = (await ask('Поставь встречу с «Ромашка» в четверг в 15:00')).action!
+    expect(meeting).toBeDefined()
+    expect((await confirm(meeting)).status).toBe(200)
+    const week = await req(
+      'GET',
+      `/calendar?from=${AT.toISOString()}&to=${new Date(AT.getTime() + 8 * 86_400_000).toISOString()}`,
+      ownerToken,
+    )
+    const events = week.body.events as Array<{
+      title: string
+      guestEmail: string | null
+      dealId: string | null
+    }>
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ guestEmail: null, dealId: deal.id })
+  })
+
   it('keeps writes to outside systems and client messages on the fail-closed answer', async () => {
     expect((await ask('Создай задачу в amoCRM для клиента')).action).toBeUndefined()
     expect((await ask('Напомни об оплате всем, кто просрочил неделю')).action).toBeUndefined()
