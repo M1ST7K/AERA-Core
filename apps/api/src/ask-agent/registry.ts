@@ -2004,6 +2004,48 @@ const salesPlans: AskToolDefinition<{ month?: string }> = {
   limits: { maxRows: 10, timeoutMs: 8_000 },
 }
 
+const dealsPipelines: AskToolDefinition<Record<string, never>> = {
+  name: 'deals.pipelines',
+  domain: 'deals',
+  kind: 'read',
+  risk: 'T0',
+  requires: ['crm.read'],
+  description: 'Воронки и этапы CRM AERA: названия этапов по порядку.',
+  examples: ['Какие этапы в воронке?'],
+  input: z.object({}).strict(),
+  request: () => ({ path: '/crm/pipelines', query: {} }),
+  project: (raw, _args, ctx) => {
+    const pipelines = list(record(raw)['pipelines']).map(record)
+    const rows = pipelines.flatMap((pipeline) =>
+      list(pipeline['stages'])
+        .map(record)
+        .map((stage) => ({
+          pipeline: str(pipeline['name']) ?? '—',
+          stage: str(stage['name']) ?? '—',
+        })),
+    )
+    return {
+      blocks: [
+        table(
+          ru(ctx.locale, 'Этапы воронок', 'Pipeline stages'),
+          [
+            { key: 'stage', label: ru(ctx.locale, 'Этап', 'Stage'), unit: 'text' },
+            { key: 'pipeline', label: ru(ctx.locale, 'Воронка', 'Pipeline'), unit: 'text' },
+          ],
+          rows,
+          { currency: null, total: rows.length, maxRows: 40 },
+        ),
+      ],
+      facts: [],
+      model: rows,
+      rows: rows.length,
+      truncated: false,
+      limitations: [],
+    }
+  },
+  limits: { maxRows: 40, timeoutMs: 8_000 },
+}
+
 export const ASK_AGENT_TOOLS: readonly AskToolDefinition<never>[] = [
   metricsValues,
   revenueSummary,
@@ -2026,6 +2068,7 @@ export const ASK_AGENT_TOOLS: readonly AskToolDefinition<never>[] = [
   paymentsTop,
   salesForecast,
   salesPlans,
+  dealsPipelines,
 ] as unknown as readonly AskToolDefinition<never>[]
 
 export function askTool(name: string): AskToolDefinition<Record<string, unknown>> | null {

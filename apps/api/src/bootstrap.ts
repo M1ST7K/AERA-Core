@@ -26,6 +26,7 @@ import {
   DrizzleFreeAccessStore,
   DrizzleInsightStateStore,
   DrizzleAskAeraHistoryStore,
+  DrizzleAskPendingActionStore,
   DrizzleAskFieldReadStore,
   DrizzleExternalWriteApprovalStore,
   DrizzleMoyskladReadStore,
@@ -57,6 +58,7 @@ import {
   MemoryFreeAccessStore,
   MemoryInsightStateStore,
   MemoryAskAeraHistoryStore,
+  MemoryAskPendingActionStore,
   DrizzleOnboardingReader,
   DrizzleProfileDirectory,
   DrizzleAutomationRepository,
@@ -603,6 +605,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     askAccessPolicies: recordAccess,
     askOwnerName: async (userId: string) => (await profiles.getUser(userId))?.displayName ?? null,
     askHistory: new MemoryAskAeraHistoryStore(),
+    askActions: new MemoryAskPendingActionStore(),
     checkout,
     paymentsEnabled: options.billing !== undefined,
   })
@@ -1254,6 +1257,7 @@ export async function bootstrapProductionApi(
     insightStates: new DrizzleInsightStateStore(pg.db),
     forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db),
     askHistory: new DrizzleAskAeraHistoryStore(pg.db),
+    askActions: new DrizzleAskPendingActionStore(pg.db),
     askFieldReader: new DrizzleAskFieldReadStore(pg.db),
     ...(askSourceNative
       ? {

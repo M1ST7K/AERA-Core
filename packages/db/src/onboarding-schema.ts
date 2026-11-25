@@ -204,6 +204,37 @@ export const askAeraMessages = pgTable(
   ],
 )
 
+/** Writes Ask proposed and the person confirms with a button (ADR-025 step 7, ADR-023). */
+export const askPendingActions = pgTable(
+  'ask_pending_actions',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    actorId: text('actor_id').notNull(),
+    sessionId: text('session_id').notNull(),
+    tool: text('tool').notNull(),
+    risk: text('risk').notNull(),
+    args: jsonb('args').notNull(),
+    argsHash: text('args_hash').notNull(),
+    preview: jsonb('preview').notNull(),
+    status: text('status').notNull(),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+    decidedAt: tstz('decided_at'),
+    result: jsonb('result'),
+    failure: text('failure'),
+  },
+  (table) => [
+    index('ask_pending_actions_actor_idx').on(table.workspaceId, table.actorId, table.createdAt),
+    check(
+      'ask_pending_actions_status_check',
+      sql`${table.status} in ('proposed', 'confirmed', 'rejected', 'expired', 'failed', 'unknown', 'superseded')`,
+    ),
+  ],
+)
+
 export const ONBOARDING_TENANT_TABLES = [
   workspaceOnboarding,
   trialGrants,

@@ -1,7 +1,7 @@
 import type { AuthSessionDto } from '@aera/contracts'
-import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
+import { DEMO_USER_ID as DEMO_OWNER, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import type * as Domain from '@aera/domain'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from '../bootstrap'
 import { createLoopbackExecutor } from './executor'
 import { ASK_AGENT_TOOLS, permittedTools, toolPermitted, type AskToolDefinition } from './registry'
@@ -82,6 +82,7 @@ const SAMPLE: Record<string, (ids: { deal: string }) => Record<string, unknown>>
   'payments.top': () => ({ period: { days: 90 } }),
   'sales.forecast': () => ({}),
   'sales.plans': () => ({}),
+  'deals.pipelines': () => ({}),
 }
 
 async function routeStatus(tool: AskToolDefinition<Record<string, unknown>>, token: string) {
@@ -245,5 +246,217 @@ describe('Ask agent loopback executor', () => {
       at: AT,
     })
     expect((await foreign.call('records.search', { object: 'deal' })).state).toBe('not_found')
+  })
+})
+
+/**
+ * ADR-025 step 7 / ADR-023 negative tests: an internal write runs only from a button
+ * confirmation of exactly the proposed arguments, once, by the same person and session,
+ * before expiry, while the role still allows it.
+ */
+describe('Ask pending actions', () => {
+  let app: Awaited<ReturnType<typeof bootstrapDemoApi>>
+  let clock: Date
+  let ownerToken: string
+  let repToken: string
+  const meter = {
+    usage: () => ({
+      limit: 500,
+      used: 0,
+      remaining: 500,
+      periodStart: AT.toISOString(),
+      periodEnd: AT.toISOString(),
+    }),
+    getUsage: async () => meter.usage(),
+    consume: async () => ({ allowed: true, usage: meter.usage() }),
+  }
+  const req = async (method: string, path: string, token: string, body?: unknown) => {
+    const response = await app.app.request(`${W}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    const text = await response.text()
+    return { status: response.status, body: text ? JSON.parse(text) : null }
+  }
+  const ask = async (message: string, token = ownerToken) => {
+    const answer = await req('POST', '/ask-aera', token, { message })
+    const action = (answer.body?.blocks ?? []).find(
+      (block: { type: string }) => block.type === 'action',
+    )
+    return {
+      answer,
+      action: action?.pendingAction as
+        { id: string; argsHash: string; status: string; editable: unknown[] } | undefined,
+    }
+  }
+  const confirm = (
+    action: { id: string; argsHash: string },
+    token = ownerToken,
+    argsHash = action.argsHash,
+  ) => req('POST', `/ask-aera/actions/${action.id}/confirm`, token, { argsHash })
+  const tasks = async () =>
+    (await req('GET', '/tasks?limit=50', ownerToken)).body.items as Array<{
+      title: string
+      origin: string
+    }>
+
+  beforeEach(async () => {
+    vi.stubEnv('AERA_ASK_AGENT', 'true')
+    clock = new Date(AT)
+    app = await bootstrapDemoApi({
+      now: () => clock,
+      aiRequests: meter as never,
+      billingReader: {
+        getSubscriptionAccess: async (workspaceId: string) => ({
+          workspaceId,
+          status: 'ACTIVE' as const,
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+    })
+    const session = await app.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ownerToken = ((await session.json()) as AuthSessionDto).accessToken
+    const at = AT.toISOString()
+    await app.auth.store.ensureUser({
+      id: 'usr_rep',
+      email: 'rep@aera.invalid',
+      displayName: 'rep',
+      createdAt: at,
+      emailVerifiedAt: at,
+    })
+    await app.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'usr_rep',
+      role: 'member',
+    })
+    repToken = (await app.auth.issueSession('usr_rep', 'test')).accessToken
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    denied.clear()
+  })
+
+  it('proposes a task, creates it once on a button confirmation and refuses a replay', async () => {
+    const { action } = await ask('Создай задачу позвонить «Вектору» завтра в 11')
+    expect(action).toMatchObject({ status: 'proposed' })
+    expect(await tasks()).toEqual([])
+    const first = await confirm(action!)
+    expect(first.status).toBe(200)
+    expect(first.body.action).toMatchObject({
+      status: 'confirmed',
+      result: { href: expect.stringMatching(/^\/work\/tasks\//) },
+    })
+    const created = (await tasks()).filter((task) => task.title.includes('позвонить'))
+    expect(created).toHaveLength(1)
+    expect(created[0]!.origin).toBe('AI')
+    // Replay of the same confirmation: refused, nothing created twice.
+    expect((await confirm(action!)).status).toBe(409)
+    expect((await tasks()).filter((task) => task.title.includes('позвонить'))).toHaveLength(1)
+    const audit = (await (await app.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)).listAudit()).map(
+      (entry) => entry.action,
+    )
+    expect(audit).toEqual(
+      expect.arrayContaining(['ask_aera_action_proposed', 'ask_aera_action_confirmed']),
+    )
+  })
+
+  it('lets only one of two simultaneous confirmations win', async () => {
+    const { action } = await ask('Напомни мне отправить договор завтра в 9')
+    const results = await Promise.all([confirm(action!), confirm(action!)])
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409])
+    expect((await tasks()).filter((task) => task.title.includes('договор'))).toHaveLength(1)
+  })
+
+  it('refuses another user, other arguments, another session, an expired card and a typed «да»', async () => {
+    const { action } = await ask('Создай задачу подготовить отчёт')
+    expect((await confirm(action!, repToken)).status).toBe(404)
+    expect((await confirm(action!, ownerToken, 'f'.repeat(64))).status).toBe(409)
+    const otherSession = (await app.auth.issueSession(DEMO_OWNER, 'other-device')).accessToken
+    expect((await confirm(action!, otherSession)).status).toBe(409)
+    expect((await req('POST', '/ask-aera', ownerToken, { message: 'да' })).body.kind).toBe(
+      'confirmation_required',
+    )
+    clock = new Date(AT.getTime() + 31 * 60_000)
+    // Access tokens are short-lived; a fresh one of the same person still meets an expired card.
+    ownerToken = (await app.auth.issueSession(DEMO_OWNER, 'later')).accessToken
+    const late = await confirm(action!)
+    expect(late.status).toBe(410)
+    expect(
+      (await req('GET', `/ask-aera/actions/${action!.id}`, ownerToken)).body.action.status,
+    ).toBe('expired')
+    expect(await tasks()).toEqual([])
+  })
+
+  it('fails closed when the role lost the right after the proposal', async () => {
+    const { action } = await ask('Создай задачу проверить оплату', repToken)
+    expect(action).toBeDefined()
+    denied.add('tasks.write')
+    expect((await confirm(action!, repToken)).status).toBe(403)
+    denied.clear()
+    expect(await tasks()).toEqual([])
+    expect((await req('GET', `/ask-aera/actions/${action!.id}`, repToken)).body.action.status).toBe(
+      'proposed',
+    )
+  })
+
+  it('rejects, and revises into a new proposal the old card can no longer confirm', async () => {
+    const rejected = (await ask('Создай задачу А')).action!
+    expect(
+      (await req('POST', `/ask-aera/actions/${rejected.id}/reject`, ownerToken)).body.action.status,
+    ).toBe('rejected')
+    expect((await confirm(rejected)).status).toBe(409)
+    const first = (await ask('Создай задачу позвонить клиенту')).action!
+    const revised = await req('POST', `/ask-aera/actions/${first.id}/revise`, ownerToken, {
+      patch: { title: 'Позвонить клиенту до обеда' },
+    })
+    expect(revised.status).toBe(201)
+    expect(revised.body.action.id).not.toBe(first.id)
+    expect(revised.body.action.argsHash).not.toBe(first.argsHash)
+    expect((await confirm(first)).status).toBe(409)
+    expect((await confirm(revised.body.action)).status).toBe(200)
+    expect((await tasks()).map((task) => task.title)).toEqual(['Позвонить клиенту до обеда'])
+    expect(
+      (
+        await req('POST', `/ask-aera/actions/${revised.body.action.id}/revise`, ownerToken, {
+          patch: { ownerId: 'x' },
+        })
+      ).status,
+    ).toBe(409)
+  })
+
+  it('moves a deal stage with a version check and adds a note to a deal', async () => {
+    const pipelines = (await req('GET', '/crm/pipelines', ownerToken)).body.pipelines
+    const stages = pipelines[0].stages as Array<{ id: string; name: string }>
+    const deal = (await req('POST', '/crm/deals', ownerToken, { name: 'Ромашка' })).body.record
+    const target = stages[2]!
+    const { action } = await ask(`Переведи сделку «Ромашка» на этап «${target.name}»`)
+    expect(action).toBeDefined()
+    expect((await confirm(action!)).status).toBe(200)
+    const moved = (await req('GET', `/crm/deals/${deal.id}`, ownerToken)).body.record
+    expect(moved.stageId).toBe(target.id)
+
+    // The deal changed after the proposal: the stale card fails instead of overwriting.
+    const stale = (await ask(`Переведи сделку «Ромашка» на этап «${stages[1]!.name}»`)).action!
+    await req('POST', `/crm/deals/${deal.id}/stage`, ownerToken, {
+      stageId: stages[3]!.id,
+      expectedVersion: moved.version,
+    })
+    const conflict = await confirm(stale)
+    expect(conflict.status).toBe(409)
+    expect(conflict.body.action).toMatchObject({ status: 'failed', failure: 'VERSION_CONFLICT' })
+
+    const note = (await ask('Добавь заметку к сделке «Ромашка»: клиент просит скидку')).action!
+    expect((await confirm(note)).status).toBe(200)
+    const notes = await req('GET', `/notes?entityType=deal&entityId=${deal.id}`, ownerToken)
+    expect(JSON.stringify(notes.body)).toContain('клиент просит скидку')
+  })
+
+  it('keeps writes to outside systems and client messages on the fail-closed answer', async () => {
+    expect((await ask('Создай задачу в amoCRM для клиента')).action).toBeUndefined()
+    expect((await ask('Напомни об оплате всем, кто просрочил неделю')).action).toBeUndefined()
+    expect(
+      (await ask('Ответь клиенту из последнего чата, что заказ отправлен')).action,
+    ).toBeUndefined()
   })
 })

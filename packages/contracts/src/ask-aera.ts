@@ -198,6 +198,36 @@ export type AskRecordsBlockDto = {
   truncated: boolean
 }
 
+/** Internal writes Ask may propose (ADR-025 step 7, risk T1). Nothing here reaches a client. */
+export type AskActionTool = 'tasks.create' | 'reminders.create' | 'deal.move' | 'notes.create'
+
+export type AskPendingActionStatus =
+  'proposed' | 'confirmed' | 'rejected' | 'expired' | 'failed' | 'unknown' | 'superseded'
+
+/** A proposal the person confirms with a button; a typed «да» never confirms. */
+export type AskPendingActionDto = {
+  id: string
+  tool: AskActionTool
+  risk: 'T1'
+  status: AskPendingActionStatus
+  /** Sent back with confirm: the server refuses a confirmation for different arguments. */
+  argsHash: string
+  preview: {
+    title: string
+    changes: Array<{ field: string; before: string | null; after: string }>
+    target: { label: string; href: string | null } | null
+    consequence: string
+  }
+  /** Fields «Изменить» may change, with their current values. */
+  editable: Array<{ key: 'title' | 'dueAt' | 'body' | 'stage'; label: string; value: string }>
+  createdAt: string
+  expiresAt: string
+  result: { href: string | null } | null
+  failure: string | null
+}
+
+export type AskActionBlockDto = { type: 'action'; pendingAction: AskPendingActionDto }
+
 export type AskTextBlockDto = { type: 'text'; md: string }
 
 /** Coverage notes set by Core, never by the model, and never omitted by it. */
@@ -214,6 +244,7 @@ export type AskBlockDto =
   | AskTableBlockDto
   | AskComparisonBlockDto
   | AskRecordsBlockDto
+  | AskActionBlockDto
   | AskCaveatsBlockDto
 
 export type RevenueDriverDimension = 'channel' | 'source' | 'owner'

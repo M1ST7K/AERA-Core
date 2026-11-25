@@ -1,5 +1,5 @@
 import type { AskAeraLocale } from '@aera/contracts/ask-aera'
-import type { WorkspaceRole } from '@aera/domain'
+import type { WorkspacePermission, WorkspaceRole } from '@aera/domain'
 import { askTool, toolPermitted, type AskToolProjection } from './registry'
 
 /**
@@ -20,6 +20,8 @@ export type AskToolCallResult = {
   tool: string
   state: AskToolCallState
   projection: AskToolProjection | null
+  /** The route's own JSON, for Core-side previews only; never sent to the model as is. */
+  raw?: unknown
 }
 
 export type AskToolAudit = (event: {
@@ -114,8 +116,9 @@ export function createLoopbackExecutor(input: {
           return retry
         }
         if (!response.ok) return finish(name, 'error', null)
-        const projection = tool.project(await response.json(), args, ctx)
-        return finish(name, 'ok', projection)
+        const raw = await response.json()
+        const projection = tool.project(raw, args, ctx)
+        return { ...(await finish(name, 'ok', projection)), raw }
       } catch (error) {
         console.error(
           '[ask-agent] tool failed:',
@@ -133,3 +136,137 @@ export function createLoopbackExecutor(input: {
 
 /** The shortest history any plan keeps (MVP entitlement): a safe window to fall back to. */
 const HISTORY_FALLBACK_DAYS = 90
+
+// ── Writes (ADR-025 step 7): internal T1 actions behind a confirmed pending action ────────────
+
+/**
+ * The only writes Ask can carry out, each through its existing cabinet route. `requires` is the
+ * route's own gate; the route re-checks it (and record access) on confirm, so a role lost after
+ * the proposal fails closed. Nothing here sends anything to a client.
+ */
+export const ASK_WRITE_TOOLS = {
+  'tasks.create': {
+    requires: ['tasks.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: '/tasks',
+      body: {
+        title: args['title'],
+        type: 'todo',
+        ...(args['dueAt'] ? { dueAt: args['dueAt'] } : {}),
+        ...(args['dealId']
+          ? { associations: [{ entityType: 'deal', entityId: args['dealId'] }] }
+          : {}),
+      },
+    }),
+    href: (body: Record<string, unknown>) => {
+      const id = (body['task'] as { id?: unknown } | undefined)?.id ?? body['id']
+      return typeof id === 'string' ? `/work/tasks/${encodeURIComponent(id)}` : null
+    },
+  },
+  'reminders.create': {
+    requires: ['tasks.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: '/tasks',
+      body: { title: args['title'], type: 'todo', dueAt: args['dueAt'], reminderMinutes: 0 },
+    }),
+    href: (body: Record<string, unknown>) => {
+      const id = (body['task'] as { id?: unknown } | undefined)?.id ?? body['id']
+      return typeof id === 'string' ? `/work/tasks/${encodeURIComponent(id)}` : null
+    },
+  },
+  'deal.move': {
+    requires: ['crm.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: `/crm/deals/${encodeURIComponent(String(args['dealId']))}/stage`,
+      body: { stageId: args['stageId'], expectedVersion: args['expectedVersion'] },
+    }),
+    href: (_body: Record<string, unknown>, args?: Record<string, unknown>) =>
+      args?.['dealId'] ? `/work/records/deal/${encodeURIComponent(String(args['dealId']))}` : null,
+  },
+  'notes.create': {
+    requires: ['notes.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: '/notes',
+      body: {
+        body: args['body'],
+        associations: [{ entityType: 'deal', entityId: args['dealId'] }],
+      },
+    }),
+    href: (_body: Record<string, unknown>, args?: Record<string, unknown>) =>
+      args?.['dealId'] ? `/work/records/deal/${encodeURIComponent(String(args['dealId']))}` : null,
+  },
+} as const satisfies Record<
+  string,
+  {
+    requires: readonly WorkspacePermission[]
+    request: (args: Record<string, unknown>) => { path: string; body: Record<string, unknown> }
+    href: (body: Record<string, unknown>, args?: Record<string, unknown>) => string | null
+  }
+>
+
+export type AskWriteTool = keyof typeof ASK_WRITE_TOOLS
+
+export type AskWriteOutcome =
+  | { state: 'done'; href: string | null }
+  | { state: 'denied' | 'conflict' | 'not_found' | 'invalid' }
+  /** Timeout or a 5xx: the write may or may not have happened; never retried blindly. */
+  | { state: 'unknown' }
+
+/**
+ * Runs a claimed action through its route as the same person, once: the idempotency key is
+ * the proposal id and the `askOrigin` binding marks the change as AI-proposed, user-confirmed.
+ */
+export async function executeAskWrite(input: {
+  app: LoopbackApp & {
+    request: (input: string, init?: RequestInit, env?: unknown) => Response | Promise<Response>
+  }
+  authorization: string
+  workspaceId: string
+  actorId: string
+  proposalId: string
+  tool: AskWriteTool
+  args: Record<string, unknown>
+  timeoutMs?: number
+}): Promise<AskWriteOutcome> {
+  const definition = ASK_WRITE_TOOLS[input.tool]
+  const { path, body } = definition.request(input.args)
+  const url = `http://aera.internal/v1/workspaces/${encodeURIComponent(input.workspaceId)}${path}`
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const response = await Promise.race([
+      Promise.resolve(
+        input.app.request(
+          url,
+          {
+            method: 'POST',
+            headers: {
+              authorization: input.authorization,
+              'content-type': 'application/json',
+              'idempotency-key': `ask_${input.proposalId}`,
+            },
+            body: JSON.stringify(body),
+          },
+          { askOrigin: { proposalId: input.proposalId, actorId: input.actorId } },
+        ),
+      ),
+      new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), input.timeoutMs ?? 8_000)
+      }),
+    ])
+    if (response === 'timeout') return { state: 'unknown' }
+    if (response.status === 401 || response.status === 403) return { state: 'denied' }
+    if (response.status === 404) return { state: 'not_found' }
+    if (response.status === 409) return { state: 'conflict' }
+    if (response.status >= 400 && response.status < 500) return { state: 'invalid' }
+    if (!response.ok) return { state: 'unknown' }
+    const json = (await response.json().catch(() => ({}))) as Record<string, unknown>
+    const href = (
+      definition.href as (b: Record<string, unknown>, a?: Record<string, unknown>) => string | null
+    )(json, input.args)
+    return { state: 'done', href }
+  } catch {
+    return { state: 'unknown' }
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}

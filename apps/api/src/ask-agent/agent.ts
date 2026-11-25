@@ -506,3 +506,423 @@ export async function runAskAgent(input: {
     composer: composed.source,
   }
 }
+
+// ── Step 7: internal writes as pending actions (ADR-025, ADR-023) ─────────────────────────────
+
+export type AskWriteIntent =
+  | {
+      tool: 'tasks.create' | 'reminders.create'
+      title: string
+      day: number | null
+      minutes: number | null
+    }
+  | { tool: 'deal.move'; dealName: string; stageName: string }
+  | { tool: 'notes.create'; dealName: string; body: string }
+
+const DEAL_MOVE =
+  /^\s*(?:переведи|перенеси|передвинь|перемести)\s+сделку\s+[«"]([^»"]{1,120})[»"]\s+(?:на|в)\s+(?:этап\s+)?[«"]?([^»"]{1,80}?)[»"]?[.!]?\s*$/iu
+const NOTE =
+  /^\s*(?:добавь|оставь|запиши)\s+(?:заметку|комментарий)\s+(?:к|в|по|для)\s+сделк[еиуа]\s+[«"]([^»"]{1,120})[»"]\s*[:—–-]\s*([\s\S]{1,2000})$/iu
+const REMINDER = /^\s*напомни\s+мне\s+([\s\S]{1,300})$/iu
+const TASK = /^\s*(?:создай|поставь|добавь)\s+(?:мне\s+)?задачу\s*[:—–-]?\s*([\s\S]{1,300})$/iu
+const DAY_WORDS: Record<string, number> = { сегодня: 0, завтра: 1, послезавтра: 2 }
+const TIME = /(?:^|\s)(?:в|к|на)\s+(\d{1,2})(?:[:.](\d{2}))?(?=\s|$|[.,!])/u
+
+/** When and what: «завтра в 11», «сегодня к 15:30»; the rest of the text is the title. */
+function dueOf(text: string) {
+  let rest = text
+  let day: number | null = null
+  let minutes: number | null = null
+  const dayMatch = /(?<![а-яё])(послезавтра|сегодня|завтра)(?![а-яё])/iu.exec(rest)
+  if (dayMatch) {
+    day = DAY_WORDS[dayMatch[1]!.toLowerCase()] ?? null
+    rest = rest.replace(dayMatch[0], ' ')
+  }
+  const time = TIME.exec(rest)
+  if (time) {
+    const hours = Number(time[1])
+    const mins = Number(time[2] ?? 0)
+    if (hours < 24 && mins < 60) {
+      minutes = hours * 60 + mins
+      rest = rest.replace(time[0], ' ')
+    }
+  }
+  return {
+    title: rest
+      .replace(/\s+/g, ' ')
+      .replace(/^[\s,:—-]+|[\s,.!—-]+$/g, '')
+      .trim(),
+    day,
+    minutes,
+  }
+}
+
+/**
+ * The four internal writes Ask may propose. Anything naming an outside system, a client
+ * message or a bulk change is not parsed here and keeps the current fail-closed answer.
+ */
+export function parseAskWriteIntent(message: string): AskWriteIntent | null {
+  const move = DEAL_MOVE.exec(message)
+  if (move) return { tool: 'deal.move', dealName: move[1]!.trim(), stageName: move[2]!.trim() }
+  const note = NOTE.exec(message)
+  if (note) return { tool: 'notes.create', dealName: note[1]!.trim(), body: note[2]!.trim() }
+  const reminder = REMINDER.exec(message)
+  if (reminder) {
+    const due = dueOf(reminder[1]!)
+    return due.title ? { tool: 'reminders.create', ...due } : null
+  }
+  const task = TASK.exec(message)
+  if (task) {
+    const due = dueOf(task[1]!)
+    return due.title ? { tool: 'tasks.create', ...due } : null
+  }
+  return null
+}
+
+export type AskActionProposal = {
+  tool: AskWriteIntent['tool']
+  args: Record<string, unknown>
+  preview: {
+    title: string
+    changes: Array<{ field: string; before: string | null; after: string }>
+    target: { label: string; href: string | null } | null
+    consequence: string
+  }
+  editable: Array<{ key: 'title' | 'dueAt' | 'body' | 'stage'; label: string; value: string }>
+}
+
+const ACTION_TTL_MS = 30 * 60_000
+export const askActionTtlMs = () => ACTION_TTL_MS
+
+/** Local wall time in the workspace zone → ISO UTC (no DST guesswork: the zone decides). */
+export function zonedIso(at: Date, day: number, minutes: number, timeZone: string): string {
+  const local = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(at.getTime() + day * 86_400_000))
+  const guess = Date.parse(`${local}T00:00:00.000Z`) + minutes * 60_000
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+      .formatToParts(new Date(guess))
+      .map((part) => [part.type, part.value]),
+  )
+  const shown = Date.parse(
+    `${parts['year']}-${parts['month']}-${parts['day']}T${parts['hour']}:${parts['minute']}:00.000Z`,
+  )
+  return new Date(guess - (shown - guess)).toISOString()
+}
+
+const when = (iso: string, timeZone: string, locale: AskAeraLocale) =>
+  new Intl.DateTimeFormat(locale === 'ru' ? 'ru-RU' : 'en-US', {
+    timeZone,
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(iso))
+
+type DealRow = { id: string; name: string; stageId: string; pipelineId: string; version: number }
+
+/** One deal the person can see, found by its name through the scoped search route. */
+async function findDeal(
+  executor: AskLoopbackExecutor,
+  name: string,
+  locale: AskAeraLocale,
+): Promise<DealRow | { error: string }> {
+  const found = await executor.call('records.search', { object: 'deal', q: name, limit: 5 })
+  if (found.state !== 'ok')
+    return { error: locale === 'ru' ? 'Не удалось прочитать сделки.' : 'Could not read deals.' }
+  const items = ((found.raw as { items?: unknown[] })?.items ?? []) as Array<
+    Record<string, unknown>
+  >
+  const deals = items.flatMap((item) =>
+    typeof item['id'] === 'string' && typeof item['name'] === 'string'
+      ? [
+          {
+            id: item['id'],
+            name: item['name'],
+            stageId: String(item['stageId'] ?? ''),
+            pipelineId: String(item['pipelineId'] ?? ''),
+            version: Number(item['version'] ?? 0),
+          },
+        ]
+      : [],
+  )
+  const exact = deals.filter((deal) => deal.name.toLowerCase() === name.toLowerCase())
+  const pick = exact.length === 1 ? exact[0] : deals.length === 1 ? deals[0] : undefined
+  if (pick) return pick
+  if (!deals.length)
+    return {
+      error:
+        locale === 'ru'
+          ? `Сделку «${name}» не нашла среди доступных вам.`
+          : `No deal «${name}» among those you can see.`,
+    }
+  return {
+    error:
+      (locale === 'ru' ? 'Нашлось несколько сделок: ' : 'Several deals match: ') +
+      deals.map((deal) => `«${deal.name}»`).join(', ') +
+      (locale === 'ru' ? '. Уточните название.' : '. Please name one.'),
+  }
+}
+
+async function stageOf(
+  executor: AskLoopbackExecutor,
+  pipelineId: string,
+  wanted: { id?: string; name?: string },
+) {
+  const result = await executor.call('deals.pipelines', {})
+  const pipelines = ((result.raw as { pipelines?: unknown[] })?.pipelines ?? []) as Array<
+    Record<string, unknown>
+  >
+  const stages = (
+    (pipelines.find((pipeline) => pipeline['id'] === pipelineId)?.['stages'] ?? []) as Array<
+      Record<string, unknown>
+    >
+  ).map((stage) => ({
+    id: String(stage['id']),
+    name: String(stage['name']),
+  }))
+  const name = wanted.name?.toLowerCase()
+  const stage = wanted.id
+    ? stages.find((item) => item.id === wanted.id)
+    : (stages.find((item) => item.name.toLowerCase() === name) ??
+      stages.find((item) => name && item.name.toLowerCase().startsWith(name)))
+  return { stage: stage ?? null, stages }
+}
+
+/**
+ * Turns an intent into server-normalised arguments and an exact before/after preview. Reads go
+ * through the same scoped routes as every Ask read; nothing is written here.
+ */
+export async function proposeAskAction(input: {
+  intent: AskWriteIntent
+  executor: AskLoopbackExecutor
+  at: Date
+  timeZone: string
+  locale: AskAeraLocale
+}): Promise<AskActionProposal | { error: string }> {
+  const { intent, executor, at, timeZone, locale } = input
+  const ru = (a: string, b: string) => (locale === 'ru' ? a : b)
+  if (intent.tool === 'tasks.create' || intent.tool === 'reminders.create') {
+    const reminder = intent.tool === 'reminders.create'
+    // A reminder needs a moment; with none named it is tomorrow at 10:00, shown and editable.
+    // A time without a day is today, or tomorrow when that time has already passed.
+    const minutes = intent.minutes ?? (intent.day !== null || reminder ? 10 * 60 : null)
+    let dueAt: string | null = null
+    if (minutes !== null) {
+      const day = intent.day ?? (intent.minutes === null ? 1 : 0)
+      dueAt = zonedIso(at, day, minutes, timeZone)
+      if (intent.day === null && Date.parse(dueAt) <= at.getTime())
+        dueAt = zonedIso(at, day + 1, minutes, timeZone)
+    }
+    if (dueAt && Date.parse(dueAt) <= at.getTime())
+      return {
+        error: ru('Это время уже прошло. Укажите другое.', 'That time has passed. Pick another.'),
+      }
+    return {
+      tool: intent.tool,
+      args: { title: intent.title.slice(0, 300), ...(dueAt ? { dueAt } : {}) },
+      preview: {
+        title: reminder
+          ? ru('Создать напоминание', 'Create a reminder')
+          : ru('Создать задачу', 'Create a task'),
+        changes: [
+          { field: ru('Задача', 'Task'), before: null, after: intent.title.slice(0, 300) },
+          ...(dueAt
+            ? [{ field: ru('Срок', 'Due'), before: null, after: when(dueAt, timeZone, locale) }]
+            : []),
+          ...(reminder
+            ? [
+                {
+                  field: ru('Напоминание', 'Reminder'),
+                  before: null,
+                  after: ru('в срок задачи', 'at the due time'),
+                },
+              ]
+            : []),
+        ],
+        target: null,
+        consequence: ru('Задача появится в «Задачах» на вас.', 'The task appears in your Tasks.'),
+      },
+      editable: [
+        { key: 'title', label: ru('Задача', 'Task'), value: intent.title.slice(0, 300) },
+        ...(dueAt ? [{ key: 'dueAt' as const, label: ru('Срок', 'Due'), value: dueAt }] : []),
+      ],
+    }
+  }
+  const deal = await findDeal(executor, intent.dealName, locale)
+  if ('error' in deal) return deal
+  const target = { label: deal.name, href: `/work/records/deal/${encodeURIComponent(deal.id)}` }
+  if (intent.tool === 'notes.create')
+    return {
+      tool: 'notes.create',
+      args: { dealId: deal.id, body: intent.body.slice(0, 2000) },
+      preview: {
+        title: ru('Добавить заметку к сделке', 'Add a note to the deal'),
+        changes: [
+          { field: ru('Заметка', 'Note'), before: null, after: intent.body.slice(0, 2000) },
+        ],
+        target,
+        consequence: ru(
+          'Заметка появится в ленте сделки.',
+          'The note appears on the deal timeline.',
+        ),
+      },
+      editable: [{ key: 'body', label: ru('Заметка', 'Note'), value: intent.body.slice(0, 2000) }],
+    }
+  const { stage, stages } = await stageOf(executor, deal.pipelineId, { name: intent.stageName })
+  const current = stages.find((item) => item.id === deal.stageId)
+  if (!stage)
+    return {
+      error:
+        ru(
+          `Этапа «${intent.stageName}» нет в воронке сделки. Этапы: `,
+          `No stage «${intent.stageName}». Stages: `,
+        ) + stages.map((item) => `«${item.name}»`).join(', '),
+    }
+  if (stage.id === deal.stageId)
+    return {
+      error: ru(`Сделка уже на этапе «${stage.name}».`, `The deal is already at «${stage.name}».`),
+    }
+  return {
+    tool: 'deal.move',
+    args: {
+      dealId: deal.id,
+      stageId: stage.id,
+      fromStageId: deal.stageId,
+      expectedVersion: deal.version,
+      pipelineId: deal.pipelineId,
+    },
+    preview: {
+      title: ru('Перевести сделку на другой этап', 'Move the deal to another stage'),
+      changes: [{ field: ru('Этап', 'Stage'), before: current?.name ?? null, after: stage.name }],
+      target,
+      consequence: ru(
+        'Сработают автоматизации этапа, если они настроены.',
+        'Stage automations run if any are set up.',
+      ),
+    },
+    editable: [{ key: 'stage', label: ru('Этап', 'Stage'), value: stage.name }],
+  }
+}
+
+/** A revised proposal from the old arguments and the person's edits (a new hash, a new id). */
+export async function reviseAskAction(input: {
+  tool: AskWriteIntent['tool']
+  args: Record<string, unknown>
+  patch: Record<string, unknown>
+  executor: AskLoopbackExecutor
+  at: Date
+  timeZone: string
+  locale: AskAeraLocale
+}): Promise<AskActionProposal | { error: string }> {
+  const { tool, args, patch, locale } = input
+  const text = (key: string, max: number) => {
+    const value = patch[key]
+    return typeof value === 'string' && value.trim() && value.length <= max ? value.trim() : null
+  }
+  const bad = { error: locale === 'ru' ? 'Изменения не подходят.' : 'These changes are not valid.' }
+  if (Object.keys(patch).some((key) => !['title', 'dueAt', 'body', 'stage'].includes(key)))
+    return bad
+  if (tool === 'tasks.create' || tool === 'reminders.create') {
+    const title = patch['title'] === undefined ? String(args['title']) : text('title', 300)
+    const dueRaw =
+      patch['dueAt'] === undefined ? (args['dueAt'] as string | undefined) : text('dueAt', 40)
+    if (!title || (patch['dueAt'] !== undefined && (!dueRaw || Number.isNaN(Date.parse(dueRaw)))))
+      return bad
+    const dueAt = dueRaw ? new Date(dueRaw).toISOString() : null
+    if (dueAt && Date.parse(dueAt) <= input.at.getTime()) return bad
+    if (tool === 'reminders.create' && !dueAt) return bad
+    const proposal = await proposeAskAction({
+      intent: { tool, title, day: null, minutes: null },
+      executor: input.executor,
+      at: input.at,
+      timeZone: input.timeZone,
+      locale,
+    })
+    if ('error' in proposal) return proposal
+    const ru = (a: string, b: string) => (locale === 'ru' ? a : b)
+    return {
+      ...proposal,
+      args: { title, ...(dueAt ? { dueAt } : {}) },
+      preview: {
+        ...proposal.preview,
+        changes: [
+          { field: ru('Задача', 'Task'), before: null, after: title },
+          ...(dueAt
+            ? [
+                {
+                  field: ru('Срок', 'Due'),
+                  before: null,
+                  after: when(dueAt, input.timeZone, locale),
+                },
+              ]
+            : []),
+          ...proposal.preview.changes.filter(
+            (change) => change.field === ru('Напоминание', 'Reminder'),
+          ),
+        ],
+      },
+      editable: [
+        { key: 'title', label: ru('Задача', 'Task'), value: title },
+        ...(dueAt ? [{ key: 'dueAt' as const, label: ru('Срок', 'Due'), value: dueAt }] : []),
+      ],
+    }
+  }
+  if (tool === 'notes.create') {
+    const body = text('body', 2000)
+    if (!body) return bad
+    return {
+      tool,
+      args: { dealId: args['dealId'], body },
+      preview: {
+        title: locale === 'ru' ? 'Добавить заметку к сделке' : 'Add a note to the deal',
+        changes: [{ field: locale === 'ru' ? 'Заметка' : 'Note', before: null, after: body }],
+        target: null,
+        consequence:
+          locale === 'ru'
+            ? 'Заметка появится в ленте сделки.'
+            : 'The note appears on the deal timeline.',
+      },
+      editable: [{ key: 'body', label: locale === 'ru' ? 'Заметка' : 'Note', value: body }],
+    }
+  }
+  const stageName = text('stage', 80)
+  if (!stageName) return bad
+  const { stage, stages } = await stageOf(input.executor, String(args['pipelineId']), {
+    name: stageName,
+  })
+  if (!stage) return bad
+  const before = stages.find((item) => item.id === args['fromStageId'])
+  return {
+    tool,
+    args: { ...args, stageId: stage.id },
+    preview: {
+      title: locale === 'ru' ? 'Перевести сделку на другой этап' : 'Move the deal to another stage',
+      changes: [
+        {
+          field: locale === 'ru' ? 'Этап' : 'Stage',
+          before: before?.name ?? null,
+          after: stage.name,
+        },
+      ],
+      target: null,
+      consequence:
+        locale === 'ru'
+          ? 'Сработают автоматизации этапа, если они настроены.'
+          : 'Stage automations run if any are set up.',
+    },
+    editable: [{ key: 'stage', label: locale === 'ru' ? 'Этап' : 'Stage', value: stage.name }],
+  }
+}

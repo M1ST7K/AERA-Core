@@ -22,7 +22,7 @@ import {
 import type { Context, Hono } from 'hono'
 import { CrmService } from './crm-service'
 import { dealForecastV2Workspace } from './deal-forecast-native'
-import { bearer, HttpError, jsonObject, type Env } from './http'
+import { askOriginOf, bearer, HttpError, jsonObject, type Env } from './http'
 import { loadAccessActor } from './record-access'
 import type { ProfileDirectory, TeamTenantStore } from './team'
 
@@ -442,7 +442,10 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
         ...(typeof body.pipelineId === 'string' ? { pipelineId: body.pipelineId } : {}),
       },
       expectedVersion,
-      actor,
+      // A move the person confirmed on an Ask card is recorded with the AI origin.
+      actor.userId && askOriginOf(c, actor.userId)
+        ? { ...actor, origin: 'ai', correlationId: askOriginOf(c, actor.userId)!.proposalId }
+        : actor,
     )
     return c.json({ record: recordDto(record) })
   })
