@@ -839,6 +839,10 @@ export function registerNativeRecordRoutes(app: Hono<Env>, deps: NativeRecordRou
 
   app.post('/workspaces/:workspaceId/ask-aera/crm-actions', async (c) => {
     const access = await gate(c, 'records.write')
+    // With the Ask agent on, deal changes are proposed by POST /ask-aera as pending actions
+    // (ADR-025 step 7): one path. Older proposals can still be confirmed or rejected below.
+    if (process.env['AERA_ASK_AGENT'] === 'true')
+      throw new HttpError(409, 'ASK_ACTIONS_ENABLED', 'errors.validation')
     const body = await jsonObject(c)
     const message = typeof body.message === 'string' ? body.message : ''
     const intent = parseAskCrmIntent(message)

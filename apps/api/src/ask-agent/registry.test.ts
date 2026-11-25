@@ -491,6 +491,17 @@ describe('Ask pending actions', () => {
     expect(events[0]).toMatchObject({ guestEmail: null, dealId: deal.id })
   })
 
+  it('sends the legacy deal-action proposal to the one pending-action path while the flag is on', async () => {
+    const legacy = await req('POST', '/ask-aera/crm-actions', ownerToken, {
+      message: 'Переведи сделку «Ромашка» на этап «Договор»',
+    })
+    expect(legacy.status).toBe(409)
+    expect(legacy.body.error.code).toBe('ASK_ACTIONS_ENABLED')
+    vi.stubEnv('AERA_ASK_AGENT', 'false')
+    const off = await req('POST', '/ask-aera/crm-actions', ownerToken, { message: 'Привет' })
+    expect(off.body.error.code).toBe('ACTION_NOT_UNDERSTOOD')
+  })
+
   it('keeps writes to outside systems and client messages on the fail-closed answer', async () => {
     expect((await ask('Создай задачу в amoCRM для клиента')).action).toBeUndefined()
     expect((await ask('Напомни об оплате всем, кто просрочил неделю')).action).toBeUndefined()
