@@ -165,7 +165,7 @@ export type AskPendingActionRecord = {
   actorId: string
   sessionId: string
   tool: string
-  risk: 'T1'
+  risk: 'T1' | 'T2'
   args: Record<string, unknown>
   argsHash: string
   preview: Record<string, unknown>

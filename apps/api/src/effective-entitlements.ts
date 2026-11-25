@@ -45,18 +45,25 @@ import { isProductSalesRankingQuestion, moyskladCatalogQuestion } from './ask-ae
 import { stockQuestion } from './ask-aera'
 import { runAskAgent, type AskAgentModel } from './ask-agent/agent'
 import {
+  ASK_SEND_MAX_RECIPIENTS,
+  ASK_SEND_TOOLS,
   ASK_WRITE_TOOLS,
   createLoopbackExecutor,
+  executeAskSend,
   executeAskWrite,
+  type AskSendTool,
   type AskWriteTool,
 } from './ask-agent/executor'
 import {
-  askActionTtlMs,
+  askActionTtlFor,
+  parseAskSendIntent,
   parseAskWriteIntent,
   proposeAskAction,
+  proposeAskSend,
   reviseAskAction,
   type AskActionProposal,
 } from './ask-agent/agent'
+import { scopedRecipientContacts } from './ask-aera-crm-facts'
 import { historyTextWithAttachments, parseAskAttachments } from './ask-aera-attachments'
 import { isExternalWriteRequest, namesOutsideSystem } from './external-write-policy'
 import { ASK_CRM_ACTIONS, ASK_CRM_PROPOSAL_TTL_MS } from './ask-crm-actions'
@@ -236,7 +243,7 @@ function pendingActionDto(record: AskPendingActionRecord): AskPendingActionDto {
   return {
     id: record.id,
     tool: record.tool as AskPendingActionDto['tool'],
-    risk: 'T1',
+    risk: record.risk,
     status: record.status,
     argsHash: record.argsHash,
     preview: {
@@ -244,11 +251,23 @@ function pendingActionDto(record: AskPendingActionRecord): AskPendingActionDto {
       changes: preview.changes,
       target: preview.target,
       consequence: preview.consequence,
+      ...(preview.message ? { message: preview.message } : {}),
     },
     editable: record.status === 'proposed' ? (preview.editable ?? []) : [],
     createdAt: record.createdAt,
     expiresAt: record.expiresAt,
-    result: record.result ? { href: (record.result['href'] as string | null) ?? null } : null,
+    result: record.result
+      ? {
+          href: (record.result['href'] as string | null) ?? null,
+          ...(typeof record.result['sent'] === 'number' ? { sent: record.result['sent'] } : {}),
+          ...(typeof record.result['failed'] === 'number'
+            ? { failed: record.result['failed'] }
+            : {}),
+          ...(typeof record.result['notSent'] === 'number'
+            ? { notSent: record.result['notSent'] }
+            : {}),
+        }
+      : null,
     failure: record.failure,
   }
 }
@@ -1026,6 +1045,116 @@ export function registerEffectiveEntitlementRoutes(
       ? new HttpError(410, 'ACTION_EXPIRED', 'errors.validation')
       : new HttpError(409, 'ACTION_NOT_PENDING', 'errors.validation', { status: record.status })
 
+  /**
+   * A T2 send: role and every recipient's record scope are re-checked, then one atomic claim,
+   * then one request per recipient. An unknown outcome is recorded and never retried.
+   */
+  const confirmSend = async (
+    c: Context<Env>,
+    input: {
+      record: AskPendingActionRecord
+      userId: string
+      sessionId: string
+      actorRole: WorkspaceRole
+      repo: Awaited<ReturnType<typeof requireWorkspaceRead>>['repo']
+      workspaceId: string
+      at: Date
+      argsHash: string
+    },
+  ) => {
+    const { record, userId, actorRole, repo, workspaceId, at } = input
+    const tool = record.tool as AskSendTool
+    if (
+      !ASK_SEND_TOOLS[tool].requires.every((permission) =>
+        workspaceRoleHasPermission(actorRole, permission),
+      )
+    )
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const contactIds = (record.args['contactIds'] as Array<string | null> | undefined) ?? []
+    const { allowed, scope } = await scopedRecipientContacts({
+      policies: deps.askAccessPolicies,
+      crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
+      workspaceId,
+      actorId: userId,
+      role: actorRole,
+      contactIds: contactIds.flatMap((id) => (id ? [id] : [])),
+    })
+    const outside =
+      tool === 'reminders.send'
+        ? scope !== 'all'
+        : contactIds.some((id) => (id ? !allowed.has(id) : scope !== 'all'))
+    // A recipient left the person's scope since the card was shown: nothing is sent.
+    if (outside) throw new HttpError(403, 'RECIPIENT_OUT_OF_SCOPE', 'errors.forbidden')
+    const claimed = await deps.askActions!.claim({
+      workspaceId,
+      id: record.id,
+      actorId: userId,
+      sessionId: input.sessionId,
+      argsHash: input.argsHash,
+      now: at.toISOString(),
+    })
+    if (!claimed) {
+      const fresh = await deps.askActions!.get(workspaceId, record.id)
+      throw fresh && fresh.status !== 'proposed'
+        ? notPending(fresh)
+        : new HttpError(409, 'ACTION_MISMATCH', 'errors.validation')
+    }
+    const outcome = await executeAskSend({
+      app,
+      authorization: c.req.header('authorization') ?? '',
+      workspaceId,
+      actorId: userId,
+      proposalId: record.id,
+      tool,
+      args: claimed.args,
+    })
+    const result = {
+      href: outcome.href,
+      sent: outcome.sent,
+      failed: outcome.failed,
+      notSent: outcome.notSent,
+    }
+    const failure =
+      outcome.state === 'done'
+        ? null
+        : {
+            partial: 'PARTIAL',
+            failed: 'SEND_FAILED',
+            denied: 'PERMISSION_DENIED',
+            unknown: 'UNKNOWN_OUTCOME',
+          }[outcome.state]
+    await deps.askActions!.finish(workspaceId, record.id, {
+      status:
+        outcome.state === 'done' ? 'confirmed' : outcome.state === 'unknown' ? 'unknown' : 'failed',
+      result,
+      ...(failure ? { failure } : {}),
+    })
+    await actionAudit(
+      repo,
+      record,
+      outcome.state === 'done' ? 'ask_aera_action_confirmed' : 'ask_aera_action_failed',
+      userId,
+      at,
+      {
+        sent: String(outcome.sent),
+        failed: String(outcome.failed),
+        notSent: String(outcome.notSent),
+        ...(failure ? { failure } : {}),
+      },
+    )
+    const saved = (await deps.askActions!.get(workspaceId, record.id))!
+    return c.json(
+      { action: pendingActionDto(saved) },
+      outcome.state === 'done'
+        ? 200
+        : outcome.state === 'denied'
+          ? 403
+          : outcome.state === 'unknown'
+            ? 502
+            : 422,
+    )
+  }
+
   app.get('/workspaces/:workspaceId/ask-aera/actions/:actionId', async (c) => {
     const { record } = await actionAccess(c)
     return c.json({ action: pendingActionDto(record) })
@@ -1036,6 +1165,17 @@ export function registerEffectiveEntitlementRoutes(
     const body = await jsonObject(c)
     const argsHash = stringField(body, 'argsHash', { max: 128 })!
     if (record.status !== 'proposed') throw notPending(record)
+    if (record.tool in ASK_SEND_TOOLS)
+      return confirmSend(c, {
+        record,
+        userId,
+        sessionId,
+        actorRole,
+        repo,
+        workspaceId: workspace.id,
+        at,
+        argsHash,
+      })
     const tool = record.tool as AskWriteTool
     if (!(tool in ASK_WRITE_TOOLS))
       throw new HttpError(409, 'ACTION_NOT_PENDING', 'errors.validation')
@@ -1139,15 +1279,43 @@ export function registerEffectiveEntitlementRoutes(
       locale,
       at,
     })
-    const revised = await reviseAskAction({
-      tool: record.tool as AskActionProposal['tool'],
-      args: record.args,
-      patch: patch as Record<string, unknown>,
-      executor,
-      at,
-      timeZone: workspace.timezone || 'UTC',
-      locale,
-    })
+    // A message or a draft: only its text changes; the new card has a new hash and the old
+    // one can no longer be confirmed.
+    const textTool = record.tool in ASK_SEND_TOOLS || record.tool === 'broadcast.draft'
+    const newText = (patch as Record<string, unknown>)['body']
+    if (
+      textTool &&
+      (Object.keys(patch).some((key) => key !== 'body') ||
+        typeof newText !== 'string' ||
+        !newText.trim() ||
+        newText.length > 2000)
+    )
+      throw new HttpError(422, 'ACTION_REVISION_INVALID', 'errors.validation', { patch: 'INVALID' })
+    const textRevision = (): AskActionProposal => {
+      const text = (newText as string).trim()
+      const old = record.preview as AskActionProposal['preview'] & {
+        editable?: AskActionProposal['editable']
+      }
+      return {
+        tool: record.tool as AskActionProposal['tool'],
+        args: { ...record.args, text },
+        preview: old.message ? { ...old, message: { ...old.message, text } } : old,
+        editable: (old.editable ?? []).map((field) =>
+          field.key === 'body' ? { ...field, value: text } : field,
+        ),
+      }
+    }
+    const revised = textTool
+      ? textRevision()
+      : await reviseAskAction({
+          tool: record.tool as AskActionProposal['tool'],
+          args: record.args,
+          patch: patch as Record<string, unknown>,
+          executor,
+          at,
+          timeZone: workspace.timezone || 'UTC',
+          locale,
+        })
     if ('error' in revised)
       throw new HttpError(422, 'ACTION_REVISION_INVALID', 'errors.validation', { patch: 'INVALID' })
     const superseded = await deps.askActions!.close({
@@ -1172,7 +1340,7 @@ export function registerEffectiveEntitlementRoutes(
       },
       status: 'proposed',
       createdAt: at.toISOString(),
-      expiresAt: new Date(at.getTime() + askActionTtlMs()).toISOString(),
+      expiresAt: new Date(at.getTime() + askActionTtlFor(record.risk)).toISOString(),
       decidedAt: null,
       result: null,
       failure: null,
@@ -1377,6 +1545,127 @@ export function registerEffectiveEntitlementRoutes(
       return response
     }
 
+    // ADR-025 step 8: a message to clients (≤20 recipients, exact text, 10-minute card) or a
+    // broadcast DRAFT. Recipients are resolved and scope-checked one by one; nothing is sent
+    // until the person presses «Да» on the card. A request to start a broadcast is refused.
+    const sendIntent =
+      (deps.askAgent?.enabled ?? process.env['AERA_ASK_AGENT'] === 'true') &&
+      deps.askActions &&
+      c.req.header('authorization') &&
+      !fileQuestion &&
+      Object.keys(askContext).length === 0 &&
+      !namesOutsideSystem(message)
+        ? parseAskSendIntent(message)
+        : null
+    if (sendIntent && deps.askActions) {
+      const at = now()
+      const reply = async (text: string) =>
+        c.json<AskAeraResponseDto>(
+          await remember({
+            ...coreResponse,
+            recognized: true,
+            kind: 'open',
+            answer: text,
+            aiRequests: null,
+            blocks: [{ type: 'text', md: text }],
+          }),
+        )
+      if (sendIntent.tool === 'broadcast.start')
+        return reply(
+          locale === 'ru'
+            ? 'Запускать рассылку из Ask нельзя: я могу только подготовить черновик. Проверить аудиторию и запустить её можно в разделе «Маркетинг».'
+            : 'Ask cannot start a broadcast; it can only prepare a draft. Check the audience and start it in Marketing.',
+        )
+      const requires: readonly WorkspacePermission[] =
+        sendIntent.tool === 'broadcast.draft'
+          ? ASK_WRITE_TOOLS['broadcast.draft'].requires
+          : ASK_SEND_TOOLS[sendIntent.tool].requires
+      if (!requires.every((permission) => workspaceRoleHasPermission(actorRole, permission)))
+        return reply(
+          locale === 'ru' ? 'У вашей роли нет права на это действие.' : 'Your role cannot do this.',
+        )
+      const executor = createLoopbackExecutor({
+        app,
+        authorization: c.req.header('authorization')!,
+        workspaceId: workspace.id,
+        actorId: userId,
+        role: actorRole,
+        locale,
+        at,
+      })
+      const proposal = await proposeAskSend({
+        intent: sendIntent,
+        executor,
+        locale,
+        maxRecipients: ASK_SEND_MAX_RECIPIENTS,
+        scope: (contactIds) =>
+          scopedRecipientContacts({
+            policies: deps.askAccessPolicies,
+            crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
+            workspaceId: workspace.id,
+            actorId: userId,
+            role: actorRole,
+            contactIds,
+          }),
+      })
+      await assertCurrentAskAccess()
+      if ('error' in proposal) return reply(proposal.error)
+      const record: AskPendingActionRecord = {
+        id: randomUUID(),
+        workspaceId: workspace.id,
+        actorId: userId,
+        sessionId,
+        tool: proposal.tool,
+        risk: proposal.risk,
+        args: proposal.args,
+        argsHash: actionHash(proposal.tool, proposal.args),
+        preview: { ...proposal.preview, editable: proposal.editable },
+        status: 'proposed',
+        createdAt: at.toISOString(),
+        expiresAt: new Date(at.getTime() + askActionTtlFor(proposal.risk)).toISOString(),
+        decidedAt: null,
+        result: null,
+        failure: null,
+      }
+      await deps.askActions.create(record)
+      await repo.appendAudit({
+        id: `audit_${randomUUID()}`,
+        actorId: userId,
+        action: 'ask_aera_action_proposed',
+        targetType: 'ask_pending_action',
+        targetId: record.id,
+        at: at.toISOString(),
+        details: {
+          origin: 'ask_aera',
+          tool: record.tool,
+          risk: record.risk,
+          proposalId: record.id,
+          recipients: proposal.preview.message?.to.length ?? 0,
+        },
+      })
+      const lead =
+        locale === 'ru'
+          ? record.risk === 'T2'
+            ? 'Проверьте получателей и текст — сообщение уйдёт только после «Да».'
+            : 'Проверьте черновик — он сохранится только после «Да» и никому не отправится.'
+          : record.risk === 'T2'
+            ? 'Check the recipients and the text — nothing is sent until you press «Yes».'
+            : 'Check the draft — it is saved only after «Yes» and sent to nobody.'
+      return c.json<AskAeraResponseDto>(
+        await remember({
+          ...coreResponse,
+          recognized: true,
+          kind: 'open',
+          answer: `${lead} ${proposal.preview.title}.`,
+          aiRequests: null,
+          blocks: [
+            { type: 'text', md: lead },
+            { type: 'action', pendingAction: pendingActionDto(record) },
+          ],
+        }),
+      )
+    }
+
     // ADR-025 step 7: an internal write the person asked for becomes a proposal card. It runs
     // only after a button confirmation through the same route; a typed «да» never confirms.
     // Writes naming an outside system keep the fail-closed answer below.
@@ -1436,7 +1725,7 @@ export function registerEffectiveEntitlementRoutes(
         preview: { ...proposal.preview, editable: proposal.editable },
         status: 'proposed',
         createdAt: at.toISOString(),
-        expiresAt: new Date(at.getTime() + askActionTtlMs()).toISOString(),
+        expiresAt: new Date(at.getTime() + askActionTtlFor('T1')).toISOString(),
         decidedAt: null,
         result: null,
         failure: null,

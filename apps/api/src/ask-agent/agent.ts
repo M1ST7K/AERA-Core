@@ -633,13 +633,20 @@ export function parseAskWriteIntent(message: string): AskWriteIntent | null {
 }
 
 export type AskActionProposal = {
-  tool: AskWriteIntent['tool']
+  tool: AskWriteIntent['tool'] | 'inbox.reply' | 'reminders.send' | 'broadcast.draft'
   args: Record<string, unknown>
   preview: {
     title: string
     changes: Array<{ field: string; before: string | null; after: string }>
     target: { label: string; href: string | null } | null
     consequence: string
+    message?: {
+      channel: string
+      subject: string | null
+      text: string
+      to: Array<{ label: string; detail: string | null }>
+      excluded: number
+    }
   }
   editable: Array<{ key: 'title' | 'dueAt' | 'body' | 'stage'; label: string; value: string }>
 }
@@ -1093,5 +1100,310 @@ export async function reviseAskAction(input: {
           : 'Stage automations run if any are set up.',
     },
     editable: [{ key: 'stage', label: locale === 'ru' ? 'Этап' : 'Stage', value: stage.name }],
+  }
+}
+
+// ── Step 8: messages to clients (T2) and broadcast drafts (ADR-025, ADR-023) ─────────────────
+
+export type AskSendIntent =
+  | { tool: 'inbox.reply'; target: 'latest' | 'awaiting' | { contact: string }; text: string }
+  | { tool: 'reminders.send'; minDaysOverdue: number }
+  | {
+      tool: 'broadcast.draft'
+      audience: string
+      text: string | null
+      channel: 'email' | 'any_chat'
+    }
+  /** «Запусти рассылку»: never proposed; a broadcast starts only from «Маркетинг». */
+  | { tool: 'broadcast.start' }
+
+/** The exact text that will be sent: first letter capital, a full stop when none. */
+const sentence = (value: string) => {
+  const text = value.trim().replace(/\s+/g, ' ')
+  const first = text.charAt(0).toUpperCase() + text.slice(1)
+  return /[.!?…»"]$/u.test(first) ? first : `${first}.`
+}
+
+const REPLY_LATEST =
+  /^\s*(?:ответь|напиши)\s+(?:клиенту\s+)?(?:в|из)\s+последн\S+\s+(?:чат\S*|диалог\S*|переписк\S*)\s*[,:—-]?\s*(?:что\s+)?([\s\S]{2,1000})$/iu
+const REPLY_AWAITING =
+  /^\s*(?:ответь|напиши)\s+(?:всем|клиентам)\s*,?\s*(?:кто|которые|кому)\s+(?:жд[её]т|ждут|ожида\S*)\s+ответа\s*[,:—-]?\s*(?:что\s+)?([\s\S]{2,1000})$/iu
+const REPLY_CONTACT =
+  /^\s*(?:ответь|напиши)\s+клиенту\s+[«"]([^»"]{1,120})[»"]\s*[,:—-]?\s*(?:что\s+)?([\s\S]{2,1000})$/iu
+const REMIND_PAYMENT = /^\s*напомни\s+(?:об|про)\s+оплат\S*\s*([\s\S]{0,200})$/iu
+const BROADCAST_START = /(?:запусти|отправь|разошли|начни)\s+(?:эту\s+)?рассылк/iu
+const BROADCAST_DRAFT =
+  /^\s*(?:подготовь|создай|сделай|составь|набросай)\s+(?:черновик\s+)?рассылк\S*\s*([\s\S]{0,300})$/iu
+
+export function parseAskSendIntent(message: string): AskSendIntent | null {
+  if (BROADCAST_START.test(message)) return { tool: 'broadcast.start' }
+  const contact = REPLY_CONTACT.exec(message)
+  if (contact)
+    return {
+      tool: 'inbox.reply',
+      target: { contact: contact[1]!.trim() },
+      text: sentence(contact[2]!),
+    }
+  const latest = REPLY_LATEST.exec(message)
+  if (latest) return { tool: 'inbox.reply', target: 'latest', text: sentence(latest[1]!) }
+  const awaiting = REPLY_AWAITING.exec(message)
+  if (awaiting) return { tool: 'inbox.reply', target: 'awaiting', text: sentence(awaiting[1]!) }
+  const remind = REMIND_PAYMENT.exec(message)
+  if (remind) {
+    const rest = remind[1]!.toLowerCase()
+    const days = /(\d{1,3})\s*(?:дн|день|дня)/u.exec(rest)
+    const minDaysOverdue = days
+      ? Number(days[1])
+      : /недел/u.test(rest)
+        ? 7
+        : /месяц/u.test(rest)
+          ? 30
+          : 1
+    return { tool: 'reminders.send', minDaysOverdue }
+  }
+  const draft = BROADCAST_DRAFT.exec(message)
+  if (draft) {
+    const [audience, text] = draft[1]!.split(/[:—]\s*/u, 2) as [string, string | undefined]
+    return {
+      tool: 'broadcast.draft',
+      audience: audience.trim(),
+      text: text?.trim() ? sentence(text) : null,
+      channel: /чат|мессендж|whatsapp|telegram|телеграм/iu.test(message) ? 'any_chat' : 'email',
+    }
+  }
+  return null
+}
+
+export type AskSendProposal = AskActionProposal & { risk: 'T1' | 'T2' }
+
+const SEND_TTL_MS = 10 * 60_000
+/** T2 cards expire after 10 minutes; drafts and internal writes after 30. */
+export const askActionTtlFor = (risk: 'T1' | 'T2') => (risk === 'T2' ? SEND_TTL_MS : ACTION_TTL_MS)
+
+type Conversation = {
+  id: string
+  title: string
+  contactId: string | null
+  channelName: string | null
+  lastMessageAt: string
+  status: string
+}
+
+/**
+ * Resolves recipients through the scoped read routes, checks the record scope of every one,
+ * refuses more than 20 and shows the exact text. Nothing is sent here.
+ */
+export async function proposeAskSend(input: {
+  intent: Exclude<AskSendIntent, { tool: 'broadcast.start' }>
+  executor: AskLoopbackExecutor
+  scope: (
+    contactIds: string[],
+  ) => Promise<{ allowed: Set<string>; scope: 'all' | 'owned' | 'none' }>
+  maxRecipients: number
+  locale: AskAeraLocale
+}): Promise<AskSendProposal | { error: string }> {
+  const { intent, executor, locale } = input
+  const ru = (a: string, b: string) => (locale === 'ru' ? a : b)
+  const tooMany = (count: number) => ({
+    error: ru(
+      `Получателей ${count}, а за одно подтверждение можно написать не больше ${input.maxRecipients}. Сузьте запрос.`,
+      `${count} recipients; one confirmation reaches at most ${input.maxRecipients}. Narrow the request.`,
+    ),
+  })
+  if (intent.tool === 'broadcast.draft') {
+    const name = (
+      intent.audience
+        ? `${ru('Рассылка', 'Broadcast')}: ${intent.audience}`
+        : ru('Рассылка из Ask AERA', 'Broadcast from Ask AERA')
+    ).slice(0, 120)
+    const text =
+      intent.text ??
+      ru(
+        'Здравствуйте! Давно не виделись — у нас есть новости и предложения для вас. Ответьте на это сообщение, и мы всё расскажем.',
+        'Hello! It has been a while — we have news and offers for you. Reply to this message and we will tell you more.',
+      )
+    return {
+      tool: 'broadcast.draft',
+      risk: 'T1',
+      args: {
+        name,
+        channel: intent.channel,
+        text,
+        ...(intent.channel === 'email' ? { subject: name } : {}),
+      },
+      preview: {
+        title: ru('Сохранить черновик рассылки', 'Save a broadcast draft'),
+        changes: [{ field: ru('Название', 'Name'), before: null, after: name }],
+        target: { label: ru('Маркетинг → Рассылки', 'Marketing → Broadcasts'), href: '/marketing' },
+        consequence: ru(
+          'Это только черновик: никому не отправляется. Аудиторию и запуск выбираете в «Маркетинге».',
+          'Only a draft: nothing is sent. Pick the audience and start it in Marketing.',
+        ),
+        message: {
+          channel: intent.channel,
+          subject: intent.channel === 'email' ? name : null,
+          text,
+          to: [],
+          excluded: 0,
+        },
+      } as AskActionProposal['preview'],
+      editable: [{ key: 'body', label: ru('Текст', 'Text'), value: text }],
+    }
+  }
+  if (intent.tool === 'reminders.send') {
+    const list = await executor.call('reminders.list', {})
+    if (list.state === 'denied')
+      return { error: ru('У вашей роли нет доступа к счетам.', 'Your role cannot read invoices.') }
+    const raw = (list.raw ?? {}) as {
+      due?: Array<Record<string, unknown>>
+      sendingAvailable?: boolean
+    }
+    if (raw.sendingAvailable !== true)
+      return {
+        error: ru(
+          'Почта для напоминаний не подключена — отправить нечем.',
+          'No mail channel for reminders is connected.',
+        ),
+      }
+    // Invoices are not tied to a client record here: reminders need access to every client.
+    if ((await input.scope([])).scope !== 'all')
+      return {
+        error: ru(
+          'Напоминания нескольким клиентам доступны при доступе ко всем клиентам.',
+          'Reminders to several clients need access to all clients.',
+        ),
+      }
+    const due = (raw.due ?? []).filter(
+      (item) => Number(item['daysOverdue'] ?? 0) >= intent.minDaysOverdue,
+    )
+    const ready = due.filter(
+      (item) => item['blockedBy'] === null || item['blockedBy'] === undefined,
+    )
+    if (!ready.length)
+      return {
+        error: ru(
+          'Некому напоминать: подходящих счетов с почтой покупателя нет.',
+          'Nobody to remind: no matching invoices with a buyer e-mail.',
+        ),
+      }
+    if (ready.length > input.maxRecipients) return tooMany(ready.length)
+    const subject = ru('Напоминание об оплате счёта', 'Payment reminder')
+    const text = ru(
+      'Здравствуйте! Напоминаем, что срок оплаты счёта прошёл. Если оплата уже отправлена, просто не обращайте внимания на это письмо. Спасибо!',
+      'Hello! This is a reminder that the invoice is past due. If you have already paid, please ignore this message. Thank you!',
+    )
+    return {
+      tool: 'reminders.send',
+      risk: 'T2',
+      args: { invoiceIds: ready.map((item) => String(item['invoiceId'])), subject, text },
+      preview: {
+        title: ru('Отправить напоминания об оплате', 'Send payment reminders'),
+        changes: [
+          { field: ru('Получателей', 'Recipients'), before: null, after: String(ready.length) },
+        ],
+        target: null,
+        consequence: ru(
+          'Письма уйдут клиентам сразу после «Да». Отменить отправку будет нельзя.',
+          'E-mails go out right after «Yes». They cannot be recalled.',
+        ),
+        message: {
+          channel: 'email',
+          subject,
+          text,
+          to: ready.map((item) => ({
+            label: `${String(item['buyerName'] ?? '—')}${item['number'] ? ` · № ${item['number']}` : ''}`,
+            detail: typeof item['buyerEmail'] === 'string' ? item['buyerEmail'] : null,
+          })),
+          excluded: due.length - ready.length,
+        },
+      } as AskActionProposal['preview'],
+      editable: [{ key: 'body', label: ru('Текст письма', 'E-mail text'), value: text }],
+    }
+  }
+  // inbox.reply
+  const query = intent.target === 'awaiting' ? { attention: 'reply', limit: 25 } : { limit: 25 }
+  const list = await executor.call('inbox.list', query)
+  if (list.state === 'denied')
+    return { error: ru('У вашей роли нет доступа к чатам.', 'Your role cannot read chats.') }
+  const raw = (list.raw ?? {}) as {
+    conversations?: Array<Record<string, unknown>>
+    channels?: number
+  }
+  if (!raw.channels)
+    return {
+      error: ru(
+        'Не подключён ни один канал сообщений — ответить некуда.',
+        'No messaging channel is connected.',
+      ),
+    }
+  let chats: Conversation[] = (raw.conversations ?? []).map((row) => ({
+    id: String(row['id']),
+    title: String(row['displayName'] ?? row['title'] ?? '—'),
+    contactId: typeof row['contactId'] === 'string' ? row['contactId'] : null,
+    channelName: typeof row['channelName'] === 'string' ? row['channelName'] : null,
+    lastMessageAt: String(row['lastMessageAt'] ?? ''),
+    status: String(row['status'] ?? 'open'),
+  }))
+  if (typeof intent.target === 'object') {
+    const found = await executor.call('records.search', {
+      object: 'contact',
+      q: intent.target.contact,
+      limit: 5,
+    })
+    const ids = new Set(
+      ((found.raw as { items?: Array<{ id?: string }> })?.items ?? []).flatMap((item) =>
+        item.id ? [item.id] : [],
+      ),
+    )
+    chats = chats.filter((chat) => chat.contactId && ids.has(chat.contactId)).slice(0, 1)
+  } else if (intent.target === 'latest') {
+    chats = [...chats].sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt)).slice(0, 1)
+  }
+  if (!chats.length)
+    return { error: ru('Подходящих диалогов не нашла.', 'No matching conversations found.') }
+  if (intent.target === 'awaiting' && (raw.conversations?.length ?? 0) >= 25)
+    return tooMany(raw.conversations!.length)
+  if (chats.length > input.maxRecipients) return tooMany(chats.length)
+  // Record scope for every recipient; a chat without a client record needs access to all.
+  const { allowed, scope } = await input.scope(
+    chats.flatMap((chat) => (chat.contactId ? [chat.contactId] : [])),
+  )
+  const inScope = chats.filter((chat) =>
+    chat.contactId ? allowed.has(chat.contactId) : scope === 'all',
+  )
+  if (!inScope.length)
+    return {
+      error: ru(
+        'Эти клиенты вне вашего доступа — написать им нельзя.',
+        'These clients are outside your access.',
+      ),
+    }
+  return {
+    tool: 'inbox.reply',
+    risk: 'T2',
+    args: {
+      conversationIds: inScope.map((chat) => chat.id),
+      contactIds: inScope.map((chat) => chat.contactId),
+      text: intent.text,
+    },
+    preview: {
+      title: ru('Отправить сообщение клиентам', 'Send a message to clients'),
+      changes: [
+        { field: ru('Получателей', 'Recipients'), before: null, after: String(inScope.length) },
+      ],
+      target: null,
+      consequence: ru(
+        'Сообщение уйдёт клиентам сразу после «Да». Отозвать его будет нельзя.',
+        'The message goes out right after «Yes» and cannot be recalled.',
+      ),
+      message: {
+        channel: 'chat',
+        subject: null,
+        text: intent.text,
+        to: inScope.map((chat) => ({ label: chat.title, detail: chat.channelName })),
+        excluded: chats.length - inScope.length,
+      },
+    } as AskActionProposal['preview'],
+    editable: [{ key: 'body', label: ru('Текст сообщения', 'Message text'), value: intent.text }],
   }
 }

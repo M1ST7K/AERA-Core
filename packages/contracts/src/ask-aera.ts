@@ -206,6 +206,11 @@ export type AskActionTool =
   | 'deal.set_amount'
   | 'notes.create'
   | 'calendar.create'
+  /** T2 (step 8): reach clients only from a confirmed card, ≤20 recipients, exact text. */
+  | 'inbox.reply'
+  | 'reminders.send'
+  /** A broadcast is only ever saved as a draft; it starts from «Маркетинг», never from Ask. */
+  | 'broadcast.draft'
 
 export type AskPendingActionStatus =
   'proposed' | 'confirmed' | 'rejected' | 'expired' | 'failed' | 'unknown' | 'superseded'
@@ -214,7 +219,7 @@ export type AskPendingActionStatus =
 export type AskPendingActionDto = {
   id: string
   tool: AskActionTool
-  risk: 'T1'
+  risk: 'T1' | 'T2'
   status: AskPendingActionStatus
   /** Sent back with confirm: the server refuses a confirmation for different arguments. */
   argsHash: string
@@ -223,12 +228,20 @@ export type AskPendingActionDto = {
     changes: Array<{ field: string; before: string | null; after: string }>
     target: { label: string; href: string | null } | null
     consequence: string
+    /** T2: every recipient and the exact text that will be sent (hashed into the card). */
+    message?: {
+      channel: string
+      subject: string | null
+      text: string
+      to: Array<{ label: string; detail: string | null }>
+      excluded: number
+    }
   }
   /** Fields «Изменить» may change, with their current values. */
   editable: Array<{ key: 'title' | 'dueAt' | 'body' | 'stage'; label: string; value: string }>
   createdAt: string
   expiresAt: string
-  result: { href: string | null } | null
+  result: { href: string | null; sent?: number; failed?: number; notSent?: number } | null
   failure: string | null
 }
 

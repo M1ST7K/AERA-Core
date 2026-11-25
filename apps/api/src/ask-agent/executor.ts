@@ -208,6 +208,21 @@ export const ASK_WRITE_TOOLS = {
     }),
     href: () => '/sales/calendar',
   },
+  'broadcast.draft': {
+    requires: ['crm.write'],
+    // POST /broadcasts only creates a draft; /start is never called from Ask.
+    request: (args: Record<string, unknown>) => ({
+      path: '/broadcasts',
+      body: {
+        name: args['name'],
+        channel: args['channel'],
+        body: args['text'],
+        ...(args['subject'] ? { subject: args['subject'] } : {}),
+        segment: {},
+      },
+    }),
+    href: () => '/marketing',
+  },
   'notes.create': {
     requires: ['notes.write'],
     request: (args: Record<string, unknown>) => ({
@@ -294,5 +309,122 @@ export async function executeAskWrite(input: {
     return { state: 'unknown' }
   } finally {
     if (timer) clearTimeout(timer)
+  }
+}
+
+// ── Sends to clients (ADR-025 step 8, risk T2) ─────────────────────────────────────────────────
+
+/** Most recipients one confirmation may reach (owner decision 2026-11-19). */
+export const ASK_SEND_MAX_RECIPIENTS = 20
+
+/**
+ * Writes that reach clients, one request per recipient on an existing send route. The text is
+ * the exact text on the card; the claim makes the whole action one-shot, and every recipient
+ * request carries its own idempotency key.
+ */
+export const ASK_SEND_TOOLS = {
+  'inbox.reply': {
+    requires: ['crm.write'],
+    requests: (args: Record<string, unknown>) =>
+      ((args['conversationIds'] as string[]) ?? []).map((id) => ({
+        path: `/inbox/conversations/${encodeURIComponent(id)}/messages`,
+        body: { text: args['text'] },
+      })),
+    href: '/sales/chats',
+  },
+  'reminders.send': {
+    requires: ['commerce.write'],
+    requests: (args: Record<string, unknown>) =>
+      ((args['invoiceIds'] as string[]) ?? []).map((id) => ({
+        path: `/payment-reminders/${encodeURIComponent(id)}`,
+        body: { subject: args['subject'], text: args['text'] },
+      })),
+    href: '/money',
+  },
+} as const satisfies Record<
+  string,
+  {
+    requires: readonly WorkspacePermission[]
+    requests: (
+      args: Record<string, unknown>,
+    ) => Array<{ path: string; body: Record<string, unknown> }>
+    href: string
+  }
+>
+
+export type AskSendTool = keyof typeof ASK_SEND_TOOLS
+
+export type AskSendOutcome = {
+  state: 'done' | 'partial' | 'failed' | 'denied' | 'unknown'
+  sent: number
+  failed: number
+  /** Recipients not attempted after a stop (lost permission or an unknown outcome). */
+  notSent: number
+  href: string
+}
+
+/**
+ * Sends one by one. A refused recipient is counted and the rest continue; a lost permission
+ * stops; a timeout or 5xx stops with `unknown` and is never retried — the person checks first.
+ */
+export async function executeAskSend(input: {
+  app: Parameters<typeof executeAskWrite>[0]['app']
+  authorization: string
+  workspaceId: string
+  actorId: string
+  proposalId: string
+  tool: AskSendTool
+  args: Record<string, unknown>
+  timeoutMs?: number
+}): Promise<AskSendOutcome> {
+  const definition = ASK_SEND_TOOLS[input.tool]
+  const requests = definition.requests(input.args).slice(0, ASK_SEND_MAX_RECIPIENTS)
+  let sent = 0
+  let failed = 0
+  for (const [index, request] of requests.entries()) {
+    const url = `http://aera.internal/v1/workspaces/${encodeURIComponent(input.workspaceId)}${request.path}`
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let status: number | 'timeout'
+    try {
+      const response = await Promise.race([
+        Promise.resolve(
+          input.app.request(
+            url,
+            {
+              method: 'POST',
+              headers: {
+                authorization: input.authorization,
+                'content-type': 'application/json',
+                'idempotency-key': `ask_${input.proposalId}_${index + 1}`,
+              },
+              body: JSON.stringify(request.body),
+            },
+            { askOrigin: { proposalId: input.proposalId, actorId: input.actorId } },
+          ),
+        ),
+        new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), input.timeoutMs ?? 10_000)
+        }),
+      ])
+      status = response === 'timeout' ? 'timeout' : response.status
+    } catch {
+      status = 'timeout'
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+    const rest = requests.length - index - 1
+    if (status === 'timeout' || status >= 500)
+      return { state: 'unknown', sent, failed, notSent: rest, href: definition.href }
+    if (status === 401 || status === 403)
+      return { state: 'denied', sent, failed, notSent: rest + 1, href: definition.href }
+    if (status >= 200 && status < 300) sent += 1
+    else failed += 1
+  }
+  return {
+    state: failed === 0 ? 'done' : sent === 0 ? 'failed' : 'partial',
+    sent,
+    failed,
+    notSent: 0,
+    href: definition.href,
   }
 }

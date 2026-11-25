@@ -3,6 +3,7 @@ import { DEMO_USER_ID as DEMO_OWNER, DEMO_WORKSPACE_ID } from '@aera/integration
 import type * as Domain from '@aera/domain'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from '../bootstrap'
+import { TelegramInboxAdapter } from '../inbox-providers'
 import { createLoopbackExecutor } from './executor'
 import { ASK_AGENT_TOOLS, permittedTools, toolPermitted, type AskToolDefinition } from './registry'
 
@@ -508,5 +509,253 @@ describe('Ask pending actions', () => {
     expect(
       (await ask('Ответь клиенту из последнего чата, что заказ отправлен')).action,
     ).toBeUndefined()
+  })
+})
+
+/**
+ * ADR-025 step 8 / ADR-023: writes that reach clients. ≤20 recipients, the exact text hashed
+ * into the card, a 10-minute card, record scope per recipient, drafts only for broadcasts,
+ * nothing sent without «Да», no blind retry.
+ */
+describe('Ask sends to clients (T2)', () => {
+  const BOT = '123456789:AAEexampleexampleexampleexample1234'
+  class Bot {
+    sent: Array<{ chat: string; text: string }> = []
+    secret = ''
+    private readonly real = new TelegramInboxAdapter(async () => new Response('{}'))
+    async verify() {
+      return { externalId: '42', name: '@shop_bot' }
+    }
+    async connectWebhook(_token: string, target: { secret: string }) {
+      this.secret = target.secret
+    }
+    async disconnectWebhook() {}
+    parse(body: unknown, now: string) {
+      return this.real.parse(body, now)
+    }
+    async send(_token: string, to: { externalChatId: string }, text: string) {
+      this.sent.push({ chat: to.externalChatId, text })
+      return { state: 'sent' as const, externalMessageId: `out-${this.sent.length}` }
+    }
+  }
+  let api: Awaited<ReturnType<typeof bootstrapDemoApi>>
+  let bot: Bot
+  let clock: Date
+  let ownerToken: string
+  const usage = {
+    limit: 500,
+    used: 0,
+    remaining: 500,
+    periodStart: AT.toISOString(),
+    periodEnd: AT.toISOString(),
+  }
+  const req = async (method: string, path: string, token: string, body?: unknown) => {
+    const response = await api.app.request(`${W}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    const text = await response.text()
+    return { status: response.status, body: text ? JSON.parse(text) : null }
+  }
+  type Card = {
+    id: string
+    argsHash: string
+    risk: string
+    status: string
+    preview: { message?: { text: string; to: unknown[] } }
+  }
+  const ask = async (message: string, token = ownerToken) => {
+    const answer = await req('POST', '/ask-aera', token, { message })
+    const card = (answer.body?.blocks ?? []).find(
+      (block: { type: string }) => block.type === 'action',
+    )?.pendingAction as Card | undefined
+    return { text: String(answer.body?.answer ?? ''), card }
+  }
+  const confirm = (
+    card: { id: string; argsHash: string },
+    token = ownerToken,
+    argsHash = card.argsHash,
+  ) => req('POST', `/ask-aera/actions/${card.id}/confirm`, token, { argsHash })
+  const chat = async (id: number, text = 'Где мой заказ?') => {
+    const response = await api.app.request(`/v1/inbox/hooks/telegram_bot/${channelId}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-telegram-bot-api-secret-token': bot.secret,
+      },
+      body: JSON.stringify({
+        update_id: id,
+        message: {
+          message_id: id,
+          date: 1_794_300_000 + id,
+          chat: { id: 7000 + id, type: 'private' },
+          from: { id: 7000 + id, is_bot: false, first_name: `Клиент ${id}` },
+          text,
+        },
+      }),
+    })
+    expect(response.status).toBe(200)
+  }
+  let channelId = ''
+  const connect = async () => {
+    const created = await req('POST', '/inbox/channels', ownerToken, {
+      provider: 'telegram_bot',
+      token: BOT,
+    })
+    expect(created.status).toBe(201)
+    channelId = created.body.channel.id
+  }
+
+  beforeEach(async () => {
+    vi.stubEnv('AERA_ASK_AGENT', 'true')
+    clock = new Date(AT)
+    bot = new Bot()
+    api = await bootstrapDemoApi({
+      now: () => clock,
+      aiRequests: { getUsage: async () => usage, consume: async () => ({ allowed: true, usage }) },
+      billingReader: {
+        getSubscriptionAccess: async (workspaceId: string) => ({
+          workspaceId,
+          status: 'ACTIVE' as const,
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+      inbox: {
+        publicBaseUrl: 'https://api.example.test',
+        adapters: { telegram_bot: bot as never },
+      },
+    })
+    const session = await api.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ownerToken = ((await session.json()) as AuthSessionDto).accessToken
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('shows recipients and the exact text, sends only on «Да», once, and refuses a replay', async () => {
+    await connect()
+    await chat(1)
+    const { card } = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    expect(card).toMatchObject({ risk: 'T2', status: 'proposed' })
+    expect(card!.preview.message).toMatchObject({ text: 'Заказ отправлен.' })
+    expect(card!.preview.message!.to).toHaveLength(1)
+    expect(bot.sent).toEqual([])
+    const done = await confirm(card!)
+    expect(done.status).toBe(200)
+    expect(done.body.action).toMatchObject({ status: 'confirmed', result: { sent: 1, failed: 0 } })
+    expect(bot.sent).toEqual([{ chat: '7001', text: 'Заказ отправлен.' }])
+    expect((await confirm(card!)).status).toBe(409)
+    expect(bot.sent).toHaveLength(1)
+    const audit = (
+      await (await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)).listAudit()
+    ).filter((entry) => entry.action.startsWith('ask_aera_action'))
+    expect(audit.map((entry) => entry.action)).toEqual(
+      expect.arrayContaining(['ask_aera_action_proposed', 'ask_aera_action_confirmed']),
+    )
+    expect(
+      audit.find((entry) => entry.action === 'ask_aera_action_confirmed')?.details,
+    ).toMatchObject({ risk: 'T2', sent: '1' })
+  })
+
+  it('sends once when two confirmations race', async () => {
+    await connect()
+    await chat(1)
+    const { card } = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    const results = await Promise.all([confirm(card!), confirm(card!)])
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409])
+    expect(bot.sent).toHaveLength(1)
+  })
+
+  it('refuses a changed text: an edit is a new card and the old one cannot send', async () => {
+    await connect()
+    await chat(1)
+    const { card } = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    expect((await confirm(card!, ownerToken, 'c'.repeat(64))).status).toBe(409)
+    const revised = await req('POST', `/ask-aera/actions/${card!.id}/revise`, ownerToken, {
+      patch: { body: 'Заказ отправлен сегодня курьером.' },
+    })
+    expect(revised.status).toBe(201)
+    expect(revised.body.action.argsHash).not.toBe(card!.argsHash)
+    expect((await confirm(card!)).status).toBe(409)
+    expect(bot.sent).toEqual([])
+    expect((await confirm(revised.body.action)).status).toBe(200)
+    expect(bot.sent.map((item) => item.text)).toEqual(['Заказ отправлен сегодня курьером.'])
+  })
+
+  it('expires a client card after 10 minutes', async () => {
+    await connect()
+    await chat(1)
+    const { card } = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    clock = new Date(AT.getTime() + 11 * 60_000)
+    ownerToken = (await api.auth.issueSession(DEMO_OWNER, 'later')).accessToken
+    expect((await confirm(card!)).status).toBe(410)
+    expect(bot.sent).toEqual([])
+  })
+
+  it('refuses 21 recipients in one confirmation', async () => {
+    await connect()
+    for (let id = 1; id <= 21; id += 1) await chat(id)
+    const { card, text } = await ask('Ответь всем, кто ждёт ответа: скоро ответим подробно')
+    expect(card).toBeUndefined()
+    expect(text).toMatch(/не больше 20/)
+    expect(bot.sent).toEqual([])
+  })
+
+  it("leaves out recipients outside the asker's record scope", async () => {
+    await connect()
+    await chat(1)
+    const at = AT.toISOString()
+    await api.auth.store.ensureUser({
+      id: 'usr_rep',
+      email: 'rep@aera.invalid',
+      displayName: 'rep',
+      createdAt: at,
+      emailVerifiedAt: at,
+    })
+    await api.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'usr_rep',
+      role: 'member',
+    })
+    const own = { read: 'own', create: 'own', update: 'own', delete: 'none', export: 'none' }
+    const set = await req('POST', '/access/permission-sets', ownerToken, {
+      name: 'Свои клиенты',
+      grants: { contact: own, '*': { ...own, read: 'all' } },
+    })
+    await req('PUT', '/access/assignments/usr_rep', ownerToken, {
+      permissionSetId: set.body.permissionSet.permissionSetId,
+    })
+    const repToken = (await api.auth.issueSession('usr_rep', 'test')).accessToken
+    const { card, text } = await ask(
+      'Ответь клиенту из последнего чата, что заказ отправлен',
+      repToken,
+    )
+    expect(card).toBeUndefined()
+    expect(text).toMatch(/вне вашего доступа/)
+    expect(bot.sent).toEqual([])
+  })
+
+  it('says so when no channel is connected, for chats and for payment reminders', async () => {
+    const chats = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    expect(chats.card).toBeUndefined()
+    expect(chats.text).toMatch(/Не подключён ни один канал/)
+    const reminders = await ask('Напомни об оплате всем, кто просрочил неделю')
+    expect(reminders.card).toBeUndefined()
+    expect(reminders.text).toMatch(/Почта для напоминаний не подключена|нет доступа/)
+  })
+
+  it('saves a broadcast only as a draft and refuses to start one', async () => {
+    const start = await ask('Запусти рассылку всем клиентам')
+    expect(start.card).toBeUndefined()
+    expect(start.text).toMatch(/только подготовить черновик/)
+    const { card } = await ask('Подготовь рассылку неактивным клиентам')
+    expect(card).toMatchObject({ risk: 'T1', status: 'proposed' })
+    expect((await confirm(card!)).status).toBe(200)
+    const list = await req('GET', '/broadcasts', ownerToken)
+    const drafts = (list.body.broadcasts as Array<{ status: string }>) ?? []
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0]!.status).toBe('draft')
+    expect(bot.sent).toEqual([])
   })
 })

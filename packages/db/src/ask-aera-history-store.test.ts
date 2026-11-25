@@ -45,97 +45,102 @@ async function pglite() {
   return pg
 }
 
-describe('Ask history and pending actions on PostgreSQL (migration 0129)', () => {
-  it('stores answer blocks with the assistant turn', async () => {
-    const pg = await pglite()
-    try {
-      const history = new DrizzleAskAeraHistoryStore(pg.db)
-      const blocks = [{ type: 'text', md: 'Оплаты: 485 000 ₽' }]
-      await history.append([
-        {
-          id: 'm1',
-          workspaceId,
-          userId: 'u',
-          sessionId: 's',
-          role: 'user',
-          text: 'Сколько?',
-          kind: null,
-          createdAt: at,
-        },
-        {
-          id: 'm2',
-          workspaceId,
-          userId: 'u',
-          sessionId: 's',
-          role: 'assistant',
-          text: 'Оплаты',
-          kind: 'open',
-          blocks,
-          createdAt: '2026-11-25T10:00:01.000Z',
-        },
-      ])
-      const turns = await history.listRecent(workspaceId, 'u', 10)
-      expect(turns.map((turn) => turn.blocks)).toEqual([null, blocks])
-    } finally {
-      await pg.close()
-    }
-  })
-
-  for (const [name, make] of [
-    [
-      'postgres',
-      async () => {
-        const pg = await pglite()
-        return { store: new DrizzleAskPendingActionStore(pg.db), close: pg.close }
-      },
-    ],
-    ['memory', async () => ({ store: new MemoryAskPendingActionStore(), close: async () => {} })],
-  ] as const)
-    it(`claims a proposal once, only for its actor, session and hash before expiry (${name})`, async () => {
-      const { store, close } = await make()
+// Applying the whole migration chain takes seconds on a loaded machine.
+describe(
+  'Ask history and pending actions on PostgreSQL (migration 0129)',
+  { timeout: 60_000 },
+  () => {
+    it('stores answer blocks with the assistant turn', async () => {
+      const pg = await pglite()
       try {
-        await store.create(action('11111111-1111-4111-8111-111111111111'))
-        const base = {
-          workspaceId,
-          id: '11111111-1111-4111-8111-111111111111',
-          actorId: 'usr_owner',
-          sessionId: 'session_1',
-          argsHash: 'a'.repeat(64),
-          now: '2026-11-25T10:05:00.000Z',
-        }
-        expect(await store.claim({ ...base, actorId: 'usr_other' })).toBeNull()
-        expect(await store.claim({ ...base, sessionId: 'session_2' })).toBeNull()
-        expect(await store.claim({ ...base, argsHash: 'b'.repeat(64) })).toBeNull()
-        expect(await store.claim({ ...base, now: '2026-11-25T10:31:00.000Z' })).toBeNull()
-        const claims = await Promise.all([store.claim(base), store.claim(base)])
-        expect(claims.filter(Boolean)).toHaveLength(1)
-        expect(await store.claim(base)).toBeNull()
-        await store.finish(workspaceId, base.id, {
-          status: 'confirmed',
-          result: { href: '/work/tasks/t1' },
-        })
-        expect(await store.get(workspaceId, base.id)).toMatchObject({
-          status: 'confirmed',
-          result: { href: '/work/tasks/t1' },
-        })
-        expect(await store.get('ws_other', base.id)).toBeNull()
-
-        await store.create(action('22222222-2222-4222-8222-222222222222'))
-        const close2 = {
-          workspaceId,
-          id: '22222222-2222-4222-8222-222222222222',
-          actorId: 'usr_owner',
-          now: at,
-        }
-        expect(
-          await store.close({ ...close2, actorId: 'usr_other', status: 'rejected' }),
-        ).toBeNull()
-        expect(await store.close({ ...close2, status: 'rejected' })).toMatchObject({
-          status: 'rejected',
-        })
-        expect(await store.claim({ ...base, id: close2.id })).toBeNull()
+        const history = new DrizzleAskAeraHistoryStore(pg.db)
+        const blocks = [{ type: 'text', md: 'Оплаты: 485 000 ₽' }]
+        await history.append([
+          {
+            id: 'm1',
+            workspaceId,
+            userId: 'u',
+            sessionId: 's',
+            role: 'user',
+            text: 'Сколько?',
+            kind: null,
+            createdAt: at,
+          },
+          {
+            id: 'm2',
+            workspaceId,
+            userId: 'u',
+            sessionId: 's',
+            role: 'assistant',
+            text: 'Оплаты',
+            kind: 'open',
+            blocks,
+            createdAt: '2026-11-25T10:00:01.000Z',
+          },
+        ])
+        const turns = await history.listRecent(workspaceId, 'u', 10)
+        expect(turns.map((turn) => turn.blocks)).toEqual([null, blocks])
       } finally {
-        await close()
+        await pg.close()
       }
     })
-})
+
+    for (const [name, make] of [
+      [
+        'postgres',
+        async () => {
+          const pg = await pglite()
+          return { store: new DrizzleAskPendingActionStore(pg.db), close: pg.close }
+        },
+      ],
+      ['memory', async () => ({ store: new MemoryAskPendingActionStore(), close: async () => {} })],
+    ] as const)
+      it(`claims a proposal once, only for its actor, session and hash before expiry (${name})`, async () => {
+        const { store, close } = await make()
+        try {
+          await store.create(action('11111111-1111-4111-8111-111111111111'))
+          const base = {
+            workspaceId,
+            id: '11111111-1111-4111-8111-111111111111',
+            actorId: 'usr_owner',
+            sessionId: 'session_1',
+            argsHash: 'a'.repeat(64),
+            now: '2026-11-25T10:05:00.000Z',
+          }
+          expect(await store.claim({ ...base, actorId: 'usr_other' })).toBeNull()
+          expect(await store.claim({ ...base, sessionId: 'session_2' })).toBeNull()
+          expect(await store.claim({ ...base, argsHash: 'b'.repeat(64) })).toBeNull()
+          expect(await store.claim({ ...base, now: '2026-11-25T10:31:00.000Z' })).toBeNull()
+          const claims = await Promise.all([store.claim(base), store.claim(base)])
+          expect(claims.filter(Boolean)).toHaveLength(1)
+          expect(await store.claim(base)).toBeNull()
+          await store.finish(workspaceId, base.id, {
+            status: 'confirmed',
+            result: { href: '/work/tasks/t1' },
+          })
+          expect(await store.get(workspaceId, base.id)).toMatchObject({
+            status: 'confirmed',
+            result: { href: '/work/tasks/t1' },
+          })
+          expect(await store.get('ws_other', base.id)).toBeNull()
+
+          await store.create(action('22222222-2222-4222-8222-222222222222'))
+          const close2 = {
+            workspaceId,
+            id: '22222222-2222-4222-8222-222222222222',
+            actorId: 'usr_owner',
+            now: at,
+          }
+          expect(
+            await store.close({ ...close2, actorId: 'usr_other', status: 'rejected' }),
+          ).toBeNull()
+          expect(await store.close({ ...close2, status: 'rejected' })).toMatchObject({
+            status: 'rejected',
+          })
+          expect(await store.claim({ ...base, id: close2.id })).toBeNull()
+        } finally {
+          await close()
+        }
+      })
+  },
+)
