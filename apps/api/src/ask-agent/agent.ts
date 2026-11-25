@@ -1298,9 +1298,8 @@ export async function proposeAskSend(input: {
       args: { invoiceIds: ready.map((item) => String(item['invoiceId'])), subject, text },
       preview: {
         title: ru('Отправить напоминания об оплате', 'Send payment reminders'),
-        changes: [
-          { field: ru('Получателей', 'Recipients'), before: null, after: String(ready.length) },
-        ],
+        // The recipients and the exact text are in `message`; no separate count row.
+        changes: [],
         target: null,
         consequence: ru(
           'Письма уйдут клиентам сразу после «Да». Отменить отправку будет нельзя.',
@@ -1388,9 +1387,8 @@ export async function proposeAskSend(input: {
     },
     preview: {
       title: ru('Отправить сообщение клиентам', 'Send a message to clients'),
-      changes: [
-        { field: ru('Получателей', 'Recipients'), before: null, after: String(inScope.length) },
-      ],
+      // The recipients and the exact text are in `message`; no separate count row.
+      changes: [],
       target: null,
       consequence: ru(
         'Сообщение уйдёт клиентам сразу после «Да». Отозвать его будет нельзя.',
