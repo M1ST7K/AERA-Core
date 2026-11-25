@@ -25,5 +25,6 @@ CREATE TABLE IF NOT EXISTS "fiscal_evidence_receipts" (
   CONSTRAINT "fiscal_evidence_items_coverage" CHECK ("items_coverage" IN ('provided','not_available')),
   CONSTRAINT "fiscal_evidence_operation" CHECK ("operation" IN ('sale','sale_refund','expense','expense_refund'))
 );
+--> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "fiscal_evidence_workspace_time_idx"
   ON "fiscal_evidence_receipts" ("workspace_id", "ofd_received_at_utc");
