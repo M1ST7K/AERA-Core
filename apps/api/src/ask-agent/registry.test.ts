@@ -353,6 +353,15 @@ describe('Ask pending actions', () => {
     // Replay of the same confirmation: refused, nothing created twice.
     expect((await confirm(action!)).status).toBe(409)
     expect((await tasks()).filter((task) => task.title.includes('позвонить'))).toHaveLength(1)
+    // History shows the card's live state, not the state it was saved in.
+    const history = await req('GET', '/ask-aera/history', ownerToken)
+    const saved = history.body.messages.flatMap(
+      (message: { blocks?: Array<{ type: string; pendingAction?: { status: string } }> }) =>
+        message.blocks ?? [],
+    )
+    expect(
+      saved.find((block: { type: string }) => block.type === 'action')?.pendingAction?.status,
+    ).toBe('confirmed')
     const audit = (await (await app.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)).listAudit()).map(
       (entry) => entry.action,
     )

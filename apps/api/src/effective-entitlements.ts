@@ -933,14 +933,39 @@ export function registerEffectiveEntitlementRoutes(
     const messages = deps.askHistory
       ? await deps.askHistory.listRecent(workspace.id, userId, ASK_HISTORY_LIMIT)
       : []
+    // An action card shows its live state (confirmed, expired…), never the state it was saved in.
+    const live = async (blocks: readonly AskBlockDto[]): Promise<AskBlockDto[]> => {
+      const out: AskBlockDto[] = []
+      for (const block of blocks) {
+        if (block.type !== 'action') {
+          out.push(block)
+          continue
+        }
+        const record = deps.askActions
+          ? await deps.askActions.get(workspace.id, block.pendingAction.id)
+          : null
+        if (!record || record.actorId !== userId) continue
+        const expired = record.status === 'proposed' && record.expiresAt <= now().toISOString()
+        out.push({
+          type: 'action',
+          pendingAction: pendingActionDto(expired ? { ...record, status: 'expired' } : record),
+        })
+      }
+      return out
+    }
+    const withBlocks = await Promise.all(
+      messages.map(async (message) =>
+        message.blocks?.length ? live(message.blocks as AskBlockDto[]) : [],
+      ),
+    )
     return c.json<AskAeraHistoryDto>({
       workspaceId: workspace.id,
-      messages: messages.map((message) => ({
+      messages: messages.map((message, index) => ({
         id: message.id,
         role: message.role,
         text: message.text,
         kind: message.kind,
-        ...(message.blocks?.length ? { blocks: message.blocks as AskBlockDto[] } : {}),
+        ...(withBlocks[index]?.length ? { blocks: withBlocks[index] } : {}),
         createdAt: message.createdAt,
         currentSession: message.sessionId === sessionId,
       })),
