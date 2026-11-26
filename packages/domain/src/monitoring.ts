@@ -212,6 +212,45 @@ export interface AskPendingActionStore {
   ): Promise<void>
 }
 
+/**
+ * Request counts per caller per fixed window, shared by every API instance. `hit` counts one
+ * request atomically and returns the count in that window after it.
+ */
+export interface RateWindowStore {
+  hit(input: { key: string; windowStart: string; now: string }): Promise<number>
+}
+
+export type IdempotencyClaim =
+  | { state: 'claimed' }
+  | { state: 'pending'; fingerprint: string }
+  | { state: 'done'; fingerprint: string; result: Record<string, unknown> }
+
+/**
+ * One request per (workspace, key), shared by every API instance. `claim` inserts a pending row
+ * or reports the existing one; an expired row (finished or abandoned) is claimed afresh.
+ */
+export interface IdempotencyStore {
+  claim(input: {
+    workspaceId: string
+    key: string
+    fingerprint: string
+    now: string
+    /** How long a pending claim holds before another request may take it over. */
+    pendingUntil: string
+  }): Promise<IdempotencyClaim>
+  /** The stored outcome; replays read it until `expiresAt`. */
+  complete(input: {
+    workspaceId: string
+    key: string
+    result: Record<string, unknown>
+    expiresAt: string
+  }): Promise<void>
+  /** A failed request gives the key back so a retry can run. */
+  release(workspaceId: string, key: string): Promise<void>
+  /** Deletes rows past their expiry; returns how many. */
+  purgeExpired(now: string): Promise<number>
+}
+
 export interface AskAeraHistoryStore {
   append(records: readonly AskAeraMessageRecord[]): Promise<void>
   /** Newest `limit` messages of this user in this workspace, oldest first. */

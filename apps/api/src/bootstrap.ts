@@ -27,6 +27,8 @@ import {
   DrizzleInsightStateStore,
   DrizzleAskAeraHistoryStore,
   DrizzleAskPendingActionStore,
+  DrizzleIdempotencyStore,
+  DrizzleRateWindowStore,
   DrizzleAskFieldReadStore,
   DrizzleExternalWriteApprovalStore,
   DrizzleMoyskladReadStore,
@@ -1016,6 +1018,7 @@ export async function bootstrapProductionApi(
   const prodInboxStore = new DrizzleInboxStore(pg.db)
   const prodInbox = registerInboxRoutes(app, {
     live: liveHub,
+    idempotency: new DrizzleIdempotencyStore(pg.db),
     auth,
     store,
     inbox: prodInboxStore,
@@ -1274,6 +1277,7 @@ export async function bootstrapProductionApi(
     forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db),
     askHistory: new DrizzleAskAeraHistoryStore(pg.db),
     askActions: new DrizzleAskPendingActionStore(pg.db),
+    askRateWindows: new DrizzleRateWindowStore(pg.db),
     // The «AERA заметила» digest goes out through the linked Telegram bot only (MAX has no
     // extra-alert source yet).
     noticedDigestChannels: async (userId, workspaceId) => {

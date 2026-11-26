@@ -1,11 +1,17 @@
-import type { AskPendingActionRecord } from '@aera/domain'
-import { describe, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import type { AskPendingActionRecord, IdempotencyStore, RateWindowStore } from '@aera/domain'
+import { sql } from 'drizzle-orm'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   DrizzleAskAeraHistoryStore,
   DrizzleAskPendingActionStore,
+  DrizzleIdempotencyStore,
+  DrizzleRateWindowStore,
   MemoryAskPendingActionStore,
+  MemoryIdempotencyStore,
+  MemoryRateWindowStore,
 } from './ask-aera-history-store'
-import { createPgliteDb } from './index'
+import { createPgliteDb, createPostgresDb, migrateDatabaseUrl } from './index'
 import * as s from './schema'
 
 /**
@@ -144,3 +150,98 @@ describe(
       })
   },
 )
+
+// ── Migration 0130: request guards shared by every API instance ──────────────────────────────
+
+async function rateContract(store: RateWindowStore, key: string) {
+  const windowStart = '2026-11-26T10:00:00.000Z'
+  const now = '2026-11-26T10:00:15.000Z'
+  // Twenty-five concurrent questions: every one is counted once.
+  const counts = await Promise.all(
+    Array.from({ length: 25 }, () => store.hit({ key, windowStart, now })),
+  )
+  expect([...counts].sort((a, b) => a - b)).toEqual(Array.from({ length: 25 }, (_, i) => i + 1))
+  expect(counts.filter((count) => count > 20)).toHaveLength(5)
+  // The next minute starts again; another caller has its own count.
+  expect(
+    await store.hit({
+      key,
+      windowStart: '2026-11-26T10:01:00.000Z',
+      now: '2026-11-26T10:01:01.000Z',
+    }),
+  ).toBe(1)
+  expect(await store.hit({ key: `${key}:other`, windowStart, now })).toBe(1)
+}
+
+async function idempotencyContract(store: IdempotencyStore, ws: string) {
+  const now = '2026-11-26T10:00:00.000Z'
+  const claim = (key: string, fingerprint = 'f1', at = now) =>
+    store.claim({
+      workspaceId: ws,
+      key,
+      fingerprint,
+      now: at,
+      pendingUntil: new Date(Date.parse(at) + 120_000).toISOString(),
+    })
+  // Two racing requests: exactly one claims, the other sees it pending.
+  const racing = await Promise.all([claim('k1'), claim('k1')])
+  expect(racing.map((item) => item.state).sort()).toEqual(['claimed', 'pending'])
+  await store.complete({
+    workspaceId: ws,
+    key: 'k1',
+    result: { message: { id: 'm1' } },
+    expiresAt: '2026-11-27T10:00:00.000Z',
+  })
+  expect(await claim('k1')).toEqual({
+    state: 'done',
+    fingerprint: 'f1',
+    result: { message: { id: 'm1' } },
+  })
+  // A failed send gives the key back; a finished one is not released.
+  expect((await claim('k2')).state).toBe('claimed')
+  await store.release(ws, 'k2')
+  expect((await claim('k2')).state).toBe('claimed')
+  await store.release(ws, 'k1')
+  expect((await claim('k1')).state).toBe('done')
+  // An abandoned claim lapses; after the TTL a key is free and the row is cleaned up.
+  expect((await claim('k2', 'f1', '2026-11-26T10:03:00.000Z')).state).toBe('claimed')
+  expect((await claim('k1', 'f1', '2026-11-27T10:00:01.000Z')).state).toBe('claimed')
+  expect(await store.purgeExpired('2026-11-28T00:00:00.000Z')).toBe(2)
+  expect((await claim('k1', 'f2', '2026-11-28T00:00:01.000Z')).state).toBe('claimed')
+}
+
+describe('request guards (migration 0130)', { timeout: 60_000 }, () => {
+  it('counts and claims the same way in memory and on PGlite', async () => {
+    await rateContract(new MemoryRateWindowStore(), 'ask:usr_1')
+    await idempotencyContract(new MemoryIdempotencyStore(), workspaceId)
+    const pg = await pglite()
+    try {
+      await rateContract(new DrizzleRateWindowStore(pg.db), 'ask:usr_1')
+      await idempotencyContract(new DrizzleIdempotencyStore(pg.db), workspaceId)
+    } finally {
+      await pg.close()
+    }
+  })
+})
+
+const DATABASE_URL = process.env['AERA_TEST_DATABASE_URL']
+
+describe.skipIf(!DATABASE_URL)('request guards on real PostgreSQL (migration 0130)', () => {
+  let pg: ReturnType<typeof createPostgresDb>
+  beforeAll(async () => {
+    await migrateDatabaseUrl(DATABASE_URL!)
+    pg = createPostgresDb(DATABASE_URL!)
+  })
+  afterAll(async () => {
+    await pg?.close()
+  })
+
+  it('counts concurrent hits once each and lets one of two racing requests claim a key', async () => {
+    const ws = `ws_m130_${randomUUID().slice(0, 8)}`
+    await pg.db.execute(
+      sql`insert into workspaces (id, name, base_currency, timezone, locale) values (${ws}, 'm', 'RUB', 'UTC', 'ru-RU')`,
+    )
+    await rateContract(new DrizzleRateWindowStore(pg.db), `ask:${ws}`)
+    await idempotencyContract(new DrizzleIdempotencyStore(pg.db), ws)
+  })
+})

@@ -8,6 +8,8 @@ import type {
   InboxMessage,
   InboxStore,
 } from '@aera/db'
+import { MemoryIdempotencyStore } from '@aera/db'
+import type { IdempotencyStore } from '@aera/domain'
 import {
   crmDisplayName,
   isCrmPhone,
@@ -54,6 +56,8 @@ import {
 export type InboxDeps = {
   /** Live updates for open cabinets; optional. */
   live?: LiveHub
+  /** Idempotency-Key outcomes shared by every API instance; memory when absent (tests). */
+  idempotency?: IdempotencyStore
   auth: AuthService
   store: TeamTenantStore
   inbox: InboxStore
@@ -80,7 +84,13 @@ export type InboxDeps = {
 
 const MAX_CHANNELS = 10
 /** Stored first results of native sends by idempotency key (sender, conversation, key). */
-const SEND_IDEMPOTENCY = 'inbox_send_idempotency'
+/** A send holds its key this long; a crashed instance's claim then lapses. */
+const SEND_PENDING_MS = 2 * 60_000
+/** A duplicate waits this long for the first send, polling the shared claim. */
+const SEND_WAIT_MS = 15_000
+const SEND_POLL_MS = 100
+/** Replays of a finished send are answered for a day. */
+const SEND_KEEP_MS = 24 * 60 * 60_000
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,200}$/
 const TEXT_MAX = 4000
 const PREVIEW_MAX = 140
@@ -168,8 +178,7 @@ export function registerInboxRoutes(
   const system: CrmActor = { userId: null, origin: 'integration' }
   const labelSendLimiter = new RateLimiter(now, 12, 60_000)
 
-  /** Native sends in flight by idempotency document, so a concurrent duplicate waits for it. */
-  const sendsInFlight = new Map<string, Promise<Record<string, unknown>>>()
+  const idempotency = deps.idempotency ?? new MemoryIdempotencyStore()
 
   const access = async (c: Context<Env>, permission: WorkspacePermission) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -1262,7 +1271,7 @@ export function registerInboxRoutes(
   })
 
   app.post(`${base}/conversations/:conversationId/messages`, async (c) => {
-    const { workspaceId, userId, repo } = await access(c, 'crm.write')
+    const { workspaceId, userId } = await access(c, 'crm.write')
     if (c.req.param('conversationId').startsWith('wlchat_') && deps.wazzupLabel) {
       const snapshot = await deps.wazzupLabel.read(workspaceId)
       const id = c.req.param('conversationId')
@@ -1321,36 +1330,49 @@ export function registerInboxRoutes(
       .update(`${userId}\u0000${conversation.id}\u0000${key}`)
       .digest('hex')
     const textHash = createHash('sha256').update(text).digest('hex')
-    const replay = (stored: Record<string, unknown>) => {
-      if (stored['textHash'] !== textHash)
+    const replay = (fingerprint: string, result: Record<string, unknown>) => {
+      if (fingerprint !== textHash)
         throw new HttpError(422, 'IDEMPOTENCY_KEY_REUSED', 'errors.validation')
-      return c.json({ message: stored['message'], replayed: true }, 201)
+      return c.json({ message: result['message'], replayed: true }, 201)
     }
-    const stored = await repo.getWorkspaceDocument(SEND_IDEMPOTENCY, docId)
-    if (stored) return replay(stored.doc)
-    const running = sendsInFlight.get(`${workspaceId}:${docId}`)
-    if (running) return replay(await running)
-    const send = (async () => {
-      const message = await sendOut(channel, conversation, text, { userId, name: null })
-      const at = now().toISOString()
-      const doc = { textHash, message: messageDto(message) }
-      await repo.putWorkspaceDocument({
+    // One claim row per (workspace, key) in the shared store: a duplicate on any instance
+    // waits for the first send's outcome instead of sending again.
+    const claimFor = () => {
+      const at = now()
+      return idempotency.claim({
         workspaceId,
-        collection: SEND_IDEMPOTENCY,
-        id: docId,
-        doc,
-        createdAt: at,
-        updatedAt: at,
+        key: `inbox_send:${docId}`,
+        fingerprint: textHash,
+        now: at.toISOString(),
+        pendingUntil: new Date(at.getTime() + SEND_PENDING_MS).toISOString(),
       })
-      return doc as Record<string, unknown>
-    })()
-    sendsInFlight.set(`${workspaceId}:${docId}`, send)
-    try {
-      const doc = await send
-      return c.json({ message: doc['message'] }, 201)
-    } finally {
-      sendsInFlight.delete(`${workspaceId}:${docId}`)
     }
+    let claim = await claimFor()
+    for (let waited = 0; claim.state === 'pending' && waited < SEND_WAIT_MS;) {
+      if (claim.fingerprint && claim.fingerprint !== textHash)
+        throw new HttpError(422, 'IDEMPOTENCY_KEY_REUSED', 'errors.validation')
+      await new Promise((resolve) => setTimeout(resolve, SEND_POLL_MS))
+      waited += SEND_POLL_MS
+      claim = await claimFor()
+    }
+    if (claim.state === 'done') return replay(claim.fingerprint, claim.result)
+    if (claim.state === 'pending')
+      throw new HttpError(409, 'IDEMPOTENCY_IN_PROGRESS', 'errors.conflict')
+    let message: InboxMessage
+    try {
+      message = await sendOut(channel, conversation, text, { userId, name: null })
+    } catch (error) {
+      await idempotency.release(workspaceId, `inbox_send:${docId}`)
+      throw error
+    }
+    const result = { message: messageDto(message) }
+    await idempotency.complete({
+      workspaceId,
+      key: `inbox_send:${docId}`,
+      result,
+      expiresAt: new Date(now().getTime() + SEND_KEEP_MS).toISOString(),
+    })
+    return c.json(result, 201)
   })
 
   // The chat bot: greeting, out-of-hours reply and keyword answers for every connected chat.

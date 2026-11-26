@@ -243,3 +243,38 @@ export const ONBOARDING_TENANT_TABLES = [
   forecastSnapshots,
   askAeraMessages,
 ] as const
+
+/** Requests per caller per fixed window (Ask questions), shared by every API instance. */
+export const requestRateWindows = pgTable(
+  'request_rate_windows',
+  {
+    key: text('key').notNull(),
+    windowStart: tstz('window_start').notNull(),
+    count: integer('count').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.key, table.windowStart] }),
+    index('request_rate_windows_start_idx').on(table.windowStart),
+  ],
+)
+
+/** Idempotency keys of client-visible requests (chat sends): one outcome per key, with a TTL. */
+export const requestIdempotency = pgTable(
+  'request_idempotency',
+  {
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    status: text('status').notNull(),
+    result: jsonb('result'),
+    createdAt: tstz('created_at').notNull(),
+    expiresAt: tstz('expires_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.key] }),
+    index('request_idempotency_expires_idx').on(table.expiresAt),
+    check('request_idempotency_status_check', sql`${table.status} in ('pending', 'done')`),
+  ],
+)

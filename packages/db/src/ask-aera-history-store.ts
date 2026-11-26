@@ -4,9 +4,17 @@ import type {
   AskAeraMessageRole,
   AskPendingActionRecord,
   AskPendingActionStore,
+  IdempotencyClaim,
+  IdempotencyStore,
+  RateWindowStore,
 } from '@aera/domain'
-import { and, desc, eq, gt } from 'drizzle-orm'
-import { askAeraMessages, askPendingActions } from './onboarding-schema'
+import { and, desc, eq, gt, lt, lte, sql } from 'drizzle-orm'
+import {
+  askAeraMessages,
+  askPendingActions,
+  requestIdempotency,
+  requestRateWindows,
+} from './onboarding-schema'
 import type { AeraDatabase } from './store'
 
 type Row = typeof askAeraMessages.$inferSelect
@@ -241,5 +249,198 @@ export class MemoryAskPendingActionStore implements AskPendingActionStore {
     row.status = outcome.status
     row.result = outcome.result ?? null
     row.failure = outcome.failure ?? null
+  }
+}
+
+// ── Request guards shared by every API instance ─────────────────────────────────────────────
+
+/** Windows older than this are deleted now and then; a window lasts a minute. */
+const RATE_WINDOW_KEEP_MS = 60 * 60_000
+const PURGE_EVERY = 200
+
+export class DrizzleRateWindowStore implements RateWindowStore {
+  private hits = 0
+  constructor(private readonly db: AeraDatabase) {}
+
+  async hit(input: { key: string; windowStart: string; now: string }): Promise<number> {
+    // One upsert: concurrent requests on any instance each add exactly one.
+    const [row] = await this.db
+      .insert(requestRateWindows)
+      .values({ key: input.key, windowStart: input.windowStart, count: 1 })
+      .onConflictDoUpdate({
+        target: [requestRateWindows.key, requestRateWindows.windowStart],
+        set: { count: sql`${requestRateWindows.count} + 1` },
+      })
+      .returning({ count: requestRateWindows.count })
+    this.hits += 1
+    if (this.hits % PURGE_EVERY === 0)
+      await this.db
+        .delete(requestRateWindows)
+        .where(
+          lt(
+            requestRateWindows.windowStart,
+            new Date(Date.parse(input.now) - RATE_WINDOW_KEEP_MS).toISOString(),
+          ),
+        )
+    return row?.count ?? Number.MAX_SAFE_INTEGER
+  }
+}
+
+export class MemoryRateWindowStore implements RateWindowStore {
+  private readonly windows = new Map<string, number>()
+  async hit(input: { key: string; windowStart: string; now: string }): Promise<number> {
+    const id = `${input.key}\u0000${input.windowStart}`
+    const count = (this.windows.get(id) ?? 0) + 1
+    this.windows.set(id, count)
+    for (const key of this.windows.keys())
+      if (
+        key.split('\u0000')[1]! <
+        new Date(Date.parse(input.now) - RATE_WINDOW_KEEP_MS).toISOString()
+      )
+        this.windows.delete(key)
+    return count
+  }
+}
+
+type IdempotencyRow = typeof requestIdempotency.$inferSelect
+
+function claimOf(row: IdempotencyRow): IdempotencyClaim {
+  return row.status === 'done'
+    ? {
+        state: 'done',
+        fingerprint: row.fingerprint,
+        result: (row.result ?? {}) as Record<string, unknown>,
+      }
+    : { state: 'pending', fingerprint: row.fingerprint }
+}
+
+export class DrizzleIdempotencyStore implements IdempotencyStore {
+  private claims = 0
+  constructor(private readonly db: AeraDatabase) {}
+
+  async claim(
+    input: Parameters<IdempotencyStore['claim']>[0],
+    retry = true,
+  ): Promise<IdempotencyClaim> {
+    this.claims += 1
+    if (this.claims % PURGE_EVERY === 0) await this.purgeExpired(input.now)
+    // Insert, or take over a row whose time is up; a live row is left as it is.
+    const [claimed] = await this.db
+      .insert(requestIdempotency)
+      .values({
+        workspaceId: input.workspaceId,
+        key: input.key,
+        fingerprint: input.fingerprint,
+        status: 'pending',
+        result: null,
+        createdAt: input.now,
+        expiresAt: input.pendingUntil,
+      })
+      .onConflictDoUpdate({
+        target: [requestIdempotency.workspaceId, requestIdempotency.key],
+        set: {
+          fingerprint: input.fingerprint,
+          status: 'pending',
+          result: null,
+          createdAt: input.now,
+          expiresAt: input.pendingUntil,
+        },
+        setWhere: lte(requestIdempotency.expiresAt, input.now),
+      })
+      .returning()
+    // A row comes back only when this request inserted it or took over an expired one.
+    if (claimed) return { state: 'claimed' }
+    const [row] = await this.db
+      .select()
+      .from(requestIdempotency)
+      .where(
+        and(
+          eq(requestIdempotency.workspaceId, input.workspaceId),
+          eq(requestIdempotency.key, input.key),
+        ),
+      )
+      .limit(1)
+    // Released between the two statements: try once more rather than guess.
+    if (!row) return retry ? this.claim(input, false) : { state: 'pending', fingerprint: '' }
+    return claimOf(row)
+  }
+
+  async complete(input: Parameters<IdempotencyStore['complete']>[0]): Promise<void> {
+    await this.db
+      .update(requestIdempotency)
+      .set({ status: 'done', result: input.result, expiresAt: input.expiresAt })
+      .where(
+        and(
+          eq(requestIdempotency.workspaceId, input.workspaceId),
+          eq(requestIdempotency.key, input.key),
+        ),
+      )
+  }
+
+  async release(workspaceId: string, key: string): Promise<void> {
+    await this.db
+      .delete(requestIdempotency)
+      .where(
+        and(
+          eq(requestIdempotency.workspaceId, workspaceId),
+          eq(requestIdempotency.key, key),
+          eq(requestIdempotency.status, 'pending'),
+        ),
+      )
+  }
+
+  async purgeExpired(now: string): Promise<number> {
+    const rows = await this.db
+      .delete(requestIdempotency)
+      .where(lte(requestIdempotency.expiresAt, now))
+      .returning({ key: requestIdempotency.key })
+    return rows.length
+  }
+}
+
+export class MemoryIdempotencyStore implements IdempotencyStore {
+  private readonly rows = new Map<string, IdempotencyRow>()
+  private id = (workspaceId: string, key: string) => `${workspaceId}\u0000${key}`
+
+  async claim(input: Parameters<IdempotencyStore['claim']>[0]): Promise<IdempotencyClaim> {
+    const id = this.id(input.workspaceId, input.key)
+    const row = this.rows.get(id)
+    if (row && Date.parse(row.expiresAt) > Date.parse(input.now)) return claimOf(row)
+    this.rows.set(id, {
+      workspaceId: input.workspaceId,
+      key: input.key,
+      fingerprint: input.fingerprint,
+      status: 'pending',
+      result: null,
+      createdAt: input.now,
+      expiresAt: input.pendingUntil,
+    })
+    return { state: 'claimed' }
+  }
+
+  async complete(input: Parameters<IdempotencyStore['complete']>[0]): Promise<void> {
+    const row = this.rows.get(this.id(input.workspaceId, input.key))
+    if (row)
+      this.rows.set(this.id(input.workspaceId, input.key), {
+        ...row,
+        status: 'done',
+        result: input.result,
+        expiresAt: input.expiresAt,
+      })
+  }
+
+  async release(workspaceId: string, key: string): Promise<void> {
+    const row = this.rows.get(this.id(workspaceId, key))
+    if (row?.status === 'pending') this.rows.delete(this.id(workspaceId, key))
+  }
+
+  async purgeExpired(now: string): Promise<number> {
+    let removed = 0
+    for (const [id, row] of this.rows)
+      if (Date.parse(row.expiresAt) <= Date.parse(now)) {
+        this.rows.delete(id)
+        removed += 1
+      }
+    return removed
   }
 }
