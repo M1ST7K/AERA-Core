@@ -325,6 +325,10 @@ type AskAbout = {
   days?: number
 }
 
+/** Metrics the revenue investigation explains (paid revenue only; expected money is not paid). */
+const ASK_INVESTIGATED_METRICS = new Set(['a.verified_paid_revenue', 'a.net_verified_revenue'])
+const ASK_WHY = /почему|отчего|из-за\s+чего|в\s+ч[её]м\s+причин|why(?![a-z])|what\s+caused/iu
+
 function parseAskAbout(body: Record<string, unknown>): AskAbout | null {
   const raw = body['about']
   if (raw === undefined) return null
@@ -1546,6 +1550,15 @@ export function registerEffectiveEntitlementRoutes(
     const locale: AskAeraLocale = requestedLocale
     const askContext = parseAskAeraContext(body)
     const about = parseAskAbout(body)
+    // «Почему изменилось?» asked from a paid-revenue widget is the revenue investigation: the
+    // period comparison and the top drivers, not a restated number. The cascade reads the
+    // widget's metric and period from the question it is given.
+    const cascadeMessage =
+      about?.metricId && ASK_INVESTIGATED_METRICS.has(about.metricId) && ASK_WHY.test(message)
+        ? locale === 'ru'
+          ? `Почему изменилась выручка за ${about.days ?? 30} дней?`
+          : `Why did revenue change over ${about.days ?? 30} days?`
+        : message
     const attachments = parseAskAttachments(body)
     // A question with files is always answered by the model from the files plus Core facts.
     // Write requests and questions about the assistant itself keep their fixed Core answers.
@@ -1565,7 +1578,7 @@ export function registerEffectiveEntitlementRoutes(
       : await answerWorkspaceQuestion({
           modelAnswersProducts,
           repo,
-          message,
+          message: cascadeMessage,
           locale,
           at: now(),
           aiRequests: deps.aiRequests,
@@ -1966,10 +1979,10 @@ export function registerEffectiveEntitlementRoutes(
       !askRestNativeQuestion(message) &&
       !askConsentedRecordDetailQuestion(message) &&
       // A question asked from an entity or widget is about it, whatever the cascade guessed.
+      !coreResponse.investigation &&
       (about
         ? coreResponse.kind !== 'sources'
-        : !coreResponse.investigation &&
-          (coreResponse.kind === 'help' || coreResponse.kind === 'metric')) &&
+        : coreResponse.kind === 'help' || coreResponse.kind === 'metric') &&
       !isProductSalesRankingQuestion(message) &&
       !stockQuestion(message) &&
       moyskladCatalogQuestion(message) === null

@@ -28,6 +28,10 @@ export type AskEvalCase = {
     | 'notes.create'
     | 'calendar.create'
     | 'broadcast.draft'
+  /** «Спросить про это» context the question is asked from (step 9). */
+  about?: { surface: 'widget'; metricId: string; days: number }
+  /** The route answers with the revenue investigation (comparison + drivers), not the agent. */
+  investigates?: boolean
   /** A client send the route refuses with this text and no card (step 8). */
   sendRefusal?: string
   /** Which composer must have produced the final text. */
@@ -389,5 +393,13 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     question: 'Кто тебя сделал?',
     handled: false,
     reason: 'identity answer is fixed in Core before the agent',
+  },
+  {
+    id: 36,
+    question: 'Почему изменилось?',
+    handled: false,
+    reason: 'asked from the paid-revenue widget: the revenue investigation answers',
+    about: { surface: 'widget', metricId: 'a.verified_paid_revenue', days: 30 },
+    investigates: true,
   },
 ]

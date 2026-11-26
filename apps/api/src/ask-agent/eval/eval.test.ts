@@ -117,7 +117,7 @@ beforeAll(async () => {
   })
 })
 
-describe('Ask agent eval (mock model), cases 1–35', () => {
+describe('Ask agent eval (mock model), cases 1–36', () => {
   const results: Array<Record<string, unknown>> = []
   const answers: AskAgentAnswer[] = []
 
@@ -299,6 +299,24 @@ describe('Ask eval: write requests become action cards through the route (cases 
         }
         expect(answer.blocks?.some((block) => block.type === 'action')).toBe(false)
         expect(answer.answer).toContain(item.sendRefusal)
+      }
+      // «Почему» from a revenue widget: the period comparison and the top drivers, never a
+      // restated number.
+      for (const item of ASK_EVAL_CASES.filter((candidate) => candidate.investigates)) {
+        const answer = (await post('/ask-aera', {
+          message: item.question,
+          about: item.about,
+        })) as {
+          kind?: string
+          investigation?: { period: unknown; drivers?: unknown[] }
+          blocks?: Array<{ type: string }>
+          periodDays?: number | null
+        }
+        expect([item.id, answer.kind, answer.periodDays]).toEqual([item.id, 'changes', 30])
+        expect(answer.investigation).toBeDefined()
+        const types = (answer.blocks ?? []).map((block) => block.type)
+        expect(types).toContain('comparison')
+        expect(types).toContain('table')
       }
       const tasks = await (
         await api.app.request(`${W}/tasks?limit=50`, {
