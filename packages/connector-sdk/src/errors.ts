@@ -1,4 +1,4 @@
-import { isRetryableCode, type ErrorCode } from '@aera/domain'
+import { isRetryableCode, type CanonicalType, type ErrorCode } from '@aera/domain'
 
 export class ConnectorError extends Error {
   readonly code: ErrorCode
@@ -12,6 +12,22 @@ export class ConnectorError extends Error {
     this.code = code
     this.retryable = isRetryableCode(code)
     this.retryAfterSeconds = options.retryAfterSeconds
+  }
+}
+
+/**
+ * A record the connector cannot turn into canonical data because a required field is missing
+ * (e.g. a payment without a currency). Ingestion keeps the raw record as failed and opens a
+ * data-quality issue naming the field, instead of the record vanishing.
+ */
+export class MissingFieldError extends ConnectorError {
+  constructor(
+    readonly canonicalType: CanonicalType,
+    readonly field: string,
+    message: string,
+  ) {
+    super('NORMALIZATION_FAILED', message)
+    this.name = 'MissingFieldError'
   }
 }
 
