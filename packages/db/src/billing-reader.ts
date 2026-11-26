@@ -1,5 +1,9 @@
 import {
   aiAllowanceBucket,
+  aiCreditRules,
+  REPRICED_CATALOG,
+  type AiCreditRules,
+  type CatalogVersion,
   aiRequestLimit,
   aiRequestUsage as toAiRequestUsage,
   aiUsagePeriod,
@@ -44,6 +48,7 @@ const baseItems = alias(subscriptionItems, 'subscription_base_items')
 const slotItems = alias(subscriptionItems, 'subscription_slot_items')
 const aiPackItems = alias(subscriptionItems, 'subscription_ai_pack_items')
 const basePlanPrices = alias(planPrices, 'subscription_base_plan_prices')
+const heldPackPrices = alias(aiRequestPackPrices, 'subscription_held_pack_prices')
 
 export type SubscriptionOverviewState = {
   plan: { code: PlanCode; name: string } | null
@@ -63,6 +68,8 @@ export type SubscriptionOverviewState = {
   } | null
   integrationSlotQuantity: number
   aiRequestPackQuantity: number
+  /** Credits in each held pack, or null without packs. */
+  aiRequestPackUnit: number | null
 }
 
 /** Read-only billing projection. Provider/payment identifiers never leave this adapter. */
@@ -121,6 +128,7 @@ export class DrizzleBillingReader implements BillingReader {
         baseCatalogVersion: basePlanPrices.catalogVersion,
         slotQuantity: slotItems.quantity,
         aiPackQuantity: aiPackItems.quantity,
+        aiPackUnit: heldPackPrices.unitRequests,
       })
       .from(subscriptions)
       .leftJoin(plans, eq(plans.id, subscriptions.planId))
@@ -149,6 +157,7 @@ export class DrizzleBillingReader implements BillingReader {
           eq(aiPackItems.type, 'AI_REQUEST_PACK'),
         ),
       )
+      .leftJoin(heldPackPrices, eq(heldPackPrices.id, aiPackItems.aiRequestPackPriceId))
       .where(eq(subscriptions.workspaceId, workspaceId))
       .limit(1)
 
@@ -196,6 +205,7 @@ export class DrizzleBillingReader implements BillingReader {
       basePrice,
       integrationSlotQuantity: row.slotQuantity ?? 0,
       aiRequestPackQuantity: row.aiPackQuantity ?? 0,
+      aiRequestPackUnit: row.aiPackQuantity ? (row.aiPackUnit ?? null) : null,
     }
   }
 }
@@ -205,11 +215,33 @@ const meterBaseItems = alias(subscriptionItems, 'meter_base_items')
 const meterPlanPrices = alias(planPrices, 'meter_plan_prices')
 
 type MeteringTerms = {
+  /** Price list of the paid plan; null without a paid period. */
+  catalog: CatalogVersion | null
   limit: number
   periodStart: string
   periodEnd: string
   paid: boolean
   planAllowance: number
+}
+
+/** True while a plan price of a list newer than 2026-10 (2026-11 or 2026-12) is on sale. */
+async function newListOnSale(db: AeraDatabase, at: Date): Promise<boolean> {
+  const iso = at.toISOString()
+  const [row] = await db
+    .select({ id: planPrices.id })
+    .from(planPrices)
+    .where(
+      and(
+        or(
+          eq(planPrices.catalogVersion, AERA2_CATALOG),
+          eq(planPrices.catalogVersion, REPRICED_CATALOG),
+        ),
+        lte(planPrices.activeFrom, iso),
+        or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, iso)),
+      ),
+    )
+    .limit(1)
+  return row !== undefined
 }
 
 /** True while an AERA 2.0 plan price is on sale. */
@@ -360,6 +392,16 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
     })
   }
 
+  /**
+   * Credit charging rules for the workspace now: a paid period follows its own list, so a paid
+   * 2026-10 period keeps 2026-10 rules; without a paid plan, the rules of the list on sale.
+   */
+  async creditRules(workspaceId: string, at: Date): Promise<AiCreditRules> {
+    const terms = await this.terms(workspaceId, at)
+    if (terms.catalog) return aiCreditRules(terms.catalog)
+    return aiCreditRules((await newListOnSale(this.db, at)) ? REPRICED_CATALOG : LEGACY_CATALOG)
+  }
+
   /** AERA 2.0 terms of the workspace (seats, records), or null while it is on the 2026-10 list. */
   async planTerms(workspaceId: string, at: Date): Promise<ReturnType<typeof aera2WorkspaceTerms>> {
     const [row] = await this.db
@@ -453,6 +495,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
         periodEnd: FREE_AI_USAGE_PERIOD.end,
         paid: false,
         planAllowance: FREE_AI_REQUEST_LIMIT,
+        catalog: null,
       }
     }
 
@@ -475,6 +518,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       periodEnd: period.end,
       paid: true,
       planAllowance,
+      catalog,
     }
   }
 }

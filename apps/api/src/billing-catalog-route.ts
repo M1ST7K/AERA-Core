@@ -1,6 +1,7 @@
 import type { OnSaleCatalog } from '@aera/db'
 import {
   AERA2_CATALOG,
+  aiCreditRules,
   AERA2_PLAN_TERMS,
   AERA2_YEARLY_DISCOUNT,
   isBillingCurrency,
@@ -58,6 +59,8 @@ export function registerBillingCatalogRoute(app: Hono<Env>, deps: BillingCatalog
       })),
       free: aera2 ? AERA2_PLAN_TERMS.FREE : null,
       packs: catalog.packs,
+      /** Versioned credit cost of each AI action, so a screen can show it before charging. */
+      creditRules: aiCreditRules(catalog.version),
     })
   })
 }

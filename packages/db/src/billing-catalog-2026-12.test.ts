@@ -79,7 +79,7 @@ async function workspaceLimits(id: string) {
 describe('2026-12 price list', () => {
   it('opens the approved RUB rows, closes the old RUB plan rows, keeps USD, and is repeatable', async () => {
     const result = await activateRepricedCatalog(db, START_LIST)
-    expect(result).toMatchObject({ planPricesAdded: 6, aiPackPricesAdded: 2, legacyRowsClosed: 6 })
+    expect(result).toMatchObject({ planPricesAdded: 6, aiPackPricesAdded: 6, legacyRowsClosed: 6 })
 
     const open = await db
       .select()
@@ -98,7 +98,11 @@ describe('2026-12 price list', () => {
         { code: 'BUSINESS', monthlyMinor: 499_000 },
         { code: 'PRO', monthlyMinor: 1_199_000 },
       ],
-      packs: [{ credits: 1_000, monthlyMinor: 99_000, yearlyMinor: 1_069_200 }],
+      packs: [
+        { credits: 500, monthlyMinor: 99_000, yearlyMinor: 1_188_000 },
+        { credits: 2_000, monthlyMinor: 299_000, yearlyMinor: 3_588_000 },
+        { credits: 5_000, monthlyMinor: 699_000, yearlyMinor: 8_388_000 },
+      ],
     })
     const usd = await readOnSaleCatalog(db, new Date('2026-12-02T00:00:00.000Z'), 'USD')
     expect(usd?.version).toBe('2026-10')
@@ -147,7 +151,10 @@ describe('2026-12 price list', () => {
     })
     expect(fresh.checkout.amountMinor).toBe(499_000 + 99_000)
     expect(fresh.checkout.planPriceId).toBe('price_business_month_rub_v2026_12_2026_12_01')
-    expect((await meter.getUsage('ws_new', during)).limit).toBe(2_000 + 1_000)
+    expect((await meter.getUsage('ws_new', during)).limit).toBe(2_000 + 500)
+    expect((await meter.creditRules('ws_new', during)).version).toBe('2026-12')
+    // The paid 2026-10 period keeps the 2026-10 charging rules too.
+    expect((await meter.creditRules('ws_old', during)).version).toBe('2026-10')
     expect(await workspaceLimits('ws_new')).toEqual({ maxUsers: 50, sources: 5 })
 
     // The next period is a new checkout, so it is priced from the list on sale then.

@@ -625,6 +625,8 @@ export interface AiRequestMeter {
     at: Date,
     options?: AiConsumeOptions,
   ): Promise<{ allowed: boolean; usage: AiRequestUsage }>
+  /** The credit charging rules that apply to the workspace now (2026-10 when omitted). */
+  creditRules?(workspaceId: string, at: Date): Promise<AiCreditRules>
 }
 
 export interface AiConsumeOptions {
@@ -643,12 +645,64 @@ export interface AiConsumeOptions {
 export const CALL_CREDIT_MINUTE_MS = 60_000
 
 /**
- * Credits a call analysis costs: one per started minute of audio, at least one. Unknown length is
- * charged one credit now; the rest is taken once the provider reports the real length.
+ * How many AI credits each kind of AI work costs. One table, versioned: a workspace is charged by
+ * the version of the price list its plan was bought from, so a change here never reprices a period
+ * that is already paid. CRM operations (cards, deals, tasks, rights, import/export) cost nothing.
+ *
+ * 2026-12 follows the owner's AI-cost policy: one credit is planned as at most ~0.50 RUB of model
+ * capacity; a standard answer (~2k/0.5k tokens ≈ 0.23 RUB) is 1 credit; a call is transcribed at
+ * 44 credits per audio hour (STT ≈ 21.96 RUB/hour), rounded up per started second, plus 2 for the
+ * text analysis of the transcript (≈ a large 10k/1.2k-token analysis ≈ 0.94 RUB).
  */
-export function callCredits(durationMs: number | null | undefined): number {
-  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) return 1
-  return Math.max(1, Math.ceil(durationMs / CALL_CREDIT_MINUTE_MS))
+export const AI_CREDIT_RULES = {
+  '2026-10': {
+    version: '2026-10',
+    askAnswer: 1,
+    callAudioPerHour: 60,
+    callAnalysis: 0,
+    crmOperation: 0,
+  },
+  '2026-12': {
+    version: '2026-12',
+    askAnswer: 1,
+    callAudioPerHour: 44,
+    callAnalysis: 2,
+    crmOperation: 0,
+  },
+} as const satisfies Record<
+  string,
+  {
+    version: string
+    /** One Ask AERA answer, whatever the number of model steps. */
+    askAnswer: number
+    /** Transcription, per hour of audio; charged per started second, at least 1. */
+    callAudioPerHour: number
+    /** Text analysis of a transcribed call, on top of the audio. */
+    callAnalysis: number
+    crmOperation: 0
+  }
+>
+export type AiCreditRules = (typeof AI_CREDIT_RULES)[keyof typeof AI_CREDIT_RULES]
+
+/** The charging rules of a price list: 2026-10 keeps its own; newer lists use 2026-12. */
+export function aiCreditRules(catalog: CatalogVersion): AiCreditRules {
+  return catalog === LEGACY_CATALOG ? AI_CREDIT_RULES['2026-10'] : AI_CREDIT_RULES['2026-12']
+}
+
+/**
+ * Credits a call analysis costs under `rules`: the audio by length (at least one) plus the text
+ * analysis. Unknown length is charged as the minimum now; the rest is taken once the provider
+ * reports the real length.
+ */
+export function callCredits(
+  durationMs: number | null | undefined,
+  rules: AiCreditRules = AI_CREDIT_RULES['2026-10'],
+): number {
+  const known = typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0
+  const audio = known
+    ? Math.max(1, Math.ceil((durationMs * rules.callAudioPerHour) / 3_600_000))
+    : 1
+  return audio + rules.callAnalysis
 }
 
 /**
@@ -662,7 +716,8 @@ export const LEGACY_CATALOG: CatalogVersion = '2026-10'
 export const AERA2_CATALOG: CatalogVersion = '2026-11'
 /**
  * The owner-approved paid price list: new prices, seats, AI requests and sources for Start /
- * Business / Pro, with −20% for a year paid in advance. Add-ons keep their 2026-10 prices.
+ * Business / Pro, with −20% for a year paid in advance and AI credit packs. The extra CRM keeps
+ * its price.
  */
 export const REPRICED_CATALOG: CatalogVersion = '2026-12'
 
@@ -820,9 +875,9 @@ export type CatalogPriceRows = {
   }>
 }
 
-/** Pack size sold when the buyer does not name one: 1 000 on 2026-10 and 2026-12, 500 on AERA 2.0. */
+/** Pack size sold when the buyer does not name one: 1 000 on 2026-10, 500 on newer lists. */
 export function defaultAiPackUnit(catalog: CatalogVersion): number {
-  return catalog === AERA2_CATALOG ? AERA2_CREDIT_PACKS[0].credits : AI_REQUEST_PACK_SIZE
+  return catalog === LEGACY_CATALOG ? AI_REQUEST_PACK_SIZE : AERA2_CREDIT_PACKS[0].credits
 }
 
 /**
@@ -862,8 +917,7 @@ export function aera2CatalogPriceRows(activeFrom: string): CatalogPriceRows {
 
 /**
  * The 2026-12 rows an operator adds to start selling the approved prices from `activeFrom`: the
- * three plans for both periods, and the same 1 000-request pack at the same price as 2026-10 so
- * 2026-12 subscribers can still add it. Nothing adds them on deploy.
+ * three plans for both periods and the three AI credit packs. Nothing adds them on deploy.
  */
 export function repricedCatalogPriceRows(activeFrom: string): CatalogPriceRows {
   const stamp = activeFrom.slice(0, 10).replaceAll('-', '_')
@@ -881,16 +935,20 @@ export function repricedCatalogPriceRows(activeFrom: string): CatalogPriceRows {
       catalogVersion: REPRICED_CATALOG,
     })),
   )
-  const monthlyPack = CANONICAL_MONTHLY_ADDON_PRICES_RUB.AI_REQUEST_PACK
-  const aiPackPrices = BILLING_PERIODS.map((period) => ({
-    id: `ai_pack_${AI_REQUEST_PACK_SIZE}_${period.toLowerCase()}_rub_v2026_12_${stamp}`,
-    unitRequests: AI_REQUEST_PACK_SIZE,
-    currency: 'RUB' as const,
-    amountMinor: period === 'MONTH' ? monthlyPack : yearlyFromMonthly(monthlyPack),
-    billingPeriod: period,
-    activeFrom,
-    catalogVersion: REPRICED_CATALOG,
-  }))
+  // Credit packs +500 / +2 000 / +5 000 for 990 / 2 990 / 6 990 RUB a month. Their credits are
+  // valid in the paid period's monthly window and never carry over. A yearly plan pays its packs
+  // for twelve months at once, without a discount.
+  const aiPackPrices = AERA2_CREDIT_PACKS.flatMap((pack) =>
+    BILLING_PERIODS.map((period) => ({
+      id: `ai_credit_pack_${pack.credits}_${period.toLowerCase()}_rub_v2026_12_${stamp}`,
+      unitRequests: pack.credits,
+      currency: 'RUB' as const,
+      amountMinor: period === 'MONTH' ? pack.amountMinor : pack.amountMinor * 12,
+      billingPeriod: period,
+      activeFrom,
+      catalogVersion: REPRICED_CATALOG,
+    })),
+  )
   return { planPrices, aiPackPrices }
 }
 

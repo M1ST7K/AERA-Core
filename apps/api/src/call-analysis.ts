@@ -673,13 +673,17 @@ export function startCallAnalysisScheduler(i: {
         }
         // Keyed by the job: a retry after a crash between here and `startTranscribing` does not
         // take a second request for the same call.
-        // One credit per started minute: a one-hour call costs 60, not the same as a question.
+        // Charged by audio length under the workspace's versioned credit rules: a one-hour call
+        // never costs the same as a question.
+        const rules = i.quota?.creditRules
+          ? await i.quota.creditRules(r.workspace_id, now())
+          : undefined
         if (r.state === 'recording_available' && i.quota) {
           const known =
             (r.recording_bytes ? wavDurationMs(r.recording_bytes) : null) ?? r.reported_duration_ms
           const quota = await i.quota.consume(r.workspace_id, now(), {
             key: `call:${r.id}`,
-            units: callCredits(known),
+            units: callCredits(known, rules),
           })
           if (!quota.allowed) return i.store.fail(r.id, o, now(), 'AI_REQUEST_LIMIT_REACHED')
         }
@@ -712,7 +716,7 @@ export function startCallAnalysisScheduler(i: {
         if (i.quota && heard !== null) {
           const known =
             (r.recording_bytes ? wavDurationMs(r.recording_bytes) : null) ?? r.reported_duration_ms
-          const extra = callCredits(heard) - callCredits(known)
+          const extra = callCredits(heard, rules) - callCredits(known, rules)
           if (extra > 0)
             await i.quota.consume(r.workspace_id, now(), {
               key: `call:${r.id}:rest`,

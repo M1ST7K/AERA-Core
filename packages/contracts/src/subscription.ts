@@ -31,6 +31,8 @@ export type WorkspaceSubscriptionDto = {
     } | null
     integrationSlotQuantity: number
     aiRequestPackQuantity: number
+    /** Credits in each held AI pack, or null without packs. */
+    aiRequestPackUnit?: number | null
   } | null
   limits: WorkspaceEntitlements
   /** AI requests of the current metering period; null when metering is not configured. */
