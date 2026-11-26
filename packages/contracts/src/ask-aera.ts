@@ -435,3 +435,15 @@ export type AskNoticedDigestDto = {
   available: boolean
   channels: Array<'telegram' | 'max'>
 }
+
+/** «Что видит ИИ»: what Ask may send to the language model, per workspace. */
+export type AskModelViewDto = {
+  /** Contact and client names (emails and phones are always masked). Default on. */
+  names: boolean
+  /** Texts of client messages and tickets. Default off. */
+  messages: boolean
+  /** Amounts of single deals, invoices and payments; totals are always sent. Default on. */
+  amounts: boolean
+  /** True for owner and admin: only they can change it. */
+  canManage: boolean
+}

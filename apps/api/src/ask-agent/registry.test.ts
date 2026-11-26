@@ -1052,3 +1052,20 @@ describe('«AERA заметила» (step 10)', () => {
     expect(await provider(input(new Date('2026-11-20T10:00:00.000Z')))).toEqual([])
   })
 })
+
+describe('«Что видит ИИ» setting', () => {
+  it('defaults to names and amounts on, message texts off; only owner and admin change it', async () => {
+    const initial = await call('GET', '/ask-aera/model-view', tokens.member)
+    expect(initial.body).toEqual({ names: true, messages: false, amounts: true, canManage: false })
+    expect(
+      (await call('PUT', '/ask-aera/model-view', tokens.member, { amounts: false })).status,
+    ).toBe(403)
+    const admin = await call('PUT', '/ask-aera/model-view', tokens.admin, { amounts: false })
+    expect([admin.status, admin.body.amounts, admin.body.canManage]).toEqual([200, false, true])
+    expect((await call('PUT', '/ask-aera/model-view', tokens.owner, { names: 'no' })).status).toBe(
+      400,
+    )
+    expect((await call('GET', '/ask-aera/model-view', tokens.member)).body.amounts).toBe(false)
+    await call('PUT', '/ask-aera/model-view', tokens.owner, { amounts: true })
+  })
+})

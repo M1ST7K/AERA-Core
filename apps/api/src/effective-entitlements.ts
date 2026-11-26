@@ -4,6 +4,7 @@ import type {
   AskAeraLocale,
   AskAeraResponseDto,
   AskBlockDto,
+  AskModelViewDto,
   AskNoticedDigestDto,
   AskNoticedDto,
   AskPendingActionDto,
@@ -30,7 +31,7 @@ import {
   type WorkspacePermission,
   type WorkspaceRole,
 } from '@aera/domain'
-import type { TenantStore } from '@aera/ingestion'
+import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { createHash, randomUUID } from 'node:crypto'
 import { answerWorkspaceQuestion, openQuestionFacts, type AskAeraQuestionContext } from './ask-aera'
@@ -47,7 +48,12 @@ import {
 import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion, moyskladCatalogQuestion } from './ask-aera-product-coverage'
 import { stockQuestion } from './ask-aera'
-import { runAskAgent, type AskAgentModel } from './ask-agent/agent'
+import {
+  ASK_MODEL_VIEW_DEFAULT,
+  runAskAgent,
+  type AskAgentModel,
+  type AskModelView,
+} from './ask-agent/agent'
 import {
   detectNoticed,
   noticedDigestAvailable,
@@ -325,6 +331,17 @@ type AskAbout = {
   days?: number
 }
 
+const ASK_MODEL_VIEW_COLLECTION = 'ask_model_view'
+
+async function readAskModelView(
+  repo: Pick<WorkspaceRepository, 'getWorkspaceDocument'>,
+): Promise<AskModelView> {
+  const stored = (await repo.getWorkspaceDocument(ASK_MODEL_VIEW_COLLECTION, 'workspace'))?.doc
+  const flag = (key: keyof AskModelView) =>
+    typeof stored?.[key] === 'boolean' ? (stored[key] as boolean) : ASK_MODEL_VIEW_DEFAULT[key]
+  return { names: flag('names'), messages: flag('messages'), amounts: flag('amounts') }
+}
+
 /** Metrics the revenue investigation explains (paid revenue only; expected money is not paid). */
 const ASK_INVESTIGATED_METRICS = new Set(['a.verified_paid_revenue', 'a.net_verified_revenue'])
 const ASK_WHY = /почему|отчего|из-за\s+чего|в\s+ч[её]м\s+причин|why(?![a-z])|what\s+caused/iu
@@ -533,6 +550,58 @@ export function registerEffectiveEntitlementRoutes(
         : [],
       proposalMinutes: ASK_CRM_PROPOSAL_TTL_MS / 60_000,
     })
+  })
+
+  // «Что видит ИИ»: any member can read what the model sees; owner and admin change it.
+  const modelViewDto = (view: AskModelView, role: WorkspaceRole): AskModelViewDto => ({
+    ...view,
+    canManage: workspaceRoleHasPermission(role, 'workspace.update'),
+  })
+  app.get('/workspaces/:workspaceId/ask-aera/model-view', async (c) => {
+    const { repo, actorRole } = await requireWorkspaceRead(c)
+    c.header('Cache-Control', 'no-store, private')
+    return c.json(modelViewDto(await readAskModelView(repo), actorRole))
+  })
+
+  app.put('/workspaces/:workspaceId/ask-aera/model-view', async (c) => {
+    const { repo, userId, actorRole } = await requireWorkspaceRead(c)
+    if (!workspaceRoleHasPermission(actorRole, 'workspace.update'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', {
+        requires: 'workspace.update',
+      })
+    const body = await jsonObject(c)
+    const current = await readAskModelView(repo)
+    const next = { ...current }
+    for (const key of ['names', 'messages', 'amounts'] as const) {
+      if (body[key] === undefined) continue
+      if (typeof body[key] !== 'boolean')
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })
+      next[key] = body[key]
+    }
+    const at = now().toISOString()
+    const stored = await repo.getWorkspaceDocument(ASK_MODEL_VIEW_COLLECTION, 'workspace')
+    await repo.putWorkspaceDocument({
+      workspaceId: repo.workspaceId,
+      collection: ASK_MODEL_VIEW_COLLECTION,
+      id: 'workspace',
+      doc: { ...next, updatedBy: userId },
+      createdAt: stored?.createdAt ?? at,
+      updatedAt: at,
+    })
+    await repo.appendAudit({
+      id: `audit_${randomUUID()}`,
+      actorId: userId,
+      action: 'ask_model_view_updated',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at,
+      details: {
+        names: String(next.names),
+        messages: String(next.messages),
+        amounts: String(next.amounts),
+      },
+    })
+    return c.json(modelViewDto(next, actorRole))
   })
 
   // «AERA заметила» (ADR-025 step 10): deterministic findings for Home, read through the
@@ -2057,6 +2126,7 @@ export function registerEffectiveEntitlementRoutes(
         aboutCalls = aboutCalls.slice(0, 2)
         const agent = await runAskAgent({
           ...(aboutCalls.length ? { about: { calls: aboutCalls } } : {}),
+          modelView: await readAskModelView(repo),
           question: message,
           locale,
           role: actorRole,

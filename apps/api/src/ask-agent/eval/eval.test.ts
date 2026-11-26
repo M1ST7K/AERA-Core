@@ -3,7 +3,7 @@ import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { writeFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from '../../bootstrap'
-import { runAskAgent, type AskAgentAnswer, type AskAgentModel } from '../agent'
+import { runAskAgent, type AskAgentAnswer, type AskAgentModel, type AskModelView } from '../agent'
 import { mixesRevenueTypes, openingOf } from '../compose'
 import { createLoopbackExecutor } from '../executor'
 import { ASK_EVAL_CASES, type AskEvalCase } from './cases'
@@ -327,5 +327,56 @@ describe('Ask eval: write requests become action cards through the route (cases 
     } finally {
       vi.unstubAllEnvs()
     }
+  })
+})
+
+describe('«Что видит ИИ»', () => {
+  const ask = async (modelView?: AskModelView) => {
+    const prompts: string[] = []
+    const model: AskAgentModel = {
+      async json(request) {
+        prompts.push(request.user)
+        if (request.stage === 'planner')
+          return JSON.stringify({
+            calls: [{ tool: 'records.search', args: { object: 'deal', q: 'Ромашка' } }],
+          })
+        if (request.stage === 'composer')
+          return JSON.stringify({ text: 'Сделка в работе.', blocks: ['b1'] })
+        throw new Error('no router')
+      },
+    }
+    const answer = await runAskAgent({
+      question: 'Что со сделкой «Ромашка»?',
+      locale: 'ru',
+      role: 'owner',
+      at: AT,
+      model,
+      ...(modelView ? { modelView } : {}),
+      executor: createLoopbackExecutor({
+        app: ctx.app,
+        authorization: `Bearer ${owner}`,
+        workspaceId: DEMO_WORKSPACE_ID,
+        actorId: DEMO_USER_ID,
+        role: 'owner',
+        locale: 'ru',
+        at: AT,
+      }),
+    })
+    const composer = prompts.at(-1) ?? ''
+    return { answer, composer: composer.slice(composer.indexOf('"data"')), prompt: composer }
+  }
+
+  it('sends names and amounts by default, and never sends a field that is switched off', async () => {
+    const shown = await ask()
+    expect(shown.composer).toContain('Ромашка')
+    expect(shown.composer).toContain('15000000')
+    const hidden = await ask({ names: false, messages: false, amounts: false })
+    expect(hidden.composer).not.toContain('Ромашка')
+    expect(hidden.composer).not.toContain('15000000')
+    expect(hidden.composer).toContain('[скрыто]')
+    // Nor as a formatted fact.
+    expect(hidden.prompt.replace(/\s/g, '')).not.toMatch(/150000₽/)
+    // The person still sees the record on the card.
+    expect(JSON.stringify(hidden.answer?.blocks)).toContain('Ромашка')
   })
 })

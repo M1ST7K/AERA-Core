@@ -396,6 +396,79 @@ function comparisonChart(blocks: AskBlockDto[]): AskChartBlockDto | null {
   return { ...charts[0]!, comparisonSeries: charts[1]!.series }
 }
 
+/**
+ * «Что видит ИИ» (plan §6): what of a tool's rows reaches the model, set per workspace by the
+ * owner or an admin. Core applies it to every tool's model view and to record-level facts here,
+ * after the tool's own masking; the person still sees everything on the cards.
+ */
+export type AskModelView = { names: boolean; messages: boolean; amounts: boolean }
+export const ASK_MODEL_VIEW_DEFAULT: AskModelView = { names: true, messages: false, amounts: true }
+const HIDDEN = '[скрыто]'
+const NAME_KEYS = new Set([
+  'name',
+  'displayName',
+  'deal',
+  'buyer',
+  'payer',
+  'contact',
+  'company',
+  'client',
+])
+/** Tools whose `title` is a person or a client, not a task or a report. */
+const NAME_TITLE_TOOLS = new Set(['inbox.list', 'leads.list'])
+const MESSAGE_KEYS = new Set([
+  'text',
+  'body',
+  'message',
+  'lastMessage',
+  'snippet',
+  'preview',
+  'subject',
+  'comment',
+])
+const AMOUNT_KEYS = new Set([
+  'amount',
+  'amountMinor',
+  'balance',
+  'balanceMinor',
+  'expectedValueMinor',
+  'total',
+  'totalMinor',
+  'paid',
+])
+/** Tools that return single records; their amounts are deal and invoice values, not totals. */
+const RECORD_TOOLS = new Set([
+  'records.search',
+  'records.get',
+  'deals.stale',
+  'reminders.list',
+  'payments.top',
+  'leads.list',
+  'service.tickets',
+])
+
+export function applyAskModelView(tool: string, rows: unknown, view: AskModelView): unknown {
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(visit)
+    if (!value || typeof value !== 'object') return value
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).flatMap(([key, item]) => {
+        if (!view.messages && MESSAGE_KEYS.has(key)) return []
+        if (
+          !view.names &&
+          (NAME_KEYS.has(key) || (key === 'title' && NAME_TITLE_TOOLS.has(tool))) &&
+          item !== null
+        )
+          return [[key, HIDDEN]]
+        if (!view.amounts && RECORD_TOOLS.has(tool) && AMOUNT_KEYS.has(key) && item !== null)
+          return [[key, HIDDEN]]
+        return [[key, visit(item)]]
+      }),
+    )
+  }
+  return visit(rows)
+}
+
 export async function runAskAgent(input: {
   question: string
   locale: AskAeraLocale
@@ -410,7 +483,10 @@ export async function runAskAgent(input: {
    * already scope-checked by the caller; they run first and the answer is about them.
    */
   about?: { calls: AskPlannedCall[] }
+  /** «Что видит ИИ»; the default when the workspace has not set it. */
+  modelView?: AskModelView
 }): Promise<AskAgentAnswer | null> {
+  const view = input.modelView ?? ASK_MODEL_VIEW_DEFAULT
   let route = routeQuestion(input.question, input.at)
   let usedModel = false
   const text = norm(input.question)
@@ -469,10 +545,21 @@ export async function runAskAgent(input: {
   const data: unknown[] = []
   for (const result of ok) {
     const projection = result.projection!
-    facts.push(...projection.facts.map((fact) => ({ ...fact, id: '' })))
+    const recordAmounts = !view.amounts && RECORD_TOOLS.has(result.tool)
+    facts.push(
+      ...projection.facts.map((fact) => ({
+        ...fact,
+        id: '',
+        ...(recordAmounts && fact.unit === 'money' ? { modelHidden: true } : {}),
+      })),
+    )
     blocks.push(...projection.blocks)
     limitations.push(...projection.limitations)
-    data.push({ tool: result.tool, rows: projection.model, truncated: projection.truncated })
+    data.push({
+      tool: result.tool,
+      rows: applyAskModelView(result.tool, projection.model, view),
+      truncated: projection.truncated,
+    })
   }
   facts = facts.map((fact, index) => ({ ...fact, id: `f${index + 1}` }))
   if (route.answerType === 'comparison') {
