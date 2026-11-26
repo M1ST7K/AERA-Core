@@ -9,6 +9,7 @@ import {
   type RawConnectorEvent,
 } from '@aera/connector-sdk'
 import { defineCapabilities } from '@aera/domain'
+import { createTBankTlsTransport } from '@aera/connector-tbank-tacq'
 
 export const TBANK_EACQ_KEY = 'tbank-eacq'
 export const TBANK_EACQ_VERSION = '0.1.0'
@@ -26,8 +27,12 @@ const STATUS = new Set([
 /** Internet acquiring is a DIFFERENT merchant source from AERA subscription billing. */
 export type TBankEacqConfig = { terminalKey: string }
 export type TBankEacqTransport = (url: string, init: RequestInit) => Promise<Response>
-const productionTransport: TBankEacqTransport = (url, init) =>
-  fetch(url, { ...init, signal: AbortSignal.timeout(7_000), redirect: 'error' })
+/** Trusts the Russian root CA for these requests only; pinned to the bank's acquiring origin. */
+const productionTransport: TBankEacqTransport = createTBankTlsTransport({
+  origin: 'https://securepay.tinkoff.ru',
+  timeoutMs: 7_000,
+  maxResponseBytes: 64 * 1024,
+})
 
 const fail = (code: ConstructorParameters<typeof ConnectorError>[0]): never => {
   throw new ConnectorError(code, 'T-Bank internet acquiring access or data cannot be verified')
