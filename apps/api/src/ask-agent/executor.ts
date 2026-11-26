@@ -259,7 +259,7 @@ export type AskWriteOutcome =
  */
 export async function executeAskWrite(input: {
   app: LoopbackApp & {
-    request: (input: string, init?: RequestInit, env?: unknown) => Response | Promise<Response>
+    request: (input: string, init?: RequestInit, env?: object) => Response | Promise<Response>
   }
   authorization: string
   workspaceId: string

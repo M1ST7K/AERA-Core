@@ -182,6 +182,7 @@ import {
   SmtpVerificationMailer,
 } from './email'
 import { recordChannelAskSpend, registerEffectiveEntitlementRoutes } from './effective-entitlements'
+import { noticedDigestTelegramAlerts } from './ask-agent/noticed'
 import { readAskRestResource } from './ask-aera-source-native'
 import { registerEmailVerificationRoutes } from './email-verification'
 import { registerPlatformRoutes } from './platform'
@@ -841,7 +842,7 @@ export async function bootstrapProductionApi(
     config.credentialsKeyBase64,
     { now, enforce: process.env['AERA_QUICK_ACCESS_ENFORCED'] === 'true' },
   )
-  quick.authSession = sessionId => authStore.getSession(sessionId)
+  quick.authSession = (sessionId) => authStore.getSession(sessionId)
   const auth = new AuthService(
     new PasswordIdentityProvider(authStore, {
       now,
@@ -916,13 +917,16 @@ export async function bootstrapProductionApi(
   // operator-approved 1-ofd.ru origin may receive an owner's one-shot API key.
   const fiscalOrigin = process.env['AERA_FIRST_OFD_API_ORIGIN']?.trim()
   const fiscalEnabled = process.env['AERA_FIRST_OFD_READ_ENABLED'] === 'true'
-  if (fiscalEnabled && (!fiscalOrigin ||
-    !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.1-ofd\.ru$/i.test(fiscalOrigin))) {
+  if (
+    fiscalEnabled &&
+    (!fiscalOrigin || !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.1-ofd\.ru$/i.test(fiscalOrigin))
+  ) {
     throw new Error('First OFD read requires a trusted, verified 1-ofd.ru API origin')
   }
-  const firstOfdFiscal = fiscalEnabled && fiscalOrigin
-    ? { store: new DrizzleFiscalEvidenceStore(pg.db), apiOrigin: fiscalOrigin }
-    : undefined
+  const firstOfdFiscal =
+    fiscalEnabled && fiscalOrigin
+      ? { store: new DrizzleFiscalEvidenceStore(pg.db), apiOrigin: fiscalOrigin }
+      : undefined
   const app = createApp({
     metricCrm: crm,
     runtime,
@@ -1016,9 +1020,15 @@ export async function bootstrapProductionApi(
     store,
     inbox: prodInboxStore,
     wazzupLabel: new WazzupLabelInboxProjection(store, config.credentialsKeyBase64, crmService),
-    ...(wazzupLabelConfigFromEnv(process.env) ? {
-      labelMessaging: new WazzupLabelMessaging(runtime, wazzupLabelConfigFromEnv(process.env)!, config.credentialsKeyBase64),
-    } : {}),
+    ...(wazzupLabelConfigFromEnv(process.env)
+      ? {
+          labelMessaging: new WazzupLabelMessaging(
+            runtime,
+            wazzupLabelConfigFromEnv(process.env)!,
+            config.credentialsKeyBase64,
+          ),
+        }
+      : {}),
     onStopWord: async (workspaceId, contactId) =>
       optOutContact(await store.forWorkspace(workspaceId), contactId, 'chat', now().toISOString()),
     vault: new CredentialVault({ keyBase64: config.credentialsKeyBase64 }),
@@ -1153,16 +1163,22 @@ export async function bootstrapProductionApi(
   registerEmailVerificationRoutes(app, { auth, now })
   registerSecuritySettingsRoutes(app, { auth, settings: securitySettings, now })
   registerQuickAccessPinRoutes(app, { auth, quick })
-  registerPasskeyRoutes(app, { auth, quick, store: quick.store, now,
-    ...(loginAlerts ? { onLogin: event => { void loginAlerts.notify(event) } } : {}),
+  registerPasskeyRoutes(app, {
+    auth,
+    quick,
+    store: quick.store,
+    now,
+    ...(loginAlerts
+      ? {
+          onLogin: (event) => {
+            void loginAlerts.notify(event)
+          },
+        }
+      : {}),
   })
   registerTwoFactorRoutes(app, { auth, twoFactor, now })
   const notificationStore = new DrizzleNotificationStore(pg.db)
-  const notifications = new NotificationCenter(
-    notificationStore,
-    config.credentialsKeyBase64,
-    now,
-  )
+  const notifications = new NotificationCenter(notificationStore, config.credentialsKeyBase64, now)
   registerNotificationRoutes(app, { auth, center: notifications, now })
   const automationService = new AutomationService(
     automationRepo,
@@ -1258,6 +1274,14 @@ export async function bootstrapProductionApi(
     forecastSnapshots: new DrizzleForecastSnapshotStore(pg.db),
     askHistory: new DrizzleAskAeraHistoryStore(pg.db),
     askActions: new DrizzleAskPendingActionStore(pg.db),
+    // The «AERA заметила» digest goes out through the linked Telegram bot only (MAX has no
+    // extra-alert source yet).
+    noticedDigestChannels: async (userId, workspaceId) => {
+      const account = await prodTelegramStore?.getAccountByUserId(userId)
+      return account?.workspaceId === workspaceId && account.notificationsEnabled
+        ? ['telegram']
+        : []
+    },
     askFieldReader: new DrizzleAskFieldReadStore(pg.db),
     ...(askSourceNative
       ? {
@@ -1457,6 +1481,10 @@ export async function bootstrapProductionApi(
     const callAlerts = callFollowupTelegramAlerts(crm, now)
     const churnRiskAlerts = clientRiskTelegramAlerts(clientRiskDeps, now)
     const staleDealAlerts = staleDealTelegramAlerts(now)
+    // «AERA заметила»: off for everyone until a person turns it on.
+    const noticedDigestAlerts = noticedDigestTelegramAlerts({
+      invoices: (workspaceId) => commerceBook.all(workspaceId, 'invoice'),
+    })
     registerTelegramExperience(app, options.telegram, telegramStore)
     registerTelegramRoutes(app, {
       runtime,
@@ -1481,6 +1509,7 @@ export async function bootstrapProductionApi(
         ...(await callAlerts(input)),
         ...(await churnRiskAlerts(input)),
         ...(await staleDealAlerts(input)),
+        ...(await noticedDigestAlerts(input)),
       ],
     })
   }

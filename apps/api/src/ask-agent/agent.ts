@@ -885,10 +885,15 @@ export async function proposeAskAction(input: {
       ],
     }
   }
-  const deal = await findDeal(executor, intent.dealName, locale)
+  // The task and calendar branches returned above; the rest all name a deal.
+  const dealIntent = intent as Exclude<
+    AskWriteIntent,
+    { tool: 'tasks.create' | 'reminders.create' | 'calendar.create' }
+  >
+  const deal = await findDeal(executor, dealIntent.dealName, locale)
   if ('error' in deal) return deal
   const target = { label: deal.name, href: `/work/records/deal/${encodeURIComponent(deal.id)}` }
-  if (intent.tool === 'deal.set_amount') {
+  if (dealIntent.tool === 'deal.set_amount') {
     const raw = await executor.call('records.get', { object: 'deal', id: deal.id })
     const record = ((raw.raw as { record?: Record<string, unknown> })?.record ?? {}) as Record<
       string,
@@ -905,14 +910,14 @@ export async function proposeAskAction(input: {
         : null
     return {
       tool: 'deal.set_amount',
-      args: { dealId: deal.id, amountMinor: intent.amountMinor, expectedVersion: deal.version },
+      args: { dealId: deal.id, amountMinor: dealIntent.amountMinor, expectedVersion: deal.version },
       preview: {
         title: ru('Изменить сумму сделки', 'Change the deal value'),
         changes: [
           {
             field: ru('Сумма сделки', 'Deal value'),
             before: money(record['amountMinor']),
-            after: money(intent.amountMinor)!,
+            after: money(dealIntent.amountMinor)!,
           },
         ],
         target,
@@ -924,14 +929,14 @@ export async function proposeAskAction(input: {
       editable: [],
     }
   }
-  if (intent.tool === 'notes.create')
+  if (dealIntent.tool === 'notes.create')
     return {
       tool: 'notes.create',
-      args: { dealId: deal.id, body: intent.body.slice(0, 2000) },
+      args: { dealId: deal.id, body: dealIntent.body.slice(0, 2000) },
       preview: {
         title: ru('Добавить заметку к сделке', 'Add a note to the deal'),
         changes: [
-          { field: ru('Заметка', 'Note'), before: null, after: intent.body.slice(0, 2000) },
+          { field: ru('Заметка', 'Note'), before: null, after: dealIntent.body.slice(0, 2000) },
         ],
         target,
         consequence: ru(
@@ -939,16 +944,18 @@ export async function proposeAskAction(input: {
           'The note appears on the deal timeline.',
         ),
       },
-      editable: [{ key: 'body', label: ru('Заметка', 'Note'), value: intent.body.slice(0, 2000) }],
+      editable: [
+        { key: 'body', label: ru('Заметка', 'Note'), value: dealIntent.body.slice(0, 2000) },
+      ],
     }
-  const { stage, stages } = await stageOf(executor, deal.pipelineId, { name: intent.stageName })
+  const { stage, stages } = await stageOf(executor, deal.pipelineId, { name: dealIntent.stageName })
   const current = stages.find((item) => item.id === deal.stageId)
   if (!stage)
     return {
       error:
         ru(
-          `Этапа «${intent.stageName}» нет в воронке сделки. Этапы: `,
-          `No stage «${intent.stageName}». Stages: `,
+          `Этапа «${dealIntent.stageName}» нет в воронке сделки. Этапы: `,
+          `No stage «${dealIntent.stageName}». Stages: `,
         ) + stages.map((item) => `«${item.name}»`).join(', '),
     }
   if (stage.id === deal.stageId)
@@ -1216,6 +1223,7 @@ export async function proposeAskSend(input: {
   executor: AskLoopbackExecutor
   scope: (
     contactIds: string[],
+    objectType?: 'contact' | 'company',
   ) => Promise<{ allowed: Set<string>; scope: 'all' | 'owned' | 'none' }>
   maxRecipients: number
   locale: AskAeraLocale

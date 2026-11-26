@@ -5,6 +5,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { bootstrapDemoApi } from '../bootstrap'
 import { TelegramInboxAdapter } from '../inbox-providers'
 import { createLoopbackExecutor } from './executor'
+import {
+  detectNoticed,
+  noticedDigestTelegramAlerts,
+  writeNoticedDigest,
+  type NoticedInputs,
+} from './noticed'
 import { ASK_AGENT_TOOLS, permittedTools, toolPermitted, type AskToolDefinition } from './registry'
 
 /**
@@ -892,5 +898,157 @@ describe('Ask sends to clients (T2)', () => {
     expect(drafts).toHaveLength(1)
     expect(drafts[0]!.status).toBe('draft')
     expect(bot.sent).toEqual([])
+  })
+})
+
+describe('«AERA заметила» (step 10)', () => {
+  const day = '2026-11-19'
+  let api: Awaited<ReturnType<typeof bootstrapDemoApi>>
+  let ownerToken = ''
+  const get = async (method: string, path: string, token: string, payload?: unknown) => {
+    const response = await api.app.request(`${W}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    })
+    const text = await response.text()
+    return { status: response.status, body: text ? JSON.parse(text) : null }
+  }
+
+  beforeAll(async () => {
+    api = await bootstrapDemoApi({
+      now: () => AT,
+      billingReader: {
+        getSubscriptionAccess: async (workspaceId: string) => ({
+          workspaceId,
+          status: 'ACTIVE' as const,
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+    })
+    const session = await api.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ownerToken = ((await session.json()) as AuthSessionDto).accessToken
+    await api.auth.store.ensureUser({
+      id: 'usr_rep',
+      email: 'rep@aera.invalid',
+      displayName: 'rep',
+      createdAt: AT.toISOString(),
+      emailVerifiedAt: AT.toISOString(),
+    })
+    await api.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'usr_rep',
+      role: 'member',
+    })
+  })
+  const all: NoticedInputs = {
+    revenue: { current: 50_000_00, previous: 100_000_00, currency: 'RUB' },
+    staleDeals: { count: 6, maxIdleDays: 41, top: 'Ромашка' },
+    overdueInvoices: { count: 2, balance: null, currency: null, maxDays: 12 },
+    unansweredChats: { count: 3 },
+    overdueTasks: { count: 9 },
+  }
+
+  it('finds at most five, one per kind, most severe first; unknown is skipped, never 0', () => {
+    const items = detectNoticed(all, { locale: 'ru', day })
+    expect(items.map((item) => item.kind)).toEqual([
+      'revenue_drop',
+      'stale_deals',
+      'overdue_invoices',
+      'unanswered_chats',
+      'overdue_tasks',
+    ])
+    expect(new Set(items.map((item) => item.kind)).size).toBe(items.length)
+    expect(items.map((item) => item.id)).toContain(`revenue_drop:${day}`)
+    const drop = items.find((item) => item.kind === 'revenue_drop')!
+    expect([drop.title, drop.revenueType, drop.severity]).toEqual([
+      'Выручка упала на 50%',
+      'VERIFIED_PAID',
+      'high',
+    ])
+    // Invoices in two currencies have no one total: «—», and debt is never revenue.
+    const debt = items.find((item) => item.kind === 'overdue_invoices')!
+    expect([debt.value, debt.revenueType]).toEqual([null, 'RECEIVABLE'])
+    expect(debt.detail).toContain('—')
+    expect(
+      detectNoticed(
+        { ...all, revenue: { current: 10, previous: null, currency: 'RUB' } },
+        { locale: 'ru', day },
+      ).some((item) => item.kind.startsWith('revenue')),
+    ).toBe(false)
+    expect(
+      detectNoticed(
+        {
+          revenue: null,
+          staleDeals: { count: 0, maxIdleDays: null, top: null },
+          overdueInvoices: null,
+          unansweredChats: { count: null },
+          overdueTasks: { count: 0 },
+        },
+        { locale: 'ru', day },
+      ),
+    ).toEqual([])
+  })
+
+  it('serves the Home feed through the routes as this person, and nothing with the flag off', async () => {
+    vi.stubEnv('AERA_ASK_AGENT', 'false')
+    const off = await get('GET', '/ask-aera/noticed', ownerToken)
+    expect([off.status, off.body.enabled, off.body.items]).toEqual([200, false, []])
+    vi.stubEnv('AERA_ASK_AGENT', 'true')
+    try {
+      const token = (await api.auth.issueSession(DEMO_OWNER, 'noticed')).accessToken
+      const on = await get('GET', '/ask-aera/noticed', token)
+      expect([on.status, on.body.enabled]).toEqual([200, true])
+      expect(on.body.items.length).toBeLessThanOrEqual(5)
+      expect(new Set(on.body.items.map((item: { kind: string }) => item.kind)).size).toBe(
+        on.body.items.length,
+      )
+      expect((await get('GET', '/ask-aera/noticed', 'nope')).status).toBe(401)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('keeps the digest off by default and refuses it without a bot or for a manager', async () => {
+    const token = (await api.auth.issueSession(DEMO_OWNER, 'digest')).accessToken
+    const initial = await get('GET', '/ask-aera/noticed/digest', token)
+    expect(initial.body).toEqual({ enabled: false, available: false, channels: [] })
+    expect((await get('PUT', '/ask-aera/noticed/digest', token, { enabled: true })).status).toBe(
+      409,
+    )
+    const rep = (await api.auth.issueSession('usr_rep', 'digest')).accessToken
+    expect((await get('PUT', '/ask-aera/noticed/digest', rep, { enabled: false })).status).toBe(200)
+  })
+
+  it('sends the digest only when turned on, in the day, once a day, and never to a manager', async () => {
+    const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const workspace = { ...(await repo.getWorkspace()), timezone: 'UTC' }
+    const provider = noticedDigestTelegramAlerts({
+      invoices: async () => [],
+    })
+    const input = (at: Date, role: 'owner' | 'member' = 'owner') => ({
+      repo,
+      workspace,
+      userId: DEMO_OWNER,
+      role,
+      lang: 'ru' as const,
+      at,
+    })
+    const morning = new Date('2026-11-19T10:00:00.000Z')
+    // Off by default: nothing is read or sent.
+    expect(await provider(input(morning))).toEqual([])
+    await writeNoticedDigest(repo, { userId: DEMO_OWNER, enabled: true, at: morning })
+    expect(await provider(input(new Date('2026-11-19T06:00:00.000Z')))).toEqual([])
+    expect(await provider(input(morning, 'member'))).toEqual([])
+    const alerts = await provider(input(morning))
+    expect(alerts.length).toBe(1)
+    const [digest] = alerts
+    expect(digest!.keys).toEqual([`noticed:${DEMO_OWNER}:2026-11-19`])
+    expect(digest!.compose(new Set(digest!.keys))).toContain('AERA заметила')
+    await digest!.onDelivered?.(new Set(digest!.keys))
+    // Delivered today: a later sweep the same day reads nothing.
+    expect(await provider(input(new Date('2026-11-19T15:00:00.000Z')))).toEqual([])
+    await writeNoticedDigest(repo, { userId: DEMO_OWNER, enabled: false, at: morning })
+    expect(await provider(input(new Date('2026-11-20T10:00:00.000Z')))).toEqual([])
   })
 })

@@ -113,6 +113,18 @@ Ask never calls /start and refuses «запусти рассылку».
 
 External-system writes (T3) still go through ADR-023's own flow.
 
+## Step 10 (2026-11-26): «AERA заметила»
+
+`GET /ask-aera/noticed` runs deterministic detectors (no model, no credit) over five loopback
+reads as the person: paid revenue 7 vs 7 days (±20 % drop / +25 % growth), stalled deals, overdue
+invoices (client debt, never revenue; mixed currencies give «—»), chats awaiting a reply and
+overdue tasks. At most five findings, one per kind, by severity. Off with the agent flag.
+
+The daily digest is a Telegram extra-alert source, per person and off by default (workspace
+document `ask_noticed_digest`). It is read without the person's session from whole-workspace
+data, so only owner and admin can turn it on; a manager sees the scoped feed on Home. One key
+per local day, 9:00–21:00, after the bot's alerts. MAX has no extra-alert source yet.
+
 ## Consequences
 
 - One source of truth for authorization: drift between Ask and the cabinet is caught by the parity

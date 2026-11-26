@@ -390,3 +390,48 @@ export type AskAeraHistoryDto = {
   workspaceId: string
   messages: AskAeraHistoryMessageDto[]
 }
+
+// ── «AERA заметила» (ADR-025 step 10): deterministic findings on Home ────────────────────────
+
+export type AskNoticedKind =
+  | 'revenue_drop'
+  | 'revenue_growth'
+  | 'stale_deals'
+  | 'overdue_invoices'
+  | 'unanswered_chats'
+  | 'overdue_tasks'
+
+export type AskNoticedItemDto = {
+  /** Stable for the same finding on the same day, so a dismissal or a digest can dedupe it. */
+  id: string
+  kind: AskNoticedKind
+  severity: 'high' | 'medium' | 'low'
+  title: string
+  detail: string
+  /** The headline figure; null when unknown (shown as «—»), never 0. */
+  value: number | null
+  unit: 'money' | 'count' | 'percent'
+  currency: string | null
+  /** Paid revenue and client debt are never one figure. */
+  revenueType?: 'VERIFIED_PAID' | 'RECEIVABLE'
+  /** A cabinet path to act on it. */
+  href: string
+  /** The question «Спросить AERA» opens with. */
+  question: string
+}
+
+export type AskNoticedDto = {
+  workspaceId: string
+  /** False while the feed is switched off for this installation: the widget shows nothing. */
+  enabled: boolean
+  computedAt: string
+  items: AskNoticedItemDto[]
+}
+
+/** The daily Telegram/MAX digest of the same findings: opt-in, off by default. */
+export type AskNoticedDigestDto = {
+  enabled: boolean
+  /** False when the role cannot get it (whole-workspace data) or no bot is linked. */
+  available: boolean
+  channels: Array<'telegram' | 'max'>
+}

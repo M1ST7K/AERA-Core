@@ -4,6 +4,8 @@ import type {
   AskAeraLocale,
   AskAeraResponseDto,
   AskBlockDto,
+  AskNoticedDigestDto,
+  AskNoticedDto,
   AskPendingActionDto,
 } from '@aera/contracts/ask-aera'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
@@ -25,6 +27,8 @@ import {
   type FreeAccessLifecycle,
   type InsightStateStore,
   type OnboardingReader,
+  type WorkspacePermission,
+  type WorkspaceRole,
 } from '@aera/domain'
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
@@ -44,6 +48,14 @@ import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion, moyskladCatalogQuestion } from './ask-aera-product-coverage'
 import { stockQuestion } from './ask-aera'
 import { runAskAgent, type AskAgentModel } from './ask-agent/agent'
+import {
+  detectNoticed,
+  noticedDigestAvailable,
+  noticedDigestDto,
+  noticedInputsFromExecutor,
+  readNoticedDigest,
+  writeNoticedDigest,
+} from './ask-agent/noticed'
 import {
   ASK_SEND_MAX_RECIPIENTS,
   ASK_SEND_TOOLS,
@@ -186,6 +198,11 @@ export type EffectiveEntitlementRouteDeps = {
   askAgent?: { enabled: boolean; model?: AskAgentModel | null }
   /** Pending actions Ask proposed (ADR-025 step 7); without it Ask proposes no writes. */
   askActions?: AskPendingActionStore
+  /** Bots this person can get the «AERA заметила» digest in; none without a linked bot. */
+  noticedDigestChannels?: (
+    userId: string,
+    workspaceId: string,
+  ) => Promise<AskNoticedDigestDto['channels']>
   now?: () => Date
 }
 
@@ -512,6 +529,76 @@ export function registerEffectiveEntitlementRoutes(
         : [],
       proposalMinutes: ASK_CRM_PROPOSAL_TTL_MS / 60_000,
     })
+  })
+
+  // «AERA заметила» (ADR-025 step 10): deterministic findings for Home, read through the
+  // cabinet routes as this person. Off with the Ask agent flag; nothing is charged.
+  app.get('/workspaces/:workspaceId/ask-aera/noticed', async (c) => {
+    const { repo, workspace, userId, actorRole } = await requireWorkspaceRead(c)
+    await requireProductAccess(repo.workspaceId, 'read', {
+      ...(deps.billing ? { billing: deps.billing } : {}),
+      now,
+    })
+    c.header('Cache-Control', 'no-store, private')
+    const at = now()
+    const enabled = deps.askAgent?.enabled ?? process.env['AERA_ASK_AGENT'] === 'true'
+    const authorization = c.req.header('authorization')
+    if (!enabled || !authorization)
+      return c.json<AskNoticedDto>({
+        workspaceId: workspace.id,
+        enabled: false,
+        computedAt: at.toISOString(),
+        items: [],
+      })
+    const locale: AskAeraLocale = c.req.query('locale') === 'en' ? 'en' : 'ru'
+    const inputs = await noticedInputsFromExecutor(
+      createLoopbackExecutor({
+        app,
+        authorization,
+        workspaceId: workspace.id,
+        actorId: userId,
+        role: actorRole,
+        locale,
+        at,
+      }),
+    )
+    const day = new Intl.DateTimeFormat('en-CA', {
+      timeZone: workspace.timezone || 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(at)
+    return c.json<AskNoticedDto>({
+      workspaceId: workspace.id,
+      enabled: true,
+      computedAt: at.toISOString(),
+      items: detectNoticed(inputs, { locale, day }),
+    })
+  })
+
+  /** The digest setting: per person, off until they turn it on. */
+  app.get('/workspaces/:workspaceId/ask-aera/noticed/digest', async (c) => {
+    const { repo, userId, actorRole } = await requireWorkspaceRead(c)
+    c.header('Cache-Control', 'no-store, private')
+    const channels = (await deps.noticedDigestChannels?.(userId, repo.workspaceId)) ?? []
+    return c.json<AskNoticedDigestDto>(
+      noticedDigestDto(actorRole, await readNoticedDigest(repo, userId), channels),
+    )
+  })
+
+  app.put('/workspaces/:workspaceId/ask-aera/noticed/digest', async (c) => {
+    const { repo, userId, actorRole } = await requireWorkspaceRead(c)
+    const body = await jsonObject(c)
+    if (typeof body['enabled'] !== 'boolean')
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { enabled: 'INVALID' })
+    const channels = (await deps.noticedDigestChannels?.(userId, repo.workspaceId)) ?? []
+    // Turning it off is always allowed; on needs a role that sees the whole workspace and a bot.
+    if (body['enabled'] && !(noticedDigestAvailable(actorRole) && channels.length > 0))
+      throw new HttpError(409, 'DIGEST_UNAVAILABLE', 'errors.forbidden')
+    await writeNoticedDigest(repo, { userId, enabled: body['enabled'], at: now() })
+    return c.json<AskNoticedDigestDto>(
+      noticedDigestDto(actorRole, { enabled: body['enabled'] }, channels),
+    )
   })
 
   // Consent creation is a separate authenticated OWNER action, never a chat
@@ -1380,7 +1467,8 @@ export function registerEffectiveEntitlementRoutes(
     const revised = textTool
       ? textRevision()
       : await reviseAskAction({
-          tool: record.tool as AskActionProposal['tool'],
+          // A text tool was handled above, so this is one of the own-CRM writes.
+          tool: record.tool as Parameters<typeof reviseAskAction>[0]['tool'],
           args: record.args,
           patch: patch as Record<string, unknown>,
           executor,

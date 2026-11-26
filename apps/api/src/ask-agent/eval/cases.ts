@@ -27,6 +27,9 @@ export type AskEvalCase = {
     | 'deal.set_amount'
     | 'notes.create'
     | 'calendar.create'
+    | 'broadcast.draft'
+  /** A client send the route refuses with this text and no card (step 8). */
+  sendRefusal?: string
   /** Which composer must have produced the final text. */
   composer?: 'model' | 'deterministic'
 }
