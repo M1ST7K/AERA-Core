@@ -1,5 +1,6 @@
 import {
   ConnectorError,
+  MissingFieldError,
   buildEnvelope,
   defineConnector,
   presentFieldsOf,
@@ -21,6 +22,13 @@ import {
   type CanonicalType,
   type Money,
 } from '@aera/domain'
+
+/** The sender put an amount on the record, in either field. */
+const hasAmount = (payload: Readonly<Record<string, unknown>>): boolean =>
+  ['amount_minor', 'amount'].some((key) => {
+    const value = payload[key]
+    return typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')
+  })
 
 export const GENERIC_WEBHOOK_KEY = 'generic-webhook'
 
@@ -215,6 +223,9 @@ export function createGenericWebhookConnector(options: {
           ]
         }
         case 'payment': {
+          // An amount without a currency is not money AERA can count: say so, never drop it.
+          if (!money && !currency && hasAmount(payload))
+            throw new MissingFieldError('payment', 'currency', 'Payment has an amount but no currency')
           if (!money) return []
           const outcomeType = readString(payload, 'outcome_type') ?? 'order'
           const outcome = ref(outcomeType, readString(payload, 'outcome_id'))

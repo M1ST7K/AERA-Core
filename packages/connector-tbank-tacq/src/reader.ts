@@ -1,7 +1,13 @@
-/** Fixed-origin, read-only T-Business transport. The runtime must trust the Russian root CA. */
+import { createTBankTlsTransport } from './tls'
+
+/** Fixed-origin, read-only T-Business transport. */
 export type TBankTransport = (url: string, init: RequestInit) => Promise<Response>
-const fetchTBank: TBankTransport = (url, init) =>
-  fetch(url, { ...init, signal: AbortSignal.timeout(15_000) })
+/** Trusts the Russian root CA for these requests only and refuses any other origin. */
+const fetchTBank: TBankTransport = createTBankTlsTransport({
+  origin: 'https://business.tbank.ru',
+  timeoutMs: 15_000,
+  maxResponseBytes: 5 * 1024 * 1024,
+})
 
 const ORIGIN = 'https://business.tbank.ru/openapi'
 const MAX_OPERATIONS = 1_000

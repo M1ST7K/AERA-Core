@@ -1,6 +1,7 @@
 import {
   createRawEnvelope,
   isConnectorError,
+  MissingFieldError,
   sha256,
   type ConnectorDefinition,
   type NormalizedEnvelope,
@@ -129,6 +130,23 @@ export async function ingestEvents(
     } catch (error) {
       stats.failed += 1
       await repo.saveRawEnvelope(markFailed(raw, error))
+      if (error instanceof MissingFieldError) {
+        // Name the missing field, so the sender can be fixed; the record is kept, not dropped.
+        await repo.upsertDataQualityIssue(
+          {
+            section: error.field === 'currency' ? 'invalid_currency' : 'schema_drift',
+            code: 'NORMALIZATION_FAILED',
+            severity: 'high',
+            connectionId: connection.id,
+            affectedMetrics: affectedMetricsForType(error.canonicalType),
+            messageKey: 'dq.mappedFieldMissing',
+            messageParams: { entityType: event.providerEntityType, field: error.field },
+            recommendedActionKey: 'dq.action.reviewMapping',
+          },
+          now().toISOString(),
+        )
+        continue
+      }
       await repo.upsertDataQualityIssue(
         {
           section: 'sync_failures',

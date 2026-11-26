@@ -9,6 +9,7 @@ import {
   type RawConnectorEvent,
 } from '@aera/connector-sdk'
 import { defineCapabilities } from '@aera/domain'
+import { createTBankTlsTransport } from '@aera/connector-tbank-tacq'
 
 export const TBANK_EACQ_KEY = 'tbank-eacq'
 export const TBANK_EACQ_VERSION = '0.1.0'
@@ -26,8 +27,12 @@ const STATUS = new Set([
 /** Internet acquiring is a DIFFERENT merchant source from AERA subscription billing. */
 export type TBankEacqConfig = { terminalKey: string }
 export type TBankEacqTransport = (url: string, init: RequestInit) => Promise<Response>
-const productionTransport: TBankEacqTransport = (url, init) =>
-  fetch(url, { ...init, signal: AbortSignal.timeout(7_000), redirect: 'error' })
+/** Trusts the Russian root CA for these requests only; pinned to the bank's acquiring origin. */
+const productionTransport: TBankEacqTransport = createTBankTlsTransport({
+  origin: 'https://securepay.tinkoff.ru',
+  timeoutMs: 7_000,
+  maxResponseBytes: 64 * 1024,
+})
 
 const fail = (code: ConstructorParameters<typeof ConnectorError>[0]): never => {
   throw new ConnectorError(code, 'T-Bank internet acquiring access or data cannot be verified')
@@ -69,10 +74,36 @@ export function verifyMerchantNotification(value: unknown, config: TBankEacqConf
   if (typeof body['PaymentId'] !== 'string' && typeof body['PaymentId'] !== 'number')
     return fail('PROVIDER_SCHEMA_CHANGED')
   if (!PAYMENT_ID.test(String(body['PaymentId']))) return fail('PROVIDER_SCHEMA_CHANGED')
+  // A declined payment (REJECTED, AUTH_FAIL) is notified with Success=false. It is still a
+  // signed, valid notification; the current state is reconciled through GetState below.
   if (typeof body['Status'] !== 'string' || !STATUS.has(body['Status']) ||
-    body['Success'] !== true)
+    typeof body['Success'] !== 'boolean')
     return fail('PROVIDER_SCHEMA_CHANGED')
   return body
+}
+
+/**
+ * GetState answers HTTP 200 with Success=false and a bank ErrorCode. Only credential errors mean
+ * the merchant must reconnect; anything else is a bank-side refusal that keeps its code.
+ *
+ * Known from T-Bank's error table (developer.tbank.ru/eacq/appendix/errors, unreachable during
+ * the 2026-11 audit, so these are from memory and need a live check):
+ *   204  wrong Token: the TerminalKey/Password pair does not match   -> AUTH_INVALID
+ *   202  terminal blocked (guess: owner must re-enable it)           -> AUTH_INVALID
+ *   501  terminal not found (guess)                                  -> AUTH_INVALID
+ *   9999 bank internal error (guess: transient)                      -> PROVIDER_UNAVAILABLE
+ * Seen in this repo's tests as business refusals: 309, 1051 (payment declined).
+ */
+const CREDENTIAL_ERRORS = new Set(['204', '202', '501'])
+const TRANSIENT_ERRORS = new Set(['9999'])
+function bankFailure(raw: unknown): never {
+  const code = typeof raw === 'string' || typeof raw === 'number' ? String(raw) : ''
+  if (CREDENTIAL_ERRORS.has(code)) return fail('AUTH_INVALID')
+  if (TRANSIENT_ERRORS.has(code))
+    throw new ConnectorError('PROVIDER_UNAVAILABLE', `T-Bank ErrorCode ${code}: bank unavailable`)
+  // Only the numeric code leaves this boundary; the bank's Message/Details text never does.
+  const safe = /^\d{1,8}$/.test(code) ? code : 'unknown'
+  throw new ConnectorError('SYNC_FAILED', `T-Bank ErrorCode ${safe}: the bank refused the request`)
 }
 
 export function parseMerchantConfig(value: Readonly<Record<string, unknown>>): TBankEacqConfig {
@@ -153,7 +184,7 @@ export function createTBankEacqConnector(
     let body: Record<string, unknown>
     try { body = obj(JSON.parse(txt)) } catch { return fail('PROVIDER_SCHEMA_CHANGED') }
     if (body['Success'] !== true || String(body['ErrorCode'] ?? '') !== '0')
-      return fail('AUTH_INVALID')
+      return bankFailure(body['ErrorCode'])
     if (String(body['TerminalKey'] ?? '') !== config.terminalKey ||
       String(body['PaymentId'] ?? '') !== paymentId)
       return fail('PROVIDER_SCHEMA_CHANGED')

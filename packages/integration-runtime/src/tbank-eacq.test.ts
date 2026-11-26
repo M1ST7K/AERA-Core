@@ -73,6 +73,30 @@ describe('T-Bank merchant EACQ receipt authenticity (separate from AERA billing)
     expect(calls[0]).not.toMatch(/Cancel|Confirm|Init/)
   })
 
+  it('asks for a reconnect only on credential errors; bank business errors keep their code', async () => {
+    const bank = (ErrorCode: string) => createTBankEacqConnector({ terminalKey: TERMINAL }, {
+      transport: async () => Response.json({
+        Success: false, ErrorCode, TerminalKey: TERMINAL, PaymentId: '123456',
+        Message: 'bank says no',
+      }),
+    })
+    // Wrong token (password) and an unknown or blocked terminal: the credentials are the problem.
+    for (const code of ['204', '202', '501'])
+      await expect(bank(code).testConnection(ctx())).resolves.toMatchObject({
+        ok: false, code: 'AUTH_INVALID',
+      })
+    // Bank internal error: retry later, not a reconnect.
+    await expect(bank('9999').testConnection(ctx())).resolves.toMatchObject({
+      ok: false, code: 'PROVIDER_UNAVAILABLE',
+    })
+    // A business refusal (e.g. 309, 1051, any unknown code) is a provider error carrying the code.
+    for (const code of ['309', '1051', '12345']) {
+      const result = await bank(code).testConnection(ctx())
+      expect(result).toMatchObject({ ok: false, code: 'SYNC_FAILED' })
+      expect(result.ok ? '' : result.message).toContain(`ErrorCode ${code}`)
+    }
+  })
+
   it('refuses activation when bank does not prove merchant or known PaymentId', async () => {
     const c = createTBankEacqConnector({ terminalKey: TERMINAL }, {
       transport: async () => Response.json({
@@ -84,6 +108,28 @@ describe('T-Bank merchant EACQ receipt authenticity (separate from AERA billing)
     })
     await expect(c.testConnection(ctx({ credentials: { merchantPassword: PASSWORD } })))
       .resolves.toMatchObject({ ok: false, code: 'AUTH_INVALID' })
+  })
+
+  it('accepts a signed declined-payment notification, which the bank sends with Success=false', async () => {
+    const c = createTBankEacqConnector({ terminalKey: TERMINAL }, {
+      transport: async () => Response.json(getState('REJECTED', null)),
+    })
+    const declined = notification({ Success: false, ErrorCode: '1051', Status: 'REJECTED' })
+    expect(() => verifyMerchantNotification(declined, { terminalKey: TERMINAL }, PASSWORD))
+      .not.toThrow()
+    const events = await c.handleWebhook!(ctx(), {
+      headers: {}, body: JSON.stringify(declined), receivedAt: TIME,
+    })
+    expect(events[0]?.payload).toMatchObject({
+      bankStatus: 'REJECTED', direction: 'incoming', confirmed: false,
+    })
+    // Success must still be a real boolean, and the signature still covers it.
+    expect(() => verifyMerchantNotification(
+      notification({ Success: 'false', Status: 'REJECTED' }), { terminalKey: TERMINAL }, PASSWORD,
+    )).toThrow()
+    expect(() => verifyMerchantNotification(
+      { ...declined, Success: true }, { terminalKey: TERMINAL }, PASSWORD,
+    )).toThrow()
   })
 
   it('takes provider GetState, not an old signed notification, as current status', async () => {

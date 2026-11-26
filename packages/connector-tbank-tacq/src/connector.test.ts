@@ -75,6 +75,29 @@ describe('T-Business merchant connector boundary', () => {
     ])
   })
 
+  it('syncs when the history start carries milliseconds, as the sync context computes it', async () => {
+    const windows: Array<[string, string]> = []
+    const transport: TBankTransport = async (url) => {
+      const parsed = new URL(url)
+      if (parsed.pathname.endsWith('/terminals'))
+        return json({ terminals: [{ key: 'TERM1' }], last: true })
+      windows.push([parsed.searchParams.get('from')!, parsed.searchParams.get('till')!])
+      return json({ operations: [] })
+    }
+    const connector = createTBankTacqConnector(
+      { terminalKey: 'TERM1', currency: 'RUB' },
+      { transport, now: () => TIME, wait: async () => {} },
+    )
+    const withMs = ctx({ historyFrom: '2026-11-17T00:00:00.123Z' })
+    const first = await connector.runIncrementalSync(withMs, null)
+    expect(first.hasMore).toBe(true)
+    // The window starts inside the entitlement, on a whole second.
+    expect(windows[0]).toEqual(['2026-11-17T00:00:01Z', '2026-11-18T00:00:00Z'])
+    const second = await connector.runIncrementalSync(withMs, first.nextCursor)
+    expect(second.events).toEqual([])
+    expect(windows[1]?.[0]).toBe('2026-11-18T00:00:01Z')
+  })
+
   it('commits a durable daily cursor only after complete authorized reads', async () => {
     const requests: string[] = []
     const transport: TBankTransport = async (url) => {
