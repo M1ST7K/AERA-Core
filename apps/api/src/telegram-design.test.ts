@@ -314,7 +314,9 @@ describe('platform admin authority', () => {
       })
       expect(reply.status).toBe(200)
       expect((await api.telegramStore!.getAccount('4242'))?.isPlatformAdmin).toBe(false)
-      expect(sent.some((item) => String(item.payload['text']).includes('только администратору'))).toBe(true)
+      expect(
+        sent.some((item) => String(item.payload['text']).includes('только администратору')),
+      ).toBe(true)
       const admin = await api.app.request('/v1/telegram/api/admin', {
         headers: { 'x-telegram-init-data': initData() },
       })
@@ -370,11 +372,18 @@ describe('platform admin authority', () => {
     const support = await adminApi.app.request('/v1/telegram/api/support', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-telegram-init-data': initData() },
-      body: JSON.stringify({ subject: 'Confidential subject', message: 'Confidential ticket text' }),
+      body: JSON.stringify({
+        subject: 'Confidential subject',
+        message: 'Confidential ticket text',
+      }),
     })
     expect(support.status).toBe(200)
     const piiRecipients = sent
-      .filter((item) => item.method === 'sendMessage' && String(item.payload['text']).includes('Confidential ticket text'))
+      .filter(
+        (item) =>
+          item.method === 'sendMessage' &&
+          String(item.payload['text']).includes('Confidential ticket text'),
+      )
       .map((item) => String(item.payload['chat_id']))
     expect(piiRecipients).toEqual(['4242']) // '9999' is allowlisted but NOT linked.
 
@@ -396,13 +405,15 @@ describe('platform admin authority', () => {
       }),
     })
     expect(broadcast.status).toBe(200)
-    const broadcastRecipients = sent.filter(
-      (item) => item.method === 'sendMessage' &&
-        String(item.payload['text']).includes('Private operational message'),
-    ).map((item) => String(item.payload['chat_id']))
+    const broadcastRecipients = sent
+      .filter(
+        (item) =>
+          item.method === 'sendMessage' &&
+          String(item.payload['text']).includes('Private operational message'),
+      )
+      .map((item) => String(item.payload['chat_id']))
     expect(broadcastRecipients).toEqual(['4242'])
   })
-
 })
 
 describe('chat menu', () => {
@@ -784,9 +795,9 @@ describe('billing text', () => {
     expect(en).toContain('PRO — <b>$149/month</b>')
     expect(en).not.toContain('₽')
     const ru = billingText('ru')
-    expect(ru).toContain('START — <b>2 990 ₽/мес</b>')
-    expect(ru).toContain('BUSINESS — <b>6 990 ₽/мес</b>')
-    expect(ru).toContain('PRO — <b>14 990 ₽/мес</b>')
+    expect(ru).toContain('START — <b>1 490 ₽/мес</b>')
+    expect(ru).toContain('BUSINESS — <b>4 990 ₽/мес</b>')
+    expect(ru).toContain('PRO — <b>11 990 ₽/мес</b>')
     expect(ru).not.toContain('$')
   })
 })

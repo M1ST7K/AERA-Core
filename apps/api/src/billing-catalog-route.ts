@@ -5,6 +5,8 @@ import {
   AERA2_YEARLY_DISCOUNT,
   isBillingCurrency,
   PLAN_TERMS,
+  REPRICED_CATALOG,
+  REPRICED_PLAN_TERMS,
   YEARLY_DISCOUNT,
   type BillingCurrency,
 } from '@aera/domain'
@@ -38,10 +40,16 @@ export function registerBillingCatalogRoute(app: Hono<Env>, deps: BillingCatalog
         ...plan,
         terms: aera2
           ? AERA2_PLAN_TERMS[plan.code]
-          : {
-              externalSources: PLAN_TERMS[plan.code].crm,
-              aiCredits: PLAN_TERMS[plan.code].aiRequests,
-            },
+          : catalog.version === REPRICED_CATALOG
+            ? {
+                seats: REPRICED_PLAN_TERMS[plan.code].seats,
+                externalSources: REPRICED_PLAN_TERMS[plan.code].crm,
+                aiCredits: REPRICED_PLAN_TERMS[plan.code].aiRequests,
+              }
+            : {
+                externalSources: PLAN_TERMS[plan.code].crm,
+                aiCredits: PLAN_TERMS[plan.code].aiRequests,
+              },
       })),
       free: aera2 ? AERA2_PLAN_TERMS.FREE : null,
       packs: catalog.packs,
