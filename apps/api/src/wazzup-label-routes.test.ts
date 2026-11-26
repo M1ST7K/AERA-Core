@@ -833,6 +833,40 @@ describe('Wazzup Label partner routes (checklist 06–14, 28–32, 37, 39)', () 
     expect(await (await call('GET', '/unanswered')).json()).toEqual({ count: 2, kind: 'red' })
   })
 
+  it('acknowledges a burst of parallel webhooks with 200 and loses none (40, 42)', async () => {
+    const { t, connectionId } = await connected()
+    const secret = t.vault.get(connectionId).credentials.webhookSecret
+    const hook = (index: number) =>
+      t.app.request(`/v1/webhooks/wazzup-label/${WORKSPACE}/${connectionId}`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          event: 'message.status_update',
+          data: [
+            {
+              message_id: `a14325c0-97c0-43dd-917e-${String(index).padStart(12, '0')}`,
+              request_id: null,
+              status: 'delivered',
+              reason: null,
+            },
+          ],
+          meta: {
+            idempotency_key: `b14325c0-97c0-43dd-917e-${String(index).padStart(12, '0')}`,
+            timestamp: Math.floor(NOW.getTime() / 1000),
+          },
+        }),
+      })
+    const first = await Promise.all(Array.from({ length: 40 }, (_, index) => hook(index)))
+    // The provider retries half of them: still one event each.
+    const retried = await Promise.all(Array.from({ length: 20 }, (_, index) => hook(index)))
+    expect([...first, ...retried].every((response) => response.status === 200)).toBe(true)
+    const queued = [...t.docs.values()].filter((doc) => doc.collection.includes('webhook'))
+    expect(queued).toHaveLength(40)
+    await t.processPending(WORKSPACE, connectionId)
+    const deliveries = [...t.docs.values()].filter((doc) => doc.collection.includes('delivery'))
+    expect(deliveries).toHaveLength(40)
+  })
+
   it('turns provider refusals into fixed errors without creating anything (39)', async () => {
     const { api, call } = await connected()
     const { WazzupLabelMessagingError } = await import('./wazzup-label-messaging')
