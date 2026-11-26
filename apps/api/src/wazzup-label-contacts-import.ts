@@ -16,8 +16,17 @@ const MAX_CONTACTS = PAGE_SIZE * MAX_PAGES
 const BASE = new URL(WAZZUP_LABEL_CONTACTS_URL).origin
 const AUTH_TOKEN = /^[\x21-\x7e]{1,4096}$/
 const CHAT_TYPES = new Set([
-  'whatsapp', 'whatsgroup', 'telegram', 'telegroup', 'viber', 'instagram',
-  'vk', 'avito', 'max', 'maxgroup', 'cian',
+  'whatsapp',
+  'whatsgroup',
+  'telegram',
+  'telegroup',
+  'viber',
+  'instagram',
+  'vk',
+  'avito',
+  'max',
+  'maxgroup',
+  'cian',
 ])
 
 export type WazzupContact = Readonly<{
@@ -44,7 +53,7 @@ function fail(): never {
 
 function obj(value: unknown): Readonly<Record<string, unknown>> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Readonly<Record<string, unknown>>
+    ? (value as Readonly<Record<string, unknown>>)
     : null
 }
 
@@ -61,14 +70,18 @@ function parseContact(input: unknown): WazzupContact {
   const responsible = item['responsible_user_id']
   const contactData = item['contact_data']
   const uri = item['uri']
-  if (!bounded(id, 256) || !bounded(name, 512) ||
-      !bounded(responsible, 256) || !bounded(uri, 1024) ||
-      !Array.isArray(contactData) || contactData.length > 20)
+  if (
+    !bounded(id, 256) ||
+    !bounded(name, 512) ||
+    !bounded(responsible, 256) ||
+    !bounded(uri, 1024) ||
+    !Array.isArray(contactData) ||
+    contactData.length > 20
+  )
     return fail()
   const chats = contactData.map((raw) => {
     const c = obj(raw)
-    if (!c || !CHAT_TYPES.has(String(c['chat_type'])) ||
-        !bounded(c['chat_id'], 512)) return fail()
+    if (!c || !CHAT_TYPES.has(String(c['chat_type'])) || !bounded(c['chat_id'], 512)) return fail()
     return { chatType: c['chat_type'] as string, chatId: c['chat_id'] as string }
   })
   return { id, name, responsibleUserId: responsible, uri, contactData: chats }
@@ -77,12 +90,13 @@ function parseContact(input: unknown): WazzupContact {
 export type WazzupContactsFetch = typeof fetch
 
 async function boundedJson(response: Response): Promise<unknown> {
-  if (response.status !== 200 ||
-      !/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? ''))
+  if (
+    response.status !== 200 ||
+    !/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '')
+  )
     return fail()
   const size = response.headers.get('content-length')
-  if (size !== null && (!/^\d+$/.test(size) || Number(size) > MAX_BODY_BYTES))
-    return fail()
+  if (size !== null && (!/^\d+$/.test(size) || Number(size) > MAX_BODY_BYTES)) return fail()
   if (!response.body) return fail()
   const reader = response.body.getReader()
   const chunks: Buffer[] = []

@@ -23,26 +23,33 @@ const now = new Date('2026-11-12T12:00:00.000Z')
 describe('Wazzup Label partner protocol (no network or real credentials)', () => {
   it('rejects partially configured or arbitrary callback/partner config and stays off by default', () => {
     expect(wazzupLabelConfigFromEnv({})).toBeUndefined()
-    expect(() => wazzupLabelConfigFromEnv({ WAZZUP_LABEL_CLIENT_ID: config.clientId }))
-      .toThrow(/incomplete or invalid/)
-    expect(wazzupLabelConfigFromEnv({
-      WAZZUP_LABEL_CLIENT_ID: config.clientId,
-      WAZZUP_LABEL_REDIRECT_URI: WAZZUP_LABEL_REDIRECT,
-      WAZZUP_LABEL_PARTNER_EMAIL: config.partnerEmail,
-      WAZZUP_LABEL_PARTNER_PASSWORD: config.partnerPassword,
-    })).toEqual(config)
-    expect(() => wazzupLabelConfigFromEnv({
-      WAZZUP_LABEL_CLIENT_ID: config.clientId,
-      WAZZUP_LABEL_REDIRECT_URI: 'https://evil.example/callback',
-      WAZZUP_LABEL_PARTNER_EMAIL: config.partnerEmail,
-      WAZZUP_LABEL_PARTNER_PASSWORD: config.partnerPassword,
-    })).toThrow(/invalid/)
-    expect(() => wazzupLabelConfigFromEnv({
-      WAZZUP_LABEL_CLIENT_ID: config.clientId,
-      WAZZUP_LABEL_REDIRECT_URI: WAZZUP_LABEL_REDIRECT,
-      WAZZUP_LABEL_PARTNER_EMAIL: config.partnerEmail,
-      WAZZUP_LABEL_PARTNER_PASSWORD: 'secret\nheader',
-    })).toThrow(/invalid/)
+    expect(() => wazzupLabelConfigFromEnv({ WAZZUP_LABEL_CLIENT_ID: config.clientId })).toThrow(
+      /incomplete or invalid/,
+    )
+    expect(
+      wazzupLabelConfigFromEnv({
+        WAZZUP_LABEL_CLIENT_ID: config.clientId,
+        WAZZUP_LABEL_REDIRECT_URI: WAZZUP_LABEL_REDIRECT,
+        WAZZUP_LABEL_PARTNER_EMAIL: config.partnerEmail,
+        WAZZUP_LABEL_PARTNER_PASSWORD: config.partnerPassword,
+      }),
+    ).toEqual(config)
+    expect(() =>
+      wazzupLabelConfigFromEnv({
+        WAZZUP_LABEL_CLIENT_ID: config.clientId,
+        WAZZUP_LABEL_REDIRECT_URI: 'https://evil.example/callback',
+        WAZZUP_LABEL_PARTNER_EMAIL: config.partnerEmail,
+        WAZZUP_LABEL_PARTNER_PASSWORD: config.partnerPassword,
+      }),
+    ).toThrow(/invalid/)
+    expect(() =>
+      wazzupLabelConfigFromEnv({
+        WAZZUP_LABEL_CLIENT_ID: config.clientId,
+        WAZZUP_LABEL_REDIRECT_URI: WAZZUP_LABEL_REDIRECT,
+        WAZZUP_LABEL_PARTNER_EMAIL: config.partnerEmail,
+        WAZZUP_LABEL_PARTNER_PASSWORD: 'secret\nheader',
+      }),
+    ).toThrow(/invalid/)
   })
 
   it('constructs PKCE-S256 consent on the fixed partner host with no secret in the URL', () => {
@@ -88,20 +95,27 @@ describe('Wazzup Label partner protocol (no network or real credentials)', () =>
   })
 
   it('accepts safe documented OAuth encodings without inventing a usable grant', () => {
-    const grant = { data: {
-      access_token: 'a'.repeat(5000),
-      refresh_token: 'r'.repeat(5000),
-      token_type: 'bearer',
-      expires_in: '86400',
-    } }
+    const grant = {
+      data: {
+        access_token: 'a'.repeat(5000),
+        refresh_token: 'r'.repeat(5000),
+        token_type: 'bearer',
+        expires_in: '86400',
+      },
+    }
     expect(wazzupLabelTokensFromResponse(grant, now)).toEqual({
       accessToken: grant.data.access_token,
       refreshToken: grant.data.refresh_token,
       expiresAt: '2026-11-12T13:00:00.000Z',
     })
-    expect(wazzupLabelTokensFromResponse({
-      data: { ...grant.data, token_type: 'BEARER', expires_in: undefined },
-    }, now).expiresAt).toBe('2026-11-12T12:05:00.000Z')
+    expect(
+      wazzupLabelTokensFromResponse(
+        {
+          data: { ...grant.data, token_type: 'BEARER', expires_in: undefined },
+        },
+        now,
+      ).expiresAt,
+    ).toBe('2026-11-12T12:05:00.000Z')
     for (const invalid of [
       { data: { ...grant.data, access_token: 'a'.repeat(8193) } },
       { data: { ...grant.data, refresh_token: 'r\nsecret' } },
@@ -111,21 +125,34 @@ describe('Wazzup Label partner protocol (no network or real credentials)', () =>
       { data: { ...grant.data, expires_in: 0 } },
       { data: { ...grant.data, expires_in: 31_536_001 } },
     ]) {
-      expect(() => wazzupLabelTokensFromResponse(invalid, now))
-        .toThrow('Wazzup Label token response is invalid')
+      expect(() => wazzupLabelTokensFromResponse(invalid, now)).toThrow(
+        'Wazzup Label token response is invalid',
+      )
     }
   })
 
   it('accepts nested tokens with conservative lifetime and rejects partial grants', () => {
-    const grant = { data: { access_token: 'access', refresh_token: 'refresh', token_type: 'Bearer', expires_in: 86400 } }
+    const grant = {
+      data: {
+        access_token: 'access',
+        refresh_token: 'refresh',
+        token_type: 'Bearer',
+        expires_in: 86400,
+      },
+    }
     expect(wazzupLabelTokensFromResponse(grant, now)).toEqual({
       accessToken: 'access',
       refreshToken: 'refresh',
       expiresAt: '2026-11-12T13:00:00.000Z',
     })
-    expect(wazzupLabelTokensFromResponse({
-      data: { ...grant.data, expires_in: 300 },
-    }, now).expiresAt).toBe('2026-11-12T12:05:00.000Z')
+    expect(
+      wazzupLabelTokensFromResponse(
+        {
+          data: { ...grant.data, expires_in: 300 },
+        },
+        now,
+      ).expiresAt,
+    ).toBe('2026-11-12T12:05:00.000Z')
     for (const invalid of [
       {},
       { data: {} },
@@ -134,7 +161,9 @@ describe('Wazzup Label partner protocol (no network or real credentials)', () =>
       { data: { ...grant.data, expires_in: -10 } },
       { data: { ...grant.data, access_token: 'secret\nleak' } },
     ]) {
-      expect(() => wazzupLabelTokensFromResponse(invalid, now)).toThrow('Wazzup Label token response is invalid')
+      expect(() => wazzupLabelTokensFromResponse(invalid, now)).toThrow(
+        'Wazzup Label token response is invalid',
+      )
     }
   })
 })

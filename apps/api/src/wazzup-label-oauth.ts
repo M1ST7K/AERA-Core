@@ -44,12 +44,22 @@ export function wazzupLabelConfigFromEnv(
   const [clientId, redirectUri, partnerEmail, partnerPassword] = names.map((name) => env[name])
   const present = [clientId, redirectUri, partnerEmail, partnerPassword].filter(Boolean).length
   if (present === 0) return undefined
-  if (present !== 4 || !UUID.test(clientId!) || redirectUri !== WAZZUP_LABEL_REDIRECT ||
-      !EMAIL.test(partnerEmail!) ||
-      !partnerPassword || partnerPassword.length > 512 ||
-      /[\r\n\0]/.test(partnerPassword))
+  if (
+    present !== 4 ||
+    !UUID.test(clientId!) ||
+    redirectUri !== WAZZUP_LABEL_REDIRECT ||
+    !EMAIL.test(partnerEmail!) ||
+    !partnerPassword ||
+    partnerPassword.length > 512 ||
+    /[\r\n\0]/.test(partnerPassword)
+  )
     throw new Error('Wazzup Label partner authorization configuration is incomplete or invalid')
-  return { clientId: clientId!, redirectUri: redirectUri!, partnerEmail: partnerEmail!, partnerPassword: partnerPassword! }
+  return {
+    clientId: clientId!,
+    redirectUri: redirectUri!,
+    partnerEmail: partnerEmail!,
+    partnerPassword: partnerPassword!,
+  }
 }
 
 export function wazzupLabelAuthorizeUrl(
@@ -67,25 +77,39 @@ export function wazzupLabelAuthorizeUrl(
   url.searchParams.set('redirect_uri', config.redirectUri)
   url.searchParams.set('scope', WAZZUP_LABEL_SCOPE)
   url.searchParams.set('state', signedState)
-  url.searchParams.set('code_challenge', createHash('sha256').update(serverPkceVerifier).digest('base64url'))
+  url.searchParams.set(
+    'code_challenge',
+    createHash('sha256').update(serverPkceVerifier).digest('base64url'),
+  )
   url.searchParams.set('code_challenge_method', 'S256')
   return url.toString()
 }
 
-type TokenPost = Readonly<{ url: typeof WAZZUP_LABEL_TOKEN; method: 'POST'; headers: Readonly<Record<string, string>>; body: string }>
+type TokenPost = Readonly<{
+  url: typeof WAZZUP_LABEL_TOKEN
+  method: 'POST'
+  headers: Readonly<Record<string, string>>
+  body: string
+}>
 
 function tokenPost(config: WazzupLabelConfig, body: Record<string, unknown>): TokenPost {
   if (!UUID.test(config.clientId) || config.redirectUri !== WAZZUP_LABEL_REDIRECT)
     throw new Error('Wazzup Label registered client/redirect is invalid')
-  if (!EMAIL.test(config.partnerEmail) || /[\r\n\0]/.test(config.partnerPassword) ||
-      config.partnerPassword.length < 1 || config.partnerPassword.length > 512)
+  if (
+    !EMAIL.test(config.partnerEmail) ||
+    /[\r\n\0]/.test(config.partnerPassword) ||
+    config.partnerPassword.length < 1 ||
+    config.partnerPassword.length > 512
+  )
     throw new Error('Wazzup Label partner Basic credentials are invalid')
   // Never serialize or return this Basic header to the website, logs, or persisted config.
   return {
     url: WAZZUP_LABEL_TOKEN,
     method: 'POST',
     headers: {
-      authorization: 'Basic ' + Buffer.from(config.partnerEmail + ':' + config.partnerPassword).toString('base64'),
+      authorization:
+        'Basic ' +
+        Buffer.from(config.partnerEmail + ':' + config.partnerPassword).toString('base64'),
       'content-type': 'application/json',
       accept: 'application/json',
     },
@@ -138,22 +162,29 @@ export type WazzupLabelTokens = Readonly<{
  * https://wazzup24.com/help/api/auth-full/
  */
 export function wazzupLabelTokensFromResponse(body: unknown, now: Date): WazzupLabelTokens {
-  const invalid = (): never => { throw new Error('Wazzup Label token response is invalid') }
-  const envelope = body && typeof body === 'object' && !Array.isArray(body)
-    ? (body as Readonly<Record<string, unknown>>)['data'] : null
-  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope))
-    return invalid()
+  const invalid = (): never => {
+    throw new Error('Wazzup Label token response is invalid')
+  }
+  const envelope =
+    body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Readonly<Record<string, unknown>>)['data']
+      : null
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) return invalid()
   const data = envelope as Readonly<Record<string, unknown>>
   const accessToken = data['access_token']
   const refreshToken = data['refresh_token']
   const tokenType = data['token_type']
   const rawExpiry = data['expires_in']
   if (
-    typeof accessToken !== 'string' || !OAUTH_TOKEN.test(accessToken) ||
-    typeof refreshToken !== 'string' || !OAUTH_TOKEN.test(refreshToken) ||
-    typeof tokenType !== 'string' || !/^bearer$/i.test(tokenType) ||
+    typeof accessToken !== 'string' ||
+    !OAUTH_TOKEN.test(accessToken) ||
+    typeof refreshToken !== 'string' ||
+    !OAUTH_TOKEN.test(refreshToken) ||
+    typeof tokenType !== 'string' ||
+    !/^bearer$/i.test(tokenType) ||
     !Number.isFinite(now.getTime())
-  ) return invalid()
+  )
+    return invalid()
 
   // Wazzup's example uses a number; decimal text is an interoperable encoding.
   // Undefined is allowed by OAuth 2.0 but never means infinite lifetime.

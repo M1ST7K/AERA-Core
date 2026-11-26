@@ -20,16 +20,25 @@ const config: WazzupLabelConfig = {
   partnerPassword: 'test-secret',
 }
 const address: LabelInboxRecipient = {
-  sourceConnectionId: SRC, channelId: CHANNEL, chatId: '79990001122', chatType: 'whatsapp',
+  sourceConnectionId: SRC,
+  channelId: CHANNEL,
+  chatId: '79990001122',
+  chatType: 'whatsapp',
 }
 const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
 
-function fixture(options: {
-  expired?: boolean; inactive?: boolean; disconnected?: boolean; invalidProvider?: boolean
-} = {}) {
+function fixture(
+  options: {
+    expired?: boolean
+    inactive?: boolean
+    disconnected?: boolean
+    invalidProvider?: boolean
+  } = {},
+) {
   let credentials = {
-    accessToken: 'customer-access', refreshToken: 'customer-refresh',
+    accessToken: 'customer-access',
+    refreshToken: 'customer-refresh',
     expiresAt: options.expired ? '2026-11-15T16:59:00.000Z' : '2026-11-15T18:00:00.000Z',
     webhookSecret: 'stored-original-secret',
   }
@@ -37,24 +46,32 @@ function fixture(options: {
   const docs = new Map<string, any>()
   const repo = {
     workspaceId: W,
-    listConnections: async () => [{
-      id: SRC, workspaceId: W, providerKey: 'wazzup_label',
-      health: { status: options.disconnected ? 'disconnected' : 'healthy' },
-    }],
+    listConnections: async () => [
+      {
+        id: SRC,
+        workspaceId: W,
+        providerKey: 'wazzup_label',
+        health: { status: options.disconnected ? 'disconnected' : 'healthy' },
+      },
+    ],
     getCredential: async () => ({ providerKey: 'wazzup_label' }),
     withCredentialLock: async (_name: string, fn: () => Promise<unknown>) => fn(),
     getWorkspaceDocument: async (collection: string, id: string) => docs.get(collection + ':' + id),
     listWorkspaceDocuments: async (collection: string) =>
       [...docs.values()].filter((d) => d.collection === collection),
-    putWorkspaceDocument: async (d: any) => { docs.set(d.collection + ':' + d.id, d) },
+    putWorkspaceDocument: async (d: any) => {
+      docs.set(d.collection + ':' + d.id, d)
+    },
     deleteWorkspaceDocument: async (collection: string, id: string) =>
       docs.delete(collection + ':' + id),
   }
   const runtime = {
-    store: { forWorkspace: async (id: string) => {
-      if (id !== W) throw new Error('WORKSPACE_NOT_FOUND')
-      return repo
-    } },
+    store: {
+      forWorkspace: async (id: string) => {
+        if (id !== W) throw new Error('WORKSPACE_NOT_FOUND')
+        return repo
+      },
+    },
     vault: {
       get: async () => ({ ...credentials }),
       put: async (_repo: unknown, _ref: unknown, values: typeof credentials) => {
@@ -68,8 +85,14 @@ function fixture(options: {
     const authorization = String(new Headers(init?.headers).get('authorization') ?? '')
     calls.push({ url, method, authorization, body: String(init?.body ?? '') })
     if (url.endsWith('/v2/oauth/token'))
-      return json({ data: { access_token: 'refreshed-customer', refresh_token: 'refreshed-refresh',
-        expires_in: 3600, token_type: 'Bearer' } })
+      return json({
+        data: {
+          access_token: 'refreshed-customer',
+          refresh_token: 'refreshed-refresh',
+          expires_in: 3600,
+          token_type: 'Bearer',
+        },
+      })
     if (url.endsWith('/v2/messages'))
       return options.invalidProvider
         ? new Response('<private>', { status: 201, headers: { 'content-type': 'text/html' } })
@@ -80,26 +103,46 @@ function fixture(options: {
   const seed = async () => {
     const receipt = {
       event: 'message.add',
-      data: [{ message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
-        channel_id: CHANNEL, direction: 'inbound', timestamp: NOW.getTime(),
-        text: 'PRIVATE WHATSAPP', recipient: {
-          chat_type: 'whatsapp', chat_id: '79990001122',
-        } }],
-      meta: { idempotency_key: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
-        timestamp: Math.floor(NOW.getTime() / 1000) },
+      data: [
+        {
+          message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a9',
+          channel_id: CHANNEL,
+          direction: 'inbound',
+          timestamp: NOW.getTime(),
+          text: 'PRIVATE WHATSAPP',
+          recipient: {
+            chat_type: 'whatsapp',
+            chat_id: '79990001122',
+          },
+        },
+      ],
+      meta: {
+        idempotency_key: '9ef07b18-e95f-4ba1-9981-63d95d8ed468',
+        timestamp: Math.floor(NOW.getTime() / 1000),
+      },
     }
     const messages = new WazzupLabelMessageStore(KEY)
-    await messages.append(repo as unknown as WorkspaceRepository, SRC,
-      parseWazzupLabelMessageAdd(receipt, NOW), NOW)
+    await messages.append(
+      repo as unknown as WorkspaceRepository,
+      SRC,
+      parseWazzupLabelMessageAdd(receipt, NOW),
+      NOW,
+    )
     if (options.inactive) {
       const status = {
         event: 'channel.status_update',
         data: [{ channel_id: CHANNEL, status: 'init', reason: 'qr' }],
-        meta: { idempotency_key: 'a64d1d62-f058-4ae9-8415-218ccf3f78a0',
-          timestamp: Math.floor(NOW.getTime() / 1000) },
+        meta: {
+          idempotency_key: 'a64d1d62-f058-4ae9-8415-218ccf3f78a0',
+          timestamp: Math.floor(NOW.getTime() / 1000),
+        },
       }
-      await new WazzupLabelEventStore(KEY).channels(repo as unknown as WorkspaceRepository, SRC,
-        parseWazzupLabelChannel(status, NOW), NOW)
+      await new WazzupLabelEventStore(KEY).channels(
+        repo as unknown as WorkspaceRepository,
+        SRC,
+        parseWazzupLabelChannel(status, NOW),
+        NOW,
+      )
     }
   }
   return { messaging, calls, seed, credentials: () => credentials }
@@ -121,7 +164,8 @@ describe('Wazzup Label OAuth customer messaging with signed source provenance', 
     expect(JSON.parse(sends[0]!.body)).toEqual({
       channel_id: CHANNEL,
       recipient: { chat_type: 'whatsapp', chat_id: '79990001122' },
-      ext_message_id: REQUEST, text: 'Hello',
+      ext_message_id: REQUEST,
+      text: 'Hello',
     })
     expect(t.calls.every((call) => !call.url.includes('/v2/channels'))).toBe(true)
   })
@@ -130,13 +174,18 @@ describe('Wazzup Label OAuth customer messaging with signed source provenance', 
     const t = fixture({ inactive: true })
     await t.seed()
     expect(await t.messaging.canSend(W, address)).toBe(false)
-    await expect(t.messaging.send(W, address, 'Hello', REQUEST)).rejects.toMatchObject({ reason: 'inactive' })
-    await expect(t.messaging.send(W, { ...address, chatId: '../victim' }, 'Hello', REQUEST))
-      .rejects.toBeInstanceOf(WazzupLabelMessagingError)
-    await expect(t.messaging.send(W, { ...address, chatType: 'telegram' }, 'Hello', REQUEST))
-      .rejects.toMatchObject({ reason: 'inactive' })
-    await expect(t.messaging.send('ws_other', address, 'Hello', REQUEST))
-      .rejects.toBeInstanceOf(WazzupLabelMessagingError)
+    await expect(t.messaging.send(W, address, 'Hello', REQUEST)).rejects.toMatchObject({
+      reason: 'inactive',
+    })
+    await expect(
+      t.messaging.send(W, { ...address, chatId: '../victim' }, 'Hello', REQUEST),
+    ).rejects.toBeInstanceOf(WazzupLabelMessagingError)
+    await expect(
+      t.messaging.send(W, { ...address, chatType: 'telegram' }, 'Hello', REQUEST),
+    ).rejects.toMatchObject({ reason: 'inactive' })
+    await expect(t.messaging.send('ws_other', address, 'Hello', REQUEST)).rejects.toBeInstanceOf(
+      WazzupLabelMessagingError,
+    )
     expect(t.calls).toHaveLength(0)
     const removed = fixture({ disconnected: true })
     await removed.seed()
@@ -159,8 +208,9 @@ describe('Wazzup Label OAuth customer messaging with signed source provenance', 
   it('rejects malformed provider message responses without inventing delivery', async () => {
     const t = fixture({ invalidProvider: true })
     await t.seed()
-    await expect(t.messaging.send(W, address, 'Hello', REQUEST))
-      .rejects.toBeInstanceOf(WazzupLabelMessagingError)
+    await expect(t.messaging.send(W, address, 'Hello', REQUEST)).rejects.toBeInstanceOf(
+      WazzupLabelMessagingError,
+    )
     expect(t.calls).toHaveLength(1)
   })
 })

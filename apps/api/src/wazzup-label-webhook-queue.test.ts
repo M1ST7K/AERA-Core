@@ -12,11 +12,16 @@ const MESSAGE = 'a14325c0-97c0-43dd-917e-f0ad7460b6a9'
 const CHANNEL = '5f3f029a-8e76-4203-9434-fd490f8db848'
 const inbound = (id = WEBHOOK_ID) => ({
   event: 'message.add',
-  data: [{
-    message_id: MESSAGE, channel_id: CHANNEL, direction: 'inbound',
-    timestamp: NOW.getTime(), text: 'SECRET_BODY',
-    recipient: { chat_type: 'whatsapp', chat_id: '79990001122' },
-  }],
+  data: [
+    {
+      message_id: MESSAGE,
+      channel_id: CHANNEL,
+      direction: 'inbound',
+      timestamp: NOW.getTime(),
+      text: 'SECRET_BODY',
+      recipient: { chat_type: 'whatsapp', chat_id: '79990001122' },
+    },
+  ],
   meta: { idempotency_key: id, timestamp: Math.floor(NOW.getTime() / 1000) },
 })
 function setup(workspaceId = WORKSPACE) {
@@ -24,8 +29,7 @@ function setup(workspaceId = WORKSPACE) {
   let throwWrite = false
   const repo = {
     workspaceId,
-    getWorkspaceDocument: async (collection: string, id: string) =>
-      docs.get(collection + ':' + id),
+    getWorkspaceDocument: async (collection: string, id: string) => docs.get(collection + ':' + id),
     listWorkspaceDocuments: async (collection: string) =>
       [...docs.values()].filter((item) => item.collection === collection),
     putWorkspaceDocument: async (doc: any) => {
@@ -35,7 +39,13 @@ function setup(workspaceId = WORKSPACE) {
     deleteWorkspaceDocument: async (collection: string, id: string) =>
       docs.delete(collection + ':' + id),
   } as unknown as WorkspaceRepository
-  return { repo, docs, throwNextWrite: () => { throwWrite = true } }
+  return {
+    repo,
+    docs,
+    throwNextWrite: () => {
+      throwWrite = true
+    },
+  }
 }
 describe('Wazzup Label durable fast-ACK queue', () => {
   it('stores a validated encrypted receipt before acknowledging and de-duplicates retries', async () => {
@@ -47,8 +57,9 @@ describe('Wazzup Label durable fast-ACK queue', () => {
     // an accepted duplicate just by reusing idempotency_key.
     const altered = inbound()
     altered.data[0].text = 'ALTERED_SECRET'
-    await expect(queue.accept(repo, CONNECTION, altered, NOW))
-      .rejects.toBeInstanceOf(WazzupLabelQueueError)
+    await expect(queue.accept(repo, CONNECTION, altered, NOW)).rejects.toBeInstanceOf(
+      WazzupLabelQueueError,
+    )
     expect(docs.size).toBe(1)
     const encoded = JSON.stringify([...docs.values()])
     expect(encoded).not.toContain('SECRET_BODY')
@@ -60,16 +71,33 @@ describe('Wazzup Label durable fast-ACK queue', () => {
   it('fails closed on missing metadata, invalid status and DB unavailability', async () => {
     const { repo, docs, throwNextWrite } = setup()
     const queue = new WazzupLabelWebhookQueue(KEY)
-    await expect(queue.accept(repo, CONNECTION, {
-      ...inbound(), meta: { timestamp: Math.floor(NOW.getTime() / 1000) },
-    }, NOW)).rejects.toBeInstanceOf(WazzupLabelQueueError)
-    await expect(queue.accept(repo, CONNECTION, {
-      event: 'channel.status_update',
-      data: [{ channel_id: CHANNEL, status: 'not_legal', reason: null }],
-      meta: inbound().meta,
-    }, NOW)).rejects.toBeInstanceOf(WazzupLabelQueueError)
+    await expect(
+      queue.accept(
+        repo,
+        CONNECTION,
+        {
+          ...inbound(),
+          meta: { timestamp: Math.floor(NOW.getTime() / 1000) },
+        },
+        NOW,
+      ),
+    ).rejects.toBeInstanceOf(WazzupLabelQueueError)
+    await expect(
+      queue.accept(
+        repo,
+        CONNECTION,
+        {
+          event: 'channel.status_update',
+          data: [{ channel_id: CHANNEL, status: 'not_legal', reason: null }],
+          meta: inbound().meta,
+        },
+        NOW,
+      ),
+    ).rejects.toBeInstanceOf(WazzupLabelQueueError)
     throwNextWrite()
-    await expect(queue.accept(repo, CONNECTION, inbound(), NOW)).rejects.toThrow('SIMULATED_DB_DOWN')
+    await expect(queue.accept(repo, CONNECTION, inbound(), NOW)).rejects.toThrow(
+      'SIMULATED_DB_DOWN',
+    )
     expect(docs.size).toBe(0)
   })
 
@@ -78,13 +106,19 @@ describe('Wazzup Label durable fast-ACK queue', () => {
     const queue = new WazzupLabelWebhookQueue(KEY)
     const messages = new WazzupLabelMessageStore(KEY)
     await queue.accept(repo, CONNECTION, inbound(), NOW)
-    const transient = async () => { throw new Error('SIMULATED_APPLY_FAILURE') }
-    await expect(queue.drain(repo, CONNECTION, transient)).rejects.toThrow('SIMULATED_APPLY_FAILURE')
+    const transient = async () => {
+      throw new Error('SIMULATED_APPLY_FAILURE')
+    }
+    await expect(queue.drain(repo, CONNECTION, transient)).rejects.toThrow(
+      'SIMULATED_APPLY_FAILURE',
+    )
     expect(docs.size).toBe(1)
-    expect(await queue.drain(repo, CONNECTION, async ({ body, receivedAt }) => {
-      const at = new Date(receivedAt)
-      await messages.append(repo, CONNECTION, parseWazzupLabelMessageAdd(body, at), at)
-    })).toBe(1)
+    expect(
+      await queue.drain(repo, CONNECTION, async ({ body, receivedAt }) => {
+        const at = new Date(receivedAt)
+        await messages.append(repo, CONNECTION, parseWazzupLabelMessageAdd(body, at), at)
+      }),
+    ).toBe(1)
     expect((await messages.listAll(repo, CONNECTION)).length).toBe(1)
     expect(await queue.drain(repo, CONNECTION, transient)).toBe(0)
   })
@@ -95,11 +129,15 @@ describe('Wazzup Label durable fast-ACK queue', () => {
     await queue.accept(repo, CONNECTION, inbound(), NOW)
     const first = [...docs.values()][0]
     docs.set(first.collection + ':' + first.id, {
-      ...first, doc: { ...first.doc, ciphertext: 'v1.evil.bad.corrupt' },
+      ...first,
+      doc: { ...first.doc, ciphertext: 'v1.evil.bad.corrupt' },
     })
     let processed = false
-    await expect(queue.drain(repo, CONNECTION, async () => { processed = true }))
-      .rejects.toBeInstanceOf(WazzupLabelQueueError)
+    await expect(
+      queue.drain(repo, CONNECTION, async () => {
+        processed = true
+      }),
+    ).rejects.toBeInstanceOf(WazzupLabelQueueError)
     expect(processed).toBe(false)
     expect(docs.size).toBe(1)
   })

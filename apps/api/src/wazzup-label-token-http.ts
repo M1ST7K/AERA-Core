@@ -115,8 +115,7 @@ export async function exchangeWazzupLabelTokens(
     // A failed fetch or blocked redirect is not a provider HTTP rejection.
     throw new WazzupLabelExchangeError('network')
   }
-  if (!response.ok)
-    throw new WazzupLabelExchangeError(failureForHttpStatus(response.status))
+  if (!response.ok) throw new WazzupLabelExchangeError(failureForHttpStatus(response.status))
   const body = await boundedJson(response)
   try {
     return wazzupLabelTokensFromResponse(body, now)

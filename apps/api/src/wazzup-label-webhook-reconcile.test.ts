@@ -4,24 +4,44 @@ import { reconcileWazzupLabelWebhooks } from './wazzup-label-webhook-reconcile'
 const token = 'customer-fixture-token'
 const callback = 'https://api.aera-platform.ru/v1/webhooks/wazzup-label/ws_owner/conn_fixture'
 const authorization = 'Bearer ' + 's'.repeat(43)
-const events = ['message.add', 'message.status_update', 'channel.status_update', 'messages_dump.status_update'] as const
-const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222',
-  '33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444']
+const events = [
+  'message.add',
+  'message.status_update',
+  'channel.status_update',
+  'messages_dump.status_update',
+] as const
+const ids = [
+  '11111111-1111-4111-8111-111111111111',
+  '22222222-2222-4222-8222-222222222222',
+  '33333333-3333-4333-8333-333333333333',
+  '44444444-4444-4444-8444-444444444444',
+]
 const stored = events.slice(0, 2).map((event, index) => ({ event, id: ids[index]! }))
 const existing = stored.map(({ event, id }) => ({ event, id, url: callback }))
-const exact = events.map((event, index) => ({ event, id: ids[index]!, url: callback,
-  authorization_header: authorization }))
-const json = (data: unknown, status = 200) => new Response(JSON.stringify({ data }), {
-  status, headers: { 'content-type': 'application/json' },
-})
+const exact = events.map((event, index) => ({
+  event,
+  id: ids[index]!,
+  url: callback,
+  authorization_header: authorization,
+}))
+const json = (data: unknown, status = 200) =>
+  new Response(JSON.stringify({ data }), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
 
 describe('Wazzup Label owner-only webhook reconcile transport', () => {
   it('validates saved IDs, patches only owned hooks, creates only missing events and returns 4 IDs', async () => {
     const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
-      if (init?.method === 'GET') return json([...existing, {
-        id: '99999999-9999-4999-8999-999999999999', event: 'channel.qr_update',
-        url: 'https://another-business.invalid/hook',
-      }])
+      if (init?.method === 'GET')
+        return json([
+          ...existing,
+          {
+            id: '99999999-9999-4999-8999-999999999999',
+            event: 'channel.qr_update',
+            url: 'https://another-business.invalid/hook',
+          },
+        ])
       if (init?.method === 'PATCH') return json(exact.slice(0, 2))
       if (init?.method === 'POST') return json(exact.slice(2))
       throw new Error('unexpected')
@@ -53,8 +73,9 @@ describe('Wazzup Label owner-only webhook reconcile transport', () => {
     ]
     for (const remote of examples) {
       const fetcher = vi.fn<typeof fetch>(async () => json(remote))
-      await expect(reconcileWazzupLabelWebhooks(token, callback, authorization, stored, fetcher))
-        .rejects.toThrow('WAZZUP_LABEL_WEBHOOK_FAILED')
+      await expect(
+        reconcileWazzupLabelWebhooks(token, callback, authorization, stored, fetcher),
+      ).rejects.toThrow('WAZZUP_LABEL_WEBHOOK_FAILED')
       expect(fetcher).toHaveBeenCalledTimes(1)
     }
   })
@@ -66,9 +87,15 @@ describe('Wazzup Label owner-only webhook reconcile transport', () => {
       { access: token, url: 'https://example.invalid/steal', subs: stored },
       { access: token, url: callback, subs: [...stored, stored[0]!] },
     ]) {
-      await expect(reconcileWazzupLabelWebhooks(
-        attempt.access, attempt.url, authorization, attempt.subs, fetcher,
-      )).rejects.toThrow('WAZZUP_LABEL_WEBHOOK_FAILED')
+      await expect(
+        reconcileWazzupLabelWebhooks(
+          attempt.access,
+          attempt.url,
+          authorization,
+          attempt.subs,
+          fetcher,
+        ),
+      ).rejects.toThrow('WAZZUP_LABEL_WEBHOOK_FAILED')
     }
     expect(fetcher).not.toHaveBeenCalled()
   })
@@ -79,7 +106,8 @@ describe('Wazzup Label owner-only webhook reconcile transport', () => {
       if (init?.method === 'PATCH') return json(exact.slice(0, 2))
       return json([{ ...exact[2], authorization_header: null }, exact[3]])
     })
-    await expect(reconcileWazzupLabelWebhooks(token, callback, authorization, stored, fetcher))
-      .rejects.toThrow('WAZZUP_LABEL_WEBHOOK_FAILED')
+    await expect(
+      reconcileWazzupLabelWebhooks(token, callback, authorization, stored, fetcher),
+    ).rejects.toThrow('WAZZUP_LABEL_WEBHOOK_FAILED')
   })
 })
