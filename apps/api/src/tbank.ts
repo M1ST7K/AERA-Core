@@ -173,6 +173,14 @@ function parsePayment(value: unknown, options: { allowZeroAmount?: boolean } = {
   }
 }
 
+/** A gateway error (502 HTML, empty body) keeps its HTTP status instead of a schema error. */
+function cancelResponse(httpStatus: number, body: unknown): Record<string, unknown> {
+  if (body !== null && typeof body === 'object' && !Array.isArray(body))
+    return body as Record<string, unknown>
+  if (httpStatus >= 200 && httpStatus < 300) return asRecord(body)
+  throw new TBankApiError(httpStatus, 'provider_error', 'T-Bank cancel failed')
+}
+
 export type TBankNotification = {
   paymentId: string
   orderId: string
@@ -314,7 +322,7 @@ export class TBankClient {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
     })
-    const object = asRecord(await response.json().catch(() => null))
+    const object = cancelResponse(response.status, await response.json().catch(() => null))
     if (!response.ok || object['Success'] !== true || String(object['ErrorCode'] ?? '') !== '0')
       throw new TBankApiError(
         response.status,
@@ -353,7 +361,7 @@ export class TBankClient {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(payload),
     })
-    const object = asRecord(await response.json().catch(() => null))
+    const object = cancelResponse(response.status, await response.json().catch(() => null))
     if (!response.ok || object['Success'] !== true || String(object['ErrorCode'] ?? '') !== '0')
       throw new TBankApiError(
         response.status,

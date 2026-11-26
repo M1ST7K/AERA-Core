@@ -300,3 +300,20 @@ describe('T-Bank provider boundary', () => {
     })
   })
 })
+
+describe('T-Bank cancel error mapping', () => {
+  const htmlGateway: TBankTransport = async () =>
+    new Response('<html>502 Bad Gateway</html>', { status: 502 })
+  const client = () =>
+    new TBankClient({ terminalKey: 'TBankTest', password: 'secret' }, htmlGateway)
+
+  it('keeps the HTTP status when a gateway error has no JSON body', async () => {
+    await expect(client().cancelUnpaidPayment('13660')).rejects.toMatchObject({
+      name: 'TBankApiError',
+      httpStatus: 502,
+    })
+    await expect(client().cancelPayment({ paymentId: '13660' })).rejects.toBeInstanceOf(
+      TBankApiError,
+    )
+  })
+})
