@@ -904,6 +904,13 @@
       "when": 1795000009000,
       "tag": "0130_request_rate_idempotency",
       "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1795000010000,
+      "tag": "0131_billing_catalog_2026_12",
+      "breakpoints": true
     }
   ]
 }

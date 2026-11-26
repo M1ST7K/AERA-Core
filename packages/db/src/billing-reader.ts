@@ -59,7 +59,7 @@ export type SubscriptionOverviewState = {
     currency: 'RUB' | 'USD'
     billingPeriod: BillingPeriod
     /** Price list the plan was bought from; terms (credits, sources, seats) follow it. */
-    catalogVersion?: '2026-10' | '2026-11'
+    catalogVersion?: '2026-10' | '2026-11' | '2026-12'
   } | null
   integrationSlotQuantity: number
   aiRequestPackQuantity: number

@@ -3,6 +3,9 @@ import {
   aera2CatalogPriceRows,
   LEGACY_CATALOG,
   PLAN_CODES,
+  REPRICED_CATALOG,
+  repricedCatalogPriceRows,
+  type CatalogPriceRows,
   type BillingCurrency,
   type CatalogVersion,
   type PlanCode,
@@ -32,8 +35,53 @@ export async function activateAera2Catalog(
   activeFrom: string,
 ): Promise<CatalogActivationResult> {
   if (Number.isNaN(Date.parse(activeFrom))) throw new Error('activeFrom must be an ISO time')
-  const rows = aera2CatalogPriceRows(new Date(activeFrom).toISOString())
+  return activateCatalog(
+    db,
+    aera2CatalogPriceRows(new Date(activeFrom).toISOString()),
+    REPRICED_CATALOG,
+  )
+}
+
+/**
+ * Start selling the owner-approved 2026-12 prices from `activeFrom` (Start / Business / Pro at
+ * 1 490 / 4 990 / 11 990 RUB with their seats, AI requests and sources). Same mechanics as AERA
+ * 2.0: the 2026-12 RUB rows open and the open 2026-10 RUB plan rows close at the same moment.
+ * Current subscriptions keep the row they paid for, with its price and terms, to the end of the
+ * period; the next period is a new checkout at the price on sale then. 2026-10 packs stay on sale
+ * for 2026-10 subscribers. USD has no approved new price and stays on 2026-10. Repeatable.
+ * Never run by a deploy.
+ */
+export async function activateRepricedCatalog(
+  db: AeraDatabase,
+  activeFrom: string,
+): Promise<CatalogActivationResult> {
+  if (Number.isNaN(Date.parse(activeFrom))) throw new Error('activeFrom must be an ISO time')
+  return activateCatalog(
+    db,
+    repricedCatalogPriceRows(new Date(activeFrom).toISOString()),
+    AERA2_CATALOG,
+  )
+}
+
+async function activateCatalog(
+  db: AeraDatabase,
+  rows: CatalogPriceRows,
+  /** The other new list: both on sale at once would give a plan two prices. */
+  rival: CatalogVersion,
+): Promise<CatalogActivationResult> {
   return db.transaction(async (tx) => {
+    const [conflict] = await tx
+      .select({ id: planPrices.id })
+      .from(planPrices)
+      .where(
+        and(
+          eq(planPrices.currency, 'RUB'),
+          eq(planPrices.catalogVersion, rival),
+          isNull(planPrices.activeUntil),
+        ),
+      )
+      .limit(1)
+    if (conflict) throw new Error(`The ${rival} list is already on sale`)
     const planRows = await tx
       .select({ id: plans.id, code: plans.code })
       .from(plans)
@@ -48,7 +96,7 @@ export async function activateAera2Catalog(
       .where(
         and(
           eq(planPrices.currency, 'RUB'),
-          eq(planPrices.catalogVersion, '2026-10'),
+          eq(planPrices.catalogVersion, LEGACY_CATALOG),
           isNull(planPrices.activeUntil),
           lt(planPrices.activeFrom, rows.planPrices[0]!.activeFrom),
         ),
@@ -92,7 +140,7 @@ export type OnSaleCatalog = {
 
 /**
  * The price list on sale now in one currency: the plans' current rows, and the packs of the same
- * list. While AERA 2.0 is not started this is the 2026-10 list, exactly as checkout sells it.
+ * list. Until an operator starts a new list this is the 2026-10 list, exactly as checkout sells it.
  */
 export async function readOnSaleCatalog(
   db: AeraDatabase,
@@ -120,7 +168,9 @@ export async function readOnSaleCatalog(
   if (rows.length === 0) return null
   const version = rows.some((row) => row.catalogVersion === AERA2_CATALOG)
     ? AERA2_CATALOG
-    : LEGACY_CATALOG
+    : rows.some((row) => row.catalogVersion === REPRICED_CATALOG)
+      ? REPRICED_CATALOG
+      : LEGACY_CATALOG
   const own = rows.filter((row) => row.catalogVersion === version)
   const packRows = await db
     .select({
