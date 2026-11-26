@@ -105,6 +105,7 @@ import { sendTelegramWithLink, startFollowupScheduler } from './followups'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
 import { wazzupLabelConfigFromEnv } from './wazzup-label-oauth'
+import { WazzupLabelInboxProjection } from './wazzup-label-inbox'
 import { WazzupLabelMessaging } from './wazzup-label-messaging'
 import { registerWazzupLabelRoutes } from './wazzup-label-routes'
 import { startWazzupLabelWebhookRunner } from './wazzup-label-webhook-queue'
@@ -210,6 +211,10 @@ if (config.mode === 'production') {
       onWebhookQueued: (workspaceId, connectionId) =>
         wakeWazzupWebhook?.(workspaceId, connectionId),
       api: new WazzupLabelMessaging(runtime, wazzupLabel, config.production.credentialsKeyBase64),
+      recipients: new WazzupLabelInboxProjection(
+        runtime.store as unknown as ConstructorParameters<typeof WazzupLabelInboxProjection>[0],
+        config.production.credentialsKeyBase64,
+      ),
       // Active members with their names, mirrored as Wazzup users (WL-08).
       members: async (workspaceId) => {
         const repo = (await runtime.store.forWorkspace(workspaceId)) as Partial<{

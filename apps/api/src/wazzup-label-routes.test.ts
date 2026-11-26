@@ -715,13 +715,34 @@ describe('Wazzup Label partner routes (checklist 06–14, 28–32, 37, 39)', () 
     { userId: USER, name: 'Мария', role: 'owner' as const },
     { userId: INTRUDER, name: 'Пётр', role: 'member' as const },
   ]
+  const connectionIds = new Set<string>()
   async function connected() {
+    connectionIds.clear()
     const api = fakeApi()
-    const t = setup({ api: api as never, members })
+    const recipients = {
+      read: async () => ({
+        channels: [],
+        conversations: [],
+        messages: new Map(),
+        recipients: new Map([
+          [
+            'wlconv_known',
+            {
+              sourceConnectionId: [...connectionIds][0] ?? '',
+              channelId: CHANNEL,
+              chatId: '79990001122',
+              chatType: 'whatsapp' as const,
+            },
+          ],
+        ]),
+      }),
+    }
+    const t = setup({ api: api as never, members, recipients })
     const first = (await (await t.start()).json()) as { authorizeUrl: string; nonce: string }
     const state = new URL(first.authorizeUrl).searchParams.get('state')!
     const linked = await t.complete('provider-code', state, first.nonce)
     const body = (await linked.json()) as { connectionId: string; usersSynced: boolean }
+    connectionIds.add(body.connectionId)
     const call = (method: string, path: string, payload?: unknown, auth = 'Bearer owner-token') =>
       t.app.request(`/v1/workspaces/${WORKSPACE}/sources/wazzup-label${path}`, {
         method,
@@ -821,10 +842,16 @@ describe('Wazzup Label partner routes (checklist 06–14, 28–32, 37, 39)', () 
       scope: 'global',
     })
     expect((await call('POST', '/chats-link', { scope: 'card' })).status).toBe(400)
-    await call('POST', '/chats-link', {
+    expect(
+      (await call('POST', '/chats-link', { scope: 'card', conversationId: 'wlconv_other' })).status,
+    ).toBe(404)
+    const card = await call('POST', '/chats-link', {
       scope: 'card',
-      chat: { chatType: 'whatsapp', chatId: '79990001122' },
+      conversationId: 'wlconv_known',
     })
+    expect(card.status).toBe(200)
+    expect(await card.text()).not.toContain('79990001122')
+    expect(await (await call('GET', '/available')).json()).toEqual({ available: true })
     expect(api.chatsLink).toHaveBeenLastCalledWith(WORKSPACE, expect.any(String), {
       user: { id: USER, name: 'Мария' },
       scope: 'card',

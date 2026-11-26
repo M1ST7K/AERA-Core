@@ -25,6 +25,7 @@ import {
 } from './wazzup-label-token-http'
 import { readWazzupLabelContacts, type WazzupContact } from './wazzup-label-contacts-import'
 import { WazzupLabelContactSnapshot } from './wazzup-label-contact-snapshot'
+import type { WazzupLabelInboxReader } from './wazzup-label-inbox'
 import { subscribeWazzupLabelWebhooks, deleteWazzupLabelWebhooks } from './wazzup-label-webhooks'
 import { reconcileWazzupLabelWebhooks } from './wazzup-label-webhook-reconcile'
 import {
@@ -72,6 +73,8 @@ export type WazzupLabelRoutesDeps = {
   onWebhookQueued?: (workspaceId: string, connectionId: string) => void
   /** The customer-Bearer API client (channels, users, roles, chats window, counters). */
   api?: WazzupLabelApi
+  /** Inbox conversations → provider recipients, for the card-scoped chats window. */
+  recipients?: WazzupLabelInboxReader
   /** Active AERA members to mirror as Wazzup users; absent: none are synced. */
   members?: (workspaceId: string) => Promise<readonly WazzupLabelMember[]>
 }
@@ -840,19 +843,36 @@ export function registerWazzupLabelRoutes(app: Hono<Env>, deps: WazzupLabelRoute
     return c.json({ roles: Object.fromEntries(roles) })
   })
 
+  /** Whether this workspace has a live Wazzup source with the partner API (any member). */
+  app.get(`${base}/available`, async (c) => {
+    const { repo } = await member(c)
+    c.header('Cache-Control', 'no-store, private')
+    return c.json({ available: Boolean(deps.api && (await live(repo))) })
+  })
+
   app.post(`${base}/chats-link`, async (c) => {
-    const { repo, workspaceId, userId } = await member(c)
+    const { repo, workspaceId, userId, role } = await member(c)
+    if (!workspaceRoleHasPermission(role, 'crm.read'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
     const source = await liveSource(repo)
     const body = await jsonObject(c)
     const scope = body['scope']
-    const chat = body['chat'] as Record<string, unknown> | undefined
+    const conversationId = body['conversationId']
     if (scope !== 'global' && scope !== 'card')
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { scope: 'INVALID' })
-    if (
-      scope === 'card' &&
-      (typeof chat?.['chatType'] !== 'string' || typeof chat?.['chatId'] !== 'string')
-    )
-      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { chat: 'REQUIRED' })
+    // A card opens one chat. The browser names our inbox conversation; the provider chat ID
+    // is resolved here and never travels to the browser.
+    let chat: { chatType: string; chatId: string } | undefined
+    if (scope === 'card') {
+      if (typeof conversationId !== 'string' || conversationId.length > 80)
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', {
+          conversationId: 'REQUIRED',
+        })
+      const recipient = (await deps.recipients?.read(workspaceId))?.recipients?.get(conversationId)
+      if (!recipient || recipient.sourceConnectionId !== source.id)
+        throw new HttpError(404, 'CONVERSATION_NOT_FOUND', 'errors.notFound')
+      chat = { chatType: recipient.chatType, chatId: recipient.chatId }
+    }
     const name = (await deps.members?.(workspaceId))?.find(
       (person) => person.userId === userId,
     )?.name
@@ -860,12 +880,11 @@ export function registerWazzupLabelRoutes(app: Hono<Env>, deps: WazzupLabelRoute
       .chatsLink(workspaceId, source.id, {
         user: { id: userId, name: name ?? userId },
         scope,
-        ...(scope === 'card'
-          ? { chat: { chatType: String(chat!['chatType']), chatId: String(chat!['chatId']) } }
-          : {}),
+        ...(chat ? { chat } : {}),
       })
       .catch(apiFailure)
     c.header('Cache-Control', 'no-store, private')
+    // The cabinet frames it with exactly these permissions (checklist 30).
     return c.json({ url, allow: 'microphone *; clipboard-write *' })
   })
 
