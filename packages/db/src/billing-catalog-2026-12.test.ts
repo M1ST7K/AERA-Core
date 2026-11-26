@@ -87,7 +87,7 @@ describe('2026-12 price list', () => {
       .where(and(eq(planPrices.currency, 'RUB'), isNull(planPrices.activeUntil)))
     expect(open.every((row) => row.catalogVersion === '2026-12')).toBe(true)
     expect(open.map((row) => row.amountMinor).sort((a, b) => a - b)).toEqual([
-      149_000, 499_000, 1_199_000, 1_609_200, 5_389_200, 12_949_200,
+      149_000, 499_000, 1_199_000, 1_430_400, 4_790_400, 11_510_400,
     ])
 
     const rub = await readOnSaleCatalog(db, new Date('2026-12-02T00:00:00.000Z'), 'RUB')

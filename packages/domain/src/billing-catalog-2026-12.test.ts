@@ -14,7 +14,7 @@ import {
 } from './billing'
 
 describe('2026-12 price list', () => {
-  it('sells the approved prices with the same 10% yearly discount', () => {
+  it('sells the approved prices with −20% for a prepaid year', () => {
     const rows = repricedCatalogPriceRows('2026-12-01T00:00:00.000Z')
     const month = Object.fromEntries(
       rows.planPrices
@@ -23,9 +23,9 @@ describe('2026-12 price list', () => {
     )
     expect(month).toEqual({ START: 149_000, BUSINESS: 499_000, PRO: 1_199_000 })
     expect(REPRICED_YEARLY_PLAN_PRICES_RUB).toEqual({
-      START: 1_609_200,
-      BUSINESS: 5_389_200,
-      PRO: 12_949_200,
+      START: 1_430_400,
+      BUSINESS: 4_790_400,
+      PRO: 11_510_400,
     })
     expect(rows.planPrices.every((row) => row.catalogVersion === '2026-12')).toBe(true)
   })

@@ -662,8 +662,7 @@ export const LEGACY_CATALOG: CatalogVersion = '2026-10'
 export const AERA2_CATALOG: CatalogVersion = '2026-11'
 /**
  * The owner-approved paid price list: new prices, seats, AI requests and sources for Start /
- * Business / Pro. Unlike AERA 2.0 it has no Free plan, no record limits, no new credit packs and
- * keeps the 10% yearly discount and the 1 000-request pack of the 2026-10 list.
+ * Business / Pro, with −20% for a year paid in advance. Add-ons keep their 2026-10 prices.
  */
 export const REPRICED_CATALOG: CatalogVersion = '2026-12'
 
@@ -764,11 +763,16 @@ export const REPRICED_MONTHLY_PLAN_PRICES_RUB = {
   PRO: 1_199_000,
 } as const satisfies Record<PlanCode, number>
 
-/** 2026-12 yearly RUB prices: twelve months less the same 10% yearly discount as 2026-10. */
+/** A 2026-12 plan paid for a year in advance: twelve monthly prices less this share. */
+export const REPRICED_YEARLY_DISCOUNT = 0.2
+
+/** 2026-12 yearly RUB prices: 14 304 / 47 904 / 115 104 RUB (−20% on twelve months). */
 export const REPRICED_YEARLY_PLAN_PRICES_RUB = {
-  START: yearlyFromMonthly(REPRICED_MONTHLY_PLAN_PRICES_RUB.START),
-  BUSINESS: yearlyFromMonthly(REPRICED_MONTHLY_PLAN_PRICES_RUB.BUSINESS),
-  PRO: yearlyFromMonthly(REPRICED_MONTHLY_PLAN_PRICES_RUB.PRO),
+  START: Math.round(REPRICED_MONTHLY_PLAN_PRICES_RUB.START * 12 * (1 - REPRICED_YEARLY_DISCOUNT)),
+  BUSINESS: Math.round(
+    REPRICED_MONTHLY_PLAN_PRICES_RUB.BUSINESS * 12 * (1 - REPRICED_YEARLY_DISCOUNT),
+  ),
+  PRO: Math.round(REPRICED_MONTHLY_PLAN_PRICES_RUB.PRO * 12 * (1 - REPRICED_YEARLY_DISCOUNT)),
 } as const satisfies Record<PlanCode, number>
 
 /** AI requests (2026-10, 2026-12) or AI credits (2026-11) a paid plan includes each month. */

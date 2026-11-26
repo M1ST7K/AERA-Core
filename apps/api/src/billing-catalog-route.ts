@@ -7,6 +7,7 @@ import {
   PLAN_TERMS,
   REPRICED_CATALOG,
   REPRICED_PLAN_TERMS,
+  REPRICED_YEARLY_DISCOUNT,
   YEARLY_DISCOUNT,
   type BillingCurrency,
 } from '@aera/domain'
@@ -35,7 +36,11 @@ export function registerBillingCatalogRoute(app: Hono<Env>, deps: BillingCatalog
     return c.json({
       version: catalog.version,
       currency: catalog.currency,
-      yearlyDiscount: aera2 ? AERA2_YEARLY_DISCOUNT : YEARLY_DISCOUNT,
+      yearlyDiscount: aera2
+        ? AERA2_YEARLY_DISCOUNT
+        : catalog.version === REPRICED_CATALOG
+          ? REPRICED_YEARLY_DISCOUNT
+          : YEARLY_DISCOUNT,
       plans: catalog.plans.map((plan) => ({
         ...plan,
         terms: aera2
