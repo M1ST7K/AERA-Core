@@ -179,7 +179,9 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
       ? await deps.pipelineLimit(workspaceId, (deps.now ?? (() => new Date()))())
       : null
     if (limit !== null && (await service.listPipelines(workspaceId)).length >= limit)
-      throw new HttpError(403, 'PLAN_LIMIT_PIPELINES', 'errors.planLimit', { limit: String(limit) })
+      throw new HttpError(409, 'PLAN_LIMIT_PIPELINES', 'errors.limitReached', {
+        limit: String(limit),
+      })
     const pipeline = await service.createPipeline(workspaceId, await jsonObject(c), actor)
     return c.json({ pipeline }, 201)
   })
