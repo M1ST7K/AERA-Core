@@ -396,6 +396,79 @@ function comparisonChart(blocks: AskBlockDto[]): AskChartBlockDto | null {
   return { ...charts[0]!, comparisonSeries: charts[1]!.series }
 }
 
+/**
+ * «Что видит ИИ» (plan §6): what of a tool's rows reaches the model, set per workspace by the
+ * owner or an admin. Core applies it to every tool's model view and to record-level facts here,
+ * after the tool's own masking; the person still sees everything on the cards.
+ */
+export type AskModelView = { names: boolean; messages: boolean; amounts: boolean }
+export const ASK_MODEL_VIEW_DEFAULT: AskModelView = { names: true, messages: false, amounts: true }
+const HIDDEN = '[скрыто]'
+const NAME_KEYS = new Set([
+  'name',
+  'displayName',
+  'deal',
+  'buyer',
+  'payer',
+  'contact',
+  'company',
+  'client',
+])
+/** Tools whose `title` is a person or a client, not a task or a report. */
+const NAME_TITLE_TOOLS = new Set(['inbox.list', 'leads.list'])
+const MESSAGE_KEYS = new Set([
+  'text',
+  'body',
+  'message',
+  'lastMessage',
+  'snippet',
+  'preview',
+  'subject',
+  'comment',
+])
+const AMOUNT_KEYS = new Set([
+  'amount',
+  'amountMinor',
+  'balance',
+  'balanceMinor',
+  'expectedValueMinor',
+  'total',
+  'totalMinor',
+  'paid',
+])
+/** Tools that return single records; their amounts are deal and invoice values, not totals. */
+const RECORD_TOOLS = new Set([
+  'records.search',
+  'records.get',
+  'deals.stale',
+  'reminders.list',
+  'payments.top',
+  'leads.list',
+  'service.tickets',
+])
+
+export function applyAskModelView(tool: string, rows: unknown, view: AskModelView): unknown {
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(visit)
+    if (!value || typeof value !== 'object') return value
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).flatMap(([key, item]) => {
+        if (!view.messages && MESSAGE_KEYS.has(key)) return []
+        if (
+          !view.names &&
+          (NAME_KEYS.has(key) || (key === 'title' && NAME_TITLE_TOOLS.has(tool))) &&
+          item !== null
+        )
+          return [[key, HIDDEN]]
+        if (!view.amounts && RECORD_TOOLS.has(tool) && AMOUNT_KEYS.has(key) && item !== null)
+          return [[key, HIDDEN]]
+        return [[key, visit(item)]]
+      }),
+    )
+  }
+  return visit(rows)
+}
+
 export async function runAskAgent(input: {
   question: string
   locale: AskAeraLocale
@@ -405,7 +478,15 @@ export async function runAskAgent(input: {
   model: AskAgentModel | null
   /** This session's recent assistant answers (newest last). */
   recentAnswers?: readonly string[]
+  /**
+   * «Спросить про это» (step 9): reads of the entity or metric the question was asked from,
+   * already scope-checked by the caller; they run first and the answer is about them.
+   */
+  about?: { calls: AskPlannedCall[] }
+  /** «Что видит ИИ»; the default when the workspace has not set it. */
+  modelView?: AskModelView
 }): Promise<AskAgentAnswer | null> {
+  const view = input.modelView ?? ASK_MODEL_VIEW_DEFAULT
   let route = routeQuestion(input.question, input.at)
   let usedModel = false
   const text = norm(input.question)
@@ -434,10 +515,23 @@ export async function runAskAgent(input: {
       /* the current Ask path answers */
     }
   }
+  const about = input.about?.calls ?? []
+  if (!route && about.length)
+    route = {
+      answerType: 'list',
+      domains: [],
+      period: { days: Math.min(365, Math.max(1, periodOf(text))) },
+      periods: [],
+      entities: [],
+      mine: false,
+    }
   if (!route) return null
 
-  const planned = await plan(route, input.question, input.role, input.model, input.at)
+  const planned = route.domains.length
+    ? await plan(route, input.question, input.role, input.model, input.at)
+    : { calls: [] as AskPlannedCall[], usedModel: false }
   usedModel ||= planned.usedModel
+  planned.calls = [...about, ...planned.calls].slice(0, 4)
   if (!planned.calls.length) return null
   const results = await Promise.all(
     planned.calls.map((call) => input.executor.call(call.tool, call.args)),
@@ -451,10 +545,21 @@ export async function runAskAgent(input: {
   const data: unknown[] = []
   for (const result of ok) {
     const projection = result.projection!
-    facts.push(...projection.facts.map((fact) => ({ ...fact, id: '' })))
+    const recordAmounts = !view.amounts && RECORD_TOOLS.has(result.tool)
+    facts.push(
+      ...projection.facts.map((fact) => ({
+        ...fact,
+        id: '',
+        ...(recordAmounts && fact.unit === 'money' ? { modelHidden: true } : {}),
+      })),
+    )
     blocks.push(...projection.blocks)
     limitations.push(...projection.limitations)
-    data.push({ tool: result.tool, rows: projection.model, truncated: projection.truncated })
+    data.push({
+      tool: result.tool,
+      rows: applyAskModelView(result.tool, projection.model, view),
+      truncated: projection.truncated,
+    })
   }
   facts = facts.map((fact, index) => ({ ...fact, id: `f${index + 1}` }))
   if (route.answerType === 'comparison') {
@@ -867,10 +972,15 @@ export async function proposeAskAction(input: {
       ],
     }
   }
-  const deal = await findDeal(executor, intent.dealName, locale)
+  // The task and calendar branches returned above; the rest all name a deal.
+  const dealIntent = intent as Exclude<
+    AskWriteIntent,
+    { tool: 'tasks.create' | 'reminders.create' | 'calendar.create' }
+  >
+  const deal = await findDeal(executor, dealIntent.dealName, locale)
   if ('error' in deal) return deal
   const target = { label: deal.name, href: `/work/records/deal/${encodeURIComponent(deal.id)}` }
-  if (intent.tool === 'deal.set_amount') {
+  if (dealIntent.tool === 'deal.set_amount') {
     const raw = await executor.call('records.get', { object: 'deal', id: deal.id })
     const record = ((raw.raw as { record?: Record<string, unknown> })?.record ?? {}) as Record<
       string,
@@ -887,14 +997,14 @@ export async function proposeAskAction(input: {
         : null
     return {
       tool: 'deal.set_amount',
-      args: { dealId: deal.id, amountMinor: intent.amountMinor, expectedVersion: deal.version },
+      args: { dealId: deal.id, amountMinor: dealIntent.amountMinor, expectedVersion: deal.version },
       preview: {
         title: ru('Изменить сумму сделки', 'Change the deal value'),
         changes: [
           {
             field: ru('Сумма сделки', 'Deal value'),
             before: money(record['amountMinor']),
-            after: money(intent.amountMinor)!,
+            after: money(dealIntent.amountMinor)!,
           },
         ],
         target,
@@ -906,14 +1016,14 @@ export async function proposeAskAction(input: {
       editable: [],
     }
   }
-  if (intent.tool === 'notes.create')
+  if (dealIntent.tool === 'notes.create')
     return {
       tool: 'notes.create',
-      args: { dealId: deal.id, body: intent.body.slice(0, 2000) },
+      args: { dealId: deal.id, body: dealIntent.body.slice(0, 2000) },
       preview: {
         title: ru('Добавить заметку к сделке', 'Add a note to the deal'),
         changes: [
-          { field: ru('Заметка', 'Note'), before: null, after: intent.body.slice(0, 2000) },
+          { field: ru('Заметка', 'Note'), before: null, after: dealIntent.body.slice(0, 2000) },
         ],
         target,
         consequence: ru(
@@ -921,16 +1031,18 @@ export async function proposeAskAction(input: {
           'The note appears on the deal timeline.',
         ),
       },
-      editable: [{ key: 'body', label: ru('Заметка', 'Note'), value: intent.body.slice(0, 2000) }],
+      editable: [
+        { key: 'body', label: ru('Заметка', 'Note'), value: dealIntent.body.slice(0, 2000) },
+      ],
     }
-  const { stage, stages } = await stageOf(executor, deal.pipelineId, { name: intent.stageName })
+  const { stage, stages } = await stageOf(executor, deal.pipelineId, { name: dealIntent.stageName })
   const current = stages.find((item) => item.id === deal.stageId)
   if (!stage)
     return {
       error:
         ru(
-          `Этапа «${intent.stageName}» нет в воронке сделки. Этапы: `,
-          `No stage «${intent.stageName}». Stages: `,
+          `Этапа «${dealIntent.stageName}» нет в воронке сделки. Этапы: `,
+          `No stage «${dealIntent.stageName}». Stages: `,
         ) + stages.map((item) => `«${item.name}»`).join(', '),
     }
   if (stage.id === deal.stageId)
@@ -1198,6 +1310,7 @@ export async function proposeAskSend(input: {
   executor: AskLoopbackExecutor
   scope: (
     contactIds: string[],
+    objectType?: 'contact' | 'company',
   ) => Promise<{ allowed: Set<string>; scope: 'all' | 'owned' | 'none' }>
   maxRecipients: number
   locale: AskAeraLocale

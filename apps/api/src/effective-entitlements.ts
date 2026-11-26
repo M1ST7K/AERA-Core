@@ -4,6 +4,9 @@ import type {
   AskAeraLocale,
   AskAeraResponseDto,
   AskBlockDto,
+  AskModelViewDto,
+  AskNoticedDigestDto,
+  AskNoticedDto,
   AskPendingActionDto,
 } from '@aera/contracts/ask-aera'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
@@ -25,8 +28,10 @@ import {
   type FreeAccessLifecycle,
   type InsightStateStore,
   type OnboardingReader,
+  type WorkspacePermission,
+  type WorkspaceRole,
 } from '@aera/domain'
-import type { TenantStore } from '@aera/ingestion'
+import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { createHash, randomUUID } from 'node:crypto'
 import { answerWorkspaceQuestion, openQuestionFacts, type AskAeraQuestionContext } from './ask-aera'
@@ -43,7 +48,20 @@ import {
 import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion, moyskladCatalogQuestion } from './ask-aera-product-coverage'
 import { stockQuestion } from './ask-aera'
-import { runAskAgent, type AskAgentModel } from './ask-agent/agent'
+import {
+  ASK_MODEL_VIEW_DEFAULT,
+  runAskAgent,
+  type AskAgentModel,
+  type AskModelView,
+} from './ask-agent/agent'
+import {
+  detectNoticed,
+  noticedDigestAvailable,
+  noticedDigestDto,
+  noticedInputsFromExecutor,
+  readNoticedDigest,
+  writeNoticedDigest,
+} from './ask-agent/noticed'
 import {
   ASK_SEND_MAX_RECIPIENTS,
   ASK_SEND_TOOLS,
@@ -186,6 +204,11 @@ export type EffectiveEntitlementRouteDeps = {
   askAgent?: { enabled: boolean; model?: AskAgentModel | null }
   /** Pending actions Ask proposed (ADR-025 step 7); without it Ask proposes no writes. */
   askActions?: AskPendingActionStore
+  /** Bots this person can get the «AERA заметила» digest in; none without a linked bot. */
+  noticedDigestChannels?: (
+    userId: string,
+    workspaceId: string,
+  ) => Promise<AskNoticedDigestDto['channels']>
   now?: () => Date
 }
 
@@ -300,6 +323,72 @@ function evidenceBindKeys(value: unknown): string[] {
   return keys.filter(Boolean)
 }
 
+/** «Спросить про это» (ADR-025 step 9): identifiers only; Core reads the entity itself. */
+type AskAbout = {
+  surface: 'widget' | 'record' | 'task'
+  ref?: { object: 'deal' | 'contact' | 'company'; id: string }
+  metricId?: string
+  days?: number
+}
+
+const ASK_MODEL_VIEW_COLLECTION = 'ask_model_view'
+const ASK_QUESTIONS_PER_MINUTE = 20
+
+async function readAskModelView(
+  repo: Pick<WorkspaceRepository, 'getWorkspaceDocument'>,
+): Promise<AskModelView> {
+  const stored = (await repo.getWorkspaceDocument(ASK_MODEL_VIEW_COLLECTION, 'workspace'))?.doc
+  const flag = (key: keyof AskModelView) =>
+    typeof stored?.[key] === 'boolean' ? (stored[key] as boolean) : ASK_MODEL_VIEW_DEFAULT[key]
+  return { names: flag('names'), messages: flag('messages'), amounts: flag('amounts') }
+}
+
+/** Metrics the revenue investigation explains (paid revenue only; expected money is not paid). */
+const ASK_INVESTIGATED_METRICS = new Set(['a.verified_paid_revenue', 'a.net_verified_revenue'])
+const ASK_WHY = /почему|отчего|из-за\s+чего|в\s+ч[её]м\s+причин|why(?![a-z])|what\s+caused/iu
+
+function parseAskAbout(body: Record<string, unknown>): AskAbout | null {
+  const raw = body['about']
+  if (raw === undefined) return null
+  const fail = () => {
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { about: 'INVALID' })
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail()
+  const about = raw as Record<string, unknown>
+  if (Object.keys(about).some((key) => !['surface', 'ref', 'metricId', 'days'].includes(key)))
+    fail()
+  const surface = about['surface']
+  if (surface !== 'widget' && surface !== 'record' && surface !== 'task') fail()
+  const out: AskAbout = { surface: surface as AskAbout['surface'] }
+  if (about['ref'] !== undefined) {
+    const ref = about['ref'] as Record<string, unknown> | null
+    if (
+      !ref ||
+      typeof ref !== 'object' ||
+      !['deal', 'contact', 'company'].includes(String(ref['object'])) ||
+      typeof ref['id'] !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,80}$/.test(ref['id'])
+    )
+      fail()
+    out.ref = { object: ref!['object'] as 'deal' | 'contact' | 'company', id: ref!['id'] as string }
+  }
+  if (about['metricId'] !== undefined) {
+    if (
+      typeof about['metricId'] !== 'string' ||
+      !/^(?:a|crm)\.[A-Za-z0-9_]{1,80}$/.test(about['metricId'])
+    )
+      fail()
+    out.metricId = about['metricId'] as string
+  }
+  if (about['days'] !== undefined) {
+    const days = about['days']
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 365) fail()
+    out.days = days as number
+  }
+  if (!out.ref && !out.metricId) fail()
+  return out
+}
+
 function parseAskAeraContext(body: Record<string, unknown>): AskAeraQuestionContext {
   const briefId = stringField(body, 'briefId', { max: 80, optional: true })?.trim()
   const insightId = stringField(body, 'insightId', { max: 80, optional: true })?.trim()
@@ -321,6 +410,8 @@ export function registerEffectiveEntitlementRoutes(
   const now = deps.now ?? (() => new Date())
   const cloudRu = deps.cloudRu ?? cloudRuFoundationModelsConfigFromEnv(process.env)
   const askReadLimiter = new RateLimiter(now, 30, 60_000)
+  /** Ask questions: 20 a minute per person, across workspaces and devices. */
+  const askQuestionLimiter = new RateLimiter(now, ASK_QUESTIONS_PER_MINUTE, 60_000)
 
   registerRevenueControlRoutes(app, {
     auth: deps.auth,
@@ -462,6 +553,128 @@ export function registerEffectiveEntitlementRoutes(
         : [],
       proposalMinutes: ASK_CRM_PROPOSAL_TTL_MS / 60_000,
     })
+  })
+
+  // «Что видит ИИ»: any member can read what the model sees; owner and admin change it.
+  const modelViewDto = (view: AskModelView, role: WorkspaceRole): AskModelViewDto => ({
+    ...view,
+    canManage: workspaceRoleHasPermission(role, 'workspace.update'),
+  })
+  app.get('/workspaces/:workspaceId/ask-aera/model-view', async (c) => {
+    const { repo, actorRole } = await requireWorkspaceRead(c)
+    c.header('Cache-Control', 'no-store, private')
+    return c.json(modelViewDto(await readAskModelView(repo), actorRole))
+  })
+
+  app.put('/workspaces/:workspaceId/ask-aera/model-view', async (c) => {
+    const { repo, userId, actorRole } = await requireWorkspaceRead(c)
+    if (!workspaceRoleHasPermission(actorRole, 'workspace.update'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', {
+        requires: 'workspace.update',
+      })
+    const body = await jsonObject(c)
+    const current = await readAskModelView(repo)
+    const next = { ...current }
+    for (const key of ['names', 'messages', 'amounts'] as const) {
+      if (body[key] === undefined) continue
+      if (typeof body[key] !== 'boolean')
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })
+      next[key] = body[key]
+    }
+    const at = now().toISOString()
+    const stored = await repo.getWorkspaceDocument(ASK_MODEL_VIEW_COLLECTION, 'workspace')
+    await repo.putWorkspaceDocument({
+      workspaceId: repo.workspaceId,
+      collection: ASK_MODEL_VIEW_COLLECTION,
+      id: 'workspace',
+      doc: { ...next, updatedBy: userId },
+      createdAt: stored?.createdAt ?? at,
+      updatedAt: at,
+    })
+    await repo.appendAudit({
+      id: `audit_${randomUUID()}`,
+      actorId: userId,
+      action: 'ask_model_view_updated',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at,
+      details: {
+        names: String(next.names),
+        messages: String(next.messages),
+        amounts: String(next.amounts),
+      },
+    })
+    return c.json(modelViewDto(next, actorRole))
+  })
+
+  // «AERA заметила» (ADR-025 step 10): deterministic findings for Home, read through the
+  // cabinet routes as this person. Off with the Ask agent flag; nothing is charged.
+  app.get('/workspaces/:workspaceId/ask-aera/noticed', async (c) => {
+    const { repo, workspace, userId, actorRole } = await requireWorkspaceRead(c)
+    await requireProductAccess(repo.workspaceId, 'read', {
+      ...(deps.billing ? { billing: deps.billing } : {}),
+      now,
+    })
+    c.header('Cache-Control', 'no-store, private')
+    const at = now()
+    const enabled = deps.askAgent?.enabled ?? process.env['AERA_ASK_AGENT'] === 'true'
+    const authorization = c.req.header('authorization')
+    if (!enabled || !authorization)
+      return c.json<AskNoticedDto>({
+        workspaceId: workspace.id,
+        enabled: false,
+        computedAt: at.toISOString(),
+        items: [],
+      })
+    const locale: AskAeraLocale = c.req.query('locale') === 'en' ? 'en' : 'ru'
+    const inputs = await noticedInputsFromExecutor(
+      createLoopbackExecutor({
+        app,
+        authorization,
+        workspaceId: workspace.id,
+        actorId: userId,
+        role: actorRole,
+        locale,
+        at,
+      }),
+    )
+    const day = new Intl.DateTimeFormat('en-CA', {
+      timeZone: workspace.timezone || 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(at)
+    return c.json<AskNoticedDto>({
+      workspaceId: workspace.id,
+      enabled: true,
+      computedAt: at.toISOString(),
+      items: detectNoticed(inputs, { locale, day }),
+    })
+  })
+
+  /** The digest setting: per person, off until they turn it on. */
+  app.get('/workspaces/:workspaceId/ask-aera/noticed/digest', async (c) => {
+    const { repo, userId, actorRole } = await requireWorkspaceRead(c)
+    c.header('Cache-Control', 'no-store, private')
+    const channels = (await deps.noticedDigestChannels?.(userId, repo.workspaceId)) ?? []
+    return c.json<AskNoticedDigestDto>(
+      noticedDigestDto(actorRole, await readNoticedDigest(repo, userId), channels),
+    )
+  })
+
+  app.put('/workspaces/:workspaceId/ask-aera/noticed/digest', async (c) => {
+    const { repo, userId, actorRole } = await requireWorkspaceRead(c)
+    const body = await jsonObject(c)
+    if (typeof body['enabled'] !== 'boolean')
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { enabled: 'INVALID' })
+    const channels = (await deps.noticedDigestChannels?.(userId, repo.workspaceId)) ?? []
+    // Turning it off is always allowed; on needs a role that sees the whole workspace and a bot.
+    if (body['enabled'] && !(noticedDigestAvailable(actorRole) && channels.length > 0))
+      throw new HttpError(409, 'DIGEST_UNAVAILABLE', 'errors.forbidden')
+    await writeNoticedDigest(repo, { userId, enabled: body['enabled'], at: now() })
+    return c.json<AskNoticedDigestDto>(
+      noticedDigestDto(actorRole, { enabled: body['enabled'] }, channels),
+    )
   })
 
   // Consent creation is a separate authenticated OWNER action, never a chat
@@ -1330,7 +1543,8 @@ export function registerEffectiveEntitlementRoutes(
     const revised = textTool
       ? textRevision()
       : await reviseAskAction({
-          tool: record.tool as AskActionProposal['tool'],
+          // A text tool was handled above, so this is one of the own-CRM writes.
+          tool: record.tool as Parameters<typeof reviseAskAction>[0]['tool'],
           args: record.args,
           patch: patch as Record<string, unknown>,
           executor,
@@ -1391,6 +1605,13 @@ export function registerEffectiveEntitlementRoutes(
     // provider fields. HTTP intermediaries and browsers must not cache it.
     c.header('Cache-Control', 'no-store, private')
     const { repo, workspace, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
+    if (!askQuestionLimiter.allow(userId)) {
+      const seconds = askQuestionLimiter.retryAfterSeconds(userId)
+      c.header('Retry-After', String(seconds))
+      throw new HttpError(429, 'ASK_RATE_LIMITED', 'errors.askRateLimited', {
+        retryAfterSeconds: String(seconds),
+      })
+    }
     await requireProductAccess(workspace.id, 'write', {
       ...(deps.billing ? { billing: deps.billing } : {}),
       now,
@@ -1407,6 +1628,16 @@ export function registerEffectiveEntitlementRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { locale: 'INVALID' })
     const locale: AskAeraLocale = requestedLocale
     const askContext = parseAskAeraContext(body)
+    const about = parseAskAbout(body)
+    // «Почему изменилось?» asked from a paid-revenue widget is the revenue investigation: the
+    // period comparison and the top drivers, not a restated number. The cascade reads the
+    // widget's metric and period from the question it is given.
+    const cascadeMessage =
+      about?.metricId && ASK_INVESTIGATED_METRICS.has(about.metricId) && ASK_WHY.test(message)
+        ? locale === 'ru'
+          ? `Почему изменилась выручка за ${about.days ?? 30} дней?`
+          : `Why did revenue change over ${about.days ?? 30} days?`
+        : message
     const attachments = parseAskAttachments(body)
     // A question with files is always answered by the model from the files plus Core facts.
     // Write requests and questions about the assistant itself keep their fixed Core answers.
@@ -1426,7 +1657,7 @@ export function registerEffectiveEntitlementRoutes(
       : await answerWorkspaceQuestion({
           modelAnswersProducts,
           repo,
-          message,
+          message: cascadeMessage,
           locale,
           at: now(),
           aiRequests: deps.aiRequests,
@@ -1826,8 +2057,11 @@ export function registerEffectiveEntitlementRoutes(
       Object.keys(askContext).length === 0 &&
       !askRestNativeQuestion(message) &&
       !askConsentedRecordDetailQuestion(message) &&
+      // A question asked from an entity or widget is about it, whatever the cascade guessed.
       !coreResponse.investigation &&
-      (coreResponse.kind === 'help' || coreResponse.kind === 'metric') &&
+      (about
+        ? coreResponse.kind !== 'sources'
+        : coreResponse.kind === 'help' || coreResponse.kind === 'metric') &&
       !isProductSalesRankingQuestion(message) &&
       !stockQuestion(message) &&
       moyskladCatalogQuestion(message) === null
@@ -1869,7 +2103,40 @@ export function registerEffectiveEntitlementRoutes(
               .filter((turn) => turn.role === 'assistant')
               .map((turn) => turn.text)
           : []
+        // The entity is read only inside the asker's record scope (permission sets included);
+        // an entity outside it is not read and the answer says so.
+        let aboutCalls: Array<{ tool: string; args: Record<string, unknown> }> = []
+        let aboutDenied = false
+        if (about?.ref) {
+          const { allowed } = await scopedRecipientContacts({
+            policies: deps.askAccessPolicies,
+            crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
+            workspaceId: workspace.id,
+            actorId: userId,
+            role: actorRole,
+            contactIds: [about.ref.id],
+            objectType: about.ref.object,
+          })
+          if (allowed.has(about.ref.id))
+            aboutCalls.push({
+              tool: 'records.get',
+              args: { object: about.ref.object, id: about.ref.id },
+            })
+          else aboutDenied = true
+        }
+        if (about?.metricId)
+          aboutCalls.push({
+            tool: 'metrics.values',
+            args: {
+              metricIds: [about.metricId],
+              period: { days: about.days ?? 30 },
+              series: true,
+            },
+          })
+        aboutCalls = aboutCalls.slice(0, 2)
         const agent = await runAskAgent({
+          ...(aboutCalls.length ? { about: { calls: aboutCalls } } : {}),
+          modelView: await readAskModelView(repo),
           question: message,
           locale,
           role: actorRole,
@@ -1895,6 +2162,13 @@ export function registerEffectiveEntitlementRoutes(
               }),
           }),
         })
+        if (agent && aboutDenied) {
+          const note =
+            locale === 'ru'
+              ? 'Запись, из которой задан вопрос, вам недоступна — ответ без неё.'
+              : 'The record the question was asked from is not available to you; answered without it.'
+          agent.blocks.push({ type: 'caveats', sources: [], limitations: [note] })
+        }
         if (agent) {
           await assertCurrentAskAccess()
           // One question is one credit whatever the number of steps; a Core-only answer is free.
