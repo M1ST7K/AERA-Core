@@ -47,6 +47,9 @@ export type PaymentReminderItemDto = {
   daysOverdue: number
   lastRemindedAt: string | null
   blockedBy: 'no_email' | 'recently_reminded' | null
+  /** The invoice's CRM client (contact, else company); null when it is linked to none. */
+  contactId: string | null
+  companyId: string | null
 }
 
 export type PaymentRemindersDto = {
@@ -131,6 +134,8 @@ export function registerPaymentReminderRoutes(app: Hono<Env>, deps: PaymentRemin
       daysOverdue: daysBetween(invoice.dueDate as string, today),
       lastRemindedAt: last,
       blockedBy: !invoice.buyer.email ? 'no_email' : recent ? 'recently_reminded' : null,
+      contactId: invoice.contactId,
+      companyId: invoice.companyId,
     }
   }
 

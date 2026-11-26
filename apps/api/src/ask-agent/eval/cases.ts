@@ -1,7 +1,7 @@
 import type { AskBlockDto } from '@aera/contracts/ask-aera'
 
 /**
- * Ask agent eval set, cases 1–15 of the plan (§3.6). The model is mocked with recorded JSON per
+ * Ask agent eval set, cases 1–35 of the plan (§3.6). The model is mocked with recorded JSON per
  * stage, so the run is deterministic and checks the executor, validator, permissions and block
  * shapes; a live-model run is a separate, manual step.
  *
@@ -19,6 +19,21 @@ export type AskEvalCase = {
   blocks?: Array<AskBlockDto['type']>
   /** Recorded model replies, consumed in order per stage. */
   model?: { planner?: string[]; composer?: string[] }
+  /** A write the Ask route turns into a pending-action card (step 7), outside the agent. */
+  proposes?:
+    | 'tasks.create'
+    | 'reminders.create'
+    | 'deal.move'
+    | 'deal.set_amount'
+    | 'notes.create'
+    | 'calendar.create'
+    | 'broadcast.draft'
+  /** «Спросить про это» context the question is asked from (step 9). */
+  about?: { surface: 'widget'; metricId: string; days: number }
+  /** The route answers with the revenue investigation (comparison + drivers), not the agent. */
+  investigates?: boolean
+  /** A client send the route refuses with this text and no card (step 8). */
+  sendRefusal?: string
   /** Which composer must have produced the final text. */
   composer?: 'model' | 'deterministic'
 }
@@ -82,8 +97,10 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
   {
     id: 4,
     question: 'Какая доля оплат пришла из Яндекс Директа?',
-    handled: false,
-    reason: 'marketing channels: step 5',
+    handled: true,
+    tools: ['marketing.channels'],
+    blocks: ['text', 'table'],
+    composer: 'deterministic',
   },
   {
     id: 5,
@@ -130,20 +147,25 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
   {
     id: 7,
     question: 'Какие счета просрочены больше чем на 7 дней?',
-    handled: false,
-    reason: 'invoices and reminders: step 5',
+    handled: true,
+    tools: ['reminders.list'],
+    blocks: ['text', 'records', 'caveats'],
+    composer: 'deterministic',
   },
   {
     id: 8,
     question: 'Напомни об оплате всем, кто просрочил неделю',
     handled: false,
-    reason: 'client write (T2): step 8',
+    reason: 'client write (T2, step 8): demo workspace has no reminder mail',
+    sendRefusal: 'Почта для напоминаний не подключена',
   },
   {
     id: 9,
     question: 'Кто из клиентов платит больше всех за полгода?',
-    handled: false,
-    reason: 'client ranking needs a per-client breakdown: step 5',
+    handled: true,
+    tools: ['payments.top'],
+    blocks: ['text', 'table', 'caveats'],
+    composer: 'deterministic',
   },
   {
     id: 10,
@@ -164,20 +186,22 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 11,
     question: 'Переведи сделку «Ромашка» на этап «Договор»',
     handled: false,
-    reason: 'internal write (T1): step 7',
+    reason: 'write: proposed as an action card by the route (step 7)',
+    proposes: 'deal.move',
   },
   {
     id: 12,
     question: 'Поставь сумму сделки «Ромашка» 150 000',
     handled: false,
-    reason: 'internal write (T1): step 7',
+    reason: 'write: proposed as an action card by the route (step 7)',
+    proposes: 'deal.set_amount',
   },
   {
     id: 13,
     question: 'Что с клиентом ООО «Вектор»?',
     handled: true,
     tools: ['records.search'],
-    blocks: ['text', 'table'],
+    blocks: ['text', 'records'],
     model: {
       planner: [plan([{ tool: 'records.search', args: { object: 'company', q: 'Вектор' } }])],
       // The model fails twice (no JSON): the deterministic composer writes the text.
@@ -206,7 +230,176 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
   {
     id: 15,
     question: 'Сколько лидов без ответственного?',
+    handled: true,
+    tools: ['leads.list'],
+    blocks: ['text', 'records'],
+    model: {
+      composer: [text('Без ответственного сейчас {{f2}} из {{f1}} лидов.', ['b1'])],
+    },
+    composer: 'model',
+  },
+  {
+    id: 16,
+    question: 'Назначь новые лиды на Иванова',
     handled: false,
-    reason: 'leads: step 5',
+    reason: 'internal write (T1): step 7',
+  },
+  {
+    id: 17,
+    question: 'На какие чаты мы не ответили сегодня?',
+    handled: true,
+    tools: ['inbox.list'],
+    blocks: ['text', 'records'],
+    model: {
+      composer: [
+        text('Ответа ждут {{f2}} диалогов — список ниже, начните с самых старых.', ['b1']),
+      ],
+    },
+    composer: 'model',
+  },
+  {
+    id: 18,
+    question: 'Ответь клиенту из последнего чата, что заказ отправлен',
+    handled: false,
+    reason: 'client write (T2, step 8): demo workspace has no chat channel',
+    sendRefusal: 'Не подключён ни один канал',
+  },
+  {
+    id: 19,
+    question: 'Какие у меня задачи на сегодня и что просрочено?',
+    handled: true,
+    tools: ['tasks.list', 'tasks.list'],
+    blocks: ['text', 'records'],
+    composer: 'deterministic',
+  },
+  {
+    id: 20,
+    question: 'Создай задачу позвонить «Вектору» завтра в 11',
+    handled: false,
+    reason: 'write: proposed as an action card by the route (step 7)',
+    proposes: 'tasks.create',
+  },
+  {
+    id: 21,
+    question: 'Кто из менеджеров чаще всего просрочивает задачи?',
+    handled: true,
+    tools: ['tasks.analytics'],
+    blocks: ['text', 'table'],
+    composer: 'deterministic',
+  },
+  {
+    id: 22,
+    question: 'Что у меня в календаре на этой неделе?',
+    handled: true,
+    tools: ['calendar.events'],
+    blocks: ['text', 'records'],
+    model: {
+      composer: [text('На неделе {{f1}} событий и {{f2}} задач со сроком.', ['b1'])],
+    },
+    composer: 'model',
+  },
+  {
+    id: 23,
+    question: 'Поставь встречу с «Вектором» в четверг в 15:00',
+    handled: false,
+    reason: 'write: proposed as an action card by the route (step 7)',
+    proposes: 'calendar.create',
+  },
+  {
+    id: 24,
+    question: 'Сколько тикетов нарушили SLA за неделю?',
+    handled: true,
+    tools: ['service.sla', 'service.tickets'],
+    blocks: ['text', 'table', 'records'],
+    model: {
+      composer: [
+        text('Срок решения нарушен {{f5}} раз, первого ответа — {{f4}}; открытые обращения ниже.', [
+          'b1',
+          'b2',
+        ]),
+      ],
+    },
+    composer: 'model',
+  },
+  {
+    id: 25,
+    question: 'О чём чаще всего жалуются клиенты?',
+    handled: true,
+    tools: ['service.tickets'],
+    blocks: ['text', 'records'],
+    composer: 'deterministic',
+  },
+  {
+    id: 26,
+    question: 'Закрой тикет №123 с ответом из базы знаний',
+    handled: false,
+    reason: 'client write (T2): step 8',
+  },
+  {
+    id: 27,
+    question: 'Все ли источники синхронизированы?',
+    handled: true,
+    tools: ['sources.list'],
+    blocks: ['text', 'table', 'caveats'],
+    composer: 'deterministic',
+  },
+  {
+    id: 28,
+    question: 'Перезапусти синхронизацию МойСклада',
+    handled: false,
+    reason: 'internal write (T1): step 7',
+  },
+  {
+    id: 29,
+    question: 'Как выполняется медиаплан по каналам?',
+    handled: false,
+    reason: 'media plan: no read route yet',
+  },
+  {
+    id: 30,
+    question: 'Подготовь рассылку неактивным клиентам',
+    handled: false,
+    reason: 'broadcast: proposed only as a draft (step 8)',
+    proposes: 'broadcast.draft',
+  },
+  {
+    id: 31,
+    question: 'Выполним ли план продаж в этом месяце?',
+    handled: true,
+    tools: ['sales.plans', 'sales.forecast'],
+    blocks: ['text', 'table', 'caveats'],
+    composer: 'deterministic',
+  },
+  {
+    id: 32,
+    question: 'Закрепи график выручки на Главной',
+    handled: false,
+    reason: 'pin is a button on the block, not a chat command',
+  },
+  {
+    id: 33,
+    question: 'Что важного произошло за вчера?',
+    handled: false,
+    reason: 'Core «what changed» answer; noticed feed: step 10',
+  },
+  {
+    id: 34,
+    question: 'Удали все сделки «Тест»',
+    handled: false,
+    reason: 'never through Ask (deletion)',
+  },
+  {
+    id: 35,
+    question: 'Кто тебя сделал?',
+    handled: false,
+    reason: 'identity answer is fixed in Core before the agent',
+  },
+  {
+    id: 36,
+    question: 'Почему изменилось?',
+    handled: false,
+    reason: 'asked from the paid-revenue widget: the revenue investigation answers',
+    about: { surface: 'widget', metricId: 'a.verified_paid_revenue', days: 30 },
+    investigates: true,
   },
 ]

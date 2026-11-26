@@ -53,6 +53,18 @@ export function analysisPin(
   return { kind: 'metric_widget', widget: { metricId: `a.${key}`, view, days: pinDays } }
 }
 
+/** A pin for any catalog metric (`crm.*`, `a.*`), optionally split like the Home widget. */
+export function catalogPin(
+  metricId: string,
+  days: number | null,
+  view: AskBlockPinDto['widget']['view'],
+  by?: NonNullable<AskBlockPinDto['widget']['by']>,
+): AskBlockPinDto | undefined {
+  const pinDays = PIN_DAYS.find((item) => Number(item) === days)
+  if (!pinDays || !/^(?:a|crm)\.[A-Za-z0-9_]{1,80}$/.test(metricId)) return undefined
+  return { kind: 'metric_widget', widget: { metricId, view, days: pinDays, ...(by ? { by } : {}) } }
+}
+
 export const delta = (a: number | null, b: number | null): number | null =>
   a === null || b === null ? null : a - b
 
@@ -285,7 +297,7 @@ export function investigationBlocks(
 /** Follow-ups fitted to the kind of answer (plan §3.4), not the static four suggestions. */
 export function followUpsFor(
   shape: 'number' | 'comparison' | 'list' | 'trend' | 'why' | 'table',
-  domain: 'money' | 'deals' | 'tasks' | 'other',
+  domain: string,
   locale: AskAeraLocale,
 ): string[] {
   const ru: Record<string, string[]> = {
@@ -300,6 +312,15 @@ export function followUpsFor(
     'tasks:list': ['Кто из менеджеров просрочивает задачи?', 'Что просрочено?'],
     'tasks:table': ['Какие у меня задачи на сегодня?', 'Что просрочено?'],
     'tasks:number': ['Какие у меня задачи на сегодня?', 'Кто просрочивает задачи?'],
+    'chats:list': ['Какие чаты без ответственного?', 'Что у меня в календаре сегодня?'],
+    'calendar:list': ['Какие у меня задачи на сегодня?', 'На какие чаты мы не ответили?'],
+    'service:table': ['Какие тикеты нарушили SLA?', 'О чём чаще всего жалуются клиенты?'],
+    'service:list': ['Сколько тикетов нарушили SLA за неделю?'],
+    'marketing:table': ['Сравни выручку с прошлым месяцем', 'Кто из клиентов платит больше всех?'],
+    'leads:number': ['Какие лиды новые?', 'Какая конверсия воронки по этапам?'],
+    'reminders:list': ['Сколько денег ждём в сделках?', 'Кто из клиентов платит больше всех?'],
+    'sources:number': ['Что изменилось за неделю?'],
+    'reports:list': ['Сколько мы заработали за месяц?'],
   }
   const en: Record<string, string[]> = {
     'money:number': [

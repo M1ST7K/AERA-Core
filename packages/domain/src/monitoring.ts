@@ -150,7 +150,66 @@ export type AskAeraMessageRecord = {
   role: AskAeraMessageRole
   text: string
   kind: string | null
+  /** Typed answer blocks of an assistant turn (ADR-025); absent or null for older turns. */
+  blocks?: unknown[] | null
   createdAt: string
+}
+
+/**
+ * A write Ask proposed and the person has not confirmed yet (ADR-025 step 7). `args` are
+ * normalised by the server; `argsHash` binds a confirmation to exactly these arguments.
+ */
+export type AskPendingActionRecord = {
+  id: string
+  workspaceId: string
+  actorId: string
+  sessionId: string
+  tool: string
+  risk: 'T1' | 'T2'
+  args: Record<string, unknown>
+  argsHash: string
+  preview: Record<string, unknown>
+  status: 'proposed' | 'confirmed' | 'rejected' | 'expired' | 'failed' | 'unknown' | 'superseded'
+  createdAt: string
+  expiresAt: string
+  decidedAt: string | null
+  result: Record<string, unknown> | null
+  failure: string | null
+}
+
+export interface AskPendingActionStore {
+  create(record: AskPendingActionRecord): Promise<void>
+  get(workspaceId: string, id: string): Promise<AskPendingActionRecord | null>
+  /**
+   * Atomic claim: proposed → confirmed only for the same actor, session and argument hash
+   * before expiry. Null when another request claimed it first or any condition fails.
+   */
+  claim(input: {
+    workspaceId: string
+    id: string
+    actorId: string
+    sessionId: string
+    argsHash: string
+    now: string
+  }): Promise<AskPendingActionRecord | null>
+  /** proposed → rejected/superseded/expired for the same actor; null when not proposed. */
+  close(input: {
+    workspaceId: string
+    id: string
+    actorId: string
+    status: 'rejected' | 'superseded' | 'expired'
+    now: string
+  }): Promise<AskPendingActionRecord | null>
+  /** The outcome of a claimed action. */
+  finish(
+    workspaceId: string,
+    id: string,
+    outcome: {
+      status: 'confirmed' | 'failed' | 'unknown'
+      result?: Record<string, unknown>
+      failure?: string
+    },
+  ): Promise<void>
 }
 
 export interface AskAeraHistoryStore {

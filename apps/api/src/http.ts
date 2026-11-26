@@ -3,9 +3,27 @@ import type { AuthError, AuthSessionContext } from '@aera/auth'
 import { type AuthErrorCode } from '@aera/auth'
 import type { Context } from 'hono'
 
-export type Env = { Variables: { requestId: string; userId: string } }
+/**
+ * Set only by Ask's in-process loopback call (`app.request(url, init, env)`) when the person
+ * confirmed a pending action. Never read from a header or body, so no client can claim it.
+ */
+export type AskOriginBinding = { proposalId: string; actorId: string }
 
-export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 410 | 413 |422 | 423 | 429 | 500 | 502 | 503
+export type Env = {
+  Variables: { requestId: string; userId: string }
+  Bindings: { askOrigin?: AskOriginBinding }
+}
+
+/** The confirmed Ask proposal behind this request, when it is the same person's. */
+export function askOriginOf(c: { env: unknown }, userId: string): AskOriginBinding | null {
+  const binding = (c.env as { askOrigin?: unknown } | undefined)?.askOrigin as
+    AskOriginBinding | undefined
+  return binding && binding.actorId === userId && typeof binding.proposalId === 'string'
+    ? binding
+    : null
+}
+
+export type HttpStatus = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 422 | 423 | 429 | 500 | 502 | 503
 
 export class HttpError extends Error {
   constructor(
@@ -102,6 +120,7 @@ export function clientLabel(c: Context): AuthSessionContext {
     .join('')
     .trim()
     .slice(0, 512)
-  const deviceId = client === 'website' ? quickDeviceHash(c.req.header('x-aera-device-proof')) : null
+  const deviceId =
+    client === 'website' ? quickDeviceHash(c.req.header('x-aera-device-proof')) : null
   return { client, ...(userAgent ? { userAgent } : {}), ...(deviceId ? { deviceId } : {}) }
 }

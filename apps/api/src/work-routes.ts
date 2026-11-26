@@ -22,7 +22,7 @@ import {
 import type { TenantStore } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { HttpError, type Env } from './http'
+import { askOriginOf, HttpError, type Env } from './http'
 import { notifyNoteMentions, parseMentions } from './note-mentions'
 import {
   decodeImportBase64,
@@ -148,6 +148,9 @@ export function registerWorkRoutes(app: Hono<Env>, deps: Deps) {
     const { userId, repo, role } = await guard(c, 'tasks.write')
     const raw = await c.req.text()
     const body = fromUser(objectBody(raw))
+    // A task the person confirmed on an Ask card is marked as AI-made and points to the proposal.
+    const ask = askOriginOf(c, userId)
+    if (ask) Object.assign(body, { origin: 'AI', correlationId: ask.proposalId })
     // A task created without an owner belongs to its author (amoCRM, HubSpot): an unowned task
     // never reaches «Мой календарь» or the reminder. An explicit null still leaves it unassigned.
     if (!('ownerId' in body)) body.ownerId = userId

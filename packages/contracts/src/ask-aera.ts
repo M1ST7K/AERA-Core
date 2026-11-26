@@ -31,6 +31,16 @@ export type AskAeraRequestDto = {
   metricKeys?: string[]
   /** Bind keys only. Client-supplied amounts are ignored. */
   evidence?: Array<string | { metricKey: string }>
+  /**
+   * «Спросить про это» (ADR-025 step 9): where the question was asked from. Identifiers only;
+   * Core reads the entity itself within the asker's record scope.
+   */
+  about?: {
+    surface: 'widget' | 'record' | 'task'
+    ref?: { object: 'deal' | 'contact' | 'company'; id: string }
+    metricId?: string
+    days?: number
+  }
 }
 
 export type AskAeraResponseDto = {
@@ -89,6 +99,8 @@ export type AskBlockPinDto = {
     metricId: string
     view: 'number' | 'line' | 'bar' | 'table'
     days: '1' | '7' | '30' | '90' | '365'
+    /** CRM numbers only: the widget keeps this split (metric-catalog breakdown). */
+    by?: 'owner' | 'pipeline' | 'stage' | 'month' | 'lost_reason'
   }
 }
 
@@ -175,6 +187,76 @@ export type AskComparisonBlockDto = {
   pin?: AskBlockPinDto
 }
 
+/** One entity in a `records` block: a deal, client, task, chat, ticket, lead or event. */
+export type AskRecordItemDto = {
+  id: string
+  title: string
+  subtitle: string | null
+  fields: Array<{ label: string; value: string | number | null; unit?: AskBlockUnit }>
+  /** Cabinet path of the entity's own screen (relative, no host); null when it has none. */
+  href: string | null
+}
+
+export type AskRecordsBlockDto = {
+  type: 'records'
+  object: 'deal' | 'contact' | 'company' | 'task' | 'chat' | 'ticket' | 'lead' | 'event' | 'invoice'
+  title: string | null
+  items: AskRecordItemDto[]
+  /** Currency of every money field of the block. */
+  currency: string | null
+  total: number | null
+  truncated: boolean
+}
+
+/** Internal writes Ask may propose (ADR-025 step 7, risk T1). Nothing here reaches a client. */
+export type AskActionTool =
+  | 'tasks.create'
+  | 'reminders.create'
+  | 'deal.move'
+  | 'deal.set_amount'
+  | 'notes.create'
+  | 'calendar.create'
+  /** T2 (step 8): reach clients only from a confirmed card, ≤20 recipients, exact text. */
+  | 'inbox.reply'
+  | 'reminders.send'
+  /** A broadcast is only ever saved as a draft; it starts from «Маркетинг», never from Ask. */
+  | 'broadcast.draft'
+
+export type AskPendingActionStatus =
+  'proposed' | 'confirmed' | 'rejected' | 'expired' | 'failed' | 'unknown' | 'superseded'
+
+/** A proposal the person confirms with a button; a typed «да» never confirms. */
+export type AskPendingActionDto = {
+  id: string
+  tool: AskActionTool
+  risk: 'T1' | 'T2'
+  status: AskPendingActionStatus
+  /** Sent back with confirm: the server refuses a confirmation for different arguments. */
+  argsHash: string
+  preview: {
+    title: string
+    changes: Array<{ field: string; before: string | null; after: string }>
+    target: { label: string; href: string | null } | null
+    consequence: string
+    /** T2: every recipient and the exact text that will be sent (hashed into the card). */
+    message?: {
+      channel: string
+      subject: string | null
+      text: string
+      to: Array<{ label: string; detail: string | null }>
+      excluded: number
+    }
+  }
+  /** Fields «Изменить» may change, with their current values. */
+  editable: Array<{ key: 'title' | 'dueAt' | 'body' | 'stage'; label: string; value: string }>
+  createdAt: string
+  expiresAt: string
+  result: { href: string | null; sent?: number; failed?: number; notSent?: number } | null
+  failure: string | null
+}
+
+export type AskActionBlockDto = { type: 'action'; pendingAction: AskPendingActionDto }
+
 export type AskTextBlockDto = { type: 'text'; md: string }
 
 /** Coverage notes set by Core, never by the model, and never omitted by it. */
@@ -190,6 +272,8 @@ export type AskBlockDto =
   | AskChartBlockDto
   | AskTableBlockDto
   | AskComparisonBlockDto
+  | AskRecordsBlockDto
+  | AskActionBlockDto
   | AskCaveatsBlockDto
 
 export type RevenueDriverDimension = 'channel' | 'source' | 'owner'
@@ -295,6 +379,8 @@ export type AskAeraHistoryMessageDto = {
   role: 'user' | 'assistant'
   text: string
   kind: string | null
+  /** The answer's typed blocks when the turn was saved with them (ADR-025 step 6). */
+  blocks?: AskBlockDto[]
   createdAt: string
   /** True for turns of the caller's current login session; only these reach the model. */
   currentSession: boolean
@@ -303,4 +389,61 @@ export type AskAeraHistoryMessageDto = {
 export type AskAeraHistoryDto = {
   workspaceId: string
   messages: AskAeraHistoryMessageDto[]
+}
+
+// ── «AERA заметила» (ADR-025 step 10): deterministic findings on Home ────────────────────────
+
+export type AskNoticedKind =
+  | 'revenue_drop'
+  | 'revenue_growth'
+  | 'stale_deals'
+  | 'overdue_invoices'
+  | 'unanswered_chats'
+  | 'overdue_tasks'
+
+export type AskNoticedItemDto = {
+  /** Stable for the same finding on the same day, so a dismissal or a digest can dedupe it. */
+  id: string
+  kind: AskNoticedKind
+  severity: 'high' | 'medium' | 'low'
+  title: string
+  detail: string
+  /** The headline figure; null when unknown (shown as «—»), never 0. */
+  value: number | null
+  unit: 'money' | 'count' | 'percent'
+  currency: string | null
+  /** Paid revenue and client debt are never one figure. */
+  revenueType?: 'VERIFIED_PAID' | 'RECEIVABLE'
+  /** A cabinet path to act on it. */
+  href: string
+  /** The question «Спросить AERA» opens with. */
+  question: string
+}
+
+export type AskNoticedDto = {
+  workspaceId: string
+  /** False while the feed is switched off for this installation: the widget shows nothing. */
+  enabled: boolean
+  computedAt: string
+  items: AskNoticedItemDto[]
+}
+
+/** The daily Telegram/MAX digest of the same findings: opt-in, off by default. */
+export type AskNoticedDigestDto = {
+  enabled: boolean
+  /** False when the role cannot get it (whole-workspace data) or no bot is linked. */
+  available: boolean
+  channels: Array<'telegram' | 'max'>
+}
+
+/** «Что видит ИИ»: what Ask may send to the language model, per workspace. */
+export type AskModelViewDto = {
+  /** Contact and client names (emails and phones are always masked). Default on. */
+  names: boolean
+  /** Texts of client messages and tickets. Default off. */
+  messages: boolean
+  /** Amounts of single deals, invoices and payments; totals are always sent. Default on. */
+  amounts: boolean
+  /** True for owner and admin: only they can change it. */
+  canManage: boolean
 }

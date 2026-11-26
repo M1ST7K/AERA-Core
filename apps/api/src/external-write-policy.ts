@@ -101,6 +101,14 @@ const WRITE_OBJECT =
 const INFORMATIONAL_OPENING =
   /^\s*(?:как|почему|зачем|что|какие|расскажи|объясни|how|why|what|explain)(?=$|[\s.,?!])/iu
 
+const OUTSIDE_SYSTEM =
+  /(?:crm|битрикс|bitrix|amo.?crm|мой.?склад|moysklad|hubspot|salesforce|zoho|pipedrive)/iu
+
+/** The message names an outside system: Ask's own internal writes never handle it. */
+export function namesOutsideSystem(message: string): boolean {
+  return OUTSIDE_SYSTEM.test(message)
+}
+
 export function isExternalWriteRequest(message: string): boolean {
   if (message.length > 500 || INFORMATIONAL_OPENING.test(message)) return false
   return CHANGE_VERB.test(message) && WRITE_OBJECT.test(message)

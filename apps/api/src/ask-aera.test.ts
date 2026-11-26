@@ -589,6 +589,21 @@ describe('Ask Aera open questions and history', () => {
     })
   }
 
+  it('keeps answer blocks in the history so the cards render again after a reload', async () => {
+    const askHistory = new MemoryAskAeraHistoryStore()
+    const { app, workspaceId } = await setup({ askHistory, role: 'owner' })
+    const answered = (await (
+      await ask(app, workspaceId, { message: 'выручка за неделю' })
+    ).json()) as AskAeraResponseDto
+    expect(answered.blocks?.length).toBeGreaterThan(0)
+    const body = (await (await history(app, workspaceId)).json()) as {
+      messages: Array<{ role: string; blocks?: unknown[] }>
+    }
+    const assistant = body.messages.find((message) => message.role === 'assistant')
+    expect(assistant?.blocks).toEqual(answered.blocks)
+    expect(body.messages.find((message) => message.role === 'user')?.blocks).toBeUndefined()
+  })
+
   it('answers a question with an attached file through the model, once, and keeps only the file name', async () => {
     const calls = stubModel('В файле 3 строки продаж.')
     const askHistory = new MemoryAskAeraHistoryStore()

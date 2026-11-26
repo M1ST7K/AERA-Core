@@ -275,3 +275,44 @@ export async function crmFactsText(input: {
   }
   return lines.join('\n')
 }
+
+/**
+ * Clients the asker may write to (ADR-025 step 8): the same record scope as `GET /crm/contacts`
+ * (loadAccessActor + recordListFilter), checked for every recipient. Unknown or out-of-scope
+ * contacts are left out; without the policy store or the records reader nothing is allowed.
+ */
+export async function scopedRecipientContacts(input: {
+  policies: AccessPolicyStore | undefined
+  crm: Partial<Pick<CrmStore, 'getRecords'>> | undefined
+  workspaceId: string
+  actorId: string
+  role: WorkspaceRole
+  contactIds: readonly string[]
+  /** Clients are contacts by default; an invoice may be linked to a company instead. */
+  objectType?: 'contact' | 'company' | 'deal'
+}): Promise<{ allowed: Set<string>; scope: 'all' | 'owned' | 'none' }> {
+  const objectType = input.objectType ?? 'contact'
+  const ids = [...new Set(input.contactIds)]
+  if (!input.policies) return { allowed: new Set(), scope: 'none' }
+  const { actor, teams } = await loadAccessActor(
+    input.policies.forWorkspace(input.workspaceId),
+    input.actorId,
+    input.role,
+  )
+  const filter = recordListFilter(actor, objectType, teams, 'read')
+  if (filter.kind === 'none') return { allowed: new Set(), scope: 'none' }
+  if (!input.crm?.getRecords) return { allowed: new Set(), scope: 'none' }
+  const records = ids.length ? await input.crm.getRecords(input.workspaceId, objectType, ids) : []
+  const live = records.filter((record) => !record.deletedAt)
+  if (filter.kind === 'all')
+    return { allowed: new Set(live.map((record) => record.id)), scope: 'all' }
+  const owners = new Set(filter.ownerIds)
+  return {
+    allowed: new Set(
+      live
+        .filter((record) => record.ownerUserId && owners.has(record.ownerUserId))
+        .map((record) => record.id),
+    ),
+    scope: 'owned',
+  }
+}

@@ -142,6 +142,12 @@ export const AUDIT_ACTIONS = [
   'bot_setup_applied',
   'portfolio_changed',
   'stage_interval_metric_changed',
+  // ADR-025 step 7: Ask pending actions (proposed, decided, executed through the route).
+  'ask_aera_action_proposed',
+  'ask_aera_action_confirmed',
+  'ask_aera_action_rejected',
+  'ask_aera_action_failed',
+  'ask_model_view_updated',
 ] as const
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]
 

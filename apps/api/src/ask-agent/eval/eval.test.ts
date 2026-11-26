@@ -1,9 +1,9 @@
 import type { AuthSessionDto } from '@aera/contracts'
 import { DEMO_USER_ID, DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { writeFileSync } from 'node:fs'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from '../../bootstrap'
-import { runAskAgent, type AskAgentAnswer, type AskAgentModel } from '../agent'
+import { runAskAgent, type AskAgentAnswer, type AskAgentModel, type AskModelView } from '../agent'
 import { mixesRevenueTypes, openingOf } from '../compose'
 import { createLoopbackExecutor } from '../executor'
 import { ASK_EVAL_CASES, type AskEvalCase } from './cases'
@@ -102,6 +102,7 @@ beforeAll(async () => {
   rep = (await ctx.auth.issueSession('usr_rep', 'test')).accessToken
   // Fictional CRM records for the demo workspace.
   await call('POST', '/crm/companies', owner, { name: 'Вектор', phone: '+7 900 000-00-00' })
+  await call('PUT', '/automation/settings', owner, { automationEnabled: true })
   await call('POST', '/crm/deals', owner, { name: 'Ромашка', amountMinor: 15_000_000 })
   await call('POST', '/crm/deals', rep, { name: 'Лютик', amountMinor: 4_000_000 })
   const set = await call('POST', '/access/permission-sets', owner, {
@@ -116,7 +117,7 @@ beforeAll(async () => {
   })
 })
 
-describe('Ask agent eval (mock model), cases 1–15', () => {
+describe('Ask agent eval (mock model), cases 1–36', () => {
   const results: Array<Record<string, unknown>> = []
   const answers: AskAgentAnswer[] = []
 
@@ -127,7 +128,8 @@ describe('Ask agent eval (mock model), cases 1–15', () => {
         // Declined before any tool call or model call: the current Ask path answers.
         expect(answer).toBeNull()
         expect(toolCalls).toEqual([])
-        expect(modelCalls).toEqual([])
+        // At most the router asks the model what the question is about; no plan, no facts.
+        expect(modelCalls.filter((stage) => stage !== 'router')).toEqual([])
         results.push({ case: item.id, handled: false, reason: item.reason, pass: true })
         return
       }
@@ -194,8 +196,10 @@ describe('Ask agent eval (mock model), cases 1–15', () => {
       'usr_rep',
       'member',
     )
-    const table = own.answer?.blocks.find((block) => block.type === 'table')
-    expect(table?.type === 'table' ? table.rows.map((row) => row['name']) : []).toEqual(['Лютик'])
+    const records = own.answer?.blocks.find((block) => block.type === 'records')
+    expect(records?.type === 'records' ? records.items.map((item) => item.title) : []).toEqual([
+      'Лютик',
+    ])
   })
 
   it('rejects an answer that opens like a recent one and never prints a bare number', async () => {
@@ -235,3 +239,144 @@ describe('Ask agent eval (mock model), cases 1–15', () => {
 function plan(tool: string, args: Record<string, unknown>) {
   return JSON.stringify({ calls: [{ tool, args }] })
 }
+
+describe('Ask eval: write requests become action cards through the route (cases 8, 11, 12, 18, 20, 23, 30)', () => {
+  it('proposes exactly the expected internal write and changes nothing before confirmation', async () => {
+    vi.stubEnv('AERA_ASK_AGENT', 'true')
+    try {
+      const usage = {
+        limit: 500,
+        used: 0,
+        remaining: 500,
+        periodStart: AT.toISOString(),
+        periodEnd: AT.toISOString(),
+      }
+      const api = await bootstrapDemoApi({
+        now: () => AT,
+        aiRequests: {
+          getUsage: async () => usage,
+          consume: async () => ({ allowed: true, usage }),
+        },
+        billingReader: {
+          getSubscriptionAccess: async (workspaceId: string) => ({
+            workspaceId,
+            status: 'ACTIVE' as const,
+            currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+          }),
+        },
+      })
+      const session = await api.app.request('/v1/auth/demo-session', { method: 'POST' })
+      const token = ((await session.json()) as AuthSessionDto).accessToken
+      const post = async (path: string, body: unknown) => {
+        const response = await api.app.request(`${W}${path}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+        return (await response.json()) as {
+          blocks?: Array<{ type: string; pendingAction?: { tool: string; status: string } }>
+        }
+      }
+      await post('/crm/deals', { name: 'Ромашка', amountMinor: 10_000_000 })
+      const pipelines = await (
+        await api.app.request(`${W}/crm/pipelines`, {
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json()
+      const contract = (pipelines as { pipelines: Array<{ stages: Array<{ name: string }> }> })
+        .pipelines[0]!.stages[2]!.name
+      for (const item of ASK_EVAL_CASES.filter((candidate) => candidate.proposes)) {
+        const question =
+          item.id === 11 ? `Переведи сделку «Ромашка» на этап «${contract}»` : item.question
+        const answer = await post('/ask-aera', { message: question })
+        const card = answer.blocks?.find((block) => block.type === 'action')?.pendingAction
+        expect([item.id, card?.tool, card?.status]).toEqual([item.id, item.proposes, 'proposed'])
+      }
+      for (const item of ASK_EVAL_CASES.filter((candidate) => candidate.sendRefusal)) {
+        const answer = (await post('/ask-aera', { message: item.question })) as {
+          answer?: string
+          blocks?: Array<{ type: string }>
+        }
+        expect(answer.blocks?.some((block) => block.type === 'action')).toBe(false)
+        expect(answer.answer).toContain(item.sendRefusal)
+      }
+      // «Почему» from a revenue widget: the period comparison and the top drivers, never a
+      // restated number.
+      for (const item of ASK_EVAL_CASES.filter((candidate) => candidate.investigates)) {
+        const answer = (await post('/ask-aera', {
+          message: item.question,
+          about: item.about,
+        })) as {
+          kind?: string
+          investigation?: { period: unknown; drivers?: unknown[] }
+          blocks?: Array<{ type: string }>
+          periodDays?: number | null
+        }
+        expect([item.id, answer.kind, answer.periodDays]).toEqual([item.id, 'changes', 30])
+        expect(answer.investigation).toBeDefined()
+        const types = (answer.blocks ?? []).map((block) => block.type)
+        expect(types).toContain('comparison')
+        expect(types).toContain('table')
+      }
+      const tasks = await (
+        await api.app.request(`${W}/tasks?limit=50`, {
+          headers: { authorization: `Bearer ${token}` },
+        })
+      ).json()
+      expect((tasks as { items: unknown[] }).items).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
+describe('«Что видит ИИ»', () => {
+  const ask = async (modelView?: AskModelView) => {
+    const prompts: string[] = []
+    const model: AskAgentModel = {
+      async json(request) {
+        prompts.push(request.user)
+        if (request.stage === 'planner')
+          return JSON.stringify({
+            calls: [{ tool: 'records.search', args: { object: 'deal', q: 'Ромашка' } }],
+          })
+        if (request.stage === 'composer')
+          return JSON.stringify({ text: 'Сделка в работе.', blocks: ['b1'] })
+        throw new Error('no router')
+      },
+    }
+    const answer = await runAskAgent({
+      question: 'Что со сделкой «Ромашка»?',
+      locale: 'ru',
+      role: 'owner',
+      at: AT,
+      model,
+      ...(modelView ? { modelView } : {}),
+      executor: createLoopbackExecutor({
+        app: ctx.app,
+        authorization: `Bearer ${owner}`,
+        workspaceId: DEMO_WORKSPACE_ID,
+        actorId: DEMO_USER_ID,
+        role: 'owner',
+        locale: 'ru',
+        at: AT,
+      }),
+    })
+    const composer = prompts.at(-1) ?? ''
+    return { answer, composer: composer.slice(composer.indexOf('"data"')), prompt: composer }
+  }
+
+  it('sends names and amounts by default, and never sends a field that is switched off', async () => {
+    const shown = await ask()
+    expect(shown.composer).toContain('Ромашка')
+    expect(shown.composer).toContain('15000000')
+    const hidden = await ask({ names: false, messages: false, amounts: false })
+    expect(hidden.composer).not.toContain('Ромашка')
+    expect(hidden.composer).not.toContain('15000000')
+    expect(hidden.composer).toContain('[скрыто]')
+    // Nor as a formatted fact.
+    expect(hidden.prompt.replace(/\s/g, '')).not.toMatch(/150000₽/)
+    // The person still sees the record on the card.
+    expect(JSON.stringify(hidden.answer?.blocks)).toContain('Ромашка')
+  })
+})

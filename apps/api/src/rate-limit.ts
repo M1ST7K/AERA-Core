@@ -24,4 +24,11 @@ export class RateLimiter {
     w.count += 1
     return w.count <= this.limit
   }
+
+  /** Whole seconds until the caller's current window ends (at least 1). */
+  retryAfterSeconds(key: string): number {
+    const w = this.windows.get(key)
+    if (!w) return 1
+    return Math.max(1, Math.ceil((w.start + this.windowMs - this.now().getTime()) / 1000))
+  }
 }

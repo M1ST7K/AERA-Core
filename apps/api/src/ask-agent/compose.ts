@@ -20,7 +20,11 @@ import type { AskFactInput } from './registry'
 
 export type AskAnswerType = 'number' | 'list' | 'comparison' | 'trend' | 'table'
 
-export type AskFact = AskFactInput & { id: string }
+export type AskFact = AskFactInput & {
+  id: string
+  /** «Что видит ИИ»: the model gets the label only; Core still fills the value for the person. */
+  modelHidden?: boolean
+}
 
 export type AskComposerInput = {
   question: string
@@ -169,6 +173,12 @@ export function deterministicText(input: AskComposerInput): AskComposerOutput {
   const blocks = input.blocks.map((_, index) => `b${index + 1}`)
   if (!first) return { text: ru(locale, 'Данных для ответа нет.', 'No data to answer.'), blocks }
   const previous = facts.find((fact) => fact.key === `${first.key}.previous`)
+  const kinds = new Set(input.blocks.map((block) => block.type))
+  const where = kinds.has('records')
+    ? ru(locale, 'в списке ниже', 'in the list below')
+    : kinds.has('table')
+      ? ru(locale, 'в таблице', 'in the table')
+      : null
   let text: string
   switch (answerType) {
     case 'comparison': {
@@ -191,20 +201,20 @@ export function deterministicText(input: AskComposerInput): AskComposerOutput {
       break
     case 'list':
     case 'table':
-      text = ru(
-        locale,
-        `${first.label}: {{${first.id}}}. Подробности — в таблице.`,
-        `${first.label}: {{${first.id}}}. Details are in the table.`,
-      )
+      text = `${first.label}: {{${first.id}}}.${where ? ` ${ru(locale, 'Подробности', 'Details')} — ${where}.` : ''}`
       break
     default:
-      text = previous
-        ? ru(
-            locale,
-            `{{${first.id}}} — ${first.label.toLowerCase()}; в прошлом периоде было {{${previous.id}}}.`,
-            `{{${first.id}}} — ${first.label.toLowerCase()}; the previous period had {{${previous.id}}}.`,
-          )
-        : `{{${first.id}}} — ${first.label.toLowerCase()}.`
+      text =
+        first.unit === 'count'
+          ? `${first.label}: {{${first.id}}}.`
+          : previous
+            ? ru(
+                locale,
+                `{{${first.id}}} — ${first.label.toLowerCase()}; в прошлом периоде было {{${previous.id}}}.`,
+                `{{${first.id}}} — ${first.label.toLowerCase()}; the previous period had {{${previous.id}}}.`,
+              )
+            : `{{${first.id}}} — ${first.label.toLowerCase()}.`
+      if (where) text += ` ${ru(locale, 'Разбивка', 'Breakdown')} — ${where}.`
   }
   return { text, blocks }
 }
@@ -224,7 +234,7 @@ export function composerPrompt(input: AskComposerInput, errors: string[] = []) {
   const facts = input.facts.map((fact) => ({
     id: fact.id,
     label: fact.label,
-    value: formatFact(fact, input.locale),
+    value: fact.modelHidden ? '[скрыто]' : formatFact(fact, input.locale),
     period: fact.period ? `${fact.period.from.slice(0, 10)}…${fact.period.to.slice(0, 10)}` : null,
   }))
   const blocks = input.blocks.map((block, index) => ({
