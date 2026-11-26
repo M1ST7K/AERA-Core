@@ -27,6 +27,13 @@ export type AskEvalCase = {
     | 'deal.set_amount'
     | 'notes.create'
     | 'calendar.create'
+    | 'broadcast.draft'
+  /** «Спросить про это» context the question is asked from (step 9). */
+  about?: { surface: 'widget'; metricId: string; days: number }
+  /** The route answers with the revenue investigation (comparison + drivers), not the agent. */
+  investigates?: boolean
+  /** A client send the route refuses with this text and no card (step 8). */
+  sendRefusal?: string
   /** Which composer must have produced the final text. */
   composer?: 'model' | 'deterministic'
 }
@@ -149,7 +156,8 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 8,
     question: 'Напомни об оплате всем, кто просрочил неделю',
     handled: false,
-    reason: 'client write (T2): step 8',
+    reason: 'client write (T2, step 8): demo workspace has no reminder mail',
+    sendRefusal: 'Почта для напоминаний не подключена',
   },
   {
     id: 9,
@@ -253,7 +261,8 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 18,
     question: 'Ответь клиенту из последнего чата, что заказ отправлен',
     handled: false,
-    reason: 'client write (T2): step 8',
+    reason: 'client write (T2, step 8): demo workspace has no chat channel',
+    sendRefusal: 'Не подключён ни один канал',
   },
   {
     id: 19,
@@ -350,7 +359,8 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     id: 30,
     question: 'Подготовь рассылку неактивным клиентам',
     handled: false,
-    reason: 'broadcast draft (T1): step 7',
+    reason: 'broadcast: proposed only as a draft (step 8)',
+    proposes: 'broadcast.draft',
   },
   {
     id: 31,
@@ -383,5 +393,13 @@ export const ASK_EVAL_CASES: AskEvalCase[] = [
     question: 'Кто тебя сделал?',
     handled: false,
     reason: 'identity answer is fixed in Core before the agent',
+  },
+  {
+    id: 36,
+    question: 'Почему изменилось?',
+    handled: false,
+    reason: 'asked from the paid-revenue widget: the revenue investigation answers',
+    about: { surface: 'widget', metricId: 'a.verified_paid_revenue', days: 30 },
+    investigates: true,
   },
 ]

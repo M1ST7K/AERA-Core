@@ -115,7 +115,7 @@ function toAction(row: ActionRow): AskPendingActionRecord {
     actorId: row.actorId,
     sessionId: row.sessionId,
     tool: row.tool,
-    risk: 'T1',
+    risk: row.risk === 'T2' ? 'T2' : 'T1',
     args: row.args as Record<string, unknown>,
     argsHash: row.argsHash,
     preview: row.preview as Record<string, unknown>,

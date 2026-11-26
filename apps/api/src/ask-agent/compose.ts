@@ -20,7 +20,11 @@ import type { AskFactInput } from './registry'
 
 export type AskAnswerType = 'number' | 'list' | 'comparison' | 'trend' | 'table'
 
-export type AskFact = AskFactInput & { id: string }
+export type AskFact = AskFactInput & {
+  id: string
+  /** «Что видит ИИ»: the model gets the label only; Core still fills the value for the person. */
+  modelHidden?: boolean
+}
 
 export type AskComposerInput = {
   question: string
@@ -230,7 +234,7 @@ export function composerPrompt(input: AskComposerInput, errors: string[] = []) {
   const facts = input.facts.map((fact) => ({
     id: fact.id,
     label: fact.label,
-    value: formatFact(fact, input.locale),
+    value: fact.modelHidden ? '[скрыто]' : formatFact(fact, input.locale),
     period: fact.period ? `${fact.period.from.slice(0, 10)}…${fact.period.to.slice(0, 10)}` : null,
   }))
   const blocks = input.blocks.map((block, index) => ({

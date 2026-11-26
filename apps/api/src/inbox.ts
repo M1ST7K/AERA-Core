@@ -79,6 +79,9 @@ export type InboxDeps = {
 }
 
 const MAX_CHANNELS = 10
+/** Stored first results of native sends by idempotency key (sender, conversation, key). */
+const SEND_IDEMPOTENCY = 'inbox_send_idempotency'
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{8,200}$/
 const TEXT_MAX = 4000
 const PREVIEW_MAX = 140
 
@@ -164,6 +167,9 @@ export function registerInboxRoutes(
   const log = deps.log ?? ((message, fields) => console.warn(message, fields))
   const system: CrmActor = { userId: null, origin: 'integration' }
   const labelSendLimiter = new RateLimiter(now, 12, 60_000)
+
+  /** Native sends in flight by idempotency document, so a concurrent duplicate waits for it. */
+  const sendsInFlight = new Map<string, Promise<Record<string, unknown>>>()
 
   const access = async (c: Context<Env>, permission: WorkspacePermission) => {
     const { userId } = await deps.auth.resolveAccess(bearer(c.req.header('authorization')))
@@ -1256,7 +1262,7 @@ export function registerInboxRoutes(
   })
 
   app.post(`${base}/conversations/:conversationId/messages`, async (c) => {
-    const { workspaceId, userId } = await access(c, 'crm.write')
+    const { workspaceId, userId, repo } = await access(c, 'crm.write')
     if (c.req.param('conversationId').startsWith('wlchat_') && deps.wazzupLabel) {
       const snapshot = await deps.wazzupLabel.read(workspaceId)
       const id = c.req.param('conversationId')
@@ -1302,8 +1308,49 @@ export function registerInboxRoutes(
     const channel = await deps.inbox.getChannel(conversation.channelId)
     if (!channel || channel.workspaceId !== workspaceId || !isInboxProvider(channel.provider))
       throw new HttpError(409, 'INBOX_CHANNEL_REMOVED', 'errors.conflict')
-    const message = await sendOut(channel, conversation, text, { userId, name: null })
-    return c.json({ message: messageDto(message) }, 201)
+    // An optional Idempotency-Key makes a retried send deliver once: the first result is stored
+    // under (sender, conversation, key) and returned again; another text under the same key is
+    // refused. Concurrent duplicates in this process share the one send in flight.
+    const key = c.req.header('idempotency-key')?.trim()
+    if (key === undefined || key === '') {
+      const message = await sendOut(channel, conversation, text, { userId, name: null })
+      return c.json({ message: messageDto(message) }, 201)
+    }
+    if (!IDEMPOTENCY_KEY.test(key)) throw invalid({ 'idempotency-key': 'INVALID' })
+    const docId = createHash('sha256')
+      .update(`${userId}\u0000${conversation.id}\u0000${key}`)
+      .digest('hex')
+    const textHash = createHash('sha256').update(text).digest('hex')
+    const replay = (stored: Record<string, unknown>) => {
+      if (stored['textHash'] !== textHash)
+        throw new HttpError(422, 'IDEMPOTENCY_KEY_REUSED', 'errors.validation')
+      return c.json({ message: stored['message'], replayed: true }, 201)
+    }
+    const stored = await repo.getWorkspaceDocument(SEND_IDEMPOTENCY, docId)
+    if (stored) return replay(stored.doc)
+    const running = sendsInFlight.get(`${workspaceId}:${docId}`)
+    if (running) return replay(await running)
+    const send = (async () => {
+      const message = await sendOut(channel, conversation, text, { userId, name: null })
+      const at = now().toISOString()
+      const doc = { textHash, message: messageDto(message) }
+      await repo.putWorkspaceDocument({
+        workspaceId,
+        collection: SEND_IDEMPOTENCY,
+        id: docId,
+        doc,
+        createdAt: at,
+        updatedAt: at,
+      })
+      return doc as Record<string, unknown>
+    })()
+    sendsInFlight.set(`${workspaceId}:${docId}`, send)
+    try {
+      const doc = await send
+      return c.json({ message: doc['message'] }, 201)
+    } finally {
+      sendsInFlight.delete(`${workspaceId}:${docId}`)
+    }
   })
 
   // The chat bot: greeting, out-of-hours reply and keyword answers for every connected chat.

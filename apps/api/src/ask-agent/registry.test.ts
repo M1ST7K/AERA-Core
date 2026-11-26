@@ -3,7 +3,14 @@ import { DEMO_USER_ID as DEMO_OWNER, DEMO_WORKSPACE_ID } from '@aera/integration
 import type * as Domain from '@aera/domain'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bootstrapDemoApi } from '../bootstrap'
+import { TelegramInboxAdapter } from '../inbox-providers'
 import { createLoopbackExecutor } from './executor'
+import {
+  detectNoticed,
+  noticedDigestTelegramAlerts,
+  writeNoticedDigest,
+  type NoticedInputs,
+} from './noticed'
 import { ASK_AGENT_TOOLS, permittedTools, toolPermitted, type AskToolDefinition } from './registry'
 
 /**
@@ -502,11 +509,618 @@ describe('Ask pending actions', () => {
     expect(off.body.error.code).toBe('ACTION_NOT_UNDERSTOOD')
   })
 
+  it("answers «Спросить про это» from the entity, only inside the asker's record scope", async () => {
+    const own = await req('POST', '/crm/deals', ownerToken, {
+      name: 'Ромашка',
+      amountMinor: 10_000_000,
+    })
+    const about = (id: string) => ({ surface: 'record', ref: { object: 'deal', id } })
+    const asked = await req('POST', '/ask-aera', ownerToken, {
+      message: 'Что с этой сделкой?',
+      about: about(own.body.record.id),
+    })
+    expect(asked.status).toBe(200)
+    expect(JSON.stringify(asked.body.blocks)).toContain('Ромашка')
+    // A member limited to own deals asks from the owner's deal: it is not read.
+    const set = await req('POST', '/access/permission-sets', ownerToken, {
+      name: 'Свои сделки',
+      grants: {
+        deal: { read: 'own', create: 'own', update: 'own', delete: 'none', export: 'none' },
+        '*': { read: 'all', create: 'own', update: 'own', delete: 'own', export: 'none' },
+      },
+    })
+    await req('PUT', '/access/assignments/usr_rep', ownerToken, {
+      permissionSetId: set.body.permissionSet.permissionSetId,
+    })
+    const foreign = await req('POST', '/ask-aera', repToken, {
+      message: 'Что с этой сделкой?',
+      about: about(own.body.record.id),
+    })
+    expect(JSON.stringify(foreign.body)).not.toContain('Ромашка')
+    expect(JSON.stringify(foreign.body.blocks ?? [])).toMatch(/недоступна/)
+    // Only identifiers are accepted.
+    expect(
+      (
+        await req('POST', '/ask-aera', ownerToken, {
+          message: 'x',
+          about: { surface: 'record', ref: { object: 'deal', id: 'a b' } },
+        })
+      ).status,
+    ).toBe(400)
+    expect(
+      (
+        await req('POST', '/ask-aera', ownerToken, {
+          message: 'x',
+          about: { surface: 'record', amount: 1 },
+        })
+      ).status,
+    ).toBe(400)
+  })
+
   it('keeps writes to outside systems and client messages on the fail-closed answer', async () => {
     expect((await ask('Создай задачу в amoCRM для клиента')).action).toBeUndefined()
     expect((await ask('Напомни об оплате всем, кто просрочил неделю')).action).toBeUndefined()
     expect(
       (await ask('Ответь клиенту из последнего чата, что заказ отправлен')).action,
     ).toBeUndefined()
+  })
+})
+
+/**
+ * ADR-025 step 8 / ADR-023: writes that reach clients. ≤20 recipients, the exact text hashed
+ * into the card, a 10-minute card, record scope per recipient, drafts only for broadcasts,
+ * nothing sent without «Да», no blind retry.
+ */
+describe('Ask sends to clients (T2)', () => {
+  const BOT = '123456789:AAEexampleexampleexampleexample1234'
+  class Bot {
+    sent: Array<{ chat: string; text: string }> = []
+    secret = ''
+    private readonly real = new TelegramInboxAdapter(async () => new Response('{}'))
+    async verify() {
+      return { externalId: '42', name: '@shop_bot' }
+    }
+    async connectWebhook(_token: string, target: { secret: string }) {
+      this.secret = target.secret
+    }
+    async disconnectWebhook() {}
+    parse(body: unknown, now: string) {
+      return this.real.parse(body, now)
+    }
+    async send(_token: string, to: { externalChatId: string }, text: string) {
+      this.sent.push({ chat: to.externalChatId, text })
+      return { state: 'sent' as const, externalMessageId: `out-${this.sent.length}` }
+    }
+  }
+  let api: Awaited<ReturnType<typeof bootstrapDemoApi>>
+  let bot: Bot
+  let clock: Date
+  let ownerToken: string
+  const usage = {
+    limit: 500,
+    used: 0,
+    remaining: 500,
+    periodStart: AT.toISOString(),
+    periodEnd: AT.toISOString(),
+  }
+  const req = async (method: string, path: string, token: string, body?: unknown) => {
+    const response = await api.app.request(`${W}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    const text = await response.text()
+    return { status: response.status, body: text ? JSON.parse(text) : null }
+  }
+  type Card = {
+    id: string
+    argsHash: string
+    risk: string
+    status: string
+    preview: { message?: { text: string; to: unknown[] } }
+  }
+  const ask = async (message: string, token = ownerToken) => {
+    const answer = await req('POST', '/ask-aera', token, { message })
+    const card = (answer.body?.blocks ?? []).find(
+      (block: { type: string }) => block.type === 'action',
+    )?.pendingAction as Card | undefined
+    return { text: String(answer.body?.answer ?? ''), card }
+  }
+  const confirm = (
+    card: { id: string; argsHash: string },
+    token = ownerToken,
+    argsHash = card.argsHash,
+  ) => req('POST', `/ask-aera/actions/${card.id}/confirm`, token, { argsHash })
+  const chat = async (id: number, text = 'Где мой заказ?') => {
+    const response = await api.app.request(`/v1/inbox/hooks/telegram_bot/${channelId}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-telegram-bot-api-secret-token': bot.secret,
+      },
+      body: JSON.stringify({
+        update_id: id,
+        message: {
+          message_id: id,
+          date: 1_794_300_000 + id,
+          chat: { id: 7000 + id, type: 'private' },
+          from: { id: 7000 + id, is_bot: false, first_name: `Клиент ${id}` },
+          text,
+        },
+      }),
+    })
+    expect(response.status).toBe(200)
+  }
+  let channelId = ''
+  const connect = async () => {
+    const created = await req('POST', '/inbox/channels', ownerToken, {
+      provider: 'telegram_bot',
+      token: BOT,
+    })
+    expect(created.status).toBe(201)
+    channelId = created.body.channel.id
+  }
+
+  beforeEach(async () => {
+    vi.stubEnv('AERA_ASK_AGENT', 'true')
+    clock = new Date(AT)
+    bot = new Bot()
+    api = await bootstrapDemoApi({
+      now: () => clock,
+      aiRequests: { getUsage: async () => usage, consume: async () => ({ allowed: true, usage }) },
+      billingReader: {
+        getSubscriptionAccess: async (workspaceId: string) => ({
+          workspaceId,
+          status: 'ACTIVE' as const,
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+      inbox: {
+        publicBaseUrl: 'https://api.example.test',
+        adapters: { telegram_bot: bot as never },
+      },
+    })
+    const session = await api.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ownerToken = ((await session.json()) as AuthSessionDto).accessToken
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('shows recipients and the exact text, sends only on «Да», once, and refuses a replay', async () => {
+    await connect()
+    await chat(1)
+    const { card } = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    expect(card).toMatchObject({ risk: 'T2', status: 'proposed' })
+    expect(card!.preview.message).toMatchObject({ text: 'Заказ отправлен.' })
+    expect(card!.preview.message!.to).toHaveLength(1)
+    expect(bot.sent).toEqual([])
+    const done = await confirm(card!)
+    expect(done.status).toBe(200)
+    expect(done.body.action).toMatchObject({ status: 'confirmed', result: { sent: 1, failed: 0 } })
+    expect(bot.sent).toEqual([{ chat: '7001', text: 'Заказ отправлен.' }])
+    expect((await confirm(card!)).status).toBe(409)
+    expect(bot.sent).toHaveLength(1)
+    const audit = (
+      await (await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)).listAudit()
+    ).filter((entry) => entry.action.startsWith('ask_aera_action'))
+    expect(audit.map((entry) => entry.action)).toEqual(
+      expect.arrayContaining(['ask_aera_action_proposed', 'ask_aera_action_confirmed']),
+    )
+    expect(
+      audit.find((entry) => entry.action === 'ask_aera_action_confirmed')?.details,
+    ).toMatchObject({ risk: 'T2', sent: '1' })
+  })
+
+  it('sends once when two confirmations race', async () => {
+    await connect()
+    await chat(1)
+    const { card } = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    const results = await Promise.all([confirm(card!), confirm(card!)])
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409])
+    expect(bot.sent).toHaveLength(1)
+  })
+
+  it('refuses a changed text: an edit is a new card and the old one cannot send', async () => {
+    await connect()
+    await chat(1)
+    const { card } = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    expect((await confirm(card!, ownerToken, 'c'.repeat(64))).status).toBe(409)
+    const revised = await req('POST', `/ask-aera/actions/${card!.id}/revise`, ownerToken, {
+      patch: { body: 'Заказ отправлен сегодня курьером.' },
+    })
+    expect(revised.status).toBe(201)
+    expect(revised.body.action.argsHash).not.toBe(card!.argsHash)
+    expect((await confirm(card!)).status).toBe(409)
+    expect(bot.sent).toEqual([])
+    expect((await confirm(revised.body.action)).status).toBe(200)
+    expect(bot.sent.map((item) => item.text)).toEqual(['Заказ отправлен сегодня курьером.'])
+  })
+
+  it('expires a client card after 10 minutes', async () => {
+    await connect()
+    await chat(1)
+    const { card } = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    clock = new Date(AT.getTime() + 11 * 60_000)
+    ownerToken = (await api.auth.issueSession(DEMO_OWNER, 'later')).accessToken
+    expect((await confirm(card!)).status).toBe(410)
+    expect(bot.sent).toEqual([])
+  })
+
+  it('refuses 21 recipients in one confirmation', async () => {
+    await connect()
+    for (let id = 1; id <= 21; id += 1) await chat(id)
+    const { card, text } = await ask('Ответь всем, кто ждёт ответа: скоро ответим подробно')
+    expect(card).toBeUndefined()
+    expect(text).toMatch(/не больше 20/)
+    expect(bot.sent).toEqual([])
+  })
+
+  it("leaves out recipients outside the asker's record scope", async () => {
+    await connect()
+    await chat(1)
+    const at = AT.toISOString()
+    await api.auth.store.ensureUser({
+      id: 'usr_rep',
+      email: 'rep@aera.invalid',
+      displayName: 'rep',
+      createdAt: at,
+      emailVerifiedAt: at,
+    })
+    await api.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'usr_rep',
+      role: 'member',
+    })
+    const own = { read: 'own', create: 'own', update: 'own', delete: 'none', export: 'none' }
+    const set = await req('POST', '/access/permission-sets', ownerToken, {
+      name: 'Свои клиенты',
+      grants: { contact: own, '*': { ...own, read: 'all' } },
+    })
+    await req('PUT', '/access/assignments/usr_rep', ownerToken, {
+      permissionSetId: set.body.permissionSet.permissionSetId,
+    })
+    const repToken = (await api.auth.issueSession('usr_rep', 'test')).accessToken
+    const { card, text } = await ask(
+      'Ответь клиенту из последнего чата, что заказ отправлен',
+      repToken,
+    )
+    expect(card).toBeUndefined()
+    expect(text).toMatch(/вне вашего доступа/)
+    expect(bot.sent).toEqual([])
+  })
+
+  it('says so when no channel is connected, for chats and for payment reminders', async () => {
+    const chats = await ask('Ответь клиенту из последнего чата, что заказ отправлен')
+    expect(chats.card).toBeUndefined()
+    expect(chats.text).toMatch(/Не подключён ни один канал/)
+    const reminders = await ask('Напомни об оплате всем, кто просрочил неделю')
+    expect(reminders.card).toBeUndefined()
+    expect(reminders.text).toMatch(/Почта для напоминаний не подключена|нет доступа/)
+  })
+
+  it('scope-checks every payment-reminder recipient through the invoice client', async () => {
+    const mails: Array<{ to: string }> = []
+    clock = new Date('2026-10-20T09:00:00.000Z')
+    api = await bootstrapDemoApi({
+      now: () => clock,
+      aiRequests: { getUsage: async () => usage, consume: async () => ({ allowed: true, usage }) },
+      billingReader: {
+        getSubscriptionAccess: async (workspaceId: string) => ({
+          workspaceId,
+          status: 'ACTIVE' as const,
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+      reminderMail: async (input: { to: string }) => {
+        mails.push(input)
+        return { acceptanceId: `acc_${mails.length}` }
+      },
+    })
+    ownerToken = (await api.auth.issueSession(DEMO_OWNER, 'test')).accessToken
+    const at = clock.toISOString()
+    await api.auth.store.ensureUser({
+      id: 'usr_rep',
+      email: 'rep@aera.invalid',
+      displayName: 'rep',
+      createdAt: at,
+      emailVerifiedAt: at,
+    })
+    await api.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'usr_rep',
+      role: 'member',
+    })
+    const repToken = (await api.auth.issueSession('usr_rep', 'test')).accessToken
+    // One client owned by the rep, one by the owner; an overdue invoice for each.
+    const mine = (
+      await req('POST', '/crm/contacts', repToken, { firstName: 'Свой', email: 'own@client.test' })
+    ).body.record
+    const other = (
+      await req('POST', '/crm/contacts', ownerToken, {
+        firstName: 'Чужой',
+        email: 'other@client.test',
+      })
+    ).body.record
+    const lines = [{ name: 'Работа', quantityMilli: 1000, unitPriceMinor: 9_600_000 }]
+    for (const [contact, email] of [
+      [mine.id, 'own@client.test'],
+      [other.id, 'other@client.test'],
+    ] as const) {
+      const draft = (
+        await req('POST', '/commerce/invoices', ownerToken, {
+          currency: 'RUB',
+          buyer: { name: email, email, taxId: null },
+          lines,
+          dueDate: '2026-10-21',
+          contactId: contact,
+        })
+      ).body
+      expect(
+        (await req('POST', `/commerce/invoices/${draft.id}/issue`, ownerToken, { version: 1 }))
+          .status,
+      ).toBeLessThan(300)
+    }
+    // Two weeks later both invoices are overdue.
+    clock = new Date('2026-11-05T09:00:00.000Z')
+    ownerToken = (await api.auth.issueSession(DEMO_OWNER, 'later')).accessToken
+    const lateRep = (await api.auth.issueSession('usr_rep', 'later')).accessToken
+    const own = { read: 'own', create: 'own', update: 'own', delete: 'none', export: 'none' }
+    const set = await req('POST', '/access/permission-sets', ownerToken, {
+      name: 'Свои клиенты',
+      grants: { contact: own, '*': { ...own, read: 'all' } },
+    })
+    await req('PUT', '/access/assignments/usr_rep', ownerToken, {
+      permissionSetId: set.body.permissionSet.permissionSetId,
+    })
+
+    const asRep = await ask('Напомни об оплате всем, кто просрочил неделю', lateRep)
+    expect(asRep.card?.preview.message?.to).toEqual([
+      { label: expect.stringContaining('own@client.test'), detail: 'own@client.test' },
+    ])
+    expect((await confirm(asRep.card!, lateRep)).status).toBe(200)
+    expect(mails.map((mail) => mail.to)).toEqual(['own@client.test'])
+
+    const asOwner = await ask('Напомни об оплате всем, кто просрочил неделю')
+    expect(asOwner.card?.preview.message?.to).toHaveLength(1)
+    expect((asOwner.card?.preview.message as { excluded?: number })?.excluded).toBe(1)
+  })
+
+  it('saves a broadcast only as a draft and refuses to start one', async () => {
+    const start = await ask('Запусти рассылку всем клиентам')
+    expect(start.card).toBeUndefined()
+    expect(start.text).toMatch(/только подготовить черновик/)
+    const { card } = await ask('Подготовь рассылку неактивным клиентам')
+    expect(card).toMatchObject({ risk: 'T1', status: 'proposed' })
+    expect((await confirm(card!)).status).toBe(200)
+    const list = await req('GET', '/broadcasts', ownerToken)
+    const drafts = (list.body.broadcasts as Array<{ status: string }>) ?? []
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0]!.status).toBe('draft')
+    expect(bot.sent).toEqual([])
+  })
+})
+
+describe('«AERA заметила» (step 10)', () => {
+  const day = '2026-11-19'
+  let api: Awaited<ReturnType<typeof bootstrapDemoApi>>
+  let ownerToken = ''
+  const get = async (method: string, path: string, token: string, payload?: unknown) => {
+    const response = await api.app.request(`${W}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    })
+    const text = await response.text()
+    return { status: response.status, body: text ? JSON.parse(text) : null }
+  }
+
+  beforeAll(async () => {
+    api = await bootstrapDemoApi({
+      now: () => AT,
+      billingReader: {
+        getSubscriptionAccess: async (workspaceId: string) => ({
+          workspaceId,
+          status: 'ACTIVE' as const,
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+    })
+    const session = await api.app.request('/v1/auth/demo-session', { method: 'POST' })
+    ownerToken = ((await session.json()) as AuthSessionDto).accessToken
+    await api.auth.store.ensureUser({
+      id: 'usr_rep',
+      email: 'rep@aera.invalid',
+      displayName: 'rep',
+      createdAt: AT.toISOString(),
+      emailVerifiedAt: AT.toISOString(),
+    })
+    await api.runtime.store.addMembership({
+      workspaceId: DEMO_WORKSPACE_ID,
+      userId: 'usr_rep',
+      role: 'member',
+    })
+  })
+  const all: NoticedInputs = {
+    revenue: { current: 50_000_00, previous: 100_000_00, currency: 'RUB' },
+    staleDeals: { count: 6, maxIdleDays: 41, top: 'Ромашка' },
+    overdueInvoices: { count: 2, balance: null, currency: null, maxDays: 12 },
+    unansweredChats: { count: 3 },
+    overdueTasks: { count: 9 },
+  }
+
+  it('finds at most five, one per kind, most severe first; unknown is skipped, never 0', () => {
+    const items = detectNoticed(all, { locale: 'ru', day })
+    expect(items.map((item) => item.kind)).toEqual([
+      'revenue_drop',
+      'stale_deals',
+      'overdue_invoices',
+      'unanswered_chats',
+      'overdue_tasks',
+    ])
+    expect(new Set(items.map((item) => item.kind)).size).toBe(items.length)
+    expect(items.map((item) => item.id)).toContain(`revenue_drop:${day}`)
+    const drop = items.find((item) => item.kind === 'revenue_drop')!
+    expect([drop.title, drop.revenueType, drop.severity]).toEqual([
+      'Выручка упала на 50%',
+      'VERIFIED_PAID',
+      'high',
+    ])
+    // Invoices in two currencies have no one total: «—», and debt is never revenue.
+    const debt = items.find((item) => item.kind === 'overdue_invoices')!
+    expect([debt.value, debt.revenueType]).toEqual([null, 'RECEIVABLE'])
+    expect(debt.detail).toContain('Общую сумму не сложить')
+    expect(
+      detectNoticed(
+        { ...all, revenue: { current: 10, previous: null, currency: 'RUB' } },
+        { locale: 'ru', day },
+      ).some((item) => item.kind.startsWith('revenue')),
+    ).toBe(false)
+    expect(
+      detectNoticed(
+        {
+          revenue: null,
+          staleDeals: { count: 0, maxIdleDays: null, top: null },
+          overdueInvoices: null,
+          unansweredChats: { count: null },
+          overdueTasks: { count: 0 },
+        },
+        { locale: 'ru', day },
+      ),
+    ).toEqual([])
+  })
+
+  it('serves the Home feed through the routes as this person, and nothing with the flag off', async () => {
+    vi.stubEnv('AERA_ASK_AGENT', 'false')
+    const off = await get('GET', '/ask-aera/noticed', ownerToken)
+    expect([off.status, off.body.enabled, off.body.items]).toEqual([200, false, []])
+    vi.stubEnv('AERA_ASK_AGENT', 'true')
+    try {
+      const token = (await api.auth.issueSession(DEMO_OWNER, 'noticed')).accessToken
+      const on = await get('GET', '/ask-aera/noticed', token)
+      expect([on.status, on.body.enabled]).toEqual([200, true])
+      expect(on.body.items.length).toBeLessThanOrEqual(5)
+      expect(new Set(on.body.items.map((item: { kind: string }) => item.kind)).size).toBe(
+        on.body.items.length,
+      )
+      expect((await get('GET', '/ask-aera/noticed', 'nope')).status).toBe(401)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('keeps the digest off by default and refuses it without a bot or for a manager', async () => {
+    const token = (await api.auth.issueSession(DEMO_OWNER, 'digest')).accessToken
+    const initial = await get('GET', '/ask-aera/noticed/digest', token)
+    expect(initial.body).toEqual({ enabled: false, available: false, channels: [] })
+    expect((await get('PUT', '/ask-aera/noticed/digest', token, { enabled: true })).status).toBe(
+      409,
+    )
+    const rep = (await api.auth.issueSession('usr_rep', 'digest')).accessToken
+    expect((await get('PUT', '/ask-aera/noticed/digest', rep, { enabled: false })).status).toBe(200)
+  })
+
+  it('sends the digest only when turned on, in the day, once a day, and never to a manager', async () => {
+    const repo = await api.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    const workspace = { ...(await repo.getWorkspace()), timezone: 'UTC' }
+    const provider = noticedDigestTelegramAlerts({
+      invoices: async () => [],
+    })
+    const input = (at: Date, role: 'owner' | 'member' = 'owner') => ({
+      repo,
+      workspace,
+      userId: DEMO_OWNER,
+      role,
+      lang: 'ru' as const,
+      at,
+    })
+    const morning = new Date('2026-11-19T10:00:00.000Z')
+    // Off by default: nothing is read or sent.
+    expect(await provider(input(morning))).toEqual([])
+    await writeNoticedDigest(repo, { userId: DEMO_OWNER, enabled: true, at: morning })
+    expect(await provider(input(new Date('2026-11-19T06:00:00.000Z')))).toEqual([])
+    expect(await provider(input(morning, 'member'))).toEqual([])
+    const alerts = await provider(input(morning))
+    expect(alerts.length).toBe(1)
+    const [digest] = alerts
+    expect(digest!.keys).toEqual([`noticed:${DEMO_OWNER}:2026-11-19`])
+    expect(digest!.compose(new Set(digest!.keys))).toContain('AERA заметила')
+    await digest!.onDelivered?.(new Set(digest!.keys))
+    // Delivered today: a later sweep the same day reads nothing.
+    expect(await provider(input(new Date('2026-11-19T15:00:00.000Z')))).toEqual([])
+    await writeNoticedDigest(repo, { userId: DEMO_OWNER, enabled: false, at: morning })
+    expect(await provider(input(new Date('2026-11-20T10:00:00.000Z')))).toEqual([])
+  })
+})
+
+describe('«Что видит ИИ» setting', () => {
+  it('defaults to names and amounts on, message texts off; only owner and admin change it', async () => {
+    const initial = await call('GET', '/ask-aera/model-view', tokens.member)
+    expect(initial.body).toEqual({ names: true, messages: false, amounts: true, canManage: false })
+    expect(
+      (await call('PUT', '/ask-aera/model-view', tokens.member, { amounts: false })).status,
+    ).toBe(403)
+    const admin = await call('PUT', '/ask-aera/model-view', tokens.admin, { amounts: false })
+    expect([admin.status, admin.body.amounts, admin.body.canManage]).toEqual([200, false, true])
+    expect((await call('PUT', '/ask-aera/model-view', tokens.owner, { names: 'no' })).status).toBe(
+      400,
+    )
+    expect((await call('GET', '/ask-aera/model-view', tokens.member)).body.amounts).toBe(false)
+    await call('PUT', '/ask-aera/model-view', tokens.owner, { amounts: true })
+  })
+})
+
+describe('Ask rate limit', () => {
+  it('answers 20 questions a minute per person, then 429 with Retry-After and a plain message', async () => {
+    let clock = new Date(AT)
+    const api = await bootstrapDemoApi({
+      now: () => clock,
+      aiRequests: {
+        getUsage: async () => ({
+          used: 0,
+          limit: 1000,
+          remaining: 1000,
+          periodEnd: '2026-12-01T00:00:00.000Z',
+        }),
+        consume: async () => ({
+          allowed: true,
+          usage: { used: 1, limit: 1000, remaining: 999, periodEnd: '2026-12-01T00:00:00.000Z' },
+        }),
+      } as never,
+      billingReader: {
+        getSubscriptionAccess: async (workspaceId: string) => ({
+          workspaceId,
+          status: 'ACTIVE' as const,
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+    })
+    const session = await api.app.request('/v1/auth/demo-session', { method: 'POST' })
+    const token = ((await session.json()) as AuthSessionDto).accessToken
+    const ask = () =>
+      api.app.request(`${W}/ask-aera`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'Сколько мы заработали за неделю?' }),
+      })
+    for (let index = 0; index < 20; index += 1) expect((await ask()).status).not.toBe(429)
+    clock = new Date(AT.getTime() + 15_000)
+    const limited = await ask()
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBe('45')
+    const body = (await limited.json()) as { error: { code: string; messageKey: string } }
+    expect(body.error).toMatchObject({
+      code: 'ASK_RATE_LIMITED',
+      messageKey: 'errors.askRateLimited',
+    })
+    // A new minute answers again.
+    clock = new Date(AT.getTime() + 61_000)
+    const fresh = (await api.auth.issueSession(DEMO_OWNER, 'later')).accessToken
+    const again = await api.app.request(`${W}/ask-aera`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${fresh}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'Сколько мы заработали за неделю?' }),
+    })
+    expect(again.status).not.toBe(429)
   })
 })
