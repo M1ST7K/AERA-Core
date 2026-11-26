@@ -171,6 +171,7 @@ function setup(extra: Partial<Parameters<typeof registerWazzupLabelRoutes>[1]> =
     unsubscribe,
     reconcile,
     docs,
+    repo,
     vault,
     connections,
     actor,
@@ -928,6 +929,31 @@ describe('Wazzup Label partner routes (checklist 06–14, 28–32, 37, 39)', () 
     await t.processPending(WORKSPACE, connectionId)
     const deliveries = [...t.docs.values()].filter((doc) => doc.collection.includes('delivery'))
     expect(deliveries).toHaveLength(40)
+  })
+
+  it('serves a file sent to a chat only by its signed, unexpired link (16)', async () => {
+    const { t } = await connected()
+    const { WazzupLabelOutboundFiles } = await import('./wazzup-label-messaging')
+    const key = Buffer.alloc(32, 11).toString('base64')
+    const file = {
+      fileName: 'счёт.pdf',
+      contentType: 'application/pdf',
+      contentBase64: 'JVBERi0xLjQ=',
+    }
+    const url = await new WazzupLabelOutboundFiles(key, () => NOW).put(t.repo as never, file)
+    const token = url.split('/files/')[1]!
+    const fetched = await t.app.request(`/v1/public/wazzup-label/files/${token}`)
+    expect(fetched.status).toBe(200)
+    expect(fetched.headers.get('content-type')).toBe('application/pdf')
+    expect(Buffer.from(await fetched.arrayBuffer()).toString('base64')).toBe(file.contentBase64)
+    expect((await t.app.request(`/v1/public/wazzup-label/files/${token}x`)).status).toBe(404)
+    const old = await new WazzupLabelOutboundFiles(
+      key,
+      () => new Date(NOW.getTime() - 25 * 60 * 60_000),
+    ).put(t.repo as never, file)
+    expect(
+      (await t.app.request(`/v1/public/wazzup-label/files/${old.split('/files/')[1]}`)).status,
+    ).toBe(404)
   })
 
   it('turns provider refusals into fixed errors without creating anything (39)', async () => {

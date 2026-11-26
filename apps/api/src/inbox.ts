@@ -36,7 +36,11 @@ import {
 import { inboxAttention, INBOX_REPLY_SLA_MINUTES } from './inbox-attention'
 import { siteChatWidgetScript } from './site-chat-widget'
 import type { WazzupLabelInboxReader } from './wazzup-label-inbox'
-import { WazzupLabelMessagingError, type WazzupLabelMessaging } from './wazzup-label-messaging'
+import {
+  WazzupLabelMessagingError,
+  WazzupLabelOutboundFiles,
+  type WazzupLabelMessaging,
+} from './wazzup-label-messaging'
 import type { TeamTenantStore } from './team'
 import {
   inboxAdapters,
@@ -65,6 +69,8 @@ export type InboxDeps = {
   wazzupLabel?: WazzupLabelInboxReader
   /** Wazzup Label customer OAuth v2 outbound + live provider channel inventory. */
   labelMessaging?: WazzupLabelMessaging
+  /** Files sent to Wazzup chats, offered to Wazzup by a signed expiring link. */
+  labelFiles?: WazzupLabelOutboundFiles
   vault: CredentialVault
   /** CRM writer; without it chats are kept but no contact/deal is created. */
   crm?: CrmService
@@ -1278,7 +1284,23 @@ export function registerInboxRoutes(
       if (!snapshot.messages.has(id)) throw notFound()
       const body = await jsonObject(c)
       const text = typeof body['text'] === 'string' ? body['text'].trim() : ''
-      if (!text || text.length > TEXT_MAX) throw invalid({ text: text ? 'TOO_LONG' : 'REQUIRED' })
+      // One file or text, never both (Wazzup Label checklist 16, 23).
+      const file =
+        body['file'] === undefined ? undefined : WazzupLabelOutboundFiles.check(body['file'])
+      if (file === null) throw invalid({ file: 'INVALID' })
+      if (file && text) throw invalid({ text: 'NOT_WITH_FILE' })
+      if (!file && (!text || text.length > TEXT_MAX))
+        throw invalid({ text: text ? 'TOO_LONG' : 'REQUIRED' })
+      // A quote names a message of this chat by its opaque ID; the provider ID stays here.
+      const quoted = body['quotedMessageId']
+      let quotedMessageId: string | undefined
+      if (quoted !== undefined) {
+        const inChat =
+          typeof quoted === 'string' &&
+          (snapshot.messages.get(id) ?? []).some((message) => message.id === quoted)
+        quotedMessageId = inChat ? snapshot.messageIds?.get(quoted as string) : undefined
+        if (!quotedMessageId) throw invalid({ quotedMessageId: 'INVALID' })
+      }
       const recipient = snapshot.recipients?.get(id)
       if (!recipient || !deps.labelMessaging)
         throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
@@ -1296,7 +1318,22 @@ export function registerInboxRoutes(
       try {
         // Full tenant/source/channel/recipient validation + active provider
         // channel are enforced again at send, not trusted from the UI.
-        requestId = await deps.labelMessaging.send(workspaceId, recipient, text, clientMessageId)
+        const contentUri =
+          file && deps.labelFiles
+            ? await deps.labelFiles.put(await deps.store.forWorkspace(workspaceId), file)
+            : undefined
+        if (file && !contentUri)
+          throw new HttpError(409, 'INBOX_LABEL_SEND_UNAVAILABLE', 'errors.conflict')
+        requestId = await deps.labelMessaging.send(
+          workspaceId,
+          recipient,
+          file ? '' : text,
+          clientMessageId,
+          {
+            ...(contentUri ? { contentUri } : {}),
+            ...(quotedMessageId ? { quotedMessageId } : {}),
+          },
+        )
       } catch (error) {
         if (error instanceof WazzupLabelMessagingError)
           throw new HttpError(

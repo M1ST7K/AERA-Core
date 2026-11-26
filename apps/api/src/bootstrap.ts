@@ -143,7 +143,7 @@ import { registerCommerceBookRoutes, type CommerceCrmLinks } from './commerce-bo
 import { registerCrmRoutes } from './crm'
 import { registerInboxRoutes } from './inbox'
 import { WazzupLabelInboxProjection, type WazzupLabelInboxReader } from './wazzup-label-inbox'
-import { WazzupLabelMessaging } from './wazzup-label-messaging'
+import { WazzupLabelMessaging, WazzupLabelOutboundFiles } from './wazzup-label-messaging'
 import { wazzupLabelConfigFromEnv } from './wazzup-label-oauth'
 import {
   optOutContact,
@@ -253,6 +253,8 @@ export type BootstrapOptions = {
     wazzupLabel?: WazzupLabelInboxReader
     /** Test-only provider channels and OAuth send (no external access). */
     labelMessaging?: WazzupLabelMessaging
+    /** Test-only store for files sent to Wazzup chats. */
+    labelFiles?: WazzupLabelOutboundFiles
   }
   /** Manager mailboxes: test transport instead of real IMAP/SMTP. */
   mailTransport?: MailTransport
@@ -451,6 +453,7 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
     ...(options.inbox?.meta ? { meta: options.inbox.meta } : {}),
     ...(options.inbox?.wazzupLabel ? { wazzupLabel: options.inbox.wazzupLabel } : {}),
     ...(options.inbox?.labelMessaging ? { labelMessaging: options.inbox.labelMessaging } : {}),
+    ...(options.inbox?.labelFiles ? { labelFiles: options.inbox.labelFiles } : {}),
   })
   registerSalesPlanRoutes(app, {
     auth,
@@ -1030,6 +1033,7 @@ export async function bootstrapProductionApi(
             wazzupLabelConfigFromEnv(process.env)!,
             config.credentialsKeyBase64,
           ),
+          labelFiles: new WazzupLabelOutboundFiles(config.credentialsKeyBase64, now),
         }
       : {}),
     onStopWord: async (workspaceId, contactId) =>

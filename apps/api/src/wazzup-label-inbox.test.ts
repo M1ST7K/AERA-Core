@@ -1,6 +1,6 @@
 import type { AuthSessionDto } from '@aera/contracts'
 import type { CrmService } from './crm-service'
-import type { WazzupLabelMessaging } from './wazzup-label-messaging'
+import { WazzupLabelOutboundFiles, type WazzupLabelMessaging } from './wazzup-label-messaging'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { DEMO_WORKSPACE_ID } from '@aera/integration-runtime/demo'
 import { describe, expect, it } from 'vitest'
@@ -350,9 +350,11 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
           ],
         ]),
         recipients: new Map([[id, recipient]]),
+        messageIds: new Map([['wlmsg_hello', 'a14325c0-97c0-43dd-917e-f0ad7460b6a1']]),
       }),
     }
     const sends: Array<{ workspace: string; text: string; clientMessageId: string }> = []
+    const options: Array<Record<string, string>> = []
     const labelMessaging = {
       canSend: async (workspace: string, item: typeof recipient) =>
         workspace === DEMO_WORKSPACE_ID && item.channelId === channelId,
@@ -364,13 +366,21 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
         item: typeof recipient,
         text: string,
         clientMessageId: string,
+        extra: Record<string, string> = {},
       ) => {
         if (item.channelId !== channelId) throw new Error('wrong channel')
         sends.push({ workspace, text, clientMessageId })
+        options.push(extra)
         return '7f3f029a-8e76-4203-9434-fd490f8db850'
       },
     } as unknown as WazzupLabelMessaging
-    const ctx = await bootstrapDemoApi({ inbox: { wazzupLabel: fakeProjection, labelMessaging } })
+    const labelFiles = new WazzupLabelOutboundFiles(
+      Buffer.alloc(32, 9).toString('base64'),
+      () => NOW,
+    )
+    const ctx = await bootstrapDemoApi({
+      inbox: { wazzupLabel: fakeProjection, labelMessaging, labelFiles },
+    })
     const login = await ctx.app.request('/v1/auth/demo-session', { method: 'POST' })
     const token = ((await login.json()) as AuthSessionDto).accessToken
     const call = (method: string, suffix: string, workspace = DEMO_WORKSPACE_ID) =>
@@ -415,5 +425,38 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
     )
     expect((await call('POST', 'conversations/wlchat_doesnotexist/messages')).status).toBe(404)
     expect(sends).toHaveLength(1)
+
+    // Checklist 16, 21, 23: one file or text, a quote by opaque message ID.
+    const post = (payload: Record<string, unknown>) =>
+      ctx.app.request(
+        '/v1/workspaces/' + DEMO_WORKSPACE_ID + '/inbox/conversations/' + id + '/messages',
+        {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            clientMessageId: 'b14325c0-97c0-43dd-917e-f0ad7460b6a9',
+            ...payload,
+          }),
+        },
+      )
+    const png = Buffer.from('fake-png-bytes').toString('base64')
+    const file = { fileName: 'счёт.png', contentType: 'image/png', contentBase64: png }
+    expect((await post({ file })).status).toBe(202)
+    expect(sends.at(-1)?.text).toBe('')
+    const link = options.at(-1)?.['contentUri'] ?? ''
+    expect(link).toMatch(/^https:\/\/api\.aera-platform\.ru\/v1\/public\/wazzup-label\/files\//)
+    const target = labelFiles.verify(link.split('/files/')[1]!)
+    const repo = await ctx.runtime.store.forWorkspace(DEMO_WORKSPACE_ID)
+    expect((await labelFiles.read(repo, target!.id))?.contentBase64).toBe(png)
+    for (const bad of [
+      { text: 'и текст', file },
+      { file: { ...file, contentType: 'application/x-msdownload' } },
+      { file: { ...file, contentBase64: 'A'.repeat(2_700_000) } },
+      { text: 'Ответ', quotedMessageId: 'wlmsg_other_chat' },
+    ])
+      expect((await post(bad)).status).toBe(400)
+    expect(sends).toHaveLength(2)
+    expect((await post({ text: 'Ответ', quotedMessageId: 'wlmsg_hello' })).status).toBe(202)
+    expect(options.at(-1)).toEqual({ quotedMessageId: 'a14325c0-97c0-43dd-917e-f0ad7460b6a1' })
   })
 })

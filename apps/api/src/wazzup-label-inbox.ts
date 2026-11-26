@@ -23,6 +23,10 @@ export type LabelInboxMessage = {
   authorName: null
   status: 'received' | 'unknown' | WazzupDeliveryStatus
   sentAt: string
+  /** The quoted message in this chat (checklist 21); null when none or not stored. */
+  quoted?: { id: string; body: string } | null
+  /** A file the message carries (checklist 16): Wazzup's own https link. */
+  fileUrl?: string | null
 }
 export type LabelInboxConversation = {
   id: string
@@ -66,6 +70,8 @@ export type LabelInboxRecipient = Readonly<{
 export type LabelInboxSnapshot = {
   /** Never serialize raw Wazzup recipient identities into the browser DTO. */
   recipients?: ReadonlyMap<string, LabelInboxRecipient>
+  /** Opaque message id → provider message id, server-only (to quote a message). */
+  messageIds?: ReadonlyMap<string, string>
   channels: LabelInboxChannel[]
   conversations: LabelInboxConversation[]
   messages: Map<string, LabelInboxMessage[]>
@@ -160,6 +166,7 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
     )
     const channels: LabelInboxChannel[] = []
     const recipients = new Map<string, LabelInboxRecipient>()
+    const messageIds = new Map<string, string>()
     const groups = new Map<string, { chat: LabelInboxConversation; items: LabelInboxMessage[] }>()
     for (const source of sources) {
       // A connected source can have zero archived events. Keep its channel row:
@@ -173,6 +180,7 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
       const channelId = this.opaque([workspaceId, source.id], 'wlchannel_')
       const transports = new Set<string>()
       const verifiedInboundChannels = new Set<string>()
+      const byProviderId = new Map(events.map((event) => [event.messageId, event]))
       for (const event of events) {
         const sentAt = new Date(event.timestamp)
         if (!Number.isFinite(sentAt.getTime())) continue
@@ -190,7 +198,15 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
           'wlchat_',
         )
         const direction = event.direction === 'inbound' ? 'in' : 'out'
+        const quotedEvent = event.quotedMessageId ? byProviderId.get(event.quotedMessageId) : null
         const msg: LabelInboxMessage = {
+          quoted: quotedEvent
+            ? {
+                id: this.opaque([workspaceId, source.id, quotedEvent.messageId], 'wlmsg_'),
+                body: (quotedEvent.text ?? '').slice(0, 300),
+              }
+            : null,
+          fileUrl: event.contentUri ?? null,
           id: this.opaque([workspaceId, source.id, event.messageId], 'wlmsg_'),
           direction,
           body: (event.text ?? '').slice(0, 8000),
@@ -201,6 +217,7 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
           status: direction === 'in' ? 'received' : (delivery.get(event.messageId) ?? 'unknown'),
           sentAt: sentAt.toISOString(),
         }
+        messageIds.set(msg.id, event.messageId)
         let group = groups.get(id)
         if (!group) {
           const phone = directWhatsAppPhone(event)
@@ -273,6 +290,6 @@ export class WazzupLabelInboxProjection implements WazzupLabelInboxReader {
       messages.set(id, group.items)
     }
     conversations.sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt))
-    return { channels, conversations, messages, recipients }
+    return { channels, conversations, messages, recipients, messageIds }
   }
 }

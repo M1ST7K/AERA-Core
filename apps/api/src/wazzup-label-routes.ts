@@ -42,6 +42,7 @@ import {
 import {
   wazzupLabelLog,
   WazzupLabelMessagingError,
+  WazzupLabelOutboundFiles,
   type WazzupLabelFailure,
   type WazzupLabelMessaging,
   type WazzupLabelRole,
@@ -592,6 +593,29 @@ export function registerWazzupLabelRoutes(app: Hono<Env>, deps: WazzupLabelRoute
         return c.json({ reconciled: true, events: subscriptions.map((s) => s.event) })
       }),
     )
+  })
+
+  // Files sent to Wazzup chats (checklist 16): Wazzup downloads them by this signed, expiring
+  // link. No session; the signature names exactly one tenant file.
+  const outboundFiles = new WazzupLabelOutboundFiles(deps.credentialsKeyBase64, now)
+  app.get('/public/wazzup-label/files/:token', async (c) => {
+    const target = outboundFiles.verify(c.req.param('token'))
+    if (!target) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    let repo: Awaited<ReturnType<typeof deps.runtime.store.forWorkspace>>
+    try {
+      repo = await deps.runtime.store.forWorkspace(target.workspaceId)
+    } catch {
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    }
+    const file = await outboundFiles.read(repo, target.id)
+    if (!file) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    wazzupLabelLog({ op: 'file.fetched', workspaceId: target.workspaceId, fileId: target.id })
+    return c.body(Buffer.from(file.contentBase64, 'base64'), 200, {
+      'content-type': file.contentType,
+      'content-disposition': `attachment; filename="${encodeURIComponent(file.fileName)}"`,
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+    })
   })
 
   // Wazzup sends provider events to this exact public callback with a 256-bit

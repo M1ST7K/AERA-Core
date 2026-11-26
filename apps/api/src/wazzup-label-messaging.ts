@@ -1,3 +1,5 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { WorkspaceRepository } from '@aera/ingestion'
 import type { IntegrationRuntime } from '@aera/integration-runtime'
 import { exchangeWazzupLabelTokens } from './wazzup-label-token-http'
 import { wazzupLabelRefresh, type WazzupLabelConfig } from './wazzup-label-oauth'
@@ -686,5 +688,116 @@ export class WazzupLabelMessaging {
       extMessageId,
     })
     return requestId
+  }
+}
+
+// ── Outbound files (checklist 16) ─────────────────────────────────────────────────────────────
+
+const FILES = 'wazzup-label.outbound-files.v1'
+/** Wazzup fetches the file by URL; the link works this long and then the file is deleted. */
+const FILE_TTL_MS = 24 * 60 * 60_000
+/** The same limits as Core attachments: these types, up to 2 MB. */
+export const WAZZUP_LABEL_FILE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'application/pdf',
+  'text/plain',
+  'text/csv',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+])
+export const WAZZUP_LABEL_FILE_MAX_BYTES = 2_000_000
+const PUBLIC_FILES = 'https://api.aera-platform.ru/v1/public/wazzup-label/files/'
+
+export type WazzupLabelOutboundFile = Readonly<{
+  fileName: string
+  contentType: string
+  contentBase64: string
+}>
+
+/**
+ * A file sent to a Wazzup chat is kept in the tenant's documents and offered to Wazzup by an
+ * unguessable signed link that expires; nothing else can be read through it.
+ */
+export class WazzupLabelOutboundFiles {
+  private readonly key: Buffer
+  constructor(
+    credentialsKeyBase64: string,
+    private readonly now: () => Date = () => new Date(),
+  ) {
+    const root = Buffer.from(credentialsKeyBase64, 'base64')
+    if (root.length !== 32) throw new Error('WAZZUP_LABEL_FILE_KEY_MISSING')
+    this.key = createHmac('sha256', root).update('AERA_WAZZUP_LABEL_OUTBOUND_FILES_V1').digest()
+  }
+
+  /** Validates the file; null when its type or size is not allowed. */
+  static check(file: unknown): WazzupLabelOutboundFile | null {
+    const item = record(file)
+    const fileName = item?.['fileName']
+    const contentType = item?.['contentType']
+    const contentBase64 = item?.['contentBase64']
+    if (
+      typeof fileName !== 'string' ||
+      !fileName.trim() ||
+      fileName.length > 200 ||
+      typeof contentType !== 'string' ||
+      !WAZZUP_LABEL_FILE_TYPES.has(contentType) ||
+      typeof contentBase64 !== 'string' ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(contentBase64)
+    )
+      return null
+    const bytes = Math.floor((contentBase64.replace(/=+$/, '').length * 3) / 4)
+    if (bytes < 1 || bytes > WAZZUP_LABEL_FILE_MAX_BYTES) return null
+    return { fileName: fileName.trim().replace(/[\r\n"\\/]/g, '_'), contentType, contentBase64 }
+  }
+
+  private sign(payload: string) {
+    return createHmac('sha256', this.key).update(payload).digest('base64url')
+  }
+
+  async put(repo: WorkspaceRepository, file: WazzupLabelOutboundFile): Promise<string> {
+    const at = this.now()
+    for (const doc of await repo.listWorkspaceDocuments(FILES))
+      if (Date.parse(String(doc.doc['expiresAt'])) <= at.getTime())
+        await repo.deleteWorkspaceDocument(FILES, doc.id)
+    const id = randomUUID()
+    const expiresAt = new Date(at.getTime() + FILE_TTL_MS).toISOString()
+    await repo.putWorkspaceDocument({
+      workspaceId: repo.workspaceId,
+      collection: FILES,
+      id,
+      doc: { ...file, expiresAt },
+      createdAt: at.toISOString(),
+      updatedAt: at.toISOString(),
+    })
+    const payload = Buffer.from(
+      JSON.stringify([repo.workspaceId, id, Date.parse(expiresAt)]),
+    ).toString('base64url')
+    return `${PUBLIC_FILES}${payload}.${this.sign(payload)}`
+  }
+
+  /** The workspace and file a link names, or null for a forged or expired link. */
+  verify(token: string): { workspaceId: string; id: string } | null {
+    const [payload, signature, extra] = token.split('.')
+    if (!payload || !signature || extra !== undefined || payload.length > 400) return null
+    const expected = Buffer.from(this.sign(payload))
+    const given = Buffer.from(signature)
+    if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null
+    try {
+      const [workspaceId, id, expires] = JSON.parse(
+        Buffer.from(payload, 'base64url').toString('utf8'),
+      ) as [unknown, unknown, unknown]
+      if (typeof workspaceId !== 'string' || typeof id !== 'string' || typeof expires !== 'number')
+        return null
+      if (expires <= this.now().getTime()) return null
+      return { workspaceId, id }
+    } catch {
+      return null
+    }
+  }
+
+  async read(repo: WorkspaceRepository, id: string): Promise<WazzupLabelOutboundFile | null> {
+    const doc = await repo.getWorkspaceDocument(FILES, id)
+    if (!doc || Date.parse(String(doc.doc['expiresAt'])) <= this.now().getTime()) return null
+    return WazzupLabelOutboundFiles.check(doc.doc)
   }
 }

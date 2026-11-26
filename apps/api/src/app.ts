@@ -124,7 +124,12 @@ import type { CallRecordingQueue } from './call-analysis'
 import { registerRevenueSourceRoutes } from './revenue-sources'
 import { registerSalesRoutes, type SalesMail } from './sales-routes'
 import { registerCustomerLifecycleRoutes } from './customer-lifecycle'
-import type { DrizzleAskMoyskladNativeStore, DrizzleMoyskladReadStore, NativeRecordsStore, ServiceDeskStore } from '@aera/db'
+import type {
+  DrizzleAskMoyskladNativeStore,
+  DrizzleMoyskladReadStore,
+  NativeRecordsStore,
+  ServiceDeskStore,
+} from '@aera/db'
 import { httpErrorFromWork, registerWorkRoutes } from './work-routes'
 import { WorkError } from '@aera/domain'
 
@@ -283,7 +288,12 @@ export type ApiOptions = {
   firstOfdFiscal?: { store: DrizzleFiscalEvidenceStore; apiOrigin: string }
   auth: AuthService
   /** When enabled, every bearer request must prove its original website device, not just the session's metadata. */
-  quickAccessRequestProof?: (authorization: string | undefined, deviceProof: string | undefined, path: string, method: string) => Promise<void>
+  quickAccessRequestProof?: (
+    authorization: string | undefined,
+    deviceProof: string | undefined,
+    path: string,
+    method: string,
+  ) => Promise<void>
   /** Exact deployed Git commit when supplied by the release image. */
   buildSha?: string
   /**
@@ -352,7 +362,10 @@ export type ApiOptions = {
 
 /** Workspace routes (after `/workspaces/:id`) that a frozen workspace may not use. */
 const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
-  ['GET', /^\/(dashboard|funnel|sources|revenue|revenue-sources|insights|data-quality|connections)$/],
+  [
+    'GET',
+    /^\/(dashboard|funnel|sources|revenue|revenue-sources|insights|data-quality|connections)$/,
+  ],
   ['*', /^\/analytics(\/.*)?$/],
   ['*', /^\/automation(\/.*)?$/],
   ['*', /^\/sales-operations$/],
@@ -494,7 +507,11 @@ export function createApp(options: ApiOptions) {
       maxSize:
         c.req.method === 'POST' && /\/ask-aera\/voice\/transcribe$/.test(c.req.path)
           ? ASK_VOICE_MAX_BYTES
-          : 256 * 1024,
+          : // One file to a Wazzup chat: up to 2 MB, sent as base64 (checklist 16).
+            c.req.method === 'POST' &&
+              /\/inbox\/conversations\/wlchat_[A-Za-z0-9_-]+\/messages$/.test(c.req.path)
+            ? 3 * 1024 * 1024
+            : 256 * 1024,
       onError: () => {
         throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge')
       },
@@ -1328,7 +1345,8 @@ export function createApp(options: ApiOptions) {
   if (options.firstOfdFiscal)
     registerFirstOfdFiscalRoutes(app, {
       ...options.firstOfdFiscal,
-      access, now,
+      access,
+      now,
     })
   registerRevenueSourceRoutes(app, { access, now })
   registerSignalSuppressionRoutes(app, { access, now })
@@ -1457,8 +1475,10 @@ export function createApp(options: ApiOptions) {
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     // A kill switch disables both NEW and already registered merchant notifications.
-    if (connection.providerKey === 'tbank-eacq' &&
-      process.env.AERA_TBANK_EACQ_MERCHANT_READ_ENABLED !== 'true')
+    if (
+      connection.providerKey === 'tbank-eacq' &&
+      process.env.AERA_TBANK_EACQ_MERCHANT_READ_ENABLED !== 'true'
+    )
       throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     // Read internet-acquiring notifications with a bounded stream before JSON buffering.
     let body: string
