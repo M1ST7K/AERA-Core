@@ -69,8 +69,10 @@ export function verifyMerchantNotification(value: unknown, config: TBankEacqConf
   if (typeof body['PaymentId'] !== 'string' && typeof body['PaymentId'] !== 'number')
     return fail('PROVIDER_SCHEMA_CHANGED')
   if (!PAYMENT_ID.test(String(body['PaymentId']))) return fail('PROVIDER_SCHEMA_CHANGED')
+  // A declined payment (REJECTED, AUTH_FAIL) is notified with Success=false. It is still a
+  // signed, valid notification; the current state is reconciled through GetState below.
   if (typeof body['Status'] !== 'string' || !STATUS.has(body['Status']) ||
-    body['Success'] !== true)
+    typeof body['Success'] !== 'boolean')
     return fail('PROVIDER_SCHEMA_CHANGED')
   return body
 }

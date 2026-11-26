@@ -86,6 +86,28 @@ describe('T-Bank merchant EACQ receipt authenticity (separate from AERA billing)
       .resolves.toMatchObject({ ok: false, code: 'AUTH_INVALID' })
   })
 
+  it('accepts a signed declined-payment notification, which the bank sends with Success=false', async () => {
+    const c = createTBankEacqConnector({ terminalKey: TERMINAL }, {
+      transport: async () => Response.json(getState('REJECTED', null)),
+    })
+    const declined = notification({ Success: false, ErrorCode: '1051', Status: 'REJECTED' })
+    expect(() => verifyMerchantNotification(declined, { terminalKey: TERMINAL }, PASSWORD))
+      .not.toThrow()
+    const events = await c.handleWebhook!(ctx(), {
+      headers: {}, body: JSON.stringify(declined), receivedAt: TIME,
+    })
+    expect(events[0]?.payload).toMatchObject({
+      bankStatus: 'REJECTED', direction: 'incoming', confirmed: false,
+    })
+    // Success must still be a real boolean, and the signature still covers it.
+    expect(() => verifyMerchantNotification(
+      notification({ Success: 'false', Status: 'REJECTED' }), { terminalKey: TERMINAL }, PASSWORD,
+    )).toThrow()
+    expect(() => verifyMerchantNotification(
+      { ...declined, Success: true }, { terminalKey: TERMINAL }, PASSWORD,
+    )).toThrow()
+  })
+
   it('takes provider GetState, not an old signed notification, as current status', async () => {
     const c = createTBankEacqConnector({ terminalKey: TERMINAL }, {
       transport: async () => Response.json(getState('REFUNDED', null)),

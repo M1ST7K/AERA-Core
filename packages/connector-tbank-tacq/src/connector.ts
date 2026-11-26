@@ -137,7 +137,9 @@ export function createTBankTacqConnector(
   const scan = async (ctx: ConnectorContext, cursor: string | null): Promise<SyncBatch> => {
     try {
       const last = cursorOf(cursor, ctx)
-      const earliest = Date.parse(ctx.historyFrom)
+      // The sync context derives historyFrom from the clock, with milliseconds. The bank reads
+      // whole seconds, so round up: never read before the entitlement window.
+      const earliest = Math.ceil(Date.parse(ctx.historyFrom) / 1000) * 1000
       const from = last.phase === 'idle'
         ? Math.max(earliest, Date.parse(last.from) - REREAD)
         : Math.max(earliest, Date.parse(last.from))
