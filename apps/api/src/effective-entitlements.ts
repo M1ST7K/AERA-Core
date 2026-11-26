@@ -332,6 +332,7 @@ type AskAbout = {
 }
 
 const ASK_MODEL_VIEW_COLLECTION = 'ask_model_view'
+const ASK_QUESTIONS_PER_MINUTE = 20
 
 async function readAskModelView(
   repo: Pick<WorkspaceRepository, 'getWorkspaceDocument'>,
@@ -409,6 +410,8 @@ export function registerEffectiveEntitlementRoutes(
   const now = deps.now ?? (() => new Date())
   const cloudRu = deps.cloudRu ?? cloudRuFoundationModelsConfigFromEnv(process.env)
   const askReadLimiter = new RateLimiter(now, 30, 60_000)
+  /** Ask questions: 20 a minute per person, across workspaces and devices. */
+  const askQuestionLimiter = new RateLimiter(now, ASK_QUESTIONS_PER_MINUTE, 60_000)
 
   registerRevenueControlRoutes(app, {
     auth: deps.auth,
@@ -1602,6 +1605,13 @@ export function registerEffectiveEntitlementRoutes(
     // provider fields. HTTP intermediaries and browsers must not cache it.
     c.header('Cache-Control', 'no-store, private')
     const { repo, workspace, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
+    if (!askQuestionLimiter.allow(userId)) {
+      const seconds = askQuestionLimiter.retryAfterSeconds(userId)
+      c.header('Retry-After', String(seconds))
+      throw new HttpError(429, 'ASK_RATE_LIMITED', 'errors.askRateLimited', {
+        retryAfterSeconds: String(seconds),
+      })
+    }
     await requireProductAccess(workspace.id, 'write', {
       ...(deps.billing ? { billing: deps.billing } : {}),
       now,

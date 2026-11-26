@@ -1069,3 +1069,58 @@ describe('«Что видит ИИ» setting', () => {
     await call('PUT', '/ask-aera/model-view', tokens.owner, { amounts: true })
   })
 })
+
+describe('Ask rate limit', () => {
+  it('answers 20 questions a minute per person, then 429 with Retry-After and a plain message', async () => {
+    let clock = new Date(AT)
+    const api = await bootstrapDemoApi({
+      now: () => clock,
+      aiRequests: {
+        getUsage: async () => ({
+          used: 0,
+          limit: 1000,
+          remaining: 1000,
+          periodEnd: '2026-12-01T00:00:00.000Z',
+        }),
+        consume: async () => ({
+          allowed: true,
+          usage: { used: 1, limit: 1000, remaining: 999, periodEnd: '2026-12-01T00:00:00.000Z' },
+        }),
+      } as never,
+      billingReader: {
+        getSubscriptionAccess: async (workspaceId: string) => ({
+          workspaceId,
+          status: 'ACTIVE' as const,
+          currentPeriodEnd: '2027-01-01T00:00:00.000Z',
+        }),
+      },
+    })
+    const session = await api.app.request('/v1/auth/demo-session', { method: 'POST' })
+    const token = ((await session.json()) as AuthSessionDto).accessToken
+    const ask = () =>
+      api.app.request(`${W}/ask-aera`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'Сколько мы заработали за неделю?' }),
+      })
+    for (let index = 0; index < 20; index += 1) expect((await ask()).status).not.toBe(429)
+    clock = new Date(AT.getTime() + 15_000)
+    const limited = await ask()
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBe('45')
+    const body = (await limited.json()) as { error: { code: string; messageKey: string } }
+    expect(body.error).toMatchObject({
+      code: 'ASK_RATE_LIMITED',
+      messageKey: 'errors.askRateLimited',
+    })
+    // A new minute answers again.
+    clock = new Date(AT.getTime() + 61_000)
+    const fresh = (await api.auth.issueSession(DEMO_OWNER, 'later')).accessToken
+    const again = await api.app.request(`${W}/ask-aera`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${fresh}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'Сколько мы заработали за неделю?' }),
+    })
+    expect(again.status).not.toBe(429)
+  })
+})

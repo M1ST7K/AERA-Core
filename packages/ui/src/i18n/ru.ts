@@ -353,6 +353,8 @@ export const ru = {
   'errors.invalidTracking': 'Некорректный пакет событий аналитики.',
   'errors.trackingOrigin': 'Этот домен не разрешён для отправки событий AERA.',
   'errors.rateLimited': 'Слишком много запросов. Повторите позже.',
+  'errors.askRateLimited':
+    'Вы задаёте вопросы слишком часто: не больше 20 в минуту. Подождите немного и спросите снова.',
   'errors.invalidBody': 'Некорректный запрос.',
   'errors.validation': 'Проверьте выделенные поля.',
   'errors.payloadTooLarge': 'Слишком большой запрос.',
