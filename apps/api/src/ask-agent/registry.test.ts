@@ -969,7 +969,7 @@ describe('«AERA заметила» (step 10)', () => {
     // Invoices in two currencies have no one total: «—», and debt is never revenue.
     const debt = items.find((item) => item.kind === 'overdue_invoices')!
     expect([debt.value, debt.revenueType]).toEqual([null, 'RECEIVABLE'])
-    expect(debt.detail).toContain('—')
+    expect(debt.detail).toContain('Общую сумму не сложить')
     expect(
       detectNoticed(
         { ...all, revenue: { current: 10, previous: null, currency: 'RUB' } },

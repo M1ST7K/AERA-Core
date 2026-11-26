@@ -161,8 +161,8 @@ export function detectNoticed(
       ),
       detail: ru(
         locale,
-        `Клиенты должны ${money(invoices.balance, invoices.currency, locale)}${days !== null ? `, самая долгая просрочка — ${days} дн.` : '.'} Это долг, не выручка.`,
-        `Clients owe ${money(invoices.balance, invoices.currency, locale)}${days !== null ? `, the oldest ${days} days overdue` : ''}. This is debt, not revenue.`,
+        `${invoices.balance === null ? 'Общую сумму не сложить: счета в разных валютах или без суммы' : `Клиенты должны ${money(invoices.balance, invoices.currency, locale)}`}${days !== null ? `, самая долгая просрочка — ${days} дн.` : '.'} Это долг, не выручка.`,
+        `${invoices.balance === null ? 'No single total: invoices in several currencies or without an amount' : `Clients owe ${money(invoices.balance, invoices.currency, locale)}`}${days !== null ? `, the oldest ${days} days overdue` : ''}. This is debt, not revenue.`,
       ),
       value: invoices.balance,
       unit: 'money',
