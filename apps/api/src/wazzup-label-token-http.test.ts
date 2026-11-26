@@ -51,7 +51,10 @@ describe('Wazzup Label trusted token HTTP transport', () => {
 
   it('rejects any caller-supplied token endpoint without making a network call', async () => {
     const transport = vi.fn<WazzupLabelHttpTransport>(async () => json(granted))
-    const forged = { ...request, url: 'https://attacker.example/token' } as typeof request
+    const forged = {
+      ...request,
+      url: 'https://attacker.example/token',
+    } as unknown as typeof request
     await expect(exchangeWazzupLabelTokens(forged, now, transport)).rejects.toBeInstanceOf(
       WazzupLabelExchangeError,
     )
@@ -92,9 +95,12 @@ describe('Wazzup Label trusted token HTTP transport', () => {
   })
 
   it('accepts successful Wazzup JSON grants over 201 and structured JSON media types', async () => {
-    const response = new Response(JSON.stringify({
-      data: { ...granted.data, token_type: 'bearer', expires_in: '86400' },
-    }), { status: 201, headers: { 'content-type': 'application/vnd.wazzup+json' } })
+    const response = new Response(
+      JSON.stringify({
+        data: { ...granted.data, token_type: 'bearer', expires_in: '86400' },
+      }),
+      { status: 201, headers: { 'content-type': 'application/vnd.wazzup+json' } },
+    )
     expect(await exchangeWazzupLabelTokens(request, now, async () => response)).toEqual({
       accessToken: 'fixture-access',
       refreshToken: 'fixture-refresh',
@@ -104,15 +110,34 @@ describe('Wazzup Label trusted token HTTP transport', () => {
 
   it('distinguishes unexpected HTTP, invalid MIME/JSON/grant and oversized response', async () => {
     const cases = [
-      [new Response('redirect', { status: 302, headers: { location: 'https://unknown.example' } }), 'unexpected_status'],
-      [new Response(JSON.stringify(granted), { headers: { 'content-type': 'text/plain' } }), 'invalid_media_type'],
+      [
+        new Response('redirect', { status: 302, headers: { location: 'https://unknown.example' } }),
+        'unexpected_status',
+      ],
+      [
+        new Response(JSON.stringify(granted), { headers: { 'content-type': 'text/plain' } }),
+        'invalid_media_type',
+      ],
       [new Response('{', { headers: { 'content-type': 'application/json' } }), 'invalid_json'],
-      [json({ data: { refresh_token: 'SENSITIVE-SAMPLE', token_type: 'bearer' } }), 'invalid_grant'],
-      [new Response('{}', { headers: { 'content-type': 'application/json', 'content-length': '50000' } }), 'response_too_large'],
-      [new Response('x'.repeat(40_000), { headers: { 'content-type': 'application/json' } }), 'response_too_large'],
+      [
+        json({ data: { refresh_token: 'SENSITIVE-SAMPLE', token_type: 'bearer' } }),
+        'invalid_grant',
+      ],
+      [
+        new Response('{}', {
+          headers: { 'content-type': 'application/json', 'content-length': '50000' },
+        }),
+        'response_too_large',
+      ],
+      [
+        new Response('x'.repeat(40_000), { headers: { 'content-type': 'application/json' } }),
+        'response_too_large',
+      ],
     ] as const
     for (const [response, reason] of cases) {
-      await expect(exchangeWazzupLabelTokens(request, now, async () => response)).rejects.toMatchObject({
+      await expect(
+        exchangeWazzupLabelTokens(request, now, async () => response),
+      ).rejects.toMatchObject({
         name: 'WazzupLabelExchangeError',
         message: 'WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED',
         reason,
@@ -146,12 +171,18 @@ describe('Wazzup Label trusted token HTTP transport', () => {
         message: 'WAZZUP_LABEL_TOKEN_EXCHANGE_FAILED',
       })
     }
-    await expect(exchangeWazzupLabelTokens(request, now, async () =>
-      new Response('not JSON', { status: 200, headers: { 'content-type': 'text/plain' } }),
-    )).rejects.toMatchObject({ reason: 'invalid_media_type' })
-    await expect(exchangeWazzupLabelTokens(request, now, async () => {
-      throw new Error('TOKEN_SENSITIVE_NETWORK_DETAILS')
-    })).rejects.toMatchObject({ reason: 'network' })
+    await expect(
+      exchangeWazzupLabelTokens(
+        request,
+        now,
+        async () =>
+          new Response('not JSON', { status: 200, headers: { 'content-type': 'text/plain' } }),
+      ),
+    ).rejects.toMatchObject({ reason: 'invalid_media_type' })
+    await expect(
+      exchangeWazzupLabelTokens(request, now, async () => {
+        throw new Error('TOKEN_SENSITIVE_NETWORK_DETAILS')
+      }),
+    ).rejects.toMatchObject({ reason: 'network' })
   })
-
 })

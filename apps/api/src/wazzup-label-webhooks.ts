@@ -2,13 +2,25 @@ import { WAZZUP_LABEL_TOKEN } from './wazzup-label-oauth'
 
 /** Official Label customer Bearer webhook subscription (not partner Basic). */
 const WEBHOOK_URL = new URL('/v2/webhooks', new URL(WAZZUP_LABEL_TOKEN).origin).toString()
-const EVENTS = ['message.add', 'message.status_update', 'channel.status_update', 'messages_dump.status_update'] as const
+/** Every event AERA handles (checklist 02–03, 10, 19, 20); nothing it would ignore. */
+const EVENTS = [
+  'message.add',
+  'message.status_update',
+  'message.edit',
+  'message.delete',
+  'channel.status_update',
+  'channel.qr_update',
+  'messages_dump.status_update',
+] as const
 type Event = (typeof EVENTS)[number]
 const MAX_RESPONSE_BYTES = 32 * 1024
 const UUID = /^[a-f0-9-]{8,64}$/i
-const validToken = (token: string) => token.length >= 1 && token.length <= 4096 &&
+const validToken = (token: string) =>
+  token.length >= 1 &&
+  token.length <= 4096 &&
   !Array.from(token).some((char) => char.charCodeAt(0) < 33 || char.charCodeAt(0) > 126)
-const CALLBACK = /^https:\/\/api\.aera-platform\.ru\/v1\/webhooks\/wazzup-label\/ws_[A-Za-z0-9_-]{3,128}\/conn_[A-Za-z0-9_-]{3,128}$/
+const CALLBACK =
+  /^https:\/\/api\.aera-platform\.ru\/v1\/webhooks\/wazzup-label\/ws_[A-Za-z0-9_-]{3,128}\/conn_[A-Za-z0-9_-]{3,128}$/
 
 export type WazzupLabelWebhookSubscription = Readonly<{
   event: Event
@@ -28,17 +40,18 @@ function fail(): never {
 
 function record(value: unknown): Readonly<Record<string, unknown>> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Readonly<Record<string, unknown>>
+    ? (value as Readonly<Record<string, unknown>>)
     : null
 }
 
 async function boundedJson(response: Response): Promise<unknown> {
-  if (![200, 201].includes(response.status) ||
-      !/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? ''))
+  if (
+    ![200, 201].includes(response.status) ||
+    !/^application\/json(?:\s*;|\s*$)/i.test(response.headers.get('content-type') ?? '')
+  )
     return fail()
   const size = response.headers.get('content-length')
-  if (size && (!/^\d+$/.test(size) || Number(size) > MAX_RESPONSE_BYTES))
-    return fail()
+  if (size && (!/^\d+$/.test(size) || Number(size) > MAX_RESPONSE_BYTES)) return fail()
   if (!response.body) return fail()
   const reader = response.body.getReader()
   const chunks: Buffer[] = []
@@ -69,8 +82,11 @@ export async function subscribeWazzupLabelWebhooks(
   callbackAuthorization: string,
   fetcher: typeof fetch = fetch,
 ): Promise<readonly WazzupLabelWebhookSubscription[]> {
-  if (!validToken(accessToken) || !CALLBACK.test(callbackUrl) ||
-      !/^Bearer [A-Za-z0-9_-]{43}$/.test(callbackAuthorization))
+  if (
+    !validToken(accessToken) ||
+    !CALLBACK.test(callbackUrl) ||
+    !/^Bearer [A-Za-z0-9_-]{43}$/.test(callbackAuthorization)
+  )
     return fail()
   const body = JSON.stringify({
     data: EVENTS.map((event) => ({
@@ -102,10 +118,15 @@ export async function subscribeWazzupLabelWebhooks(
       const entry = record(raw)
       const id = entry?.['id']
       const event = entry?.['event']
-      if (typeof id !== 'string' || !UUID.test(id) || ids.has(id) ||
-          !EVENTS.includes(event as Event) || events.has(String(event)) ||
-          entry?.['url'] !== callbackUrl ||
-          entry?.['authorization_header'] !== callbackAuthorization)
+      if (
+        typeof id !== 'string' ||
+        !UUID.test(id) ||
+        ids.has(id) ||
+        !EVENTS.includes(event as Event) ||
+        events.has(String(event)) ||
+        entry?.['url'] !== callbackUrl ||
+        entry?.['authorization_header'] !== callbackAuthorization
+      )
         return fail()
       ids.add(id)
       events.add(event as string)
@@ -125,8 +146,11 @@ export async function deleteWazzupLabelWebhooks(
   subscriptions: readonly WazzupLabelWebhookSubscription[],
   fetcher: typeof fetch = fetch,
 ): Promise<boolean> {
-  if (!validToken(accessToken) || subscriptions.length > EVENTS.length ||
-      subscriptions.some((s) => !UUID.test(s.id) || !EVENTS.includes(s.event)))
+  if (
+    !validToken(accessToken) ||
+    subscriptions.length > EVENTS.length ||
+    subscriptions.some((s) => !UUID.test(s.id) || !EVENTS.includes(s.event))
+  )
     return false
   if (subscriptions.length === 0) return true
   try {

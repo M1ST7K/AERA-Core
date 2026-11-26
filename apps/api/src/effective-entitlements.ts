@@ -28,6 +28,7 @@ import {
   type FreeAccessLifecycle,
   type InsightStateStore,
   type OnboardingReader,
+  type RateWindowStore,
   type WorkspacePermission,
   type WorkspaceRole,
 } from '@aera/domain'
@@ -114,6 +115,7 @@ import type {
   DrizzleAskMoyskladNativeStore,
   DrizzleAskSourceNativeStore,
 } from '@aera/db'
+import { MemoryRateWindowStore } from '@aera/db'
 import {
   validAskFieldConsentBody,
   validAskFieldInspectArgs,
@@ -204,6 +206,8 @@ export type EffectiveEntitlementRouteDeps = {
   askAgent?: { enabled: boolean; model?: AskAgentModel | null }
   /** Pending actions Ask proposed (ADR-025 step 7); without it Ask proposes no writes. */
   askActions?: AskPendingActionStore
+  /** Ask question counts shared by every API instance; memory when absent (tests). */
+  askRateWindows?: RateWindowStore
   /** Bots this person can get the «AERA заметила» digest in; none without a linked bot. */
   noticedDigestChannels?: (
     userId: string,
@@ -411,7 +415,7 @@ export function registerEffectiveEntitlementRoutes(
   const cloudRu = deps.cloudRu ?? cloudRuFoundationModelsConfigFromEnv(process.env)
   const askReadLimiter = new RateLimiter(now, 30, 60_000)
   /** Ask questions: 20 a minute per person, across workspaces and devices. */
-  const askQuestionLimiter = new RateLimiter(now, ASK_QUESTIONS_PER_MINUTE, 60_000)
+  const askRateWindows = deps.askRateWindows ?? new MemoryRateWindowStore()
 
   registerRevenueControlRoutes(app, {
     auth: deps.auth,
@@ -1605,8 +1609,16 @@ export function registerEffectiveEntitlementRoutes(
     // provider fields. HTTP intermediaries and browsers must not cache it.
     c.header('Cache-Control', 'no-store, private')
     const { repo, workspace, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
-    if (!askQuestionLimiter.allow(userId)) {
-      const seconds = askQuestionLimiter.retryAfterSeconds(userId)
+    // One count per question in the shared store, so the limit holds across API instances.
+    const askedAt = now().getTime()
+    const windowStart = askedAt - (askedAt % 60_000)
+    const asked = await askRateWindows.hit({
+      key: `ask:${userId}`,
+      windowStart: new Date(windowStart).toISOString(),
+      now: new Date(askedAt).toISOString(),
+    })
+    if (asked > ASK_QUESTIONS_PER_MINUTE) {
+      const seconds = Math.max(1, Math.ceil((windowStart + 60_000 - askedAt) / 1000))
       c.header('Retry-After', String(seconds))
       throw new HttpError(429, 'ASK_RATE_LIMITED', 'errors.askRateLimited', {
         retryAfterSeconds: String(seconds),

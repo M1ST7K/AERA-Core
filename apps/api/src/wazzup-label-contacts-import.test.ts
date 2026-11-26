@@ -27,9 +27,11 @@ describe('Wazzup Label customer contact snapshot', () => {
         authorization: 'Bearer test-customer-access',
         accept: 'application/json',
       })
-      return json(urls.length === 1
-        ? Array.from({ length: 100 }, (_, i) => contact('contact-' + i))
-        : [contact('contact-100')])
+      return json(
+        urls.length === 1
+          ? Array.from({ length: 100 }, (_, i) => contact('contact-' + i))
+          : [contact('contact-100')],
+      )
     })
     const result = await readWazzupLabelContacts('test-customer-access', transport)
     expect(result).toHaveLength(101)
@@ -62,32 +64,48 @@ describe('Wazzup Label customer contact snapshot', () => {
       Array.from({ length: 101 }, (_, i) => contact('id-' + i)),
     ]
     for (const data of badData)
-      await expect(readWazzupLabelContacts('fixture', async () => json(data)))
-        .rejects.toThrow('WAZZUP_CONTACT_IMPORT_FAILED')
-    await expect(readWazzupLabelContacts('fixture', async () => json([], 403)))
-      .rejects.toThrow('WAZZUP_CONTACT_IMPORT_FAILED')
-    await expect(readWazzupLabelContacts('fixture', async () =>
-      new Response('x'.repeat(600_000), {
-        headers: { 'content-type': 'application/json' },
-      }))).rejects.toThrow('WAZZUP_CONTACT_IMPORT_FAILED')
+      await expect(readWazzupLabelContacts('fixture', async () => json(data))).rejects.toThrow(
+        'WAZZUP_CONTACT_IMPORT_FAILED',
+      )
+    await expect(readWazzupLabelContacts('fixture', async () => json([], 403))).rejects.toThrow(
+      'WAZZUP_CONTACT_IMPORT_FAILED',
+    )
+    await expect(
+      readWazzupLabelContacts(
+        'fixture',
+        async () =>
+          new Response('x'.repeat(600_000), {
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    ).rejects.toThrow('WAZZUP_CONTACT_IMPORT_FAILED')
   })
 
   it('rejects truncation after 20 full pages rather than claiming an incomplete import', async () => {
-    const transport = vi.fn<typeof fetch>(async (_url, _init) =>
-      json(Array.from({ length: 100 }, (_, i) =>
-        contact('id-' + transport.mock.calls.length + '-' + i))))
-    await expect(readWazzupLabelContacts('fixture', transport))
-      .rejects.toThrow('WAZZUP_CONTACT_IMPORT_FAILED')
+    const transport: ReturnType<typeof vi.fn<typeof fetch>> = vi.fn<typeof fetch>(
+      async (_url, _init) =>
+        json(
+          Array.from({ length: 100 }, (_, i) =>
+            contact('id-' + transport.mock.calls.length + '-' + i),
+          ),
+        ),
+    )
+    await expect(readWazzupLabelContacts('fixture', transport)).rejects.toThrow(
+      'WAZZUP_CONTACT_IMPORT_FAILED',
+    )
     expect(transport).toHaveBeenCalledTimes(20)
   })
 
   it('refuses bad credentials and transport failures before returning partial data', async () => {
     const transport = vi.fn<typeof fetch>(async () => json([contact('okay')]))
-    await expect(readWazzupLabelContacts('bad\rBearer', transport))
-      .rejects.toThrow('WAZZUP_CONTACT_IMPORT_FAILED')
+    await expect(readWazzupLabelContacts('bad\rBearer', transport)).rejects.toThrow(
+      'WAZZUP_CONTACT_IMPORT_FAILED',
+    )
     expect(transport).not.toHaveBeenCalled()
-    await expect(readWazzupLabelContacts('okay', async () => {
-      throw new Error('provider-private-details')
-    })).rejects.toThrow('WAZZUP_CONTACT_IMPORT_FAILED')
+    await expect(
+      readWazzupLabelContacts('okay', async () => {
+        throw new Error('provider-private-details')
+      }),
+    ).rejects.toThrow('WAZZUP_CONTACT_IMPORT_FAILED')
   })
 })
