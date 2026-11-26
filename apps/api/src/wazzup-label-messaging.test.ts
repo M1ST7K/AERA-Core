@@ -429,6 +429,23 @@ describe('Wazzup Label partner API client', () => {
     ).rejects.toMatchObject({ reason: 'validation' })
   })
 
+  it('opens Wazzup’s own channels window as the fallback to the channels API', async () => {
+    const { api, calls } = partner({
+      'POST /v2/iframe-links/channels': () =>
+        json({ data: { url: 'https://app.wazzup24.com/iframe/channels?t=1' } }),
+      'GET /v2/channels': () => json({ error: 'label' }, 403),
+    })
+    await expect(api.listChannels(W, SRC)).rejects.toMatchObject({ reason: 'forbidden' })
+    expect(await api.channelsLink(W, SRC, { id: 'usr_owner', name: 'Мария' })).toBe(
+      'https://app.wazzup24.com/iframe/channels?t=1',
+    )
+    expect(calls.at(-1)?.body).toEqual({
+      user: { id: 'usr_owner', name: 'Мария' },
+      scope: 'global',
+      options: { channels_management: true },
+    })
+  })
+
   it('reads the unanswered counter (unknown stays null) and resets it for one chat', async () => {
     let counter: unknown = { counter: 3, type: 'red' }
     const { api, calls } = partner({

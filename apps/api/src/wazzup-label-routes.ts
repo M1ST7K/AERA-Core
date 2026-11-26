@@ -92,11 +92,15 @@ export type WazzupLabelApi = Pick<
   | 'userRoles'
   | 'setUserRoles'
   | 'chatsLink'
+  | 'channelsLink'
   | 'unansweredCount'
   | 'resetUnanswered'
   | 'editMessage'
   | 'deleteMessage'
 >
+
+export type WazzupLabelChannelsApi = 'AVAILABLE' | 'CHANNELS_API_UNAVAILABLE'
+const CHANNELS_API_COLLECTION = 'wazzup-label.channels-api.v1'
 
 export type WazzupLabelMember = Readonly<{
   userId: string
@@ -712,12 +716,69 @@ export function registerWazzupLabelRoutes(app: Hono<Env>, deps: WazzupLabelRoute
   }
   const base = '/workspaces/:workspaceId/sources/wazzup-label'
 
+  /**
+   * Whether the partner channels API answers for this Label account. Wazzup support once said
+   * Label cannot call /v2/channels; the checklist says it can («POST /v2/channels или iframe»).
+   * A 403/404 is recorded as CHANNELS_API_UNAVAILABLE and the cabinet switches to Wazzup's own
+   * channels window; any later success records it as available again.
+   */
+  const recordChannelsApi = async (
+    repo: Awaited<ReturnType<typeof deps.runtime.store.forWorkspace>>,
+    connectionId: string,
+    state: WazzupLabelChannelsApi,
+  ) => {
+    const at = now().toISOString()
+    const stored = await repo.getWorkspaceDocument(CHANNELS_API_COLLECTION, connectionId)
+    if (stored?.doc['state'] === state) return
+    await repo.putWorkspaceDocument({
+      workspaceId: repo.workspaceId,
+      collection: CHANNELS_API_COLLECTION,
+      id: connectionId,
+      doc: { state, checkedAt: at },
+      createdAt: stored?.createdAt ?? at,
+      updatedAt: at,
+    })
+    wazzupLabelLog({
+      op: 'channels.api',
+      workspaceId: repo.workspaceId,
+      connectionId,
+      outcome: state,
+    })
+  }
+
   app.get(`${base}/channels`, async (c) => {
     const { repo, workspaceId } = await manage(c)
     const source = await liveSource(repo)
     c.header('Cache-Control', 'no-store')
-    const channels = await api().listChannels(workspaceId, source.id).catch(apiFailure)
-    return c.json({ channels })
+    try {
+      const channels = await api().listChannels(workspaceId, source.id)
+      await recordChannelsApi(repo, source.id, 'AVAILABLE')
+      return c.json({ channelsApi: 'AVAILABLE', channels })
+    } catch (error) {
+      if (
+        error instanceof WazzupLabelMessagingError &&
+        (error.reason === 'forbidden' || error.reason === 'not_found')
+      ) {
+        await recordChannelsApi(repo, source.id, 'CHANNELS_API_UNAVAILABLE')
+        // Not an error for the owner: channels are managed in Wazzup's own window instead.
+        return c.json({ channelsApi: 'CHANNELS_API_UNAVAILABLE', channels: null })
+      }
+      return apiFailure(error)
+    }
+  })
+
+  /** Fallback (checklist 06/07): Wazzup's own window for adding and managing channels. */
+  app.post(`${base}/channels-link`, async (c) => {
+    const { repo, workspaceId, userId } = await manage(c)
+    const source = await liveSource(repo)
+    const name = (await deps.members?.(workspaceId))?.find(
+      (person) => person.userId === userId,
+    )?.name
+    const url = await api()
+      .channelsLink(workspaceId, source.id, { id: userId, name: name ?? userId })
+      .catch(apiFailure)
+    c.header('Cache-Control', 'no-store, private')
+    return c.json({ url, allow: 'microphone *; clipboard-write *' })
   })
 
   app.post(`${base}/channels`, async (c) => {

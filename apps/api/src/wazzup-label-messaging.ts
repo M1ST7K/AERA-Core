@@ -485,6 +485,28 @@ export class WazzupLabelMessaging {
     return url
   }
 
+  /**
+   * Wazzup's own channels window, the checklist's alternative to POST /v2/channels: the same
+   * iframe-links family, scope «global» with channel management turned on. Used when the
+   * channels API is not open to a Label account.
+   */
+  async channelsLink(workspaceId: string, sourceId: string, user: { id: string; name: string }) {
+    if (!USER_ID.test(user.id)) throw new WazzupLabelMessagingError('validation')
+    const data = record(
+      (
+        await this.api(workspaceId, sourceId, 'POST', '/v2/iframe-links/channels', {
+          user: { id: user.id, name: user.name.slice(0, 150) },
+          scope: 'global',
+          options: { channels_management: true },
+        })
+      )['data'],
+    )
+    const url = data?.['url'] ?? data?.['link']
+    if (typeof url !== 'string' || !IFRAME_URL.test(url))
+      throw new WazzupLabelMessagingError('provider')
+    return url
+  }
+
   async unansweredCount(workspaceId: string, sourceId: string, userId: string) {
     if (!USER_ID.test(userId)) throw new WazzupLabelMessagingError('validation')
     const data = record(

@@ -706,6 +706,7 @@ describe('Wazzup Label partner routes (checklist 06–14, 28–32, 37, 39)', () 
     userRoles: vi.fn(async () => new Map([[USER, 'manager' as const]])),
     setUserRoles: vi.fn(async () => undefined),
     chatsLink: vi.fn(async () => 'https://app.wazzup24.com/iframe/chats?token=frame'),
+    channelsLink: vi.fn(async () => 'https://app.wazzup24.com/iframe/channels?token=frame'),
     unansweredCount: vi.fn(async () => ({ count: 2, kind: 'red' as const })),
     resetUnanswered: vi.fn(async () => undefined),
     editMessage: vi.fn(async () => undefined),
@@ -781,6 +782,41 @@ describe('Wazzup Label partner routes (checklist 06–14, 28–32, 37, 39)', () 
     expect((await call('DELETE', `/channels/${CHANNEL}?deleteChats=false`)).status).toBe(200)
     expect(api.deleteChannel).toHaveBeenCalledWith(WORKSPACE, expect.any(String), CHANNEL, false)
     expect((await call('GET', '/channels/not-a-channel')).status).toBe(400)
+  })
+
+  it('falls back to the Wazzup channels window when the channels API is closed to Label (06/07)', async () => {
+    const { t, api, call, connectionId } = await connected()
+    const { WazzupLabelMessagingError } = await import('./wazzup-label-messaging')
+    for (const reason of ['forbidden', 'not_found'] as const) {
+      api.listChannels.mockRejectedValueOnce(new WazzupLabelMessagingError(reason))
+      const closed = await call('GET', '/channels')
+      expect([closed.status, await closed.json()]).toEqual([
+        200,
+        { channelsApi: 'CHANNELS_API_UNAVAILABLE', channels: null },
+      ])
+    }
+    const recorded = [...t.docs.values()].find(
+      (doc) => doc.collection === 'wazzup-label.channels-api.v1',
+    )
+    expect([recorded?.id, recorded?.doc.state]).toEqual([connectionId, 'CHANNELS_API_UNAVAILABLE'])
+    const frame = await call('POST', '/channels-link')
+    expect(await frame.json()).toEqual({
+      url: 'https://app.wazzup24.com/iframe/channels?token=frame',
+      allow: 'microphone *; clipboard-write *',
+    })
+    t.actor.role = 'member'
+    expect((await call('POST', '/channels-link')).status).toBe(403)
+    t.actor.role = 'owner'
+    // Another failure is still an error, not a silent fallback.
+    api.listChannels.mockRejectedValueOnce(new WazzupLabelMessagingError('provider'))
+    expect((await call('GET', '/channels')).status).toBe(502)
+    // Once the API answers again the screen goes back to the API.
+    const open = (await (await call('GET', '/channels')).json()) as any
+    expect(open.channelsApi).toBe('AVAILABLE')
+    expect(
+      [...t.docs.values()].find((doc) => doc.collection === 'wazzup-label.channels-api.v1')?.doc
+        .state,
+    ).toBe('AVAILABLE')
   })
 
   it('passes a 2FA password through once and returns a pairing code, echoing neither input', async () => {
