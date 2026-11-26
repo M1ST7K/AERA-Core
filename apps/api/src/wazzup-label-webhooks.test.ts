@@ -8,7 +8,10 @@ const authorization = 'Bearer ' + 'p'.repeat(43)
 const events = [
   'message.add',
   'message.status_update',
+  'message.edit',
+  'message.delete',
   'channel.status_update',
+  'channel.qr_update',
   'messages_dump.status_update',
 ]
 const accepted = {
@@ -18,6 +21,9 @@ const accepted = {
       'b0a26-10d9-4d47-8cda-892c9b471a05',
       'adf41f8b-33e4-4ef4-bb92-d2e7b0601255',
       'dbf4-07bd-4c24-942b-27d5c820c879',
+      'e1f4-07bd-4c24-942b-27d5c820c871',
+      'e2f4-07bd-4c24-942b-27d5c820c872',
+      'e3f4-07bd-4c24-942b-27d5c820c873',
     ][i],
     event,
     url: callback,

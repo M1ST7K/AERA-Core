@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- in-memory fakes of the repository contract */
 import { describe, expect, it } from 'vitest'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { WazzupLabelContactSnapshot } from './wazzup-label-contact-snapshot'

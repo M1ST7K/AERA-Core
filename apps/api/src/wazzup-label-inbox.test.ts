@@ -196,6 +196,7 @@ describe('encrypted Wazzup Label virtual Inbox', () => {
         channels: [
           {
             id: chat.channelId,
+            sourceConnectionId: 'conn_fixture',
             provider: 'wazzup' as const,
             source: 'wazzup_label' as const,
             name: 'Wazzup Label' as const,

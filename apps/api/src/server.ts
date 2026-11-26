@@ -105,6 +105,7 @@ import { sendTelegramWithLink, startFollowupScheduler } from './followups'
 import { startTelegramPolling } from './telegram-polling'
 import { loadYooKassaConfig } from './yookassa-config'
 import { wazzupLabelConfigFromEnv } from './wazzup-label-oauth'
+import { WazzupLabelMessaging } from './wazzup-label-messaging'
 import { registerWazzupLabelRoutes } from './wazzup-label-routes'
 import { startWazzupLabelWebhookRunner } from './wazzup-label-webhook-queue'
 
@@ -173,9 +174,7 @@ if (config.mode === 'production') {
   if (bitrixMarketApp) {
     registerBitrix24InstallRoutes(app, {
       clientId: bitrixMarketApp.clientId,
-      store: new DrizzleBitrix24InstallStore(
-        machineDb.db, config.production.credentialsKeyBase64,
-      ),
+      store: new DrizzleBitrix24InstallStore(machineDb.db, config.production.credentialsKeyBase64),
     })
   }
   // Provider-signed Vendor lifecycle; no workspace claim or worker scope is
@@ -208,10 +207,34 @@ if (config.mode === 'production') {
       config: wazzupLabel,
       stateSecret: config.oauth.stateSecret,
       credentialsKeyBase64: config.production.credentialsKeyBase64,
-      onWebhookQueued: (workspaceId, connectionId) => wakeWazzupWebhook?.(workspaceId, connectionId),
+      onWebhookQueued: (workspaceId, connectionId) =>
+        wakeWazzupWebhook?.(workspaceId, connectionId),
+      api: new WazzupLabelMessaging(runtime, wazzupLabel, config.production.credentialsKeyBase64),
+      // Active members with their names, mirrored as Wazzup users (WL-08).
+      members: async (workspaceId) => {
+        const repo = (await runtime.store.forWorkspace(workspaceId)) as Partial<{
+          listTeamMemberships: () => Promise<
+            Array<{ userId: string; role: 'owner' | 'admin' | 'member'; status: string }>
+          >
+        }>
+        const memberships = (await repo.listTeamMemberships?.()) ?? []
+        const people = await Promise.all(
+          memberships
+            .filter((membership) => membership.status === 'active')
+            .map(async (membership) => {
+              const user = await auth.store.getUser(membership.userId)
+              return user && !user.disabledAt
+                ? [{ userId: membership.userId, name: user.displayName, role: membership.role }]
+                : []
+            }),
+        )
+        return people.flat()
+      },
     })
     const runner = startWazzupLabelWebhookRunner(
-      runtime, labelRoutes.queue, labelRoutes.processPending,
+      runtime,
+      labelRoutes.queue,
+      labelRoutes.processPending,
       (reason) => console.warn('[wazzup-label] ' + reason),
     )
     wakeWazzupWebhook = runner.notify

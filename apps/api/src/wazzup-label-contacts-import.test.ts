@@ -82,12 +82,13 @@ describe('Wazzup Label customer contact snapshot', () => {
   })
 
   it('rejects truncation after 20 full pages rather than claiming an incomplete import', async () => {
-    const transport = vi.fn<typeof fetch>(async (_url, _init) =>
-      json(
-        Array.from({ length: 100 }, (_, i) =>
-          contact('id-' + transport.mock.calls.length + '-' + i),
+    const transport: ReturnType<typeof vi.fn<typeof fetch>> = vi.fn<typeof fetch>(
+      async (_url, _init) =>
+        json(
+          Array.from({ length: 100 }, (_, i) =>
+            contact('id-' + transport.mock.calls.length + '-' + i),
+          ),
         ),
-      ),
     )
     await expect(readWazzupLabelContacts('fixture', transport)).rejects.toThrow(
       'WAZZUP_CONTACT_IMPORT_FAILED',

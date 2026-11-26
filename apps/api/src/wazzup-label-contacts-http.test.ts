@@ -6,7 +6,7 @@ const AUTH = 'Bearer fixture-customer-oauth-access'
 const request = {
   url: WAZZUP_LABEL_CONTACTS_URL,
   headers: { authorization: AUTH, accept: 'application/json' },
-}
+} as const
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -61,7 +61,7 @@ describe('Wazzup Label fixed-host contacts-only transport', () => {
       { ...request, headers: { ...request.headers, 'x-leak': 'yes' } },
     ]
     for (const input of bad) {
-      await expect(client(input as typeof request)).rejects.toThrow(
+      await expect(client(input as unknown as typeof request)).rejects.toThrow(
         'WAZZUP_LABEL_CONTACT_READ_FAILED',
       )
     }

@@ -1,8 +1,10 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- in-memory fakes of the repository contract */
 import { describe, expect, it } from 'vitest'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import {
   parseWazzupLabelDelivery,
   parseWazzupLabelChannel,
+  parseWazzupLabelQr,
   WazzupLabelEventError,
   WazzupLabelEventStore,
 } from './wazzup-label-event-state'
@@ -255,5 +257,54 @@ describe('Wazzup Label encrypted webhook delivery/channel evidence', () => {
     expect((await store.channelStatuses(foreign.repo, 'conn_one')).size).toBe(0)
     await store.clear(own.repo, 'conn_one')
     expect((await store.channelStatuses(own.repo, 'conn_one')).size).toBe(0)
+  })
+})
+
+describe('Wazzup Label channel QR and states (checklist 09–11)', () => {
+  const QR_IMAGE = 'data:image/png;base64,' + 'iVBORw0KGgo'.repeat(4)
+
+  it('keeps any provider state in snake_case, so 2FA and QR states reach the cabinet', () => {
+    const states = ['waitForPassword', 'qr_idle', 'phoneUnavailable', 'active'].map(
+      (status) =>
+        parseWazzupLabelChannel(
+          payload('channel.status_update', { channel_id: CHANNEL_ID, status, reason: null }),
+          NOW,
+        )[0]!.status,
+    )
+    expect(states).toEqual(['wait_for_password', 'qr_idle', 'phone_unavailable', 'active'])
+    expect(() =>
+      parseWazzupLabelChannel(
+        payload('channel.status_update', { channel_id: CHANNEL_ID, status: '<b>', reason: null }),
+        NOW,
+      ),
+    ).toThrow(WazzupLabelEventError)
+  })
+
+  it('stores the newest QR encrypted and shows it only while it is fresh', async () => {
+    const { repo } = repository()
+    const store = new WazzupLabelEventStore(KEY)
+    const update = parseWazzupLabelQr(
+      payload('channel.qr_update', { channel_id: CHANNEL_ID, qr: QR_IMAGE }),
+      NOW,
+    )
+    await store.qr(repo, 'conn_fixture', update, NOW)
+    // Redelivery of the same webhook changes nothing.
+    await store.qr(repo, 'conn_fixture', update, NOW)
+    expect(await store.latestQr(repo, 'conn_fixture', CHANNEL_ID, NOW)).toEqual({
+      qr: QR_IMAGE,
+      receivedAt: '2026-11-20T09:00:00.000Z',
+    })
+    const later = new Date(NOW.getTime() + 121_000)
+    expect(await store.latestQr(repo, 'conn_fixture', CHANNEL_ID, later)).toBeNull()
+    expect(await store.latestQr(repo, 'conn_other', CHANNEL_ID, NOW)).toBeNull()
+    expect(
+      JSON.stringify([...(await repo.listWorkspaceDocuments('wazzup-label.channel-qr.v1'))]),
+    ).not.toContain('iVBOR')
+    expect(() =>
+      parseWazzupLabelQr(
+        payload('channel.qr_update', { channel_id: CHANNEL_ID, qr: 'javascript:alert(1)' }),
+        NOW,
+      ),
+    ).toThrow(WazzupLabelEventError)
   })
 })

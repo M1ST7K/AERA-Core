@@ -51,7 +51,10 @@ describe('Wazzup Label trusted token HTTP transport', () => {
 
   it('rejects any caller-supplied token endpoint without making a network call', async () => {
     const transport = vi.fn<WazzupLabelHttpTransport>(async () => json(granted))
-    const forged = { ...request, url: 'https://attacker.example/token' } as typeof request
+    const forged = {
+      ...request,
+      url: 'https://attacker.example/token',
+    } as unknown as typeof request
     await expect(exchangeWazzupLabelTokens(forged, now, transport)).rejects.toBeInstanceOf(
       WazzupLabelExchangeError,
     )

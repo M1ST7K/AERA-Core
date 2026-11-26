@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- in-memory fakes of the repository contract */
 import { describe, expect, it } from 'vitest'
 import type { WorkspaceRepository } from '@aera/ingestion'
 import { WazzupLabelQueueError, WazzupLabelWebhookQueue } from './wazzup-label-webhook-queue'
@@ -56,7 +57,7 @@ describe('Wazzup Label durable fast-ACK queue', () => {
     // A replaying attacker or upstream bug must not turn a changed event into
     // an accepted duplicate just by reusing idempotency_key.
     const altered = inbound()
-    altered.data[0].text = 'ALTERED_SECRET'
+    altered.data[0]!.text = 'ALTERED_SECRET'
     await expect(queue.accept(repo, CONNECTION, altered, NOW)).rejects.toBeInstanceOf(
       WazzupLabelQueueError,
     )
@@ -88,7 +89,7 @@ describe('Wazzup Label durable fast-ACK queue', () => {
         CONNECTION,
         {
           event: 'channel.status_update',
-          data: [{ channel_id: CHANNEL, status: 'not_legal', reason: null }],
+          data: [{ channel_id: CHANNEL, status: 'Not legal!', reason: null }],
           meta: inbound().meta,
         },
         NOW,

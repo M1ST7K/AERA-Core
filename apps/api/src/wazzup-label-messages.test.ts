@@ -1,5 +1,12 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- in-memory fakes of the repository contract */
+import type { WorkspaceRepository } from '@aera/ingestion'
 import { describe, expect, it } from 'vitest'
-import { parseWazzupLabelMessageAdd, WazzupLabelMessageError } from './wazzup-label-messages'
+import {
+  parseWazzupLabelMessageAdd,
+  parseWazzupLabelMessageRevision,
+  WazzupLabelMessageError,
+  WazzupLabelMessageStore,
+} from './wazzup-label-messages'
 
 const NOW = new Date('2026-11-15T16:00:00.000Z')
 const CHAT_TYPES = [
@@ -78,6 +85,74 @@ describe('Wazzup Label official multichannel inbound messages', () => {
         },
         NOW,
       ),
+    ).toThrow(WazzupLabelMessageError)
+  })
+})
+
+describe('Wazzup Label message edits, deletions, files and quotes (checklist 16–21)', () => {
+  const docs = new Map<string, any>()
+  const repo = {
+    workspaceId: 'ws_fixture',
+    getWorkspaceDocument: async (collection: string, id: string) => docs.get(collection + ':' + id),
+    listWorkspaceDocuments: async (collection: string) =>
+      [...docs.values()].filter((item) => item.collection === collection),
+    putWorkspaceDocument: async (item: any) => {
+      docs.set(item.collection + ':' + item.id, item)
+    },
+  } as unknown as WorkspaceRepository
+  const revision = (event: string, data: Record<string, unknown>) => ({
+    event,
+    meta: {
+      idempotency_key: 'c14325c0-97c0-43dd-917e-f0ad7460b6a9',
+      timestamp: Math.floor(NOW.getTime() / 1000),
+    },
+    data: [data],
+  })
+
+  it('reads an inbound file and a quote, then applies edit and delete once each', async () => {
+    const add = payload('whatsapp')
+    add.data[0] = {
+      ...add.data[0]!,
+      content_uri: 'https://store.wazzup24.com/file.jpg',
+      quoted_message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a2',
+    } as any
+    const [message] = parseWazzupLabelMessageAdd(add, NOW)
+    expect(message).toMatchObject({
+      contentUri: 'https://store.wazzup24.com/file.jpg',
+      quotedMessageId: 'a14325c0-97c0-43dd-917e-f0ad7460b6a2',
+    })
+    const store = new WazzupLabelMessageStore(Buffer.alloc(32, 5).toString('base64'))
+    await store.append(repo, 'conn_fixture', [message!], NOW)
+    const id = message!.messageId
+    const edit = parseWazzupLabelMessageRevision(
+      revision('message.edit', { message_id: id, text: 'Новый текст' }),
+      NOW,
+    )
+    expect(await store.revise(repo, 'conn_fixture', edit, NOW)).toBe(1)
+    // The same webhook again changes nothing.
+    expect(await store.revise(repo, 'conn_fixture', edit, NOW)).toBe(0)
+    expect((await store.listAll(repo, 'conn_fixture'))[0]).toMatchObject({
+      text: 'Новый текст',
+      edited: true,
+    })
+    const removal = parseWazzupLabelMessageRevision(
+      revision('message.delete', { message_id: id }),
+      NOW,
+    )
+    expect(await store.revise(repo, 'conn_fixture', removal, NOW)).toBe(1)
+    expect((await store.listAll(repo, 'conn_fixture'))[0]).toMatchObject({
+      text: null,
+      contentUri: null,
+      deleted: true,
+    })
+    // A revision of a message never stored is ignored, not invented.
+    const unknown = parseWazzupLabelMessageRevision(
+      revision('message.delete', { message_id: 'a14325c0-97c0-43dd-917e-f0ad7460b6a5' }),
+      NOW,
+    )
+    expect(await store.revise(repo, 'conn_fixture', unknown, NOW)).toBe(0)
+    expect(() =>
+      parseWazzupLabelMessageRevision(revision('message.edit', { message_id: id }), NOW),
     ).toThrow(WazzupLabelMessageError)
   })
 })

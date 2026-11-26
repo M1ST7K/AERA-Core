@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- in-memory fakes of the repository contract */
 import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import type { AuthService } from '@aera/auth'
@@ -27,7 +28,7 @@ const fixture = {
   uri: '/api/v2/contacts/contact-123',
 }
 
-function setup() {
+function setup(extra: Partial<Parameters<typeof registerWazzupLabelRoutes>[1]> = {}) {
   const connections = new Map<string, any>()
   const docs = new Map<string, any>()
   const vault = new Map<string, any>()
@@ -138,6 +139,7 @@ function setup() {
     subscribe,
     unsubscribe,
     reconcile,
+    ...extra,
   })
   async function start(authorization = 'Bearer owner-token', workspaceId = WORKSPACE) {
     const response = await app.request(`/v1/workspaces/${workspaceId}/sources/wazzup-label/start`, {
@@ -675,5 +677,176 @@ describe('Wazzup Label HTTP owner OAuth through actual workspace repository cont
         })
       ).status,
     ).toBe(200)
+  })
+})
+
+describe('Wazzup Label partner routes (checklist 06–14, 28–32, 37, 39)', () => {
+  const CHANNEL = '5f3f029a-8e76-4203-9434-fd490f8db848'
+  const fakeApi = () => ({
+    listChannels: vi.fn(async () => [
+      { id: CHANNEL, transport: 'whatsapp', name: 'Продажи', status: 'wait_for_password' },
+    ]),
+    getChannel: vi.fn(async () => ({
+      id: CHANNEL,
+      transport: 'whatsapp',
+      name: null,
+      status: 'qr_idle',
+    })),
+    createChannel: vi.fn(async () => ({
+      id: CHANNEL,
+      transport: 'whatsapp',
+      name: null,
+      status: 'init',
+    })),
+    reinitChannel: vi.fn(async () => undefined),
+    channelPassword: vi.fn(async () => undefined),
+    pairingCode: vi.fn(async () => 'K7QX-M2PD'),
+    deleteChannel: vi.fn(async () => undefined),
+    syncUsers: vi.fn(async () => ({ added: 2, renamed: 0, removed: 0 })),
+    userRoles: vi.fn(async () => new Map([[USER, 'manager' as const]])),
+    setUserRoles: vi.fn(async () => undefined),
+    chatsLink: vi.fn(async () => 'https://app.wazzup24.com/iframe/chats?token=frame'),
+    unansweredCount: vi.fn(async () => ({ count: 2, kind: 'red' as const })),
+    resetUnanswered: vi.fn(async () => undefined),
+    editMessage: vi.fn(async () => undefined),
+    deleteMessage: vi.fn(async () => undefined),
+  })
+  const members = async () => [
+    { userId: USER, name: 'Мария', role: 'owner' as const },
+    { userId: INTRUDER, name: 'Пётр', role: 'member' as const },
+  ]
+  async function connected() {
+    const api = fakeApi()
+    const t = setup({ api: api as never, members })
+    const first = (await (await t.start()).json()) as { authorizeUrl: string; nonce: string }
+    const state = new URL(first.authorizeUrl).searchParams.get('state')!
+    const linked = await t.complete('provider-code', state, first.nonce)
+    const body = (await linked.json()) as { connectionId: string; usersSynced: boolean }
+    const call = (method: string, path: string, payload?: unknown, auth = 'Bearer owner-token') =>
+      t.app.request(`/v1/workspaces/${WORKSPACE}/sources/wazzup-label${path}`, {
+        method,
+        headers: { authorization: auth, 'content-type': 'application/json' },
+        ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+      })
+    return { t, api, call, ...body }
+  }
+
+  it('syncs the team with roles right after consent (WL-08, 31, 32)', async () => {
+    const { api, usersSynced } = await connected()
+    expect(usersSynced).toBe(true)
+    expect(api.syncUsers).toHaveBeenCalledWith(WORKSPACE, expect.any(String), [
+      { id: USER, name: 'Мария' },
+      { id: INTRUDER, name: 'Пётр' },
+    ])
+    expect(api.setUserRoles).toHaveBeenCalledWith(WORKSPACE, expect.any(String), [
+      { userId: USER, role: 'manager' },
+      { userId: INTRUDER, role: 'seller' },
+    ])
+  })
+
+  it('lets only the owner manage channels; deletion needs an explicit delete_chats choice', async () => {
+    const { t, api, call } = await connected()
+    expect(((await (await call('GET', '/channels')).json()) as any).channels[0].status).toBe(
+      'wait_for_password',
+    )
+    t.actor.role = 'member'
+    expect((await call('GET', '/channels')).status).toBe(403)
+    expect((await call('DELETE', `/channels/${CHANNEL}?deleteChats=true`)).status).toBe(403)
+    t.actor.role = 'owner'
+    expect((await call('POST', '/channels', { transport: 'whatsapp' })).status).toBe(201)
+    expect((await call('POST', `/channels/${CHANNEL}/reinit`)).status).toBe(200)
+    expect((await call('DELETE', `/channels/${CHANNEL}`)).status).toBe(400)
+    expect(api.deleteChannel).not.toHaveBeenCalled()
+    expect((await call('DELETE', `/channels/${CHANNEL}?deleteChats=false`)).status).toBe(200)
+    expect(api.deleteChannel).toHaveBeenCalledWith(WORKSPACE, expect.any(String), CHANNEL, false)
+    expect((await call('GET', '/channels/not-a-channel')).status).toBe(400)
+  })
+
+  it('passes a 2FA password through once and returns a pairing code, echoing neither input', async () => {
+    const { api, call } = await connected()
+    const twoFa = await call('POST', `/channels/${CHANNEL}/2fa`, { password: 'cloud-password' })
+    expect(twoFa.status).toBe(200)
+    expect(await twoFa.text()).not.toContain('cloud-password')
+    expect(api.channelPassword).toHaveBeenCalledWith(
+      WORKSPACE,
+      expect.any(String),
+      CHANNEL,
+      'cloud-password',
+    )
+    const pairing = await call('POST', `/channels/${CHANNEL}/pairing-code`, {
+      phone: '+7 999 000-11-22',
+    })
+    expect(await pairing.json()).toEqual({ code: 'K7QX-M2PD' })
+    expect(api.pairingCode).toHaveBeenCalledWith(
+      WORKSPACE,
+      expect.any(String),
+      CHANNEL,
+      '79990001122',
+    )
+  })
+
+  it('shows the QR that arrived by webhook while it is fresh', async () => {
+    const { t, call, connectionId } = await connected()
+    const secret = t.vault.get(connectionId).credentials.webhookSecret
+    const qr = 'data:image/png;base64,' + 'iVBORw0KGgo'.repeat(4)
+    const hook = await t.app.request(`/v1/webhooks/wazzup-label/${WORKSPACE}/${connectionId}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        event: 'channel.qr_update',
+        data: [{ channel_id: CHANNEL, qr }],
+        meta: {
+          idempotency_key: 'd64d1d62-f058-4ae9-8415-218ccf3f78a1',
+          timestamp: Math.floor(NOW.getTime() / 1000),
+        },
+      }),
+    })
+    expect(hook.status).toBe(200)
+    await t.processPending(WORKSPACE, connectionId)
+    const read = (await (await call('GET', `/channels/${CHANNEL}`)).json()) as any
+    expect(read.channel.status).toBe('qr_idle')
+    expect(read.qr.qr).toBe(qr)
+  })
+
+  it('gives any member their own chats window with the iframe permissions and counter', async () => {
+    const { t, api, call } = await connected()
+    t.actor.role = 'member'
+    const global = await call('POST', '/chats-link', { scope: 'global' })
+    expect(await global.json()).toEqual({
+      url: 'https://app.wazzup24.com/iframe/chats?token=frame',
+      allow: 'microphone *; clipboard-write *',
+    })
+    expect(api.chatsLink).toHaveBeenLastCalledWith(WORKSPACE, expect.any(String), {
+      user: { id: USER, name: 'Мария' },
+      scope: 'global',
+    })
+    expect((await call('POST', '/chats-link', { scope: 'card' })).status).toBe(400)
+    await call('POST', '/chats-link', {
+      scope: 'card',
+      chat: { chatType: 'whatsapp', chatId: '79990001122' },
+    })
+    expect(api.chatsLink).toHaveBeenLastCalledWith(WORKSPACE, expect.any(String), {
+      user: { id: USER, name: 'Мария' },
+      scope: 'card',
+      chat: { chatType: 'whatsapp', chatId: '79990001122' },
+    })
+    expect(await (await call('GET', '/unanswered')).json()).toEqual({ count: 2, kind: 'red' })
+  })
+
+  it('turns provider refusals into fixed errors without creating anything (39)', async () => {
+    const { api, call } = await connected()
+    const { WazzupLabelMessagingError } = await import('./wazzup-label-messaging')
+    const cases = [
+      ['validation', 422, 'WAZZUP_LABEL_VALIDATION_FAILED'],
+      ['forbidden', 403, 'WAZZUP_LABEL_FORBIDDEN'],
+      ['not_found', 404, 'WAZZUP_LABEL_NOT_FOUND'],
+      ['unavailable', 409, 'WAZZUP_LABEL_REAUTHORIZE_REQUIRED'],
+      ['provider', 502, 'WAZZUP_LABEL_UPSTREAM_FAILED'],
+    ] as const
+    for (const [reason, status, code] of cases) {
+      api.createChannel.mockRejectedValueOnce(new WazzupLabelMessagingError(reason))
+      const response = await call('POST', '/channels', { transport: 'whatsapp' })
+      expect([response.status, ((await response.json()) as any).error.code]).toEqual([status, code])
+    }
   })
 })

@@ -19,7 +19,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27,40}$/i
 const UUID_IN_PATH = /[0-9a-f]{8}-[0-9a-f-]{27,40}/gi
 const MAX_BYTES = 64 * 1024
 /** AERA user IDs are what Wazzup knows our people by. */
-const USER_ID = /^usr_[A-Za-z0-9_-]{1,120}$/
+const USER_ID = /^[A-Za-z0-9_-]{1,128}$/
 const CHAT_TYPE = /^[a-z]{2,20}$/
 const CHAT_ID = /^[0-9A-Za-z_.:@-]{1,256}$/
 const CONTENT_URI = /^https:\/\/[^\s]{1,2000}$/
@@ -101,7 +101,7 @@ export function wazzupLabelLog(
   fields: Readonly<Record<string, string | number | null | undefined>>,
 ) {
   const safe = Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
-  console.info('[wazzup-label]', JSON.stringify(safe))
+  process.stdout.write(`[wazzup-label] ${JSON.stringify(safe)}\n`)
 }
 
 export type LabelProviderChannel = Readonly<{
