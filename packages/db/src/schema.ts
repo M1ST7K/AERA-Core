@@ -514,7 +514,9 @@ export const crossConnectionLinkRules = pgTable('cross_connection_link_rules', {
     .references(() => connections.id, { onDelete: 'cascade' }),
   toProviderEntityType: text('to_provider_entity_type').notNull(),
   method: text('method').notNull(),
-})
+}, (t) => [
+  index('cross_link_rules_workspace_from_idx').on(t.workspaceId, t.fromConnectionId),
+])
 
 /** A person's answer on the payment check; one row per payment (see PaymentDecision). */
 export const paymentDecisions = pgTable(
@@ -670,7 +672,10 @@ export const dataQualityIssues = pgTable(
     lastSeenAt: tstz('last_seen_at').notNull(),
     occurrences: integer('occurrences').notNull().default(1),
   },
-  (t) => [uniqueIndex('dq_issue_key_uq').on(t.workspaceId, t.issueKey)],
+  (t) => [
+    uniqueIndex('dq_issue_key_uq').on(t.workspaceId, t.issueKey),
+    index('data_quality_issues_ws_connection_idx').on(t.workspaceId, t.connectionId),
+  ],
 )
 
 /** Immutable to regular users (blueprint §89); the app role only has INSERT/SELECT. */
@@ -688,7 +693,10 @@ export const auditLog = pgTable(
     at: tstz('at').notNull(),
     details: jsonb('details').notNull(),
   },
-  (t) => [index('audit_log_workspace_time_idx').on(t.workspaceId, t.at)],
+  (t) => [
+    index('audit_log_workspace_time_idx').on(t.workspaceId, t.at),
+    index('audit_log_workspace_target_idx').on(t.workspaceId, t.targetType, t.targetId, t.at, t.id),
+  ],
 )
 
 export const syncJobs = pgTable(
@@ -2240,6 +2248,16 @@ export const airtableRequestBudgets = pgTable('airtable_request_budgets', {
 })
 
 /**
+ * Provider-neutral distributed per-credential read rate budget.
+ * A one-way fingerprint is stored, not merchant credentials.
+ */
+export const providerRequestBudgets = pgTable('provider_request_budgets', {
+  scopeHash: text('scope_hash').primaryKey(),
+  lastStartedAt: tstz('last_started_at').notNull(),
+  blockedUntil: tstz('blocked_until').notNull(),
+})
+
+/**
  * A MoySklad Vendor callback proves only the account's installation lifecycle.
  * No tenant ownership is inferred until a separately authenticated AERA owner
  * proves the provider account and the first read. Tokens remain encrypted.
@@ -2332,3 +2350,49 @@ export const bitrix24Installations = pgTable('bitrix24_app_installations', {
 }, (t) => [
   check('bitrix24_app_token_digest_format', sql`${t.appTokenDigest} ~ '^[a-f0-9]{64}$'`),
 ])
+
+/**
+ * Fiscal receipts are evidence, NOT canonical payments. Never count their
+ * amounts again in the paid revenue metric. Only fields sanitized by the
+ * dedicated OFD adapter may be stored; no customer/cashier/marking PII or raw
+ * provider JSON. Owner-managed imports have no provider write credentials.
+ */
+export const fiscalEvidenceReceipts = pgTable(
+  'fiscal_evidence_receipts',
+  {
+    workspaceId: text('workspace_id').notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    /** SHA-256 of OFD organisation and register identity, not an API secret. */
+    sourceKey: text('source_key').notNull(),
+    providerId: text('provider_id').notNull(),
+    kkmRegId: text('kkm_reg_id').notNull(),
+    fiscalDriveNumber: text('fiscal_drive_number').notNull(),
+    fiscalDocumentNumber: integer('fiscal_document_number').notNull(),
+    fiscalSign: text('fiscal_sign').notNull(),
+    operation: text('operation').notNull(),
+    totalMinor: bigint('total_minor', { mode: 'number' }).notNull(),
+    cashRegisterLocalTime: text('cash_register_local_time').notNull(),
+    ofdReceivedAtUtc: tstz('ofd_received_at_utc').notNull(),
+    fnsFlcStatus: text('fns_flc_status'),
+    fiscalValidity: text('fiscal_validity').notNull(),
+    itemsCoverage: text('items_coverage').notNull(),
+    items: jsonb('items').$type<Array<{
+      position: number
+      name: string
+      quantity: number
+      priceMinor: number
+      amountMinor: number
+      vatRateCode: number | null
+    }> | null>(),
+    importedAt: tstz('imported_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workspaceId, t.sourceKey, t.providerId] }),
+    index('fiscal_evidence_workspace_time_idx')
+      .on(t.workspaceId, t.ofdReceivedAtUtc),
+    check('fiscal_evidence_nonnegative_total', sql`${t.totalMinor} >= 0`),
+    check('fiscal_evidence_validity', sql`${t.fiscalValidity} in ('accepted','not_confirmed')`),
+    check('fiscal_evidence_items_coverage', sql`${t.itemsCoverage} in ('provided','not_available')`),
+    check('fiscal_evidence_operation', sql`${t.operation} in ('sale','sale_refund','expense','expense_refund')`),
+  ],
+)

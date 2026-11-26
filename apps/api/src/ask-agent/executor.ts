@@ -1,5 +1,5 @@
 import type { AskAeraLocale } from '@aera/contracts/ask-aera'
-import type { WorkspaceRole } from '@aera/domain'
+import type { WorkspacePermission, WorkspaceRole } from '@aera/domain'
 import { askTool, toolPermitted, type AskToolProjection } from './registry'
 
 /**
@@ -20,6 +20,8 @@ export type AskToolCallResult = {
   tool: string
   state: AskToolCallState
   projection: AskToolProjection | null
+  /** The route's own JSON, for Core-side previews only; never sent to the model as is. */
+  raw?: unknown
 }
 
 export type AskToolAudit = (event: {
@@ -114,8 +116,9 @@ export function createLoopbackExecutor(input: {
           return retry
         }
         if (!response.ok) return finish(name, 'error', null)
-        const projection = tool.project(await response.json(), args, ctx)
-        return finish(name, 'ok', projection)
+        const raw = await response.json()
+        const projection = tool.project(raw, args, ctx)
+        return { ...(await finish(name, 'ok', projection)), raw }
       } catch (error) {
         console.error(
           '[ask-agent] tool failed:',
@@ -133,3 +136,295 @@ export function createLoopbackExecutor(input: {
 
 /** The shortest history any plan keeps (MVP entitlement): a safe window to fall back to. */
 const HISTORY_FALLBACK_DAYS = 90
+
+// ── Writes (ADR-025 step 7): internal T1 actions behind a confirmed pending action ────────────
+
+/**
+ * The only writes Ask can carry out, each through its existing cabinet route. `requires` is the
+ * route's own gate; the route re-checks it (and record access) on confirm, so a role lost after
+ * the proposal fails closed. Nothing here sends anything to a client.
+ */
+export const ASK_WRITE_TOOLS = {
+  'tasks.create': {
+    requires: ['tasks.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: '/tasks',
+      body: {
+        title: args['title'],
+        type: 'todo',
+        ...(args['dueAt'] ? { dueAt: args['dueAt'] } : {}),
+        ...(args['dealId']
+          ? { associations: [{ entityType: 'deal', entityId: args['dealId'] }] }
+          : {}),
+      },
+    }),
+    href: (body: Record<string, unknown>) => {
+      const id = (body['task'] as { id?: unknown } | undefined)?.id ?? body['id']
+      return typeof id === 'string' ? `/work/tasks/${encodeURIComponent(id)}` : null
+    },
+  },
+  'reminders.create': {
+    requires: ['tasks.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: '/tasks',
+      body: { title: args['title'], type: 'todo', dueAt: args['dueAt'], reminderMinutes: 0 },
+    }),
+    href: (body: Record<string, unknown>) => {
+      const id = (body['task'] as { id?: unknown } | undefined)?.id ?? body['id']
+      return typeof id === 'string' ? `/work/tasks/${encodeURIComponent(id)}` : null
+    },
+  },
+  'deal.move': {
+    requires: ['crm.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: `/crm/deals/${encodeURIComponent(String(args['dealId']))}/stage`,
+      body: { stageId: args['stageId'], expectedVersion: args['expectedVersion'] },
+    }),
+    href: (_body: Record<string, unknown>, args?: Record<string, unknown>) =>
+      args?.['dealId'] ? `/work/records/deal/${encodeURIComponent(String(args['dealId']))}` : null,
+  },
+  'deal.set_amount': {
+    requires: ['crm.write'],
+    method: 'PATCH',
+    request: (args: Record<string, unknown>) => ({
+      path: `/crm/deals/${encodeURIComponent(String(args['dealId']))}`,
+      body: { amountMinor: args['amountMinor'], expectedVersion: args['expectedVersion'] },
+    }),
+    href: (_body: Record<string, unknown>, args?: Record<string, unknown>) =>
+      args?.['dealId'] ? `/work/records/deal/${encodeURIComponent(String(args['dealId']))}` : null,
+  },
+  'calendar.create': {
+    requires: ['sales.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: '/calendar/events',
+      // No guest fields: the event stays in the person's own calendar, no invitation is sent.
+      body: {
+        title: args['title'],
+        kind: 'meeting',
+        startsAt: args['startsAt'],
+        endsAt: args['endsAt'],
+        ...(args['dealId'] ? { dealId: args['dealId'] } : {}),
+      },
+    }),
+    href: () => '/sales/calendar',
+  },
+  'broadcast.draft': {
+    requires: ['crm.write'],
+    // POST /broadcasts only creates a draft; /start is never called from Ask.
+    request: (args: Record<string, unknown>) => ({
+      path: '/broadcasts',
+      body: {
+        name: args['name'],
+        channel: args['channel'],
+        body: args['text'],
+        ...(args['subject'] ? { subject: args['subject'] } : {}),
+        segment: {},
+      },
+    }),
+    href: () => '/marketing',
+  },
+  'notes.create': {
+    requires: ['notes.write'],
+    request: (args: Record<string, unknown>) => ({
+      path: '/notes',
+      body: {
+        body: args['body'],
+        associations: [{ entityType: 'deal', entityId: args['dealId'] }],
+      },
+    }),
+    href: (_body: Record<string, unknown>, args?: Record<string, unknown>) =>
+      args?.['dealId'] ? `/work/records/deal/${encodeURIComponent(String(args['dealId']))}` : null,
+  },
+} as const satisfies Record<
+  string,
+  {
+    requires: readonly WorkspacePermission[]
+    method?: 'PATCH'
+    request: (args: Record<string, unknown>) => { path: string; body: Record<string, unknown> }
+    href: (body: Record<string, unknown>, args?: Record<string, unknown>) => string | null
+  }
+>
+
+export type AskWriteTool = keyof typeof ASK_WRITE_TOOLS
+
+export type AskWriteOutcome =
+  | { state: 'done'; href: string | null }
+  | { state: 'denied' | 'conflict' | 'not_found' | 'invalid' }
+  /** Timeout or a 5xx: the write may or may not have happened; never retried blindly. */
+  | { state: 'unknown' }
+
+/**
+ * Runs a claimed action through its route as the same person, once: the idempotency key is
+ * the proposal id and the `askOrigin` binding marks the change as AI-proposed, user-confirmed.
+ */
+export async function executeAskWrite(input: {
+  app: LoopbackApp & {
+    request: (input: string, init?: RequestInit, env?: object) => Response | Promise<Response>
+  }
+  authorization: string
+  workspaceId: string
+  actorId: string
+  proposalId: string
+  tool: AskWriteTool
+  args: Record<string, unknown>
+  timeoutMs?: number
+}): Promise<AskWriteOutcome> {
+  const definition = ASK_WRITE_TOOLS[input.tool]
+  const { path, body } = definition.request(input.args)
+  const url = `http://aera.internal/v1/workspaces/${encodeURIComponent(input.workspaceId)}${path}`
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const response = await Promise.race([
+      Promise.resolve(
+        input.app.request(
+          url,
+          {
+            method: ('method' in definition ? definition.method : undefined) ?? 'POST',
+            headers: {
+              authorization: input.authorization,
+              'content-type': 'application/json',
+              'idempotency-key': `ask_${input.proposalId}`,
+            },
+            body: JSON.stringify(body),
+          },
+          { askOrigin: { proposalId: input.proposalId, actorId: input.actorId } },
+        ),
+      ),
+      new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), input.timeoutMs ?? 8_000)
+      }),
+    ])
+    if (response === 'timeout') return { state: 'unknown' }
+    if (response.status === 401 || response.status === 403) return { state: 'denied' }
+    if (response.status === 404) return { state: 'not_found' }
+    if (response.status === 409) return { state: 'conflict' }
+    if (response.status >= 400 && response.status < 500) return { state: 'invalid' }
+    if (!response.ok) return { state: 'unknown' }
+    const json = (await response.json().catch(() => ({}))) as Record<string, unknown>
+    const href = (
+      definition.href as (b: Record<string, unknown>, a?: Record<string, unknown>) => string | null
+    )(json, input.args)
+    return { state: 'done', href }
+  } catch {
+    return { state: 'unknown' }
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+// ── Sends to clients (ADR-025 step 8, risk T2) ─────────────────────────────────────────────────
+
+/** Most recipients one confirmation may reach (owner decision 2026-11-19). */
+export const ASK_SEND_MAX_RECIPIENTS = 20
+
+/**
+ * Writes that reach clients, one request per recipient on an existing send route. The text is
+ * the exact text on the card; the claim makes the whole action one-shot, and every recipient
+ * request carries its own idempotency key.
+ */
+export const ASK_SEND_TOOLS = {
+  'inbox.reply': {
+    requires: ['crm.write'],
+    requests: (args: Record<string, unknown>) =>
+      ((args['conversationIds'] as string[]) ?? []).map((id) => ({
+        path: `/inbox/conversations/${encodeURIComponent(id)}/messages`,
+        body: { text: args['text'] },
+      })),
+    href: '/sales/chats',
+  },
+  'reminders.send': {
+    requires: ['commerce.write'],
+    requests: (args: Record<string, unknown>) =>
+      ((args['invoiceIds'] as string[]) ?? []).map((id) => ({
+        path: `/payment-reminders/${encodeURIComponent(id)}`,
+        body: { subject: args['subject'], text: args['text'] },
+      })),
+    href: '/money',
+  },
+} as const satisfies Record<
+  string,
+  {
+    requires: readonly WorkspacePermission[]
+    requests: (
+      args: Record<string, unknown>,
+    ) => Array<{ path: string; body: Record<string, unknown> }>
+    href: string
+  }
+>
+
+export type AskSendTool = keyof typeof ASK_SEND_TOOLS
+
+export type AskSendOutcome = {
+  state: 'done' | 'partial' | 'failed' | 'denied' | 'unknown'
+  sent: number
+  failed: number
+  /** Recipients not attempted after a stop (lost permission or an unknown outcome). */
+  notSent: number
+  href: string
+}
+
+/**
+ * Sends one by one. A refused recipient is counted and the rest continue; a lost permission
+ * stops; a timeout or 5xx stops with `unknown` and is never retried — the person checks first.
+ */
+export async function executeAskSend(input: {
+  app: Parameters<typeof executeAskWrite>[0]['app']
+  authorization: string
+  workspaceId: string
+  actorId: string
+  proposalId: string
+  tool: AskSendTool
+  args: Record<string, unknown>
+  timeoutMs?: number
+}): Promise<AskSendOutcome> {
+  const definition = ASK_SEND_TOOLS[input.tool]
+  const requests = definition.requests(input.args).slice(0, ASK_SEND_MAX_RECIPIENTS)
+  let sent = 0
+  let failed = 0
+  for (const [index, request] of requests.entries()) {
+    const url = `http://aera.internal/v1/workspaces/${encodeURIComponent(input.workspaceId)}${request.path}`
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let status: number | 'timeout'
+    try {
+      const response = await Promise.race([
+        Promise.resolve(
+          input.app.request(
+            url,
+            {
+              method: 'POST',
+              headers: {
+                authorization: input.authorization,
+                'content-type': 'application/json',
+                'idempotency-key': `ask_${input.proposalId}_${index + 1}`,
+              },
+              body: JSON.stringify(request.body),
+            },
+            { askOrigin: { proposalId: input.proposalId, actorId: input.actorId } },
+          ),
+        ),
+        new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), input.timeoutMs ?? 10_000)
+        }),
+      ])
+      status = response === 'timeout' ? 'timeout' : response.status
+    } catch {
+      status = 'timeout'
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+    const rest = requests.length - index - 1
+    if (status === 'timeout' || status >= 500)
+      return { state: 'unknown', sent, failed, notSent: rest, href: definition.href }
+    if (status === 401 || status === 403)
+      return { state: 'denied', sent, failed, notSent: rest + 1, href: definition.href }
+    if (status >= 200 && status < 300) sent += 1
+    else failed += 1
+  }
+  return {
+    state: failed === 0 ? 'done' : sent === 0 ? 'failed' : 'partial',
+    sent,
+    failed,
+    notSent: 0,
+    href: definition.href,
+  }
+}

@@ -2,7 +2,7 @@ import { WAZZUP_LABEL_TOKEN } from './wazzup-label-oauth'
 
 /** Official Label customer Bearer webhook subscription (not partner Basic). */
 const WEBHOOK_URL = new URL('/v2/webhooks', new URL(WAZZUP_LABEL_TOKEN).origin).toString()
-const EVENTS = ['message.add', 'message.status_update', 'messages_dump.status_update'] as const
+const EVENTS = ['message.add', 'message.status_update', 'channel.status_update', 'messages_dump.status_update'] as const
 type Event = (typeof EVENTS)[number]
 const MAX_RESPONSE_BYTES = 32 * 1024
 const UUID = /^[a-f0-9-]{8,64}$/i
@@ -125,7 +125,7 @@ export async function deleteWazzupLabelWebhooks(
   subscriptions: readonly WazzupLabelWebhookSubscription[],
   fetcher: typeof fetch = fetch,
 ): Promise<boolean> {
-  if (!validToken(accessToken) || subscriptions.length > 3 ||
+  if (!validToken(accessToken) || subscriptions.length > EVENTS.length ||
       subscriptions.some((s) => !UUID.test(s.id) || !EVENTS.includes(s.event)))
     return false
   if (subscriptions.length === 0) return true

@@ -17,6 +17,7 @@
     "@aera/connector-presets": "workspace:*",
     "@aera/connector-rest": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
+    "@aera/connector-tbank-tacq": "workspace:*",
     "@aera/domain": "workspace:*",
     "@aera/ingestion": "workspace:*",
     "@aera/semantic-layer": "workspace:*"

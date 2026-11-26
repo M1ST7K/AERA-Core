@@ -1,5 +1,14 @@
 import type { AuthService } from '@aera/auth'
-import type { AskAeraHistoryDto, AskAeraLocale, AskAeraResponseDto } from '@aera/contracts/ask-aera'
+import type {
+  AskAeraHistoryDto,
+  AskAeraLocale,
+  AskAeraResponseDto,
+  AskBlockDto,
+  AskModelViewDto,
+  AskNoticedDigestDto,
+  AskNoticedDto,
+  AskPendingActionDto,
+} from '@aera/contracts/ask-aera'
 import type { WorkspaceEntitlementsDto } from '@aera/contracts/entitlements'
 import type { WorkspaceSubscriptionDto } from '@aera/contracts/subscription'
 import {
@@ -12,15 +21,19 @@ import {
   type AiRequestMeter,
   type AiSpendLedger,
   type AskAeraHistoryStore,
+  type AskPendingActionRecord,
+  type AskPendingActionStore,
   type BillingReader,
   type ForecastSnapshotStore,
   type FreeAccessLifecycle,
   type InsightStateStore,
   type OnboardingReader,
+  type WorkspacePermission,
+  type WorkspaceRole,
 } from '@aera/domain'
-import type { TenantStore } from '@aera/ingestion'
+import type { TenantStore, WorkspaceRepository } from '@aera/ingestion'
 import type { Context, Hono } from 'hono'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { answerWorkspaceQuestion, openQuestionFacts, type AskAeraQuestionContext } from './ask-aera'
 import type { AskCrmReader } from './ask-aera-crm-facts'
 import {
@@ -35,10 +48,42 @@ import {
 import { registerPaymentCheckRoutes } from './payment-check'
 import { isProductSalesRankingQuestion, moyskladCatalogQuestion } from './ask-aera-product-coverage'
 import { stockQuestion } from './ask-aera'
-import { runAskAgent, type AskAgentModel } from './ask-agent/agent'
-import { createLoopbackExecutor } from './ask-agent/executor'
+import {
+  ASK_MODEL_VIEW_DEFAULT,
+  runAskAgent,
+  type AskAgentModel,
+  type AskModelView,
+} from './ask-agent/agent'
+import {
+  detectNoticed,
+  noticedDigestAvailable,
+  noticedDigestDto,
+  noticedInputsFromExecutor,
+  readNoticedDigest,
+  writeNoticedDigest,
+} from './ask-agent/noticed'
+import {
+  ASK_SEND_MAX_RECIPIENTS,
+  ASK_SEND_TOOLS,
+  ASK_WRITE_TOOLS,
+  createLoopbackExecutor,
+  executeAskSend,
+  executeAskWrite,
+  type AskSendTool,
+  type AskWriteTool,
+} from './ask-agent/executor'
+import {
+  askActionTtlFor,
+  parseAskSendIntent,
+  parseAskWriteIntent,
+  proposeAskAction,
+  proposeAskSend,
+  reviseAskAction,
+  type AskActionProposal,
+} from './ask-agent/agent'
+import { scopedRecipientContacts } from './ask-aera-crm-facts'
 import { historyTextWithAttachments, parseAskAttachments } from './ask-aera-attachments'
-import { isExternalWriteRequest } from './external-write-policy'
+import { isExternalWriteRequest, namesOutsideSystem } from './external-write-policy'
 import { ASK_CRM_ACTIONS, ASK_CRM_PROPOSAL_TTL_MS } from './ask-crm-actions'
 import type { AskProductFactsReader } from './ask-aera-product-facts'
 import {
@@ -157,6 +202,13 @@ export type EffectiveEntitlementRouteDeps = {
    * OFF. When off, or when the agent declines or fails, Ask answers exactly as before.
    */
   askAgent?: { enabled: boolean; model?: AskAgentModel | null }
+  /** Pending actions Ask proposed (ADR-025 step 7); without it Ask proposes no writes. */
+  askActions?: AskPendingActionStore
+  /** Bots this person can get the «AERA заметила» digest in; none without a linked bot. */
+  noticedDigestChannels?: (
+    userId: string,
+    workspaceId: string,
+  ) => Promise<AskNoticedDigestDto['channels']>
   now?: () => Date
 }
 
@@ -181,6 +233,66 @@ function optionalStringList(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })
     return item.trim()
   })
+}
+
+/**
+ * Blocks kept with a history turn. Only Core-built card data is stored; an action card keeps
+ * just its id (its live state is read from the pending-action store, never from history).
+ */
+function historyBlocks(blocks: readonly AskBlockDto[]): AskBlockDto[] {
+  return blocks.slice(0, 12)
+}
+
+/** Binds a confirmation to exactly these arguments: sha256 of the canonical JSON. */
+function actionHash(tool: string, args: Record<string, unknown>): string {
+  const canonical = (value: unknown): unknown =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(
+          Object.keys(value as Record<string, unknown>)
+            .sort()
+            .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+        )
+      : value
+  return createHash('sha256')
+    .update(JSON.stringify({ tool, args: canonical(args) }))
+    .digest('hex')
+}
+
+/** The card's view of a stored action; arguments and actor stay on the server. */
+function pendingActionDto(record: AskPendingActionRecord): AskPendingActionDto {
+  const preview = record.preview as AskActionProposal['preview'] & {
+    editable?: AskActionProposal['editable']
+  }
+  return {
+    id: record.id,
+    tool: record.tool as AskPendingActionDto['tool'],
+    risk: record.risk,
+    status: record.status,
+    argsHash: record.argsHash,
+    preview: {
+      title: preview.title,
+      changes: preview.changes,
+      target: preview.target,
+      consequence: preview.consequence,
+      ...(preview.message ? { message: preview.message } : {}),
+    },
+    editable: record.status === 'proposed' ? (preview.editable ?? []) : [],
+    createdAt: record.createdAt,
+    expiresAt: record.expiresAt,
+    result: record.result
+      ? {
+          href: (record.result['href'] as string | null) ?? null,
+          ...(typeof record.result['sent'] === 'number' ? { sent: record.result['sent'] } : {}),
+          ...(typeof record.result['failed'] === 'number'
+            ? { failed: record.result['failed'] }
+            : {}),
+          ...(typeof record.result['notSent'] === 'number'
+            ? { notSent: record.result['notSent'] }
+            : {}),
+        }
+      : null,
+    failure: record.failure,
+  }
 }
 
 /** Turns shown in the cabinet history. */
@@ -211,6 +323,72 @@ function evidenceBindKeys(value: unknown): string[] {
   return keys.filter(Boolean)
 }
 
+/** «Спросить про это» (ADR-025 step 9): identifiers only; Core reads the entity itself. */
+type AskAbout = {
+  surface: 'widget' | 'record' | 'task'
+  ref?: { object: 'deal' | 'contact' | 'company'; id: string }
+  metricId?: string
+  days?: number
+}
+
+const ASK_MODEL_VIEW_COLLECTION = 'ask_model_view'
+const ASK_QUESTIONS_PER_MINUTE = 20
+
+async function readAskModelView(
+  repo: Pick<WorkspaceRepository, 'getWorkspaceDocument'>,
+): Promise<AskModelView> {
+  const stored = (await repo.getWorkspaceDocument(ASK_MODEL_VIEW_COLLECTION, 'workspace'))?.doc
+  const flag = (key: keyof AskModelView) =>
+    typeof stored?.[key] === 'boolean' ? (stored[key] as boolean) : ASK_MODEL_VIEW_DEFAULT[key]
+  return { names: flag('names'), messages: flag('messages'), amounts: flag('amounts') }
+}
+
+/** Metrics the revenue investigation explains (paid revenue only; expected money is not paid). */
+const ASK_INVESTIGATED_METRICS = new Set(['a.verified_paid_revenue', 'a.net_verified_revenue'])
+const ASK_WHY = /почему|отчего|из-за\s+чего|в\s+ч[её]м\s+причин|why(?![a-z])|what\s+caused/iu
+
+function parseAskAbout(body: Record<string, unknown>): AskAbout | null {
+  const raw = body['about']
+  if (raw === undefined) return null
+  const fail = () => {
+    throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { about: 'INVALID' })
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) fail()
+  const about = raw as Record<string, unknown>
+  if (Object.keys(about).some((key) => !['surface', 'ref', 'metricId', 'days'].includes(key)))
+    fail()
+  const surface = about['surface']
+  if (surface !== 'widget' && surface !== 'record' && surface !== 'task') fail()
+  const out: AskAbout = { surface: surface as AskAbout['surface'] }
+  if (about['ref'] !== undefined) {
+    const ref = about['ref'] as Record<string, unknown> | null
+    if (
+      !ref ||
+      typeof ref !== 'object' ||
+      !['deal', 'contact', 'company'].includes(String(ref['object'])) ||
+      typeof ref['id'] !== 'string' ||
+      !/^[A-Za-z0-9_-]{1,80}$/.test(ref['id'])
+    )
+      fail()
+    out.ref = { object: ref!['object'] as 'deal' | 'contact' | 'company', id: ref!['id'] as string }
+  }
+  if (about['metricId'] !== undefined) {
+    if (
+      typeof about['metricId'] !== 'string' ||
+      !/^(?:a|crm)\.[A-Za-z0-9_]{1,80}$/.test(about['metricId'])
+    )
+      fail()
+    out.metricId = about['metricId'] as string
+  }
+  if (about['days'] !== undefined) {
+    const days = about['days']
+    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > 365) fail()
+    out.days = days as number
+  }
+  if (!out.ref && !out.metricId) fail()
+  return out
+}
+
 function parseAskAeraContext(body: Record<string, unknown>): AskAeraQuestionContext {
   const briefId = stringField(body, 'briefId', { max: 80, optional: true })?.trim()
   const insightId = stringField(body, 'insightId', { max: 80, optional: true })?.trim()
@@ -232,6 +410,8 @@ export function registerEffectiveEntitlementRoutes(
   const now = deps.now ?? (() => new Date())
   const cloudRu = deps.cloudRu ?? cloudRuFoundationModelsConfigFromEnv(process.env)
   const askReadLimiter = new RateLimiter(now, 30, 60_000)
+  /** Ask questions: 20 a minute per person, across workspaces and devices. */
+  const askQuestionLimiter = new RateLimiter(now, ASK_QUESTIONS_PER_MINUTE, 60_000)
 
   registerRevenueControlRoutes(app, {
     auth: deps.auth,
@@ -373,6 +553,128 @@ export function registerEffectiveEntitlementRoutes(
         : [],
       proposalMinutes: ASK_CRM_PROPOSAL_TTL_MS / 60_000,
     })
+  })
+
+  // «Что видит ИИ»: any member can read what the model sees; owner and admin change it.
+  const modelViewDto = (view: AskModelView, role: WorkspaceRole): AskModelViewDto => ({
+    ...view,
+    canManage: workspaceRoleHasPermission(role, 'workspace.update'),
+  })
+  app.get('/workspaces/:workspaceId/ask-aera/model-view', async (c) => {
+    const { repo, actorRole } = await requireWorkspaceRead(c)
+    c.header('Cache-Control', 'no-store, private')
+    return c.json(modelViewDto(await readAskModelView(repo), actorRole))
+  })
+
+  app.put('/workspaces/:workspaceId/ask-aera/model-view', async (c) => {
+    const { repo, userId, actorRole } = await requireWorkspaceRead(c)
+    if (!workspaceRoleHasPermission(actorRole, 'workspace.update'))
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden', {
+        requires: 'workspace.update',
+      })
+    const body = await jsonObject(c)
+    const current = await readAskModelView(repo)
+    const next = { ...current }
+    for (const key of ['names', 'messages', 'amounts'] as const) {
+      if (body[key] === undefined) continue
+      if (typeof body[key] !== 'boolean')
+        throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { [key]: 'INVALID' })
+      next[key] = body[key]
+    }
+    const at = now().toISOString()
+    const stored = await repo.getWorkspaceDocument(ASK_MODEL_VIEW_COLLECTION, 'workspace')
+    await repo.putWorkspaceDocument({
+      workspaceId: repo.workspaceId,
+      collection: ASK_MODEL_VIEW_COLLECTION,
+      id: 'workspace',
+      doc: { ...next, updatedBy: userId },
+      createdAt: stored?.createdAt ?? at,
+      updatedAt: at,
+    })
+    await repo.appendAudit({
+      id: `audit_${randomUUID()}`,
+      actorId: userId,
+      action: 'ask_model_view_updated',
+      targetType: 'workspace',
+      targetId: repo.workspaceId,
+      at,
+      details: {
+        names: String(next.names),
+        messages: String(next.messages),
+        amounts: String(next.amounts),
+      },
+    })
+    return c.json(modelViewDto(next, actorRole))
+  })
+
+  // «AERA заметила» (ADR-025 step 10): deterministic findings for Home, read through the
+  // cabinet routes as this person. Off with the Ask agent flag; nothing is charged.
+  app.get('/workspaces/:workspaceId/ask-aera/noticed', async (c) => {
+    const { repo, workspace, userId, actorRole } = await requireWorkspaceRead(c)
+    await requireProductAccess(repo.workspaceId, 'read', {
+      ...(deps.billing ? { billing: deps.billing } : {}),
+      now,
+    })
+    c.header('Cache-Control', 'no-store, private')
+    const at = now()
+    const enabled = deps.askAgent?.enabled ?? process.env['AERA_ASK_AGENT'] === 'true'
+    const authorization = c.req.header('authorization')
+    if (!enabled || !authorization)
+      return c.json<AskNoticedDto>({
+        workspaceId: workspace.id,
+        enabled: false,
+        computedAt: at.toISOString(),
+        items: [],
+      })
+    const locale: AskAeraLocale = c.req.query('locale') === 'en' ? 'en' : 'ru'
+    const inputs = await noticedInputsFromExecutor(
+      createLoopbackExecutor({
+        app,
+        authorization,
+        workspaceId: workspace.id,
+        actorId: userId,
+        role: actorRole,
+        locale,
+        at,
+      }),
+    )
+    const day = new Intl.DateTimeFormat('en-CA', {
+      timeZone: workspace.timezone || 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(at)
+    return c.json<AskNoticedDto>({
+      workspaceId: workspace.id,
+      enabled: true,
+      computedAt: at.toISOString(),
+      items: detectNoticed(inputs, { locale, day }),
+    })
+  })
+
+  /** The digest setting: per person, off until they turn it on. */
+  app.get('/workspaces/:workspaceId/ask-aera/noticed/digest', async (c) => {
+    const { repo, userId, actorRole } = await requireWorkspaceRead(c)
+    c.header('Cache-Control', 'no-store, private')
+    const channels = (await deps.noticedDigestChannels?.(userId, repo.workspaceId)) ?? []
+    return c.json<AskNoticedDigestDto>(
+      noticedDigestDto(actorRole, await readNoticedDigest(repo, userId), channels),
+    )
+  })
+
+  app.put('/workspaces/:workspaceId/ask-aera/noticed/digest', async (c) => {
+    const { repo, userId, actorRole } = await requireWorkspaceRead(c)
+    const body = await jsonObject(c)
+    if (typeof body['enabled'] !== 'boolean')
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { enabled: 'INVALID' })
+    const channels = (await deps.noticedDigestChannels?.(userId, repo.workspaceId)) ?? []
+    // Turning it off is always allowed; on needs a role that sees the whole workspace and a bot.
+    if (body['enabled'] && !(noticedDigestAvailable(actorRole) && channels.length > 0))
+      throw new HttpError(409, 'DIGEST_UNAVAILABLE', 'errors.forbidden')
+    await writeNoticedDigest(repo, { userId, enabled: body['enabled'], at: now() })
+    return c.json<AskNoticedDigestDto>(
+      noticedDigestDto(actorRole, { enabled: body['enabled'] }, channels),
+    )
   })
 
   // Consent creation is a separate authenticated OWNER action, never a chat
@@ -863,17 +1165,439 @@ export function registerEffectiveEntitlementRoutes(
     const messages = deps.askHistory
       ? await deps.askHistory.listRecent(workspace.id, userId, ASK_HISTORY_LIMIT)
       : []
+    // An action card shows its live state (confirmed, expired…), never the state it was saved in.
+    const live = async (blocks: readonly AskBlockDto[]): Promise<AskBlockDto[]> => {
+      const out: AskBlockDto[] = []
+      for (const block of blocks) {
+        if (block.type !== 'action') {
+          out.push(block)
+          continue
+        }
+        const record = deps.askActions
+          ? await deps.askActions.get(workspace.id, block.pendingAction.id)
+          : null
+        if (!record || record.actorId !== userId) continue
+        const expired = record.status === 'proposed' && record.expiresAt <= now().toISOString()
+        out.push({
+          type: 'action',
+          pendingAction: pendingActionDto(expired ? { ...record, status: 'expired' } : record),
+        })
+      }
+      return out
+    }
+    const withBlocks = await Promise.all(
+      messages.map(async (message) =>
+        message.blocks?.length ? live(message.blocks as AskBlockDto[]) : [],
+      ),
+    )
     return c.json<AskAeraHistoryDto>({
       workspaceId: workspace.id,
-      messages: messages.map((message) => ({
+      messages: messages.map((message, index) => ({
         id: message.id,
         role: message.role,
         text: message.text,
         kind: message.kind,
+        ...(withBlocks[index]?.length ? { blocks: withBlocks[index] } : {}),
         createdAt: message.createdAt,
         currentSession: message.sessionId === sessionId,
       })),
     })
+  })
+
+  // ── Ask pending actions (ADR-025 step 7, ADR-023): confirm / revise / reject ─────────────────
+  const actionAccess = async (c: Context<Env>) => {
+    c.header('Cache-Control', 'no-store, private')
+    const access = await requireWorkspaceRead(c)
+    await requireProductAccess(access.workspace.id, 'write', {
+      ...(deps.billing ? { billing: deps.billing } : {}),
+      now,
+    })
+    if (!deps.askActions) throw new HttpError(404, 'ACTION_NOT_FOUND', 'errors.notFound')
+    const record = await deps.askActions.get(access.workspace.id, c.req.param('actionId') ?? '')
+    // Another person's proposal does not exist for this caller.
+    if (!record || record.actorId !== access.userId)
+      throw new HttpError(404, 'ACTION_NOT_FOUND', 'errors.notFound')
+    const at = now()
+    if (record.status === 'proposed' && record.expiresAt <= at.toISOString()) {
+      const expired = await deps.askActions.close({
+        workspaceId: record.workspaceId,
+        id: record.id,
+        actorId: access.userId,
+        status: 'expired',
+        now: at.toISOString(),
+      })
+      return { ...access, record: expired ?? { ...record, status: 'expired' as const }, at }
+    }
+    return { ...access, record, at }
+  }
+  const actionAudit = (
+    repo: Awaited<ReturnType<typeof requireWorkspaceRead>>['repo'],
+    record: AskPendingActionRecord,
+    action: 'ask_aera_action_confirmed' | 'ask_aera_action_rejected' | 'ask_aera_action_failed',
+    actorId: string,
+    at: Date,
+    extra: Record<string, string> = {},
+  ) =>
+    repo.appendAudit({
+      id: `audit_${randomUUID()}`,
+      actorId,
+      action,
+      targetType: 'ask_pending_action',
+      targetId: record.id,
+      at: at.toISOString(),
+      details: {
+        origin: 'ask_aera',
+        tool: record.tool,
+        risk: record.risk,
+        proposalId: record.id,
+        ...extra,
+      },
+    })
+  const notPending = (record: AskPendingActionRecord) =>
+    record.status === 'expired'
+      ? new HttpError(410, 'ACTION_EXPIRED', 'errors.validation')
+      : new HttpError(409, 'ACTION_NOT_PENDING', 'errors.validation', { status: record.status })
+
+  /**
+   * A T2 send: role and every recipient's record scope are re-checked, then one atomic claim,
+   * then one request per recipient. An unknown outcome is recorded and never retried.
+   */
+  const confirmSend = async (
+    c: Context<Env>,
+    input: {
+      record: AskPendingActionRecord
+      userId: string
+      sessionId: string
+      actorRole: WorkspaceRole
+      repo: Awaited<ReturnType<typeof requireWorkspaceRead>>['repo']
+      workspaceId: string
+      at: Date
+      argsHash: string
+    },
+  ) => {
+    const { record, userId, actorRole, repo, workspaceId, at } = input
+    const tool = record.tool as AskSendTool
+    if (
+      !ASK_SEND_TOOLS[tool].requires.every((permission) =>
+        workspaceRoleHasPermission(actorRole, permission),
+      )
+    )
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const scoped = (ids: string[], objectType: 'contact' | 'company') =>
+      scopedRecipientContacts({
+        policies: deps.askAccessPolicies,
+        crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
+        workspaceId,
+        actorId: userId,
+        role: actorRole,
+        contactIds: ids,
+        objectType,
+      })
+    // Every recipient's client: chats carry contactIds, reminders carry contact/company links.
+    const recipients: Array<{ contactId: string | null; companyId: string | null }> =
+      tool === 'reminders.send'
+        ? ((record.args['recipients'] as Array<{
+            contactId: string | null
+            companyId: string | null
+          }>) ?? [])
+        : ((record.args['contactIds'] as Array<string | null> | undefined) ?? []).map(
+            (contactId) => ({ contactId, companyId: null }),
+          )
+    const contacts = await scoped(
+      recipients.flatMap((item) => (item.contactId ? [item.contactId] : [])),
+      'contact',
+    )
+    const companies = await scoped(
+      recipients.flatMap((item) => (!item.contactId && item.companyId ? [item.companyId] : [])),
+      'company',
+    )
+    const outside = recipients.some((item) =>
+      item.contactId
+        ? !contacts.allowed.has(item.contactId)
+        : item.companyId
+          ? !companies.allowed.has(item.companyId)
+          : contacts.scope !== 'all',
+    )
+    // A recipient left the person's scope since the card was shown: nothing is sent.
+    if (outside) throw new HttpError(403, 'RECIPIENT_OUT_OF_SCOPE', 'errors.forbidden')
+    const claimed = await deps.askActions!.claim({
+      workspaceId,
+      id: record.id,
+      actorId: userId,
+      sessionId: input.sessionId,
+      argsHash: input.argsHash,
+      now: at.toISOString(),
+    })
+    if (!claimed) {
+      const fresh = await deps.askActions!.get(workspaceId, record.id)
+      throw fresh && fresh.status !== 'proposed'
+        ? notPending(fresh)
+        : new HttpError(409, 'ACTION_MISMATCH', 'errors.validation')
+    }
+    const outcome = await executeAskSend({
+      app,
+      authorization: c.req.header('authorization') ?? '',
+      workspaceId,
+      actorId: userId,
+      proposalId: record.id,
+      tool,
+      args: claimed.args,
+    })
+    const result = {
+      href: outcome.href,
+      sent: outcome.sent,
+      failed: outcome.failed,
+      notSent: outcome.notSent,
+    }
+    const failure =
+      outcome.state === 'done'
+        ? null
+        : {
+            partial: 'PARTIAL',
+            failed: 'SEND_FAILED',
+            denied: 'PERMISSION_DENIED',
+            unknown: 'UNKNOWN_OUTCOME',
+          }[outcome.state]
+    await deps.askActions!.finish(workspaceId, record.id, {
+      status:
+        outcome.state === 'done' ? 'confirmed' : outcome.state === 'unknown' ? 'unknown' : 'failed',
+      result,
+      ...(failure ? { failure } : {}),
+    })
+    await actionAudit(
+      repo,
+      record,
+      outcome.state === 'done' ? 'ask_aera_action_confirmed' : 'ask_aera_action_failed',
+      userId,
+      at,
+      {
+        sent: String(outcome.sent),
+        failed: String(outcome.failed),
+        notSent: String(outcome.notSent),
+        ...(failure ? { failure } : {}),
+      },
+    )
+    const saved = (await deps.askActions!.get(workspaceId, record.id))!
+    return c.json(
+      { action: pendingActionDto(saved) },
+      outcome.state === 'done'
+        ? 200
+        : outcome.state === 'denied'
+          ? 403
+          : outcome.state === 'unknown'
+            ? 502
+            : 422,
+    )
+  }
+
+  app.get('/workspaces/:workspaceId/ask-aera/actions/:actionId', async (c) => {
+    const { record } = await actionAccess(c)
+    return c.json({ action: pendingActionDto(record) })
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera/actions/:actionId/confirm', async (c) => {
+    const { record, userId, sessionId, actorRole, repo, workspace, at } = await actionAccess(c)
+    const body = await jsonObject(c)
+    const argsHash = stringField(body, 'argsHash', { max: 128 })!
+    if (record.status !== 'proposed') throw notPending(record)
+    if (record.tool in ASK_SEND_TOOLS)
+      return confirmSend(c, {
+        record,
+        userId,
+        sessionId,
+        actorRole,
+        repo,
+        workspaceId: workspace.id,
+        at,
+        argsHash,
+      })
+    const tool = record.tool as AskWriteTool
+    if (!(tool in ASK_WRITE_TOOLS))
+      throw new HttpError(409, 'ACTION_NOT_PENDING', 'errors.validation')
+    // A role that lost the right since the proposal fails before anything is claimed.
+    if (
+      !ASK_WRITE_TOOLS[tool].requires.every((permission) =>
+        workspaceRoleHasPermission(actorRole, permission),
+      )
+    )
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+    const claimed = await deps.askActions!.claim({
+      workspaceId: workspace.id,
+      id: record.id,
+      actorId: userId,
+      sessionId,
+      argsHash,
+      now: at.toISOString(),
+    })
+    // Another tab won the claim, the session changed, or the card shows other arguments.
+    if (!claimed) {
+      const fresh = await deps.askActions!.get(workspace.id, record.id)
+      throw fresh && fresh.status !== 'proposed'
+        ? notPending(fresh)
+        : new HttpError(409, 'ACTION_MISMATCH', 'errors.validation')
+    }
+    const outcome = await executeAskWrite({
+      app,
+      authorization: c.req.header('authorization') ?? '',
+      workspaceId: workspace.id,
+      actorId: userId,
+      proposalId: record.id,
+      tool,
+      args: claimed.args,
+    })
+    if (outcome.state === 'done') {
+      await deps.askActions!.finish(workspace.id, record.id, {
+        status: 'confirmed',
+        result: { href: outcome.href },
+      })
+      await actionAudit(repo, record, 'ask_aera_action_confirmed', userId, at)
+    } else {
+      const failure = {
+        denied: 'PERMISSION_DENIED',
+        conflict: 'VERSION_CONFLICT',
+        not_found: 'NOT_FOUND',
+        invalid: 'INVALID',
+        unknown: 'UNKNOWN_OUTCOME',
+      }[outcome.state]
+      await deps.askActions!.finish(workspace.id, record.id, {
+        status: outcome.state === 'unknown' ? 'unknown' : 'failed',
+        failure,
+      })
+      await actionAudit(repo, record, 'ask_aera_action_failed', userId, at, { failure })
+    }
+    const saved = (await deps.askActions!.get(workspace.id, record.id))!
+    const status =
+      outcome.state === 'done'
+        ? 200
+        : outcome.state === 'denied'
+          ? 403
+          : outcome.state === 'conflict'
+            ? 409
+            : outcome.state === 'not_found'
+              ? 404
+              : outcome.state === 'invalid'
+                ? 422
+                : 502
+    return c.json({ action: pendingActionDto(saved) }, status)
+  })
+
+  app.post('/workspaces/:workspaceId/ask-aera/actions/:actionId/reject', async (c) => {
+    const { record, userId, repo, at } = await actionAccess(c)
+    if (record.status !== 'proposed') throw notPending(record)
+    const closed = await deps.askActions!.close({
+      workspaceId: record.workspaceId,
+      id: record.id,
+      actorId: userId,
+      status: 'rejected',
+      now: at.toISOString(),
+    })
+    if (!closed) throw new HttpError(409, 'ACTION_NOT_PENDING', 'errors.validation')
+    await actionAudit(repo, record, 'ask_aera_action_rejected', userId, at)
+    return c.json({ action: pendingActionDto(closed) })
+  })
+
+  /** «Изменить»: the old proposal is superseded and a new one with a new hash is created. */
+  app.post('/workspaces/:workspaceId/ask-aera/actions/:actionId/revise', async (c) => {
+    const { record, userId, sessionId, actorRole, repo, workspace, at } = await actionAccess(c)
+    if (record.status !== 'proposed') throw notPending(record)
+    const body = await jsonObject(c)
+    const patch = body['patch']
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch))
+      throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { patch: 'INVALID' })
+    const locale: AskAeraLocale = body['locale'] === 'en' ? 'en' : 'ru'
+    const executor = createLoopbackExecutor({
+      app,
+      authorization: c.req.header('authorization') ?? '',
+      workspaceId: workspace.id,
+      actorId: userId,
+      role: actorRole,
+      locale,
+      at,
+    })
+    // A message or a draft: only its text changes; the new card has a new hash and the old
+    // one can no longer be confirmed.
+    const textTool = record.tool in ASK_SEND_TOOLS || record.tool === 'broadcast.draft'
+    const newText = (patch as Record<string, unknown>)['body']
+    if (
+      textTool &&
+      (Object.keys(patch).some((key) => key !== 'body') ||
+        typeof newText !== 'string' ||
+        !newText.trim() ||
+        newText.length > 2000)
+    )
+      throw new HttpError(422, 'ACTION_REVISION_INVALID', 'errors.validation', { patch: 'INVALID' })
+    const textRevision = (): AskActionProposal => {
+      const text = (newText as string).trim()
+      const old = record.preview as AskActionProposal['preview'] & {
+        editable?: AskActionProposal['editable']
+      }
+      return {
+        tool: record.tool as AskActionProposal['tool'],
+        args: { ...record.args, text },
+        preview: old.message ? { ...old, message: { ...old.message, text } } : old,
+        editable: (old.editable ?? []).map((field) =>
+          field.key === 'body' ? { ...field, value: text } : field,
+        ),
+      }
+    }
+    const revised = textTool
+      ? textRevision()
+      : await reviseAskAction({
+          // A text tool was handled above, so this is one of the own-CRM writes.
+          tool: record.tool as Parameters<typeof reviseAskAction>[0]['tool'],
+          args: record.args,
+          patch: patch as Record<string, unknown>,
+          executor,
+          at,
+          timeZone: workspace.timezone || 'UTC',
+          locale,
+        })
+    if ('error' in revised)
+      throw new HttpError(422, 'ACTION_REVISION_INVALID', 'errors.validation', { patch: 'INVALID' })
+    const superseded = await deps.askActions!.close({
+      workspaceId: workspace.id,
+      id: record.id,
+      actorId: userId,
+      status: 'superseded',
+      now: at.toISOString(),
+    })
+    if (!superseded) throw new HttpError(409, 'ACTION_NOT_PENDING', 'errors.validation')
+    const oldPreview = record.preview as AskActionProposal['preview']
+    const next: AskPendingActionRecord = {
+      ...record,
+      id: randomUUID(),
+      sessionId,
+      args: revised.args,
+      argsHash: actionHash(revised.tool, revised.args),
+      preview: {
+        ...revised.preview,
+        target: revised.preview.target ?? oldPreview.target ?? null,
+        editable: revised.editable,
+      },
+      status: 'proposed',
+      createdAt: at.toISOString(),
+      expiresAt: new Date(at.getTime() + askActionTtlFor(record.risk)).toISOString(),
+      decidedAt: null,
+      result: null,
+      failure: null,
+    }
+    await deps.askActions!.create(next)
+    await repo.appendAudit({
+      id: `audit_${randomUUID()}`,
+      actorId: userId,
+      action: 'ask_aera_action_proposed',
+      targetType: 'ask_pending_action',
+      targetId: next.id,
+      at: at.toISOString(),
+      details: {
+        origin: 'ask_aera',
+        tool: next.tool,
+        risk: 'T1',
+        proposalId: next.id,
+        revisedFrom: record.id,
+      },
+    })
+    return c.json({ action: pendingActionDto(next) }, 201)
   })
 
   app.post('/workspaces/:workspaceId/ask-aera', async (c) => {
@@ -881,6 +1605,13 @@ export function registerEffectiveEntitlementRoutes(
     // provider fields. HTTP intermediaries and browsers must not cache it.
     c.header('Cache-Control', 'no-store, private')
     const { repo, workspace, userId, sessionId, actorRole } = await requireWorkspaceRead(c)
+    if (!askQuestionLimiter.allow(userId)) {
+      const seconds = askQuestionLimiter.retryAfterSeconds(userId)
+      c.header('Retry-After', String(seconds))
+      throw new HttpError(429, 'ASK_RATE_LIMITED', 'errors.askRateLimited', {
+        retryAfterSeconds: String(seconds),
+      })
+    }
     await requireProductAccess(workspace.id, 'write', {
       ...(deps.billing ? { billing: deps.billing } : {}),
       now,
@@ -897,6 +1628,16 @@ export function registerEffectiveEntitlementRoutes(
       throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { locale: 'INVALID' })
     const locale: AskAeraLocale = requestedLocale
     const askContext = parseAskAeraContext(body)
+    const about = parseAskAbout(body)
+    // «Почему изменилось?» asked from a paid-revenue widget is the revenue investigation: the
+    // period comparison and the top drivers, not a restated number. The cascade reads the
+    // widget's metric and period from the question it is given.
+    const cascadeMessage =
+      about?.metricId && ASK_INVESTIGATED_METRICS.has(about.metricId) && ASK_WHY.test(message)
+        ? locale === 'ru'
+          ? `Почему изменилась выручка за ${about.days ?? 30} дней?`
+          : `Why did revenue change over ${about.days ?? 30} days?`
+        : message
     const attachments = parseAskAttachments(body)
     // A question with files is always answered by the model from the files plus Core facts.
     // Write requests and questions about the assistant itself keep their fixed Core answers.
@@ -916,7 +1657,7 @@ export function registerEffectiveEntitlementRoutes(
       : await answerWorkspaceQuestion({
           modelAnswersProducts,
           repo,
-          message,
+          message: cascadeMessage,
           locale,
           at: now(),
           aiRequests: deps.aiRequests,
@@ -1041,6 +1782,10 @@ export function registerEffectiveEntitlementRoutes(
             // Keep the first-party history visible but explicitly mark grant
             // replies as source metadata so model-bound history excludes them.
             kind: isArchiveScopeAnswer ? 'sources' : response.kind,
+            // The cards come back with the history (ADR-025 step 6); grant/scope replies keep text only.
+            ...(response.blocks?.length && !isArchiveScopeAnswer
+              ? { blocks: historyBlocks(response.blocks) }
+              : {}),
             createdAt: new Date(at.getTime() + 1).toISOString(),
           },
         ])
@@ -1051,6 +1796,221 @@ export function registerEffectiveEntitlementRoutes(
         )
       }
       return response
+    }
+
+    // ADR-025 step 8: a message to clients (≤20 recipients, exact text, 10-minute card) or a
+    // broadcast DRAFT. Recipients are resolved and scope-checked one by one; nothing is sent
+    // until the person presses «Да» on the card. A request to start a broadcast is refused.
+    const sendIntent =
+      (deps.askAgent?.enabled ?? process.env['AERA_ASK_AGENT'] === 'true') &&
+      deps.askActions &&
+      c.req.header('authorization') &&
+      !fileQuestion &&
+      Object.keys(askContext).length === 0 &&
+      !namesOutsideSystem(message)
+        ? parseAskSendIntent(message)
+        : null
+    if (sendIntent && deps.askActions) {
+      const at = now()
+      const reply = async (text: string) =>
+        c.json<AskAeraResponseDto>(
+          await remember({
+            ...coreResponse,
+            recognized: true,
+            kind: 'open',
+            answer: text,
+            aiRequests: null,
+            blocks: [{ type: 'text', md: text }],
+          }),
+        )
+      if (sendIntent.tool === 'broadcast.start')
+        return reply(
+          locale === 'ru'
+            ? 'Запускать рассылку из Ask нельзя: я могу только подготовить черновик. Проверить аудиторию и запустить её можно в разделе «Маркетинг».'
+            : 'Ask cannot start a broadcast; it can only prepare a draft. Check the audience and start it in Marketing.',
+        )
+      const requires: readonly WorkspacePermission[] =
+        sendIntent.tool === 'broadcast.draft'
+          ? ASK_WRITE_TOOLS['broadcast.draft'].requires
+          : ASK_SEND_TOOLS[sendIntent.tool].requires
+      if (!requires.every((permission) => workspaceRoleHasPermission(actorRole, permission)))
+        return reply(
+          locale === 'ru' ? 'У вашей роли нет права на это действие.' : 'Your role cannot do this.',
+        )
+      const executor = createLoopbackExecutor({
+        app,
+        authorization: c.req.header('authorization')!,
+        workspaceId: workspace.id,
+        actorId: userId,
+        role: actorRole,
+        locale,
+        at,
+      })
+      const proposal = await proposeAskSend({
+        intent: sendIntent,
+        executor,
+        locale,
+        maxRecipients: ASK_SEND_MAX_RECIPIENTS,
+        scope: (contactIds, objectType) =>
+          scopedRecipientContacts({
+            policies: deps.askAccessPolicies,
+            crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
+            workspaceId: workspace.id,
+            actorId: userId,
+            role: actorRole,
+            contactIds,
+            ...(objectType ? { objectType } : {}),
+          }),
+      })
+      await assertCurrentAskAccess()
+      if ('error' in proposal) return reply(proposal.error)
+      const record: AskPendingActionRecord = {
+        id: randomUUID(),
+        workspaceId: workspace.id,
+        actorId: userId,
+        sessionId,
+        tool: proposal.tool,
+        risk: proposal.risk,
+        args: proposal.args,
+        argsHash: actionHash(proposal.tool, proposal.args),
+        preview: { ...proposal.preview, editable: proposal.editable },
+        status: 'proposed',
+        createdAt: at.toISOString(),
+        expiresAt: new Date(at.getTime() + askActionTtlFor(proposal.risk)).toISOString(),
+        decidedAt: null,
+        result: null,
+        failure: null,
+      }
+      await deps.askActions.create(record)
+      await repo.appendAudit({
+        id: `audit_${randomUUID()}`,
+        actorId: userId,
+        action: 'ask_aera_action_proposed',
+        targetType: 'ask_pending_action',
+        targetId: record.id,
+        at: at.toISOString(),
+        details: {
+          origin: 'ask_aera',
+          tool: record.tool,
+          risk: record.risk,
+          proposalId: record.id,
+          recipients: proposal.preview.message?.to.length ?? 0,
+        },
+      })
+      const lead =
+        locale === 'ru'
+          ? record.risk === 'T2'
+            ? 'Проверьте получателей и текст — сообщение уйдёт только после «Да».'
+            : 'Проверьте черновик — он сохранится только после «Да» и никому не отправится.'
+          : record.risk === 'T2'
+            ? 'Check the recipients and the text — nothing is sent until you press «Yes».'
+            : 'Check the draft — it is saved only after «Yes» and sent to nobody.'
+      return c.json<AskAeraResponseDto>(
+        await remember({
+          ...coreResponse,
+          recognized: true,
+          kind: 'open',
+          answer: `${lead} ${proposal.preview.title}.`,
+          aiRequests: null,
+          blocks: [
+            { type: 'text', md: lead },
+            { type: 'action', pendingAction: pendingActionDto(record) },
+          ],
+        }),
+      )
+    }
+
+    // ADR-025 step 7: an internal write the person asked for becomes a proposal card. It runs
+    // only after a button confirmation through the same route; a typed «да» never confirms.
+    // Writes naming an outside system keep the fail-closed answer below.
+    const writeIntent =
+      (deps.askAgent?.enabled ?? process.env['AERA_ASK_AGENT'] === 'true') &&
+      deps.askActions &&
+      c.req.header('authorization') &&
+      !fileQuestion &&
+      Object.keys(askContext).length === 0 &&
+      !namesOutsideSystem(message)
+        ? parseAskWriteIntent(message)
+        : null
+    if (writeIntent && deps.askActions) {
+      const at = now()
+      const timeZone = workspace.timezone || 'UTC'
+      const executor = createLoopbackExecutor({
+        app,
+        authorization: c.req.header('authorization')!,
+        workspaceId: workspace.id,
+        actorId: userId,
+        role: actorRole,
+        locale,
+        at,
+      })
+      const allowed = ASK_WRITE_TOOLS[writeIntent.tool].requires.every((permission) =>
+        workspaceRoleHasPermission(actorRole, permission),
+      )
+      const proposal = allowed
+        ? await proposeAskAction({ intent: writeIntent, executor, at, timeZone, locale })
+        : {
+            error:
+              locale === 'ru'
+                ? 'У вашей роли нет права на это действие.'
+                : 'Your role cannot do this.',
+          }
+      await assertCurrentAskAccess()
+      if ('error' in proposal)
+        return c.json<AskAeraResponseDto>(
+          await remember({
+            ...coreResponse,
+            recognized: true,
+            kind: 'open',
+            answer: proposal.error,
+            aiRequests: null,
+            blocks: [{ type: 'text', md: proposal.error }],
+          }),
+        )
+      const record: AskPendingActionRecord = {
+        id: randomUUID(),
+        workspaceId: workspace.id,
+        actorId: userId,
+        sessionId,
+        tool: proposal.tool,
+        risk: 'T1',
+        args: proposal.args,
+        argsHash: actionHash(proposal.tool, proposal.args),
+        preview: { ...proposal.preview, editable: proposal.editable },
+        status: 'proposed',
+        createdAt: at.toISOString(),
+        expiresAt: new Date(at.getTime() + askActionTtlFor('T1')).toISOString(),
+        decidedAt: null,
+        result: null,
+        failure: null,
+      }
+      await deps.askActions.create(record)
+      await repo.appendAudit({
+        id: `audit_${randomUUID()}`,
+        actorId: userId,
+        action: 'ask_aera_action_proposed',
+        targetType: 'ask_pending_action',
+        targetId: record.id,
+        at: at.toISOString(),
+        details: { origin: 'ask_aera', tool: record.tool, risk: 'T1', proposalId: record.id },
+      })
+      const lead =
+        locale === 'ru'
+          ? 'Проверьте и подтвердите — без подтверждения ничего не изменится.'
+          : 'Check and confirm — nothing changes until you do.'
+      return c.json<AskAeraResponseDto>(
+        await remember({
+          ...coreResponse,
+          recognized: true,
+          kind: 'open',
+          answer: `${lead} ${proposal.preview.title}.`,
+          aiRequests: null,
+          blocks: [
+            { type: 'text', md: lead },
+            { type: 'action', pendingAction: pendingActionDto(record) },
+          ],
+        }),
+      )
     }
 
     // Security response is server-authoritative. No LLM is allowed to rewrite,
@@ -1097,8 +2057,11 @@ export function registerEffectiveEntitlementRoutes(
       Object.keys(askContext).length === 0 &&
       !askRestNativeQuestion(message) &&
       !askConsentedRecordDetailQuestion(message) &&
+      // A question asked from an entity or widget is about it, whatever the cascade guessed.
       !coreResponse.investigation &&
-      (coreResponse.kind === 'help' || coreResponse.kind === 'metric') &&
+      (about
+        ? coreResponse.kind !== 'sources'
+        : coreResponse.kind === 'help' || coreResponse.kind === 'metric') &&
       !isProductSalesRankingQuestion(message) &&
       !stockQuestion(message) &&
       moyskladCatalogQuestion(message) === null
@@ -1140,7 +2103,40 @@ export function registerEffectiveEntitlementRoutes(
               .filter((turn) => turn.role === 'assistant')
               .map((turn) => turn.text)
           : []
+        // The entity is read only inside the asker's record scope (permission sets included);
+        // an entity outside it is not read and the answer says so.
+        let aboutCalls: Array<{ tool: string; args: Record<string, unknown> }> = []
+        let aboutDenied = false
+        if (about?.ref) {
+          const { allowed } = await scopedRecipientContacts({
+            policies: deps.askAccessPolicies,
+            crm: deps.askCrm as Parameters<typeof scopedRecipientContacts>[0]['crm'],
+            workspaceId: workspace.id,
+            actorId: userId,
+            role: actorRole,
+            contactIds: [about.ref.id],
+            objectType: about.ref.object,
+          })
+          if (allowed.has(about.ref.id))
+            aboutCalls.push({
+              tool: 'records.get',
+              args: { object: about.ref.object, id: about.ref.id },
+            })
+          else aboutDenied = true
+        }
+        if (about?.metricId)
+          aboutCalls.push({
+            tool: 'metrics.values',
+            args: {
+              metricIds: [about.metricId],
+              period: { days: about.days ?? 30 },
+              series: true,
+            },
+          })
+        aboutCalls = aboutCalls.slice(0, 2)
         const agent = await runAskAgent({
+          ...(aboutCalls.length ? { about: { calls: aboutCalls } } : {}),
+          modelView: await readAskModelView(repo),
           question: message,
           locale,
           role: actorRole,
@@ -1166,6 +2162,13 @@ export function registerEffectiveEntitlementRoutes(
               }),
           }),
         })
+        if (agent && aboutDenied) {
+          const note =
+            locale === 'ru'
+              ? 'Запись, из которой задан вопрос, вам недоступна — ответ без неё.'
+              : 'The record the question was asked from is not available to you; answered without it.'
+          agent.blocks.push({ type: 'caveats', sources: [], limitations: [note] })
+        }
         if (agent) {
           await assertCurrentAskAccess()
           // One question is one credit whatever the number of steps; a Core-only answer is free.

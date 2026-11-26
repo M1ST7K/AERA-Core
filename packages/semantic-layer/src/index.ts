@@ -199,13 +199,15 @@ export async function analyzeWorkspace(
     comparison: Period
     now: Date
     filters?: AnalyticsDimensionFilter
+    /** Reuse an existing request-local canonical snapshot instead of reading it again. */
+    records?: CanonicalRecord[]
   },
 ): Promise<WorkspaceAnalysis> {
   const [workspace, allConnections, allRecords, linkRules, persistedIssues, decisions] =
     await Promise.all([
       repo.getWorkspace(),
       repo.listConnections(),
-      repo.listRecords(),
+      options.records ?? repo.listRecords(),
       repo.listLinkRules(),
       repo.listDataQualityIssues(),
       repo.listPaymentDecisions(),

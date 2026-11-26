@@ -18,6 +18,7 @@
     "@aera/connector-presets": "workspace:*",
     "@aera/connector-rest": "workspace:*",
     "@aera/connector-sdk": "workspace:*",
+    "@aera/connector-tbank-tacq": "workspace:*",
     "@aera/contracts": "workspace:*",
     "@aera/db": "workspace:*",
     "@aera/domain": "workspace:*",

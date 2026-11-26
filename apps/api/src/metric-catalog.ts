@@ -307,6 +307,23 @@ const PRODUCT_MEASURES: ReadonlyArray<{
   { measure: 'returns_amount', unit: 'money', periodic: true, aggregation: 'sum', needs: 'lines' },
 ]
 
+/** Sale and return evidence are separate; an unread provider collection means
+ * a missing line is UNKNOWN rather than a verified zero. Orders aren't paid sales.
+ */
+const PRODUCT_SALE_DOCUMENTS = ['demand', 'retaildemand'] as const
+const PRODUCT_RETURN_DOCUMENTS = ['salesreturn', 'retailsalesreturn'] as const
+
+function productLineKind(measure: string): 'sale' | 'return' | null {
+  if (measure === 'sold_units' || measure === 'sales_revenue') return 'sale'
+  if (measure === 'returned_units' || measure === 'returns_amount') return 'return'
+  return null
+}
+
+function missingProductDocuments(facts: ProductFacts, kind: 'sale' | 'return'): boolean {
+  const collections = kind === 'sale' ? PRODUCT_SALE_DOCUMENTS : PRODUCT_RETURN_DOCUMENTS
+  return collections.some((collection) => facts.missing.includes(collection))
+}
+
 /** A source whose last data is older than this is shown as stale (most sources sync daily). */
 export const CATALOG_STALE_AFTER_MS = 26 * 3_600_000
 /** Product sales lines are read for this many days back (same window Ask AERA uses). */
@@ -505,17 +522,23 @@ export function buildCatalog(input: CatalogInput): CatalogMetric[] {
   }
 
   // 4. Products: catalog, stock and sales of each product source.
+  const connectionsById = new Map(input.connections.map((connection) => [connection.id, connection]))
   for (const facts of input.products) {
-    const connection = input.connections.find((item) => item.id === facts.connectionId)
+    const connection = connectionsById.get(facts.connectionId)
     if (!connection) continue
     const state = connectionState(connection, now)
+    // Another kind of line does not prove this measure's document scope exists.
+    const hasSaleLines = facts.lines.some((line) => line.kind === 'sale')
+    const hasReturnLines = facts.lines.some((line) => line.kind === 'return')
     for (const def of PRODUCT_MEASURES) {
+      const lineKind = productLineKind(def.measure)
+      const missingLineEvidence = lineKind !== null &&
+        missingProductDocuments(facts, lineKind) &&
+        !(lineKind === 'sale' ? hasSaleLines : hasReturnLines)
       const missing =
         (def.needs === 'cards' && facts.cards.length === 0) ||
         (def.needs === 'stock' && facts.stock === null) ||
-        (def.needs === 'lines' &&
-          facts.lines.length === 0 &&
-          facts.missing.some((name) => name !== 'stock'))
+        (def.needs === 'lines' && missingLineEvidence)
       out.push({
         id: `p.${idPart(connection.id)}.${def.measure}`,
         family: 'products',
@@ -540,15 +563,29 @@ export function buildCatalog(input: CatalogInput): CatalogMetric[] {
   return out
 }
 
+// DateTimeFormat construction dominates source-series and 2000-row export formatting.
+// Cache only timezone -> formatter (never tenant/customer data), with a fixed upper bound.
+const LOCAL_DAY_FORMATTER_LIMIT = 32
+const localDayFormatters = new Map<string, Intl.DateTimeFormat>()
+
 /** Local calendar day (YYYY-MM-DD) of an ISO time in the workspace time zone. */
 export function localDay(iso: string, timeZone: string): string {
   try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date(iso))
+    let formatter = localDayFormatters.get(timeZone)
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      })
+      if (localDayFormatters.size >= LOCAL_DAY_FORMATTER_LIMIT) {
+        const firstKey = localDayFormatters.keys().next().value
+        if (firstKey !== undefined) localDayFormatters.delete(firstKey)
+      }
+      localDayFormatters.set(timeZone, formatter)
+    }
+    return formatter.format(new Date(iso))
   } catch {
     return iso.slice(0, 10)
   }
@@ -573,6 +610,8 @@ export type ValueContext = {
   period: Period
   comparison: Period
   now: Date
+  /** Source grouping lives in this request only. Row-only drill-down does not allocate it. */
+  sourceIndex?: SourceRecordIndex
 }
 
 const FORMULAS: Record<CatalogFamily, string> = {
@@ -593,7 +632,32 @@ function sourceSelection(metric: CatalogMetric): SourceSelection | null {
   return { metric, type: type as CanonicalType, field: rest.join('.') }
 }
 
-function sourceRecords(ctx: ValueContext, selection: SourceSelection): CanonicalRecord[] {
+type SourceRecordIndex = Map<string, Map<CanonicalType, CanonicalRecord[]>>
+
+/** Build once per values request; never share canonical rows between workspaces or requests. */
+function indexSourceRecords(records: readonly CanonicalRecord[]): SourceRecordIndex {
+  const index: SourceRecordIndex = new Map()
+  for (const record of records) {
+    if (record.deleted) continue
+    let types = index.get(record.connectionId)
+    if (!types) {
+      types = new Map()
+      index.set(record.connectionId, types)
+    }
+    const rows = types.get(record.canonicalType)
+    if (rows) rows.push(record)
+    else types.set(record.canonicalType, [record])
+  }
+  return index
+}
+
+function sourceRecords(
+  ctx: ValueContext,
+  selection: SourceSelection,
+  index?: SourceRecordIndex,
+): CanonicalRecord[] {
+  // The drill-down path may read one metric; values requests pass a shared index.
+  if (index) return index.get(selection.metric.connectionId ?? '')?.get(selection.type) ?? []
   return ctx.records.filter(
     (record) =>
       !record.deleted &&
@@ -608,76 +672,88 @@ function matchesCurrency(read: FieldRead, metric: CatalogMetric, base: string): 
   return (read.currency ?? base) === metric.currency
 }
 
-function sourceValue(ctx: ValueContext, selection: SourceSelection, withSeries: boolean) {
+function sourceValue(ctx: ValueContext, selection: SourceSelection, withSeries: boolean, index: SourceRecordIndex) {
   const { metric, field } = selection
   const base = ctx.workspace.baseCurrency
-  const records = sourceRecords(ctx, selection)
-  const earliest = records.reduce<string | null>((min, record) => {
+  const records = sourceRecords(ctx, selection, index)
+  let firstObservedAt: string | null = null
+  let currentTotal = 0
+  let currentBasis = 0
+  let previousTotal = 0
+  let previousBasis = 0
+  const points = withSeries ? new Map<string, number>() : null
+
+  // A source can have USD payments long before its first RUB payment (or have
+  // payments but no refunds). The first *matching* field/currency, never the
+  // first generic source record, determines whether an empty period means 0.
+  // One pass also computes both periods and the optional daily series.
+  for (const record of records) {
+    const read = field === 'count' ? { value: 1, currency: null } : readField(record, field)
+    if (!read || (field !== 'count' && !matchesCurrency(read, metric, base))) continue
     const at = recordTime(record)
-    return min === null || at < min ? at : min
-  }, null)
-  const sum = (period: Period) => {
-    let total = 0
-    let basis = 0
-    for (const record of records) {
-      const at = recordTime(record)
-      if (!inPeriod(at, period)) continue
-      if (field === 'count') {
-        total += 1
-        basis += 1
-        continue
+    if (firstObservedAt === null || at < firstObservedAt) firstObservedAt = at
+    if (inPeriod(at, ctx.period)) {
+      currentTotal += read.value
+      currentBasis += 1
+      if (points) {
+        const day = localDay(at, ctx.workspace.timezone)
+        points.set(day, (points.get(day) ?? 0) + read.value)
       }
-      const read = readField(record, field)
-      if (!matchesCurrency(read, metric, base)) continue
-      total += read!.value
-      basis += 1
     }
-    // A period before the source's first record is unknown, not zero.
-    if (basis === 0 && (earliest === null || earliest > period.from)) return { value: null, basis }
-    return { value: total, basis }
-  }
-  const current = sum(ctx.period)
-  const previous = sum(ctx.comparison)
-  let series: MetricPoint[] | null = null
-  if (withSeries) {
-    const points = new Map<string, number>()
-    for (const record of records) {
-      const at = recordTime(record)
-      if (!inPeriod(at, ctx.period)) continue
-      const day = localDay(at, ctx.workspace.timezone)
-      const add =
-        field === 'count'
-          ? 1
-          : (() => {
-              const read = readField(record, field)
-              return matchesCurrency(read, metric, base) ? read!.value : null
-            })()
-      if (add === null) continue
-      points.set(day, (points.get(day) ?? 0) + add)
+    if (inPeriod(at, ctx.comparison)) {
+      previousTotal += read.value
+      previousBasis += 1
     }
-    series = seriesOf(points)
   }
-  return { value: current.value, comparison: previous.value, basis: current.basis, series }
+
+  const observed = firstObservedAt
+  const current = currentBasis > 0 || (observed !== null && observed <= ctx.period.from)
+    ? currentTotal : null
+  const previous = previousBasis > 0 || (observed !== null && observed <= ctx.comparison.from)
+    ? previousTotal : null
+  return {
+    value: current,
+    comparison: previous,
+    basis: currentBasis,
+    series: points ? seriesOf(points) : null,
+  }
 }
 
-async function crmValue(ctx: ValueContext, metric: CatalogMetric) {
+type CrmQueryCache = {
+  stages: Promise<Map<string, CrmStage>> | null
+  totals: Map<string, ReturnType<AskCrmReader['dealTotals']>>
+  periods: Map<string, ReturnType<AskCrmReader['dealPeriodTotals']>>
+}
+
+/** Reuse identical aggregate queries only inside one metricValues request/actor scope. */
+function newCrmQueryCache(): CrmQueryCache {
+  return { stages: null, totals: new Map(), periods: new Map() }
+}
+
+async function crmValue(ctx: ValueContext, metric: CatalogMetric, cache: CrmQueryCache) {
   const reader = ctx.crm
   if (!reader) return { value: null, comparison: null, basis: null }
   const workspaceId = ctx.workspace.id
   const currency = ctx.workspace.baseCurrency
-  const stages = new Map((await reader.listStages(workspaceId)).map((stage) => [stage.id, stage]))
+  cache.stages ??= reader.listStages(workspaceId).then((items) => new Map(items.map((stage) => [stage.id, stage])))
+  const stages = await cache.stages
   const kind = (stageId: string) => stages.get(stageId)?.kind ?? 'open'
   const measure = metric.measure.slice('crm.'.length)
   const owners = metric.filter?.ownerUserId ? [metric.filter.ownerUserId] : undefined
+  const ownerKey = metric.filter?.ownerUserId ?? null
   const inPipeline = (stageId: string) =>
     !metric.filter?.pipelineId || stages.get(stageId)?.pipelineId === metric.filter.pipelineId
   if (measure === 'open_deals' || measure === 'open_amount') {
-    const totals = (
-      await reader.dealTotals(workspaceId, {
+    const key = JSON.stringify([workspaceId, currency, ownerKey])
+    let query = cache.totals.get(key)
+    if (!query) {
+      query = reader.dealTotals(workspaceId, {
         currency,
         ...(owners ? { ownerUserIds: owners } : {}),
       })
-    ).filter((row) => inPipeline(row.stageId))
+      cache.totals.set(key, query)
+    }
+    const totals = (await query).filter((row) => inPipeline(row.stageId))
     let count = 0
     let amount = 0
     for (const row of totals) {
@@ -688,14 +764,17 @@ async function crmValue(ctx: ValueContext, metric: CatalogMetric) {
     return { value: measure === 'open_deals' ? count : amount, comparison: null, basis: count }
   }
   const periodValue = async (period: Period) => {
-    const rows = (
-      await reader.dealPeriodTotals(workspaceId, {
+    const key = JSON.stringify([workspaceId, currency, ownerKey, period.from, period.to])
+    let query = cache.periods.get(key)
+    if (!query) {
+      query = reader.dealPeriodTotals(workspaceId, {
         ...period,
         currency,
         ...(owners ? { ownerUserIds: owners } : {}),
       })
-    ).filter((row) => inPipeline(row.stageId))
-    return crmPeriodMeasure(rows, kind, measure)
+      cache.periods.set(key, query)
+    }
+    return crmPeriodMeasure((await query).filter((row) => inPipeline(row.stageId)), kind, measure)
   }
   const current = await periodValue(ctx.period)
   const previous = await periodValue(ctx.comparison)
@@ -781,77 +860,99 @@ function productValue(ctx: ValueContext, metric: CatalogMetric, withSeries: bool
       let total = 0
       let basis = 0
       let unknownCost = 0
+      let unknownQuantity = 0
+      const stockTruncated = facts.stockTruncated === true
       for (const row of facts.stock) {
-        if (measure === 'stock_units' && row.stock !== null) {
-          total += row.stock
-          basis += 1
+        if (measure === 'stock_units') {
+          if (row.stock === null) unknownQuantity += 1
+          else { total += row.stock; basis += 1 }
         }
-        if (measure === 'reserved_units' && row.reserve !== null) {
-          total += row.reserve
-          basis += 1
+        if (measure === 'reserved_units') {
+          if (row.reserve === null) unknownQuantity += 1
+          else { total += row.reserve; basis += 1 }
         }
-        if (measure === 'stock_value' && row.stock !== null && row.stock > 0) {
-          if (row.cost === null) unknownCost += 1
-          else {
-            total += Math.round(row.stock * row.cost)
-            basis += 1
+        if (measure === 'stock_value') {
+          if (row.stock === null) unknownQuantity += 1
+          else if (row.stock > 0) {
+            if (row.cost === null) unknownCost += 1
+            else { total += Math.round(row.stock * row.cost); basis += 1 }
           }
         }
       }
       if (measure === 'out_of_stock') {
-        const products = active.filter((card) => card.kind === 'product' || card.kind === 'variant')
-        total = products.filter((card) => {
-          const row = stockById.get(card.id)
-          return row ? (row.stock ?? 0) <= 0 : true
-        }).length
-        basis = products.length
+        // A missing stock row, partial product catalog or unknown stock cannot
+        // certify zero out-of-stock products. Count only observed quantities.
+        const catalogIncomplete = facts.cardsTruncated ||
+          facts.missing.includes('product') || facts.missing.includes('variant')
+        let unknownStock = 0
+        for (const card of active) {
+          if (card.kind !== 'product' && card.kind !== 'variant') continue
+          const quantity = stockById.get(card.id)?.stock
+          if (quantity === null || quantity === undefined) {
+            unknownStock += 1
+            continue
+          }
+          basis += 1
+          if (quantity <= 0) total += 1
+        }
+        const incomplete = unknownStock > 0 || catalogIncomplete || stockTruncated
+        return {
+          ...empty,
+          value: basis > 0 || !incomplete ? total : null,
+          basis,
+          partial: incomplete,
+        }
       }
-      return { ...empty, value: total, basis, partial: unknownCost > 0 }
+      // A catalog containing only unread quantities/prices (or stopped at the
+      // provider page cap) has no trustworthy zero inventory or zero valuation.
+      const incomplete = unknownQuantity > 0 || unknownCost > 0 || stockTruncated
+      return {
+        ...empty,
+        value: basis > 0 || !incomplete ? total : null,
+        basis,
+        partial: incomplete,
+      }
     }
     default:
       break
   }
+  const kind = productLineKind(measure)
+  if (!kind) return empty
+  const partial = missingProductDocuments(facts, kind) ||
+    facts.documentsWithoutLines > 0 || facts.documentsTruncated
   const windowStart = ctx.now.getTime() - PRODUCT_LINE_WINDOW_DAYS * 86_400_000
   const lineSum = (period: Period) => {
-    if (Date.parse(period.from) < windowStart - 86_400_000) return null
+    if (Date.parse(period.from) < windowStart - 86_400_000) return { value: null, basis: 0 }
     let total = 0
+    let basis = 0
     for (const line of facts.lines) {
-      if (!inPeriod(line.at, period)) continue
-      if (measure === 'sold_units' && line.kind === 'sale') total += line.units
-      if (measure === 'sales_revenue' && line.kind === 'sale') total += line.revenue
-      if (measure === 'returned_units' && line.kind === 'return') total += line.units
-      if (measure === 'returns_amount' && line.kind === 'return') total += line.revenue
+      if (line.kind !== kind || !inPeriod(line.at, period)) continue
+      basis += 1
+      total += measure === 'sold_units' || measure === 'returned_units' ? line.units : line.revenue
     }
-    return total
+    // Truncated/unread documents without matching lines are not a certified zero.
+    return { value: basis > 0 || !partial ? total : null, basis }
   }
+  const current = lineSum(ctx.period)
+  const comparison = lineSum(ctx.comparison)
   let series: MetricPoint[] | null = null
   if (withSeries) {
     const points = new Map<string, number>()
     for (const line of facts.lines) {
-      if (!inPeriod(line.at, ctx.period)) continue
-      const sale = line.kind === 'sale'
-      const add =
-        measure === 'sold_units' && sale
-          ? line.units
-          : measure === 'sales_revenue' && sale
-            ? line.revenue
-            : measure === 'returned_units' && !sale
-              ? line.units
-              : measure === 'returns_amount' && !sale
-                ? line.revenue
-                : null
-      if (add === null) continue
+      if (line.kind !== kind || !inPeriod(line.at, ctx.period)) continue
       const day = localDay(line.at, ctx.workspace.timezone)
-      points.set(day, (points.get(day) ?? 0) + add)
+      const amount = measure === 'sold_units' || measure === 'returned_units'
+        ? line.units : line.revenue
+      points.set(day, (points.get(day) ?? 0) + amount)
     }
     series = seriesOf(points)
   }
   return {
-    value: lineSum(ctx.period),
-    comparison: lineSum(ctx.comparison),
-    basis: facts.lines.length,
+    value: current.value,
+    comparison: comparison.value,
+    basis: current.basis,
     series,
-    partial: facts.documentsWithoutLines > 0 || facts.documentsTruncated,
+    partial,
   }
 }
 
@@ -863,6 +964,8 @@ export async function metricValues(
 ): Promise<MetricValue[]> {
   const asOf = ctx.now.toISOString()
   const out: MetricValue[] = []
+  // Per-call caches: no global or cross-workspace sharing of CRM access or canonical rows.
+  const crmCache = newCrmQueryCache()
   for (const metric of metrics) {
     const base: Omit<MetricValue, 'value' | 'comparison' | 'basis' | 'series'> = {
       id: metric.id,
@@ -890,7 +993,7 @@ export async function metricValues(
       continue
     }
     if (metric.family === 'crm') {
-      const value = await crmValue(ctx, metric)
+      const value = await crmValue(ctx, metric, crmCache)
       out.push({ ...base, ...value, series: null })
       continue
     }
@@ -913,7 +1016,8 @@ export async function metricValues(
       out.push({ ...base, value: null, comparison: null, basis: null, series: null })
       continue
     }
-    const value = sourceValue(ctx, selection, options.series)
+    const sourceIndex = (ctx.sourceIndex ??= indexSourceRecords(ctx.records))
+    const value = sourceValue(ctx, selection, options.series, sourceIndex)
     out.push({
       ...base,
       ...value,
@@ -927,6 +1031,76 @@ export async function metricValues(
 }
 
 export const MAX_METRIC_ROWS = 2000
+
+type RankedTopRow<T> = { row: T; order: number }
+
+/** Bounded stable top-K shared by source recency and product value drill-down.
+ * A full sort of all source records was O(n log n) with O(n) temporary memory;
+ * this heap keeps only MAX_METRIC_ROWS, O(n log K) time and O(K) memory.
+ * rank(a,b) > 0 means a is better; equal ranks keep earlier source input order.
+ */
+class TopMetricRows<T> {
+  private readonly heap: RankedTopRow<T>[] = []
+  private seen = 0
+
+  constructor(private readonly rank: (a: T, b: T) => number) {}
+
+  private worse(a: RankedTopRow<T>, b: RankedTopRow<T>): boolean {
+    const order = this.rank(a.row, b.row)
+    return order < 0 || (order === 0 && a.order > b.order)
+  }
+
+  add(row: T): void {
+    const candidate = { row, order: this.seen++ }
+    const heap = this.heap
+    if (heap.length < MAX_METRIC_ROWS) {
+      heap.push(candidate)
+      let index = heap.length - 1
+      while (index > 0) {
+        const parent = (index - 1) >> 1
+        if (!this.worse(heap[index]!, heap[parent]!)) break
+        ;[heap[index], heap[parent]] = [heap[parent]!, heap[index]!]
+        index = parent
+      }
+      return
+    }
+    if (!this.worse(heap[0]!, candidate)) return
+    heap[0] = candidate
+    let index = 0
+    while (index < heap.length) {
+      const left = index * 2 + 1
+      const right = left + 1
+      let worst = index
+      if (left < heap.length && this.worse(heap[left]!, heap[worst]!)) worst = left
+      if (right < heap.length && this.worse(heap[right]!, heap[worst]!)) worst = right
+      if (worst === index) break
+      ;[heap[index], heap[worst]] = [heap[worst]!, heap[index]!]
+      index = worst
+    }
+  }
+
+  finish(upstreamTruncated = false): { rows: T[]; truncated: boolean } {
+    return {
+      rows: this.heap
+        .sort((a, b) => {
+          const rank = this.rank(a.row, b.row)
+          return rank !== 0 ? -rank : a.order - b.order
+        })
+        .map((item) => item.row),
+      truncated: upstreamTruncated || this.seen > MAX_METRIC_ROWS,
+    }
+  }
+}
+
+type RecentSourceRow = { record: CanonicalRecord; at: string; read: FieldRead }
+function sourceTimeRank(a: RecentSourceRow, b: RecentSourceRow): number {
+  return a.at.localeCompare(b.at)
+}
+function productValueRank(a: MetricRow, b: MetricRow): number {
+  const first = a.value === null || Number.isNaN(a.value) ? Number.NEGATIVE_INFINITY : a.value
+  const second = b.value === null || Number.isNaN(b.value) ? Number.NEGATIVE_INFINITY : b.value
+  return first === second ? 0 : first > second ? 1 : -1
+}
 
 /** Order of a stage across pipelines, for funnel charts: pipeline order is not known here, so stage position. */
 function stagePosition(stage: { position: number } | undefined): number {
@@ -943,86 +1117,132 @@ export async function metricRows(
     const selection = sourceSelection(metric)
     if (!selection) return { rows, truncated: false }
     const base = ctx.workspace.baseCurrency
-    const records = sourceRecords(ctx, selection)
-      .filter((record) => inPeriod(recordTime(record), ctx.period))
-      .sort((a, b) => recordTime(b).localeCompare(recordTime(a)))
-    for (const record of records) {
-      const read =
-        selection.field === 'count'
-          ? { value: 1, currency: null }
-          : readField(record, selection.field)
+    const top = new TopMetricRows<RecentSourceRow>(sourceTimeRank)
+    // Export already indexed the snapshot for metricValues: examine only this source/type.
+    // A standalone drill-down still scans once without allocating an O(N) index.
+    const indexed = ctx.sourceIndex
+    const candidates = indexed ? sourceRecords(ctx, selection, indexed) : ctx.records
+    for (const record of candidates) {
+      if (!indexed &&
+          (record.deleted || record.connectionId !== selection.metric.connectionId ||
+           record.canonicalType !== selection.type)) continue
+      const at = recordTime(record)
+      if (!inPeriod(at, ctx.period)) continue
+      const read: FieldRead = selection.field === 'count'
+        ? { value: 1, currency: null }
+        : readField(record, selection.field)
       if (selection.field !== 'count' && !matchesCurrency(read, metric, base)) continue
-      const a = record.attributes
-      rows.push({
-        date: localDay(recordTime(record), ctx.workspace.timezone),
-        label:
-          a.displayLabel ??
-          a.campaignName ??
-          a.landingPage ??
-          record.nativeStatus ??
-          record.canonicalType,
-        value: read?.value ?? null,
-        ...(record.nativeStatus ? { extra: { status: record.nativeStatus } } : {}),
-      })
-      if (rows.length >= MAX_METRIC_ROWS) return { rows, truncated: true }
+      top.add({ record, at, read })
     }
-    return { rows, truncated: false }
+    const ranked = top.finish()
+    return {
+      rows: ranked.rows.map(({ record, at, read }) => {
+        const attributes = record.attributes
+        return {
+          date: localDay(at, ctx.workspace.timezone),
+          label:
+            attributes.displayLabel ??
+            attributes.campaignName ??
+            attributes.landingPage ??
+            record.nativeStatus ??
+            record.canonicalType,
+          value: read?.value ?? null,
+          ...(record.nativeStatus ? { extra: { status: record.nativeStatus } } : {}),
+        }
+      }),
+      truncated: ranked.truncated,
+    }
   }
   if (metric.family === 'products') {
     const facts = ctx.products.find((item) => metric.connectionId === item.connectionId)
     if (!facts) return { rows, truncated: false }
+    const measure = metric.measure.slice('products.'.length)
+    // Inventory totals sum the provider's stock rows, including archived or not-yet-loaded
+    // cards. Drill-down must use the same set, not only the visible active card catalog.
+    if (measure === 'stock_units' || measure === 'reserved_units' || measure === 'stock_value') {
+      if (facts.stock === null) return { rows, truncated: false }
+      const cardsById = new Map(facts.cards.map((card) => [card.id, card]))
+      const top = new TopMetricRows<MetricRow>(productValueRank)
+      for (const stockRow of facts.stock) {
+        const value = measure === 'stock_units'
+          ? stockRow.stock
+          : measure === 'reserved_units'
+            ? stockRow.reserve
+            : stockRow.stock !== null && stockRow.stock > 0 && stockRow.cost !== null
+              ? Math.round(stockRow.stock * stockRow.cost) : null
+        if (value === null) continue
+        const card = cardsById.get(stockRow.id)
+        top.add({
+          date: null,
+          label: card?.name ?? stockRow.id,
+          value,
+          extra: {
+            article: card?.article ?? null, code: card?.code ?? null, folder: card?.folder ?? null,
+            stock: stockRow.stock, salePrice: card?.salePrice ?? null,
+          },
+        })
+      }
+      return top.finish(facts.stockTruncated === true)
+    }
     const stock = new Map((facts.stock ?? []).map((row) => [row.id, row]))
-    const sold = new Map<string, { units: number; revenue: number; returned: number }>()
+    const sold = new Map<string, { units: number; revenue: number; returned: number; returnsAmount: number }>()
     for (const line of facts.lines) {
       if (!inPeriod(line.at, ctx.period)) continue
-      const entry = sold.get(line.productId) ?? { units: 0, revenue: 0, returned: 0 }
+      const entry = sold.get(line.productId) ?? { units: 0, revenue: 0, returned: 0, returnsAmount: 0 }
       if (line.kind === 'sale') {
         entry.units += line.units
         entry.revenue += line.revenue
-      } else entry.returned += line.units
+      } else {
+        entry.returned += line.units
+        entry.returnsAmount += line.revenue
+      }
       sold.set(line.productId, entry)
     }
-    const measure = metric.measure.slice('products.'.length)
+    const top = new TopMetricRows<MetricRow>(productValueRank)
+    if (['sold_units', 'sales_revenue', 'returned_units', 'returns_amount'].includes(measure)) {
+      // Document lines are the source of truth for historical transactions.
+      // A product may have been archived or its card may not be in the catalog snapshot.
+      // Do not silently drop revenue/returns when a card is unavailable.
+      const cardsById = new Map(facts.cards.map((card) => [card.id, card]))
+      for (const [productId, sales] of sold) {
+        const value = measure === 'sold_units' ? sales.units
+          : measure === 'sales_revenue' ? sales.revenue
+            : measure === 'returned_units' ? sales.returned : sales.returnsAmount
+        if (!value) continue
+        const card = cardsById.get(productId)
+        const stockRow = stock.get(productId)
+        top.add({
+          date: null,
+          label: card?.name ?? productId,
+          value,
+          extra: {
+            article: card?.article ?? null, code: card?.code ?? null, folder: card?.folder ?? null,
+            stock: stockRow?.stock ?? null, salePrice: card?.salePrice ?? null,
+          },
+        })
+      }
+      return top.finish(facts.documentsTruncated || facts.documentsWithoutLines > 0)
+    }
     for (const card of facts.cards) {
       if (measure !== 'sku_total' && card.archived) continue
-      const s = stock.get(card.id)
-      const sales = sold.get(card.id)
-      const value =
-        measure === 'stock_units'
-          ? (s?.stock ?? null)
-          : measure === 'reserved_units'
-            ? (s?.reserve ?? null)
-            : measure === 'stock_value'
-              ? s && s.stock !== null && s.cost !== null
-                ? Math.round(s.stock * s.cost)
-                : null
-              : measure === 'sold_units'
-                ? (sales?.units ?? 0)
-                : measure === 'sales_revenue'
-                  ? (sales?.revenue ?? 0)
-                  : measure === 'returned_units'
-                    ? (sales?.returned ?? 0)
-                    : measure === 'out_of_stock'
-                      ? (s?.stock ?? null)
-                      : 1
-      if (measure === 'out_of_stock' && (value ?? 0) > 0) continue
-      if (['sold_units', 'sales_revenue', 'returned_units'].includes(measure) && !value) continue
-      rows.push({
+      if (measure === 'out_of_stock' && card.kind !== 'product' && card.kind !== 'variant') continue
+      const stockRow = stock.get(card.id)
+      if (measure === 'out_of_stock' &&
+          (stockRow?.stock === null || stockRow?.stock === undefined || stockRow.stock > 0)) continue
+      top.add({
         date: null,
         label: card.name,
-        value,
+        value: 1,
         extra: {
           article: card.article,
           code: card.code,
           folder: card.folder,
-          stock: s?.stock ?? null,
+          stock: stockRow?.stock ?? null,
           salePrice: card.salePrice,
         },
       })
-      if (rows.length >= MAX_METRIC_ROWS) return { rows, truncated: true }
     }
-    rows.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity))
-    return { rows, truncated: facts.cardsTruncated }
+    return top.finish(facts.cardsTruncated)
   }
   if (metric.family === 'crm' && ctx.crm) {
     const workspaceId = ctx.workspace.id

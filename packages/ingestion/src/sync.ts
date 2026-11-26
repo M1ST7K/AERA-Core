@@ -130,6 +130,7 @@ export type SyncDeps = {
   credentialStore?: CredentialStore
   /** DB-backed, per-base distributed Airtable read budget. */
   providerRequestGate?: ConnectorContext['providerRequestGate']
+  scopedRequestGate?: ConnectorContext['scopedRequestGate']
   /** Reloads credentials after connector requests may have rotated OAuth tokens. */
   reloadCredentials?: () => Promise<ConnectorCredentials>
   /** Non-critical provider enrichment executed before this job releases its durable lease. */
@@ -192,6 +193,7 @@ async function contextFor(deps: SyncDeps, connection: Connection): Promise<Conne
     credentials: deps.credentials,
     ...(deps.credentialStore ? { credentialStore: deps.credentialStore } : {}),
     ...(deps.providerRequestGate ? { providerRequestGate: deps.providerRequestGate } : {}),
+    ...(deps.scopedRequestGate ? { scopedRequestGate: deps.scopedRequestGate } : {}),
     config: connection.config ?? {},
     ...(mapping ? { mapping } : {}),
     historyFrom: new Date(

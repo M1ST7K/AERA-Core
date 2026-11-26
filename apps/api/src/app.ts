@@ -8,6 +8,7 @@ import {
 } from '@aera/auth'
 import { parseTrackingEvent, type TrackingEvent } from '@aera/connector-aera-tracking'
 import type { AmoTransport } from '@aera/connector-amocrm'
+import type { TBankTransport } from '@aera/connector-tbank-tacq'
 import { DEFAULT_EGRESS_POLICY, type EgressPolicy, type RestTransport } from '@aera/connector-rest'
 import { ConnectorError } from '@aera/connector-sdk'
 import type {
@@ -44,6 +45,7 @@ import {
   workspacePermissionsForRole,
   workspaceRoleHasPermission,
   type BillingReader,
+  type CanonicalRecord,
   type OnboardingReader,
   type Workspace,
   type WorkspacePermission,
@@ -104,6 +106,10 @@ import { registerOAuthRoutes, type OAuthRuntimeConfig } from './oauth'
 import { registerPresetRoutes } from './presets'
 import { registerWooCommerceKeyRoutes } from './woocommerce-keys'
 import { registerSourceRoutes } from './sources'
+import { registerTBankTacqRoutes } from './tbank-tacq-source'
+import { registerTBankEacqRoutes } from './tbank-eacq-source'
+import { registerFirstOfdFiscalRoutes } from './first-ofd-fiscal-routes'
+import type { DrizzleFiscalEvidenceStore } from '@aera/db'
 import { registerDirectAgencyRoutes } from './yandex-direct-agency'
 import { registerSignalSuppressionRoutes } from './signal-suppression'
 import { registerAuditLogRoutes } from './audit-log'
@@ -273,6 +279,8 @@ function selfTestOrders(at: Date) {
 
 export type ApiOptions = {
   runtime: IntegrationRuntime
+  /** Default-OFF: owner-only manual fiscal read; NEVER a payment source. */
+  firstOfdFiscal?: { store: DrizzleFiscalEvidenceStore; apiOrigin: string }
   auth: AuthService
   /** When enabled, every bearer request must prove its original website device, not just the session's metadata. */
   quickAccessRequestProof?: (authorization: string | undefined, deviceProof: string | undefined, path: string, method: string) => Promise<void>
@@ -309,6 +317,8 @@ export type ApiOptions = {
   amoTransport?: AmoTransport
   /** Test seam for catalog preset probes; production uses the hardened HTTP client. */
   restTransport?: RestTransport
+  /** Test-only T-API terminal transport; production uses pinned bank origin. */
+  tacqTransport?: TBankTransport
   /** Owner-approved encrypted MoySklad archive; absent means every archive route is disabled. */
   moyskladArchive?: DrizzleMoyskladReadStore
   /** Native CRM totals for the metric catalog (home widgets, reports, exports). */
@@ -678,6 +688,7 @@ export function createApp(options: ApiOptions) {
   const analysisFor = async (
     c: Context<Env>,
     repo: WorkspaceRepository,
+    records?: CanonicalRecord[],
   ): Promise<WorkspaceAnalysis> => {
     const workspace = await repo.getWorkspace()
     const at = now()
@@ -688,6 +699,7 @@ export function createApp(options: ApiOptions) {
         ...periods,
         now: at,
         ...(filters ? { filters } : {}),
+        ...(records ? { records } : {}),
       })
     } catch (err) {
       if (err instanceof PeriodError)
@@ -1302,6 +1314,22 @@ export function createApp(options: ApiOptions) {
     ...(options.restTransport ? { restTransport: options.restTransport } : {}),
     ...oauthDeps,
   })
+  // T-API trading grants are independent of bank statement grants.
+  // Owner intake stays OFF until authorized first-read/financial acceptance.
+  registerTBankTacqRoutes(app, {
+    runtime: options.runtime,
+    access,
+    now,
+    ...(options.tacqTransport ? { tacqTransport: options.tacqTransport } : {}),
+    ...(options.onSyncEnqueued ? { onSyncEnqueued: options.onSyncEnqueued } : {}),
+  })
+  // Default-OFF: merchant password can authorize bank-side writes.
+  registerTBankEacqRoutes(app, { runtime: options.runtime, now, access })
+  if (options.firstOfdFiscal)
+    registerFirstOfdFiscalRoutes(app, {
+      ...options.firstOfdFiscal,
+      access, now,
+    })
   registerRevenueSourceRoutes(app, { access, now })
   registerSignalSuppressionRoutes(app, { access, now })
   registerAuditLogRoutes(app, { access })
@@ -1417,7 +1445,6 @@ export function createApp(options: ApiOptions) {
 
   // Provider webhooks: authenticated by signature, never by session.
   app.post('/webhooks/:workspaceId/:connectionId', async (c) => {
-    const body = await c.req.text()
     const headers: Record<string, string> = {}
     c.req.raw.headers.forEach((value, key) => (headers[key] = value))
     let repo: WorkspaceRepository
@@ -1429,6 +1456,31 @@ export function createApp(options: ApiOptions) {
     const connection = await repo.getConnection(c.req.param('connectionId'))
     if (!connection || connection.health.status === 'disconnected')
       throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    // A kill switch disables both NEW and already registered merchant notifications.
+    if (connection.providerKey === 'tbank-eacq' &&
+      process.env.AERA_TBANK_EACQ_MERCHANT_READ_ENABLED !== 'true')
+      throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
+    // Read internet-acquiring notifications with a bounded stream before JSON buffering.
+    let body: string
+    if (connection.providerKey === 'tbank-eacq') {
+      const reader = c.req.raw.body?.getReader()
+      if (!reader) throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation')
+      const chunks: Buffer[] = []
+      let size = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > 16 * 1024) {
+          await reader.cancel().catch(() => undefined)
+          throw new HttpError(413, 'VALIDATION_FAILED', 'errors.validation')
+        }
+        chunks.push(Buffer.from(value))
+      }
+      body = Buffer.concat(chunks).toString('utf8')
+    } else {
+      body = await c.req.text()
+    }
     // A frozen workspace takes no new data. Answer like an empty delivery so the provider keeps
     // the subscription and does not learn the commercial state.
     if ((await frozen(repo.workspaceId))?.frozen) return c.json({ accepted: 0, duplicates: 0 })
@@ -1438,6 +1490,7 @@ export function createApp(options: ApiOptions) {
         body,
         receivedAt: now().toISOString(),
       })
+      if (connection.providerKey === 'tbank-eacq') return c.text('OK', 200)
       return c.json({ accepted: stats.normalized, duplicates: stats.duplicates })
     } catch (err) {
       if (err instanceof ConnectorError && err.code === 'WEBHOOK_SIGNATURE_INVALID') {

@@ -55,6 +55,12 @@ export type ConnectorContext = {
   credentialStore?: CredentialStore
   /** Trusted worker-side rate gate. Only provider REST reads may invoke it. */
   providerRequestGate?: <T>(baseId: string, send: () => Promise<T & { status: number }>) => Promise<T & { status: number }>
+  /** Provider-neutral, DB-backed request cadence for strict read-only APIs. */
+  scopedRequestGate?: <T>(
+    scopeHash: string,
+    intervalMs: number,
+    send: () => Promise<T & { status: number }>,
+  ) => Promise<T & { status: number }>
   config: Readonly<Record<string, unknown>>
   /** Current mapping version, for connectors whose field mapping is user-defined. */
   mapping?: MappingProfile

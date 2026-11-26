@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { CrmStage, Period, WorkspacePermission, WorkspaceRole } from '@aera/domain'
+import type {
+  CanonicalRecord,
+  CrmStage,
+  Period,
+  Workspace,
+  WorkspacePermission,
+  WorkspaceRole,
+} from '@aera/domain'
 import { workspaceRoleHasPermission } from '@aera/domain'
 import type { WorkspaceDocument, WorkspaceRepository } from '@aera/ingestion'
 import { analyzeWorkspace, type WorkspaceAnalysis } from '@aera/semantic-layer'
@@ -395,15 +402,18 @@ export function registerMetricCatalogRoutes(
   deps: {
     access: Access
     now: () => Date
-    analysisFor: (c: Context<Env>, repo: WorkspaceRepository) => Promise<WorkspaceAnalysis>
+    analysisFor: (
+      c: Context<Env>,
+      repo: WorkspaceRepository,
+      records?: CanonicalRecord[],
+    ) => Promise<WorkspaceAnalysis>
     crm?: AskCrmReader
     products?: AskProductFactsReader
   },
 ): void {
   const { access, now } = deps
 
-  const periodsFor = async (c: Context<Env>, repo: WorkspaceRepository) => {
-    const workspace = await repo.getWorkspace()
+  const periodsFor = (c: Context<Env>, workspace: Workspace) => {
     try {
       return parsePeriods(c.req.query(), now(), workspace.entitlements.historyDays)
     } catch (error) {
@@ -413,9 +423,12 @@ export function registerMetricCatalogRoutes(
     }
   }
 
-  const productFacts = async (repo: WorkspaceRepository): Promise<ProductFacts[]> => {
+  const productFacts = async (
+    repo: WorkspaceRepository,
+    connections: Awaited<ReturnType<WorkspaceRepository['listConnections']>>,
+  ): Promise<ProductFacts[]> => {
     if (!deps.products) return []
-    const sources = (await repo.listConnections()).filter(isConnectedMoysklad).slice(0, 5)
+    const sources = connections.filter(isConnectedMoysklad).slice(0, 5)
     const facts: ProductFacts[] = []
     for (const source of sources) {
       try {
@@ -437,9 +450,8 @@ export function registerMetricCatalogRoutes(
     return facts
   }
 
-  const crmState = async (repo: WorkspaceRepository) => {
+  const crmState = async (repo: WorkspaceRepository, workspace: Workspace) => {
     if (!deps.crm) return null
-    const workspace = await repo.getWorkspace()
     try {
       const stages: CrmStage[] = await deps.crm.listStages(repo.workspaceId)
       const totals = await deps.crm.dealTotals(repo.workspaceId, {
@@ -455,28 +467,56 @@ export function registerMetricCatalogRoutes(
     }
   }
 
-  /** Everything a catalog and its values need, read once per request. */
-  const contextFor = async (c: Context<Env>, repo: WorkspaceRepository) =>
-    buildContext(repo, await periodsFor(c, repo), () => deps.analysisFor(c, repo))
+  /** A requested metric depends only on its own family; the full catalog still loads all. */
+  const contextFor = async (
+    c: Context<Env>,
+    repo: WorkspaceRepository,
+    requestedIds?: readonly string[],
+    workspacePromise = repo.getWorkspace(),
+  ) =>
+    buildContext(
+      repo,
+      periodsFor(c, await workspacePromise),
+      (records) => deps.analysisFor(c, repo, records),
+      requestedIds,
+      workspacePromise,
+    )
 
   const buildContext = async (
     repo: WorkspaceRepository,
     periods: { period: Period; comparison: Period },
-    analysisOf: () => Promise<WorkspaceAnalysis>,
+    analysisOf: (records: CanonicalRecord[]) => Promise<WorkspaceAnalysis>,
+    requestedIds?: readonly string[],
+    workspacePromise = repo.getWorkspace(),
   ) => {
+    const needs = (prefix: string) =>
+      requestedIds === undefined || requestedIds.some((id) => id.startsWith(prefix))
+    const withAnalysis = needs('a.')
+    const withSources = needs('s.')
+    const withProducts = needs('p.')
+    // Analysis needs canonical records. Reuse the same request-local snapshot when a
+    // source metric is requested too; CRM and product-only requests skip it entirely.
+    const recordsPromise = withAnalysis || withSources ? repo.listRecords() : Promise.resolve([])
+    const connectionsPromise =
+      withSources || withProducts ? repo.listConnections() : Promise.resolve([])
     const [workspace, connections, records, analysis, crm, products] = await Promise.all([
-      repo.getWorkspace(),
-      repo.listConnections(),
-      repo.listRecords(),
-      analysisOf(),
-      crmState(repo),
-      productFacts(repo),
+      workspacePromise,
+      connectionsPromise,
+      recordsPromise,
+      withAnalysis ? recordsPromise.then(analysisOf) : Promise.resolve(null),
+      needs('crm.')
+        ? workspacePromise.then((workspace) => crmState(repo, workspace))
+        : Promise.resolve(null),
+      withProducts
+        ? connectionsPromise.then((items) => productFacts(repo, items))
+        : Promise.resolve([]),
     ])
+    const sourceRecords = withSources ? records : []
     const at = now()
     const catalog = buildCatalog({
       workspace,
       connections,
-      records,
+      records: sourceRecords,
       analysis,
       crm,
       products,
@@ -484,7 +524,7 @@ export function registerMetricCatalogRoutes(
     })
     const ctx: ValueContext = {
       workspace,
-      records,
+      records: sourceRecords,
       analysis,
       crm: deps.crm ?? null,
       products,
@@ -510,13 +550,14 @@ export function registerMetricCatalogRoutes(
       const document = await repo.getWorkspaceDocument(REPORT_COLLECTION, reportId)
       if (!document) return null
       const report = asReport(document)
-      const { catalog, ctx } = await buildContext(repo, periods, () =>
-        analyzeWorkspace(repo, { ...periods, now: now() }),
+      const requestedIds = report.widgets.map((widget) => widget.metricId)
+      const { catalog, ctx } = await buildContext(
+        repo,
+        periods,
+        (records) => analyzeWorkspace(repo, { ...periods, now: now(), records }),
+        requestedIds,
       )
-      const { found, missing } = pick(
-        catalog,
-        report.widgets.map((widget) => widget.metricId),
-      )
+      const { found, missing } = pick(catalog, requestedIds)
       const values = await metricValues(ctx, found, { series: false })
       const lines = found.map((metric, index) =>
         reportMetricLine(metric, values[index]!, ctx.workspace.baseCurrency, lang),
@@ -532,10 +573,9 @@ export function registerMetricCatalogRoutes(
   }
 
   /** Pipelines and deal owners a CRM widget can be narrowed to. Names of owners come from the team list. */
-  const dimensionsFor = async (repo: WorkspaceRepository) => {
+  const dimensionsFor = async (repo: WorkspaceRepository, workspace: Workspace) => {
     if (!deps.crm) return { pipelines: [], owners: [] }
     try {
-      const workspace = await repo.getWorkspace()
       const [pipelines, totals] = await Promise.all([
         deps.crm.listPipelines(repo.workspaceId),
         deps.crm.dealTotals(repo.workspaceId, { currency: workspace.baseCurrency }),
@@ -551,9 +591,10 @@ export function registerMetricCatalogRoutes(
 
   app.get('/workspaces/:workspaceId/metric-catalog', async (c) => {
     const { repo } = await access(c, 'analytics.read')
+    const workspacePromise = repo.getWorkspace()
     const [{ catalog, periods }, dimensions] = await Promise.all([
-      contextFor(c, repo),
-      dimensionsFor(repo),
+      contextFor(c, repo, undefined, workspacePromise),
+      workspacePromise.then((workspace) => dimensionsFor(repo, workspace)),
     ])
     return c.json({
       generatedAt: now().toISOString(),
@@ -566,7 +607,7 @@ export function registerMetricCatalogRoutes(
   app.get('/workspaces/:workspaceId/metric-catalog/values', async (c) => {
     const { repo } = await access(c, 'analytics.read')
     const ids = parseIds(c.req.query('ids'), MAX_VALUE_IDS)
-    const { catalog, ctx, periods } = await contextFor(c, repo)
+    const { catalog, ctx, periods } = await contextFor(c, repo, ids)
     const { found, missing } = pick(catalog, ids)
     const values = await metricValues(ctx, found, { series: c.req.query('series') !== '0' })
     return c.json({
@@ -582,7 +623,7 @@ export function registerMetricCatalogRoutes(
   app.get('/workspaces/:workspaceId/metric-catalog/rows', async (c) => {
     const { repo } = await access(c, 'analytics.read')
     const [id] = parseIds(c.req.query('id'), 1)
-    const { catalog, ctx, periods } = await contextFor(c, repo)
+    const { catalog, ctx, periods } = await contextFor(c, repo, [id!])
     const metric = pick(catalog, [id!]).found[0]
     if (!metric) throw new HttpError(404, 'METRIC_NOT_FOUND', 'errors.notFound')
     const { rows, truncated } = await metricRows(ctx, metric)
@@ -595,7 +636,7 @@ export function registerMetricCatalogRoutes(
     const [id] = parseIds(c.req.query('id'), 1)
     const by = c.req.query('by') ?? ''
     if (!(BREAKDOWN_DIMENSIONS as readonly string[]).includes(by)) invalid('by')
-    const { catalog, ctx, periods } = await contextFor(c, repo)
+    const { catalog, ctx, periods } = await contextFor(c, repo, [id!])
     const metric = pick(catalog, [id!]).found[0]
     if (!metric) throw new HttpError(404, 'METRIC_NOT_FOUND', 'errors.notFound')
     const rows = await metricBreakdown(ctx, metric, by as BreakdownDimension)
@@ -612,7 +653,7 @@ export function registerMetricCatalogRoutes(
   app.get('/workspaces/:workspaceId/metric-catalog/export', async (c) => {
     const { repo } = await access(c, 'analytics.export')
     const ids = parseIds(c.req.query('ids'), MAX_EXPORT_IDS)
-    const { catalog, ctx, periods } = await contextFor(c, repo)
+    const { catalog, ctx, periods } = await contextFor(c, repo, ids)
     const { found, missing } = pick(catalog, ids)
     const values = await metricValues(ctx, found, { series: true })
     const withRows = c.req.query('rows') !== '0'

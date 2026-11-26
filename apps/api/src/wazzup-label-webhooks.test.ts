@@ -7,11 +7,11 @@ import {
 const token = 'customer-oauth-fixture'
 const callback = 'https://api.aera-platform.ru/v1/webhooks/wazzup-label/ws_fixture000/conn_fixture000'
 const authorization = 'Bearer ' + 'p'.repeat(43)
-const events = ['message.add', 'message.status_update', 'messages_dump.status_update']
+const events = ['message.add', 'message.status_update', 'channel.status_update', 'messages_dump.status_update']
 const accepted = {
   data: events.map((event, i) => ({
     id: ['d6c04-7623-43ae-a024-7b36c4004c13', 'b0a26-10d9-4d47-8cda-892c9b471a05',
-      'dbf4-07bd-4c24-942b-27d5c820c879'][i],
+      'adf41f8b-33e4-4ef4-bb92-d2e7b0601255', 'dbf4-07bd-4c24-942b-27d5c820c879'][i],
     event,
     url: callback,
     authorization_header: authorization,

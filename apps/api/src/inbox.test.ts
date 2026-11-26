@@ -92,6 +92,39 @@ beforeEach(async () => {
 })
 
 describe('shared inbox', () => {
+  it('delivers a retried send with the same idempotency key exactly once', async () => {
+    const channel = await connect()
+    expect((await deliver(channel.id, telegramUpdate(1, 'Где заказ?'))).status).toBe(200)
+    const conversation = (await call('GET', '/inbox/conversations')).body.conversations[0]
+    const path = `/inbox/conversations/${conversation.id}/messages`
+    const keyed = { 'idempotency-key': 'ask_retry-0001' }
+    const send = (text: string, headers: Record<string, string> = keyed) =>
+      ctx.app.request(`${W}${path}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${owner}`,
+          'content-type': 'application/json',
+          ...headers,
+        },
+        body: JSON.stringify({ text }),
+      })
+    const first = await send('Заказ отправлен.')
+    expect(first.status).toBe(201)
+    const firstBody = (await first.json()) as Json
+    // A retry after a lost response, and two racing duplicates: one delivery in total.
+    const retry = await send('Заказ отправлен.')
+    const racing = await Promise.all([send('Заказ отправлен.'), send('Заказ отправлен.')])
+    expect([retry.status, ...racing.map((item) => item.status)]).toEqual([201, 201, 201])
+    expect(((await retry.json()) as Json).message.id).toBe(firstBody.message.id)
+    expect(fake.sent).toEqual([{ chat: '5551', text: 'Заказ отправлен.' }])
+    // The same key with another text is refused, not sent.
+    expect((await send('Другой текст')).status).toBe(422)
+    // A new key is a new send; no key keeps the old behaviour.
+    expect((await send('Ещё раз', { 'idempotency-key': 'ask_retry-0002' })).status).toBe(201)
+    expect((await send('Без ключа', {})).status).toBe(201)
+    expect(fake.sent).toHaveLength(3)
+  })
+
   it('connects a bot with a sealed token and a secret-protected webhook', async () => {
     const rejected = await call('POST', '/inbox/channels', {
       provider: 'telegram_bot',
