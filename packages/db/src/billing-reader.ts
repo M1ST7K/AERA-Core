@@ -12,7 +12,6 @@ import {
   isBillingCurrency,
   OPERATOR_UNLIMITED,
   PLAN_CODES,
-  AERA2_CATALOG,
   aera2WorkspaceTerms,
   LEGACY_CATALOG,
   isCatalogVersion,
@@ -26,7 +25,7 @@ import {
   type SubscriptionAccessState,
   type SubscriptionStatus,
 } from '@aera/domain'
-import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import {
   aiRequestPackPrices,
@@ -39,6 +38,7 @@ import {
 } from './billing-schema'
 import { registrationTrials, workspaceOnboarding } from './onboarding-schema'
 import { workspaces } from './schema'
+import { freePlanApplies, newPriceListOnSale } from './free-plan-store'
 import type { AeraDatabase } from './store'
 
 const isoOrNull = (value: string | null): string | null =>
@@ -97,15 +97,21 @@ export class DrizzleBillingReader implements BillingReader {
 
     if (!row) return undefined
     if (row.status === null && row.trialStartedAt === null) return undefined
-    // Only a registration trial needs to know: once AERA 2.0 is on sale it ends in Free, not a lock.
-    const onSale = row.trialStartedAt !== null && (await aera2OnSale(this.db, new Date()))
+    // Only an unpaid registration trial needs to know: it may end in the Free plan, not a lock.
+    const now = new Date()
+    const paidNow =
+      row.status === 'ACTIVE' &&
+      row.currentPeriodEnd !== null &&
+      Date.parse(row.currentPeriodEnd) > now.getTime()
+    const free =
+      !paidNow && row.trialStartedAt !== null && (await freePlanApplies(this.db, workspaceId, now))
     return {
       workspaceId: row.workspaceId,
       status: row.status ?? 'NONE',
       currentPeriodEnd: isoOrNull(row.currentPeriodEnd),
       trialStartedAt: isoOrNull(row.trialStartedAt),
       trialEndsAt: isoOrNull(row.trialEndsAt),
-      ...(onSale ? { aera2OnSale: true } : {}),
+      ...(free ? { freePlan: true } : {}),
     }
   }
 
@@ -222,43 +228,6 @@ type MeteringTerms = {
   periodEnd: string
   paid: boolean
   planAllowance: number
-}
-
-/** True while a plan price of a list newer than 2026-10 (2026-11 or 2026-12) is on sale. */
-async function newListOnSale(db: AeraDatabase, at: Date): Promise<boolean> {
-  const iso = at.toISOString()
-  const [row] = await db
-    .select({ id: planPrices.id })
-    .from(planPrices)
-    .where(
-      and(
-        or(
-          eq(planPrices.catalogVersion, AERA2_CATALOG),
-          eq(planPrices.catalogVersion, REPRICED_CATALOG),
-        ),
-        lte(planPrices.activeFrom, iso),
-        or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, iso)),
-      ),
-    )
-    .limit(1)
-  return row !== undefined
-}
-
-/** True while an AERA 2.0 plan price is on sale. */
-async function aera2OnSale(db: AeraDatabase, at: Date): Promise<boolean> {
-  const iso = at.toISOString()
-  const [row] = await db
-    .select({ id: planPrices.id })
-    .from(planPrices)
-    .where(
-      and(
-        eq(planPrices.catalogVersion, AERA2_CATALOG),
-        lte(planPrices.activeFrom, iso),
-        or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, iso)),
-      ),
-    )
-    .limit(1)
-  return row !== undefined
 }
 
 function hasActivePaidPeriod(input: {
@@ -399,7 +368,9 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
   async creditRules(workspaceId: string, at: Date): Promise<AiCreditRules> {
     const terms = await this.terms(workspaceId, at)
     if (terms.catalog) return aiCreditRules(terms.catalog)
-    return aiCreditRules((await newListOnSale(this.db, at)) ? REPRICED_CATALOG : LEGACY_CATALOG)
+    return aiCreditRules(
+      (await newPriceListOnSale(this.db, at)) ? REPRICED_CATALOG : LEGACY_CATALOG,
+    )
   }
 
   /** AERA 2.0 terms of the workspace (seats, records), or null while it is on the 2026-10 list. */
@@ -426,7 +397,6 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       .where(eq(workspaces.id, workspaceId))
       .limit(1)
     if (!row) return null
-    const onSale = await aera2OnSale(this.db, at)
     const paid = hasActivePaidPeriod({
       status: row.status,
       currentPeriodEnd: row.currentPeriodEnd,
@@ -437,7 +407,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       paid,
       planCode: paid ? (row.planCode as PlanCode) : null,
       catalog: isCatalogVersion(row.catalogVersion) ? row.catalogVersion : LEGACY_CATALOG,
-      aera2OnSale: onSale,
+      freePlan: !paid && (await freePlanApplies(this.db, workspaceId, at)),
       operatorUnlimited: row.maxBusinessConnections === OPERATOR_UNLIMITED,
     })
   }

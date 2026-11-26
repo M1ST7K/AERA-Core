@@ -984,7 +984,9 @@ export async function bootstrapProductionApi(
     now,
     recordLimits: async (workspaceId, at) => {
       const terms = await aiRequests.planTerms(workspaceId, at)
-      return terms ? { contacts: terms.contacts, openDeals: terms.openDeals } : null
+      return terms
+        ? { contacts: terms.contacts, openDeals: terms.openDeals, pipelines: terms.pipelines }
+        : null
     },
     dealEvents: () => dealEvents,
     unsorted: { mail: new DrizzleMailStore(pg.db), findContact: crmContactFinder(pg.db) },
@@ -1015,6 +1017,8 @@ export async function bootstrapProductionApi(
     crm,
     policies: recordAccess,
     now,
+    pipelineLimit: async (workspaceId, at) =>
+      (await aiRequests.planTerms(workspaceId, at))?.pipelines ?? null,
   })
   const liveHub = new LiveHub()
   registerLiveRoutes(app, { auth, store, hub: liveHub })

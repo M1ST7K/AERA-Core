@@ -278,3 +278,23 @@ export const requestIdempotency = pgTable(
     check('request_idempotency_status_check', sql`${table.status} in ('pending', 'done')`),
   ],
 )
+
+/**
+ * One Free plan per verified owner email (anti-abuse evidence). `email_key` is a SHA-256 of the
+ * normalised email. Rows never cascade: deleting the user or workspace must not free the email
+ * for another Free workspace.
+ */
+export const freePlanGrants = pgTable(
+  'free_plan_grants',
+  {
+    emailKey: text('email_key').primaryKey(),
+    userId: text('user_id').notNull(),
+    workspaceId: text('workspace_id').notNull(),
+    grantedAt: tstz('granted_at').notNull(),
+    createdAt: tstz('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex('free_plan_grants_user_uq').on(table.userId),
+    uniqueIndex('free_plan_grants_workspace_uq').on(table.workspaceId),
+  ],
+)

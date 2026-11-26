@@ -157,7 +157,7 @@ describe('Revenue Control effective access', () => {
     // Once AERA 2.0 is on sale the trial ends in the permanent Free plan, never a lock.
     expect(
       resolveEffectiveAccess({
-        subscription: { ...trialing, aera2OnSale: true },
+        subscription: { ...trialing, freePlan: true },
         now: new Date('2026-10-26T12:00:00.000Z'),
       }),
     ).toMatchObject({ mode: 'FULL', reason: 'FREE_ACCESS', source: 'FREE_ACCESS' })

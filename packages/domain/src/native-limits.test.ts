@@ -83,4 +83,25 @@ describe('plan record limits', () => {
       ),
     ).toBeNull()
   })
+
+  it('Free allows one pipeline: a second is refused, the first stays', () => {
+    const limits = { contacts: 1_000, openDeals: 100, pipelines: 1 }
+    let state = emptyNativeRecordsState()
+    state = run(
+      state,
+      {
+        type: 'create',
+        object: 'pipeline',
+        body: { name: 'Продажи', stages: [{ name: 'Новая' }] },
+      },
+      limits,
+    ).state
+    expect(nativeRecordCounts(state).pipelines).toBe(1)
+    expect(
+      code(() => run(state, { type: 'create', object: 'pipeline', body: { name: 'Ещё' } }, limits)),
+    ).toBe('limit:PLAN_LIMIT_PIPELINES')
+    expect(
+      code(() => run(state, { type: 'create', object: 'pipeline', body: { name: 'Ещё' } }, null)),
+    ).toBeNull()
+  })
 })

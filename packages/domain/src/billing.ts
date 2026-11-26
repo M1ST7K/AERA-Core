@@ -738,6 +738,8 @@ export type Aera2PlanTerms = {
   externalSources: number
   contacts: number
   openDeals: number
+  /** Pipelines, or null without an artificial limit. */
+  pipelines: number | null
   deepAnalytics: boolean
 }
 
@@ -750,6 +752,7 @@ export const AERA2_PLAN_TERMS = {
     externalSources: 0,
     contacts: 1_000,
     openDeals: 100,
+    pipelines: 1,
     deepAnalytics: false,
   },
   START: {
@@ -759,6 +762,7 @@ export const AERA2_PLAN_TERMS = {
     externalSources: 2,
     contacts: 30_000,
     openDeals: 3_000,
+    pipelines: 3,
     deepAnalytics: true,
   },
   BUSINESS: {
@@ -768,6 +772,7 @@ export const AERA2_PLAN_TERMS = {
     externalSources: 5,
     contacts: 100_000,
     openDeals: 20_000,
+    pipelines: null,
     deepAnalytics: true,
   },
   PRO: {
@@ -777,6 +782,7 @@ export const AERA2_PLAN_TERMS = {
     externalSources: 15,
     contacts: 300_000,
     openDeals: 60_000,
+    pipelines: null,
     deepAnalytics: true,
   },
 } as const satisfies Record<Aera2PlanCode, Aera2PlanTerms>
@@ -953,20 +959,24 @@ export function repricedCatalogPriceRows(activeFrom: string): CatalogPriceRows {
 }
 
 /**
- * Record limits for a workspace, or null when none apply. Only the AERA 2.0 list has them: a plan
- * bought on it, or a workspace without a paid plan once AERA 2.0 is on sale (it is then on Free).
- * Operator-granted workspaces and everyone on the 2026-10 list keep working without them.
+ * Record limits for a workspace, or null when none apply. A plan bought on AERA 2.0 (2026-11) has
+ * them; a workspace on the Free plan gets the Free limits. Paid 2026-10 and 2026-12 plans and
+ * operator-granted workspaces have no record limits.
  */
 export function aera2WorkspaceTerms(input: {
   paid: boolean
   planCode: PlanCode | null
   catalog: CatalogVersion
-  aera2OnSale: boolean
+  /** The workspace is on the Free plan now (see `SubscriptionAccessState.freePlan`). */
+  freePlan: boolean
   operatorUnlimited: boolean
 }): (Aera2PlanTerms & { plan: Aera2PlanCode }) | null {
   if (input.operatorUnlimited) return null
   if (input.paid && input.planCode && input.catalog === AERA2_CATALOG)
     return { plan: input.planCode, ...AERA2_PLAN_TERMS[input.planCode] }
-  if (!input.paid && input.aera2OnSale) return { plan: 'FREE', ...AERA2_PLAN_TERMS.FREE }
+  if (!input.paid && input.freePlan) return { plan: 'FREE', ...AERA2_PLAN_TERMS.FREE }
   return null
 }
+
+/** The Free plan: 0 RUB, separate from the 7×24h registration trial. */
+export const FREE_PLAN_TERMS = AERA2_PLAN_TERMS.FREE

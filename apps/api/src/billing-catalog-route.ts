@@ -57,7 +57,8 @@ export function registerBillingCatalogRoute(app: Hono<Env>, deps: BillingCatalog
                 aiCredits: PLAN_TERMS[plan.code].aiRequests,
               },
       })),
-      free: aera2 ? AERA2_PLAN_TERMS.FREE : null,
+      // The Free plan comes with the newer lists; 2026-10 has none.
+      free: aera2 || catalog.version === REPRICED_CATALOG ? AERA2_PLAN_TERMS.FREE : null,
       packs: catalog.packs,
       /** Versioned credit cost of each AI action, so a screen can show it before charging. */
       creditRules: aiCreditRules(catalog.version),

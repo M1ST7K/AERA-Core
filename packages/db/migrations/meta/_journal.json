@@ -911,6 +911,13 @@
       "when": 1795000010000,
       "tag": "0131_billing_catalog_2026_12",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1795000011000,
+      "tag": "0132_free_plan_grants",
+      "breakpoints": true
     }
   ]
 }
