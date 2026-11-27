@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "rule": "Week 1 is a baseline: no mid-week changes of frequency, topics, characters, length or format. Hypotheses are tested from week 2 only after owner decision.",
+  "hypotheses": [
+    {
+      "hypothesis_id": "H-W1-01",
+      "statement": "Концепция (тру-крайм / мыльная опера / интервью) различается по досмотрам при прочих равных",
+      "status": "observing",
+      "confound": "стиль, слот и день меняются вместе с концепцией; 7 роликов на концепцию — разведка"
+    },
+    {
+      "hypothesis_id": "H-W1-02",
+      "statement": "Вечерний юмор: карусель vs одиночный визуал различаются по отправкам/охвату Instagram",
+      "status": "observing",
+      "note": "формат маркируется в варианте каждого вечернего поста"
+    },
+    {
+      "hypothesis_id": "H-W1-03",
+      "statement": "Частота X/Threads каждые 30 минут даёт больше показов на пост, чем снижает их через усталость",
+      "status": "blocked",
+      "note": "нет часов активности и рабочего планировщика"
+    }
+  ]
+}

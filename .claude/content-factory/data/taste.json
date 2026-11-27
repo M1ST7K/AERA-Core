@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "policy": "Owner ratings, editor predictions and audience reactions are stored separately. A permanent rule needs repeated evidence; record confidence and exceptions. Targets: ~100 positive and 30–50 negative examples, collected over time, never padded.",
+  "references": [
+    {
+      "ref_id": "T-001",
+      "source": "Excel «Тренды» (owner screenshot, 27.11.2026)",
+      "author": "kotkefir98",
+      "url": null,
+      "urlStatus": "profile-level only; find the exact post before use",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "recurring mascot",
+        "deadpan face vs absurd situation",
+        "seasonal hook",
+        "cultural format parody (press conference, TV credits)"
+      ],
+      "why": "узнаваемый маскот + контраст серьёзного лица и нелепой ситуации",
+      "doNotCopy": "author, images, texts, mascot",
+      "verified": false
+    },
+    {
+      "ref_id": "T-002",
+      "source": "Excel «Тренды»",
+      "author": "kyaado",
+      "url": null,
+      "urlStatus": "unverified",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "persistent AI heroine",
+        "first-person bold voice",
+        "recognisable work pain (waiting for a bonus)"
+      ],
+      "why": "характер персонажа важнее отдельной фразы",
+      "verified": false
+    },
+    {
+      "ref_id": "T-003",
+      "source": "Excel «Тренды»",
+      "author": "arty0m10",
+      "url": null,
+      "urlStatus": "unverified",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "pompous b/w motivational framing",
+        "admission of failure",
+        "expectation flip",
+        "self-irony"
+      ],
+      "why": "переворот ожиданий и самоирония",
+      "claimedMetrics": {
+        "likes": 159000,
+        "shares": 121000,
+        "status": "from reference screenshot, unverified"
+      },
+      "verified": false
+    },
+    {
+      "ref_id": "T-004",
+      "source": "Excel «Тренды»",
+      "author": "nurmagomed.aliev777",
+      "url": null,
+      "urlStatus": "unverified",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "formal genre broken from inside (resignation letter)",
+        "touching human detail"
+      ],
+      "why": "нарушение ожиданий внутри формального жанра",
+      "verified": false
+    },
+    {
+      "ref_id": "T-005",
+      "source": "Excel «Тренды»",
+      "author": "lisavyazovetskaya",
+      "url": null,
+      "urlStatus": "unverified",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "background visual carries the punchline (bank notifications during a couple's talk)"
+      ],
+      "why": "визуальная информация — часть шутки, а не подпись",
+      "verified": false
+    }
+  ],
+  "negative": [],
+  "rules": [
+    {
+      "rule": "Комедия начинается с точного наблюдения, противоречия и тайминга; не с панчлайна-анекдота.",
+      "source": "spec §4",
+      "confidence": "owner-mandated"
+    },
+    {
+      "rule": "Не объяснять шутку подписью; подпись добавляет второй слой.",
+      "source": "spec §4, §5",
+      "confidence": "owner-mandated"
+    },
+    {
+      "rule": "Серьёзный формат (допрос, пресс-конференция, ток-шоу, служебная записка), подрываемый узнаваемым рабочим абсурдом.",
+      "source": "spec §4.1 transfer",
+      "confidence": "hypothesis from 5 owner references"
+    },
+    {
+      "rule": "Кот сериала — оригинальный повторяющийся свидетель; не копия кота Кефира.",
+      "source": "spec §4.1",
+      "confidence": "owner-mandated"
+    },
+    {
+      "rule": "Часть юмора — про обычную жизнь аудитории, не только офис/продукт.",
+      "source": "spec §4.1",
+      "confidence": "owner-mandated"
+    }
+  ],
+  "stopSignals": [
+    "анекдот с искусственным панчлайном",
+    "банальная мотивация",
+    "«топ секретов»",
+    "шаблонный корпоративный юмор",
+    "объяснение собственной шутки",
+    "декоративное стоковое фото",
+    "фальшивый скриншот",
+    "заимствование без прав",
+    "шутка на трагедии",
+    "engagement bait",
+    "повтор собственного материала",
+    "«тот самый момент» + три эмодзи"
+  ]
+}

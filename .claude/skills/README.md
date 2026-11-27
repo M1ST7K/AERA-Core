@@ -44,3 +44,17 @@ scripts, no network calls, no bundled assets. Deliberately **not** installed: th
 skill (it runs the third-party Hyperframes CLI through `npx` and bundles ~110 MB of music and
 sound effects whose license the repo itself asks to verify). Output goes to `brag-output/`,
 which stays out of git.
+
+## Marketing skills (coreyhaines31/marketingskills)
+
+`copywriting` and `social` from [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills)
+@ `2bf95ed`, installed with `npx skills add … --agent claude-code` (hashes in `skills-lock.json`), content unchanged.
+The requested `social-content` skill was renamed upstream to `social`. Reviewed: instruction files and references
+only, no scripts; `social` reads `.claude/product-marketing.md` for AERA context.
+
+## AERA content factory (this repository)
+
+`aera-content-factory`, `aera-trend-radar`, `aera-meme-lab`, `aera-visual-studio`, `aera-series-production`,
+`aera-publisher`, `aera-analytics` and agents `feed-scanner`, `trend-hunter`, `news-verifier`, `meme-researcher`,
+`comedy-writer`, `anti-cringe-reviewer`, `hook-engineer`, `visual-editor`, `video-producer`, `publisher`, `analyst`
+implement the Obsidian spec «Контент-фабрика Claude»; code and registries in `.claude/content-factory/`.

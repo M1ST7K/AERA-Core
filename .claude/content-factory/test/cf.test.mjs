@@ -1,0 +1,250 @@
+// Acceptance tests for spec §9 and §12 failure scenarios. Run: node --test .claude/content-factory/test
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import * as L from '../lib/ledger.mjs'
+import { addSnapshot, normalizeSnapshot, summarize } from '../lib/metrics.mjs'
+import { buildReport } from '../lib/report.mjs'
+import { buildSlots, localToUtc } from '../lib/schedule.mjs'
+import { withLock } from '../lib/store.mjs'
+import { FACTORY_ROOT, readJson } from '../lib/store.mjs'
+
+const plan = readJson(FACTORY_ROOT, 'plan/week1.json')
+const config = readJson(FACTORY_ROOT, 'config/factory.json')
+const T0 = '2026-11-30T05:00:00Z'
+
+function readySlot(ledger, slotId, extra = {}) {
+  L.attachVariant(
+    ledger,
+    slotId,
+    {
+      variant_id: `${slotId}#v1`,
+      text: 'Пост',
+      author: 'comedy-writer',
+      asset: { url: 'https://res.cloudinary.com/x/a.jpg', rights: 'original' },
+      antiCringe: { reviewer: 'anti-cringe-reviewer', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } },
+      ...extra,
+    },
+    T0,
+  )
+  return L.markReady(ledger, slotId, T0)
+}
+
+function freshLedger() {
+  const ledger = L.emptyLedger()
+  L.ensureSlots(ledger, buildSlots(plan, config))
+  return ledger
+}
+
+test('week-1 grid: 21 episodes × 3 platforms + 28 static, Moscow → UTC', () => {
+  const slots = buildSlots(plan, config)
+  assert.equal(slots.filter((s) => s.kind === 'video').length, 63)
+  assert.equal(slots.filter((s) => s.kind === 'morning' || s.kind === 'evening').length, 28)
+  assert.equal(new Set(slots.map((s) => s.slot_id)).size, slots.length, 'slot ids unique')
+  assert.equal(localToUtc('2026-11-30', '09:00', 'Europe/Moscow'), '2026-11-30T06:00:00Z')
+  assert.equal(
+    slots.filter((s) => s.kind === 'short').length,
+    0,
+    'X/Threads hours unknown → no invented slots',
+  )
+})
+
+test('X/Threads every 30 minutes only inside configured hours', () => {
+  const cfg = { ...config, xThreadsActiveHours: { start: '09:00', end: '21:00' } }
+  const shorts = buildSlots(plan, cfg).filter((s) => s.kind === 'short')
+  assert.equal(shorts.length, 7 * 25 * 2)
+})
+
+test('rerun of schedule does not reset the week', () => {
+  const ledger = freshLedger()
+  readySlot(ledger, 'telegram@2026-11-30T10:00')
+  assert.equal(L.ensureSlots(ledger, buildSlots(plan, config)), 0)
+  assert.equal(ledger.slots['telegram@2026-11-30T10:00'].state, 'ready')
+})
+
+test('missing photo blocks a static post', () => {
+  const ledger = freshLedger()
+  L.attachVariant(ledger, 'instagram@2026-11-30T10:00', { variant_id: 'v1', text: 'Пост' }, T0)
+  assert.throws(() => L.markReady(ledger, 'instagram@2026-11-30T10:00', T0), /image required/)
+})
+
+test('humor gate: below 8, any zero, or self-review fails', () => {
+  const ledger = freshLedger()
+  const slot = 'instagram@2026-11-30T18:00'
+  const base = {
+    variant_id: 'v',
+    text: 'мем',
+    author: 'w',
+    asset: { url: 'u', rights: 'original' },
+  }
+  L.attachVariant(
+    ledger,
+    slot,
+    { ...base, antiCringe: { reviewer: 'r', criteria: { a: 2, b: 2, c: 2, d: 2, e: 0 } } },
+    T0,
+  )
+  assert.throws(() => L.markReady(ledger, slot, T0), /zero criterion/)
+  L.attachVariant(
+    ledger,
+    slot,
+    { ...base, antiCringe: { reviewer: 'w', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } } },
+    T0,
+  )
+  assert.throws(() => L.markReady(ledger, slot, T0), /must differ/)
+})
+
+test('expired trend blocks the slot', () => {
+  const ledger = freshLedger()
+  const slot = 'telegram@2026-11-30T18:00'
+  L.attachVariant(
+    ledger,
+    slot,
+    {
+      variant_id: 'v',
+      text: 'мем',
+      author: 'w',
+      asset: { url: 'u', rights: 'original' },
+      antiCringe: { reviewer: 'r', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } },
+    },
+    T0,
+  )
+  assert.throws(
+    () =>
+      L.markReady(ledger, slot, T0, {
+        trend: { trend_id: 't1', expiresAt: '2026-11-29T00:00:00Z' },
+      }),
+    /expired/,
+  )
+})
+
+test('published requires a platform id; duplicate publish refused', () => {
+  const ledger = freshLedger()
+  const slot = 'telegram@2026-11-30T10:00'
+  readySlot(ledger, slot)
+  L.claim(ledger, slot, T0)
+  assert.throws(() => L.confirm(ledger, slot, {}, T0), /NO_EXTERNAL_ID/)
+  L.confirm(ledger, slot, { externalId: 'tg-1', url: 'https://t.me/x/1' }, T0)
+  assert.throws(() => L.claim(ledger, slot, T0), /DUPLICATE/)
+})
+
+test('timeout during publishing → reconcile, never blind retry', () => {
+  const ledger = freshLedger()
+  const slot = 'tiktok@2026-11-30T09:00'
+  L.attachVariant(
+    ledger,
+    slot,
+    { variant_id: 'v', asset: { url: 'https://v.mp4', rights: 'original' } },
+    T0,
+  )
+  L.markReady(ledger, slot, T0)
+  L.claim(ledger, slot, T0)
+  assert.throws(() => L.claim(ledger, slot, '2026-11-30T05:05:00Z'), /IN_FLIGHT/)
+  assert.throws(() => L.claim(ledger, slot, '2026-11-30T05:30:00Z'), /RECONCILE_REQUIRED/)
+  L.reconcile(ledger, slot, { externalId: 'tt-9' }, '2026-11-30T05:31:00Z')
+  assert.equal(ledger.slots[slot].state, 'published')
+})
+
+test('rate limit / auth loss: bounded retries then exhausted', () => {
+  const ledger = freshLedger()
+  const slot = 'telegram@2026-12-01T10:00'
+  readySlot(ledger, slot)
+  for (let i = 0; i < L.MAX_ATTEMPTS; i += 1) {
+    L.claim(ledger, slot, T0)
+    L.fail(ledger, slot, i ? '429 rate limit' : '401 auth lost', T0)
+  }
+  assert.throws(() => L.claim(ledger, slot, T0), /RETRY_EXHAUSTED/)
+  L.skip(ledger, slot, 'registered skip after 3 failures', T0)
+  assert.equal(ledger.slots[slot].state, 'skipped')
+})
+
+test('partial cross-posting is visible per episode', () => {
+  const ledger = freshLedger()
+  const ep = 'W1-TC01'
+  for (const p of ['instagram_reels', 'tiktok']) {
+    const slot = `${p}@2026-11-30T09:00`
+    L.attachVariant(
+      ledger,
+      slot,
+      { variant_id: 'm', asset: { url: 'https://v.mp4', rights: 'original' } },
+      T0,
+    )
+    L.markReady(ledger, slot, T0)
+    L.claim(ledger, slot, T0)
+  }
+  L.confirm(ledger, 'instagram_reels@2026-11-30T09:00', { externalId: 'ig-1' }, T0)
+  L.fail(ledger, 'tiktok@2026-11-30T09:00', 'timeout', T0)
+  const s = L.crossPostStatus(ledger, ep)
+  assert.equal(s.partial, true)
+  assert.deepEqual(s.published, ['instagram_reels'])
+})
+
+test('unavailable metric is null, not zero; non-numbers rejected', () => {
+  const snap = normalizeSnapshot({
+    platform: 'youtube',
+    external_id: 'y',
+    takenAt: '2026-12-01T06:00:00Z',
+    publishedAt: '2026-11-30T06:00:00Z',
+    source: 'windsor',
+    metrics: { views: 10 },
+  })
+  assert.equal(snap.metrics.stayedToWatchPct, null)
+  assert.equal(snap.window, '24h')
+  assert.throws(() => normalizeSnapshot({ ...snap, metrics: { views: '10' } }), /number or null/)
+  const store = { snapshots: [] }
+  assert.equal(addSnapshot(store, snap).added, true)
+  assert.equal(addSnapshot(store, snap).added, false, 'same snapshot twice is deduplicated')
+  assert.equal(summarize(store.snapshots, {})[0].medians.views, 10)
+})
+
+test('report rerun is idempotent and keeps unknowns as —', () => {
+  const ledger = freshLedger()
+  const args = {
+    ledger,
+    metrics: { snapshots: [] },
+    plan,
+    config,
+    notes: {},
+    asOf: '2026-12-07T07:00:00Z',
+  }
+  const a = buildReport(args)
+  assert.equal(a, buildReport(args))
+  assert.match(a, /предварительный/)
+  assert.match(buildReport({ ...args, asOf: '2026-12-13T17:00:00Z' }), /итоговый/)
+})
+
+test('concurrent run is refused by the lock', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cf-'))
+  assert.throws(() => withLock(root, 'ledger', () => withLock(root, 'ledger', () => 1)), /LOCKED/)
+  assert.equal(
+    withLock(root, 'ledger', () => 2),
+    2,
+    'lock released after run',
+  )
+})
+
+test('CLI end-to-end in an isolated copy', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cf-cli-'))
+  cpSync(join(FACTORY_ROOT, 'config'), join(root, 'config'), { recursive: true })
+  cpSync(join(FACTORY_ROOT, 'plan'), join(root, 'plan'), { recursive: true })
+  mkdirSync(join(root, 'data'))
+  const cli = (...args) =>
+    execFileSync(process.execPath, [join(FACTORY_ROOT, 'bin/cf.mjs'), ...args, '--root', root], {
+      encoding: 'utf8',
+    })
+  assert.match(cli('schedule'), /"added": 91/)
+  assert.match(cli('schedule'), /"added": 0/)
+  const variant = join(root, 'v.json')
+  writeFileSync(
+    variant,
+    JSON.stringify({ variant_id: 'v1', text: 'x', asset: { url: 'u', rights: 'original' } }),
+  )
+  cli('attach', 'telegram@2026-11-30T10:00', variant, '--now', T0)
+  cli('ready', 'telegram@2026-11-30T10:00', '--now', T0)
+  cli('claim', 'telegram@2026-11-30T10:00', '--now', T0)
+  cli('confirm', 'telegram@2026-11-30T10:00', '--id', 'tg-1', '--now', T0)
+  cli('report', '--asof', '2026-12-07T07:00:00Z')
+  assert.match(readFileSync(join(root, 'reports/week-1.md'), 'utf8'), /\| telegram \| 14 \| 1 \|/)
+})

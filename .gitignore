@@ -28,3 +28,6 @@ apps/desktop/src-tauri/gen/schemas/
 
 # Launch videos made with the brag-slim skill
 brag-output*/
+
+# Content factory run locks
+.claude/content-factory/.state/

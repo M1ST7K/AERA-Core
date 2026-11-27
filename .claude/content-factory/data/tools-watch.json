@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "cadence": "weekly",
+  "entries": [
+    {
+      "tool": "Buffer (free org)",
+      "checkedAt": "2026-11-27",
+      "finding": "3 channels used of 3 (X, Threads, TikTok); max 10 scheduled posts in queue",
+      "impact": "30-minute X+Threads stream needs a queue refill at least every ~2.5 h, or another publisher",
+      "decision": "owner"
+    },
+    {
+      "tool": "Typefully",
+      "checkedAt": "2026-11-27",
+      "finding": "X only; 10 publications per month quota",
+      "impact": "reserve for X, not a 30-minute stream",
+      "decision": "keep as reserve"
+    },
+    {
+      "tool": "Windsor.ai social",
+      "checkedAt": "2026-11-27",
+      "finding": "read + publish for Instagram (image/carousel/video/story), Threads (text/image), TikTok (video), YouTube (upload); live metrics verified",
+      "impact": "primary analytics path for IG/Threads/TikTok/YouTube; YouTube Shorts 'stayed to watch' not exposed",
+      "decision": "use"
+    },
+    {
+      "tool": "Claude scheduled tasks",
+      "checkedAt": "2026-11-27",
+      "finding": "minimum interval is hourly",
+      "impact": "cannot fire every 30 minutes; can pre-schedule posts in Buffer queue",
+      "decision": "use for analytics + report; publishing cadence needs owner decision"
+    },
+    {
+      "tool": "Claude in Chrome / personal feeds",
+      "checkedAt": "2026-11-27",
+      "finding": "not available in this cloud session; owner devices offline",
+      "impact": "personal For You/Reels/Shorts observation untested",
+      "decision": "run from owner's Cowork/Chrome session"
+    }
+  ]
+}

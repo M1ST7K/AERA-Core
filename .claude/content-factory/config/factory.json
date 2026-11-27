@@ -1,0 +1,71 @@
+{
+  "spec": {
+    "repository": "M1ST7K/Obsidian",
+    "path": "04 Знания/Контент-фабрика Claude.md",
+    "sha256": "7e4875ef4d65733e3921ab18be2fb034163c1d7d1e51a21befdc9aa9f27cd7e6",
+    "commit": "8a699dd3922e873d090d3020974b6de9c0fa78a3",
+    "pinnedAt": "2026-11-27T15:52:00Z"
+  },
+  "workbook": {
+    "name": "AERA — контент-тест, неделя 1.xlsx",
+    "location": null,
+    "sha256": null,
+    "status": "blocked: file not found in Obsidian, AERA-Core, AERA-Website, Google Drive or Gmail; owner devices offline"
+  },
+  "timezone": {
+    "value": "Europe/Moscow",
+    "status": "assumed",
+    "evidence": "Claude routines of the owner run in Europe/Moscow; vault commits are +03:00. Buffer account is Europe/Paris (account default, created 2026-11-26). Excel has no timezone. Owner must confirm before 2026-11-30 09:00."
+  },
+  "xThreadsActiveHours": {
+    "start": null,
+    "end": null,
+    "status": "blocked: no working 30-minute scheduler exists (Buffer X queue: 3 manual slots Tue–Thu; Typefully queue: 07:00 and 15:00 GMT). Owner must give the active hours."
+  },
+  "channels": {
+    "x": {
+      "account": "AeraPlatform",
+      "publish": ["buffer:6b08908c8541f09ecbb5590c", "typefully:373447"],
+      "metrics": ["buffer"],
+      "limits": "Buffer free org: 10 scheduled posts in queue across all channels; Typefully: 10 publications per month"
+    },
+    "threads": {
+      "account": "aeraplatform",
+      "publish": ["buffer:6b0894558541f09ecbb59444", "windsor:threads:29441993982133197"],
+      "metrics": ["windsor:threads", "buffer"]
+    },
+    "instagram": {
+      "account": "aeraplatform",
+      "publish": ["windsor:instagram:17841457988656445"],
+      "metrics": ["windsor:instagram"]
+    },
+    "telegram": {
+      "account": null,
+      "publish": [],
+      "metrics": [],
+      "status": "blocked: no Telegram channel id or bot with posting rights is available to this workspace"
+    },
+    "tiktok": {
+      "account": "aera_platform",
+      "publish": [
+        "buffer:6b0890718541f09ecbb55674",
+        "windsor:tiktok_organic:_0002Y6aOZVNBoRZmIH1Wp6LM3t6V0TpPIBa"
+      ],
+      "metrics": ["windsor:tiktok_organic"]
+    },
+    "youtube": {
+      "account": "aeraplatform channel",
+      "publish": ["windsor:youtube:127000"],
+      "metrics": ["windsor:youtube"],
+      "notes": "Windsor does not expose Shorts 'stayed to watch'; store it as null unless read from YouTube Studio"
+    }
+  },
+  "assets": {
+    "imageHost": "cloudinary:lo4ejxmc",
+    "folder": "aera/posts"
+  },
+  "budget": {
+    "paidServicesAllowed": false,
+    "note": "No new paid services without owner approval (spec §0)."
+  }
+}

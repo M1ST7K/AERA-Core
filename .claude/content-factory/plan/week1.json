@@ -1,0 +1,402 @@
+{
+  "source": "Obsidian «04 Знания/Контент-фабрика Claude.md» §2.1–2.2 (transcribed from the Excel by the owner). Excel itself not available to this workspace.",
+  "window": {
+    "start": "2026-11-30",
+    "end": "2026-12-06"
+  },
+  "characters": [
+    "Артём (владелец)",
+    "Алина (маркетолог)",
+    "Олег (руководитель продаж)",
+    "Вася (менеджер)",
+    "AERA (рассказчик, голос Maxim)",
+    "кот"
+  ],
+  "episodes": [
+    {
+      "episode_id": "W1-TC01",
+      "date": "2026-11-30",
+      "time": "09:00",
+      "title": "Дело №1. Пятница, 18:04",
+      "concept": "тру-крайм",
+      "style": "Ронин 2D",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-SO01",
+      "date": "2026-11-30",
+      "time": "13:00",
+      "title": "Серия 1. «Ты смотрел на неё»",
+      "concept": "мыльная опера",
+      "style": "кукольная сказка",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-IV01",
+      "date": "2026-11-30",
+      "time": "19:00",
+      "title": "Алина: «Это не мой KPI»",
+      "concept": "интервью",
+      "style": "3D-кукла",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-SO02",
+      "date": "2026-12-01",
+      "time": "09:00",
+      "title": "Серия 2. Три четверга",
+      "concept": "мыльная опера",
+      "style": "плоская иллюстрация",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-IV02",
+      "date": "2026-12-01",
+      "time": "13:00",
+      "title": "Вася: «Я не пропускаю звонки»",
+      "concept": "интервью",
+      "style": "Ронин 2D",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-TC02",
+      "date": "2026-12-01",
+      "time": "19:00",
+      "title": "Дело №2. Бюджет-призрак",
+      "concept": "тру-крайм",
+      "style": "кукольная сказка",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-IV03",
+      "date": "2026-12-02",
+      "time": "09:00",
+      "title": "Олег: «47 дней — нормальный цикл»",
+      "concept": "интервью",
+      "style": "3D-кукла",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-TC03",
+      "date": "2026-12-02",
+      "time": "13:00",
+      "title": "Дело №3. Этап, откуда не возвращаются",
+      "concept": "тру-крайм",
+      "style": "плоская иллюстрация",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-SO03",
+      "date": "2026-12-02",
+      "time": "19:00",
+      "title": "Серия 3. Развод с CRM",
+      "concept": "мыльная опера",
+      "style": "Ронин 2D",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-TC04",
+      "date": "2026-12-03",
+      "time": "09:00",
+      "title": "Дело №4. Последние слова: «Я подумаю»",
+      "concept": "тру-крайм",
+      "style": "кукольная сказка",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-SO04",
+      "date": "2026-12-03",
+      "time": "13:00",
+      "title": "Серия 4. Измена канала",
+      "concept": "мыльная опера",
+      "style": "3D-кукла",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-IV04",
+      "date": "2026-12-03",
+      "time": "19:00",
+      "title": "Кот: «Я всё видел»",
+      "concept": "интервью",
+      "style": "плоская иллюстрация",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-SO05",
+      "date": "2026-12-04",
+      "time": "09:00",
+      "title": "Серия 5. Свадьба",
+      "concept": "мыльная опера",
+      "style": "Ронин 2D",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-IV05",
+      "date": "2026-12-04",
+      "time": "13:00",
+      "title": "Вася: «Дорого — это не возражение»",
+      "concept": "интервью",
+      "style": "кукольная сказка",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-TC05",
+      "date": "2026-12-04",
+      "time": "19:00",
+      "title": "Дело №5. Отчёт, который знает один человек",
+      "concept": "тру-крайм",
+      "style": "3D-кукла",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-IV06",
+      "date": "2026-12-05",
+      "time": "09:00",
+      "title": "Олег: «Мой отчёт — произведение искусства»",
+      "concept": "интервью",
+      "style": "плоская иллюстрация",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-TC06",
+      "date": "2026-12-05",
+      "time": "13:00",
+      "title": "Дело №6. Маркетплейс-обманщик",
+      "concept": "тру-крайм",
+      "style": "Ронин 2D",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-SO06",
+      "date": "2026-12-05",
+      "time": "19:00",
+      "title": "Серия 6. Тайна звонка",
+      "concept": "мыльная опера",
+      "style": "кукольная сказка",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-TC07",
+      "date": "2026-12-06",
+      "time": "09:00",
+      "title": "Дело №7. Понедельничный отчёт (финал сезона)",
+      "concept": "тру-крайм",
+      "style": "3D-кукла",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-SO07",
+      "date": "2026-12-06",
+      "time": "13:00",
+      "title": "Серия 7. Чей это клиент? (ток-шоу)",
+      "concept": "мыльная опера",
+      "style": "плоская иллюстрация",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    },
+    {
+      "episode_id": "W1-IV07",
+      "date": "2026-12-06",
+      "time": "19:00",
+      "title": "Артём: «Я узнаю последним»",
+      "concept": "интервью",
+      "style": "Ронин 2D",
+      "platforms": ["instagram_reels", "tiktok", "youtube_shorts"],
+      "planStatus": "Сценарий",
+      "script": null,
+      "scriptSource": "blocked: detailed script, characters and voices live only in the Excel sheet «План» (rows 2–22)"
+    }
+  ],
+  "static": [
+    {
+      "content_id": "W1-AM01",
+      "date": "2026-11-30",
+      "time": "10:00",
+      "kind": "morning",
+      "theme": "Конверсия звонка в сделку",
+      "instagram": "carousel 5–7 slides",
+      "telegram_x_threads": "carousel"
+    },
+    {
+      "content_id": "W1-AM02",
+      "date": "2026-12-01",
+      "time": "10:00",
+      "kind": "morning",
+      "theme": "5 признаков потери клиентов на звонках",
+      "instagram": "carousel 5–7 slides",
+      "telegram_x_threads": "image+article"
+    },
+    {
+      "content_id": "W1-AM03",
+      "date": "2026-12-02",
+      "time": "10:00",
+      "kind": "morning",
+      "theme": "Почему отчёт «примерно» стоит дороже",
+      "instagram": "carousel 5–7 slides",
+      "telegram_x_threads": "carousel"
+    },
+    {
+      "content_id": "W1-AM04",
+      "date": "2026-12-03",
+      "time": "10:00",
+      "kind": "morning",
+      "theme": "Стоимость клиента: расход на рекламу ÷ новые клиенты",
+      "instagram": "carousel 5–7 slides",
+      "telegram_x_threads": "image+article"
+    },
+    {
+      "content_id": "W1-AM05",
+      "date": "2026-12-04",
+      "time": "10:00",
+      "kind": "morning",
+      "theme": "Что слышно в первые 30 секунд звонка",
+      "instagram": "carousel 5–7 slides",
+      "telegram_x_threads": "carousel"
+    },
+    {
+      "content_id": "W1-AM06",
+      "date": "2026-12-05",
+      "time": "10:00",
+      "kind": "morning",
+      "theme": "Миф: больше рекламы — больше продаж",
+      "instagram": "carousel 5–7 slides",
+      "telegram_x_threads": "image+article"
+    },
+    {
+      "content_id": "W1-AM07",
+      "date": "2026-12-06",
+      "time": "10:00",
+      "kind": "morning",
+      "theme": "Откуда пришёл ваш лучший клиент?",
+      "instagram": "carousel 5–7 slides",
+      "telegram_x_threads": "carousel"
+    },
+    {
+      "content_id": "W1-PM01",
+      "date": "2026-11-30",
+      "time": "18:00",
+      "kind": "evening",
+      "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
+      "instagram": "single visual or humor carousel",
+      "telegram_x_threads": "post with visual"
+    },
+    {
+      "content_id": "W1-PM02",
+      "date": "2026-12-01",
+      "time": "18:00",
+      "kind": "evening",
+      "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
+      "instagram": "single visual or humor carousel",
+      "telegram_x_threads": "post with visual"
+    },
+    {
+      "content_id": "W1-PM03",
+      "date": "2026-12-02",
+      "time": "18:00",
+      "kind": "evening",
+      "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
+      "instagram": "single visual or humor carousel",
+      "telegram_x_threads": "post with visual"
+    },
+    {
+      "content_id": "W1-PM04",
+      "date": "2026-12-03",
+      "time": "18:00",
+      "kind": "evening",
+      "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
+      "instagram": "single visual or humor carousel",
+      "telegram_x_threads": "post with visual"
+    },
+    {
+      "content_id": "W1-PM05",
+      "date": "2026-12-04",
+      "time": "18:00",
+      "kind": "evening",
+      "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
+      "instagram": "single visual or humor carousel",
+      "telegram_x_threads": "post with visual"
+    },
+    {
+      "content_id": "W1-PM06",
+      "date": "2026-12-05",
+      "time": "18:00",
+      "kind": "evening",
+      "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
+      "instagram": "single visual or humor carousel",
+      "telegram_x_threads": "post with visual"
+    },
+    {
+      "content_id": "W1-PM07",
+      "date": "2026-12-06",
+      "time": "18:00",
+      "kind": "evening",
+      "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
+      "instagram": "single visual or humor carousel",
+      "telegram_x_threads": "post with visual"
+    }
+  ],
+  "rules": [
+    "Не публиковать дополнительный обеденный эпизод из листа «Контент-план».",
+    "Вторая неделя статических тем — резерв, не утверждённая видеосетка.",
+    "Утро/вечер не заменять видео."
+  ]
+}
