@@ -9,6 +9,27 @@ This desk is separate from the video series. Never use the series characters (А
 as narrator, the cat), their puppet/3D/Ronin styles, storyboard templates or the series CTA. The brand is the
 author, not the hero; a post must work with no logo, no product and no sale.
 
+## Owner directive 27.11 (overrides everything below where stricter)
+
+This is a living meme media, not a designer content-pack. Neat ≠ interesting; minimal ≠ modern; an image ≠ a
+visual idea. Minimalist cards are the exception (≤20% of the feed), never the default. Carousels ≤20%. Each 12
+posts: ≥5 visual families, ≥4 jokes carried by the picture, ≥3 with verified current context, never more than 2
+in a row from one generator/template (`style_source` in meta). Formats to mix: photo-memes, realistic or absurd
+scenes, collages, cultural parodies (old-master paintings, film posters), meme posters, pseudo-screens (generic UI,
+no real brand or person), notice/packaging parodies, animal memes, reaction images, editorial illustrations,
+useful visuals. Forbidden: turning every observation into an infographic, one template with different texts, drawn
+schematic objects when a scene is stronger, safe corporate humour, explaining the joke, invented trends.
+
+**Procedure:** live references first → 10–20 ideas → distribute ideas across formats → previews → independent
+anti-cringe review (it may reject anything) → pick the strongest. Answers must be concrete (emotion, what is
+unexpected, who exactly gets it forwarded and why); "relatable" is not an answer.
+
+**Image sources and limits (verified 27.11):** Cloudinary generation — 50 per month on the free plan (spent);
+ElevenLabs image generation — a few per day on the free plan (krea-2-medium ≈182 credits, recraft flash ≈48);
+public-domain art and photos from Wikimedia Commons (`Special:FilePath/<exact name>`; the API is rate-limited
+behind the shared proxy) with attribution for CC BY/BY-SA; code (Pillow/OpenCV GrabCut) for typography, collages and
+pseudo-screens. Paid upgrades need the owner.
+
 ## Pipeline (do every step, in order)
 
 1. **Research.** Open what is actually reachable: the owner's feeds in a Claude in Chrome/Cowork session

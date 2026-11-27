@@ -365,3 +365,30 @@ test('static slot cannot become ready without editorial meta; diversity runs in 
     /same visual family/,
   )
 })
+
+test('owner directive 27.11: minimal cards ≤20%, ≤2 in a row from one template, ≥5 families per 12', () => {
+  const reg = emptyRegistry()
+  for (let i = 0; i < 11; i += 1)
+    register(reg, {
+      ...META,
+      content_id: `T${i}`,
+      platform: 'threads',
+      at: `2026-11-${10 + i}T10:00:00Z`,
+      visual_family: i < 3 ? 'minimal-card' : ['photo', 'animal-photo', 'collage'][i % 3],
+      topic_family: `t${i}`,
+      meme_mechanism: `m${i}`,
+      style_source: i >= 9 ? 'code-card' : `s${i}`,
+    })
+  const p = diversityProblems(reg, {
+    ...META,
+    content_id: 'NEW',
+    platform: 'threads',
+    at: '2026-11-30T10:00:00Z',
+    visual_family: 'minimal-card',
+    topic_family: 'new',
+    meme_mechanism: 'new',
+    style_source: 'code-card',
+  }).join(' | ')
+  for (const re of [/same generator/, /minimalist cards/, /fewer than 5 visual families/])
+    assert.match(p, re)
+})
