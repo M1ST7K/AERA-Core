@@ -213,9 +213,9 @@ function billingKeyboard(config: TelegramRuntimeConfig, lang: Lang): InlineKeybo
 
 export const telegramBillingText =
   '<b>Тарифы AERA</b>\n\n' +
-  'START — <b>2 990 ₽/мес</b>\n' +
-  'BUSINESS — <b>6 990 ₽/мес</b>\n' +
-  'PRO — <b>14 990 ₽/мес</b>\n\n' +
+  'START — <b>1 490 ₽/мес</b>\n' +
+  'BUSINESS — <b>4 990 ₽/мес</b>\n' +
+  'PRO — <b>11 990 ₽/мес</b>\n\n' +
   '7 дней бесплатно. Отсчёт начинается, когда AERA получит первые данные из CRM.\n\n' +
   'Оплатить или сменить тариф пока можно через поддержку — напишите нам.'
 

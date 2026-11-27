@@ -788,7 +788,7 @@ describe(
       ).toBe(400)
     })
 
-    it('S16 AERA 2.0 Free: limits hold on the server once the new list is on sale', async () => {
+    it('S16 AERA 2.0 Free: the catalog offers Free, and the trial keeps its full terms', async () => {
       const free = await register('free@g0.example')
       const own = await call<WorkspaceSummaryDto>(
         'POST',
@@ -825,7 +825,9 @@ describe(
         pg!.db as unknown as AeraDatabase,
         new Date(Date.now() - 60_000).toISOString(),
       )
-      expect(await seats()).toBe(2)
+      // Free is not a shortcut around the 7×24h trial: a workspace inside its trial keeps the
+      // trial's full terms. Free limits after an unpaid trial are covered in free-plan.test.ts.
+      expect(await seats()).toBe(5)
       const live = await catalog()
       expect(live).toMatchObject({
         version: '2026-11',
@@ -833,33 +835,15 @@ describe(
         plans: [{ code: 'START', monthlyMinor: 149_000 }, { code: 'BUSINESS' }, { code: 'PRO' }],
       })
       expect(live.packs.map((pack) => pack.credits)).toEqual([500, 2_000, 5_000])
-      const invite = (email: string) =>
-        call('POST', at('/members'), { email, role: 'member' }, free.accessToken)
-      await register('free-mate@g0.example')
-      await register('free-third@g0.example')
-      expect((await invite('free-mate@g0.example')).status).toBeLessThan(300)
-      const third = await invite('free-third@g0.example')
-      expect(third.status).toBe(409)
-      expect(third.body).toMatchObject({ error: { code: 'PLAN_LIMIT_SEATS' } })
-
-      const pipe = await call<{ id: string; stages: Array<{ id: string }> }>(
-        'POST',
-        at('/records/pipelines'),
-        { name: 'Free', stages: [{ name: 'Новая', position: 0 }] },
-        free.accessToken,
-      )
-      const deal = (name: string) =>
-        call(
+      const pipeline = (name: string) =>
+        call<{ id: string }>(
           'POST',
-          at('/records/deals'),
-          { name, pipelineId: pipe.body.id, stageId: pipe.body.stages[0]!.id },
+          at('/records/pipelines'),
+          { name, stages: [{ name: 'Новая', position: 0 }] },
           free.accessToken,
         )
-      for (let index = 0; index < 100; index += 1)
-        expect((await deal(`Сделка ${index}`)).status).toBe(201)
-      const over = await deal('Сто первая')
-      expect(over.status).toBe(409)
-      expect(over.body).toMatchObject({ error: { code: 'PLAN_LIMIT_OPEN_DEALS' } })
+      expect((await pipeline('Первая')).status).toBe(201)
+      expect((await pipeline('Вторая')).status).toBe(201)
     }, 240_000)
   },
 )

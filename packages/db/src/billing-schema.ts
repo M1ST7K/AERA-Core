@@ -114,7 +114,7 @@ export const planPrices = pgTable(
     check('plan_prices_amount_check', sql`${table.amountMinor} > 0`),
     check(
       'plan_prices_catalog_version_check',
-      sql`${table.catalogVersion} in ('2026-10', '2026-11')`,
+      sql`${table.catalogVersion} in ('2026-10', '2026-11', '2026-12')`,
     ),
     check(
       'plan_prices_interval_check',
@@ -201,7 +201,7 @@ export const aiRequestPackPrices = pgTable(
     ),
     check(
       'ai_request_pack_prices_catalog_version_check',
-      sql`${table.catalogVersion} in ('2026-10', '2026-11')`,
+      sql`${table.catalogVersion} in ('2026-10', '2026-11', '2026-12')`,
     ),
     check(
       'ai_request_pack_prices_billing_period_check',

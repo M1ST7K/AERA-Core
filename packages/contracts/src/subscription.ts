@@ -27,10 +27,12 @@ export type WorkspaceSubscriptionDto = {
       currency: 'RUB' | 'USD'
       billingPeriod: BillingPeriod
       /** Price list the plan was bought from; terms (credits, sources, seats) follow it. */
-      catalogVersion?: '2026-10' | '2026-11'
+      catalogVersion?: '2026-10' | '2026-11' | '2026-12'
     } | null
     integrationSlotQuantity: number
     aiRequestPackQuantity: number
+    /** Credits in each held AI pack, or null without packs. */
+    aiRequestPackUnit?: number | null
   } | null
   limits: WorkspaceEntitlements
   /** AI requests of the current metering period; null when metering is not configured. */

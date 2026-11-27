@@ -239,7 +239,8 @@ describe('billing HTTP authority boundary', () => {
     expect(JSON.stringify(await tooManyPacks.json())).toContain('aiRequestPackQuantity')
     const fractional = await request('route-crm-half', { integrationSlotQuantity: 1.5 })
     expect(fractional.status).toBe(400)
-    const abovePlan = await request('route-start-2-crm', { integrationSlotQuantity: 2 })
+    // The route checks the loosest cap of any list (Start: 2 extra CRMs on 2026-12); the store checks the exact one.
+    const abovePlan = await request('route-start-3-crm', { integrationSlotQuantity: 3 })
     expect(abovePlan.status).toBe(400)
     expect(JSON.stringify(await abovePlan.json())).toContain('ABOVE_PLAN_LIMIT')
 

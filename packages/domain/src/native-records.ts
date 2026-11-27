@@ -440,12 +440,18 @@ export type NativeCommandContext = {
   limits?: NativeRecordLimits | null
 }
 
-export type NativeRecordLimits = { contacts: number; openDeals: number }
+export type NativeRecordLimits = {
+  contacts: number
+  openDeals: number
+  /** Live pipelines, or null/absent without a limit. */
+  pipelines?: number | null
+}
 
 /** Live contacts + companies and open (not won, not lost) deals. */
 export function nativeRecordCounts(state: NativeRecordsState): {
   contacts: number
   openDeals: number
+  pipelines: number
 } {
   const live = (row: { archived: boolean; deletedAt: string | null }) =>
     !row.archived && row.deletedAt === null
@@ -455,6 +461,7 @@ export function nativeRecordCounts(state: NativeRecordsState): {
   return {
     contacts: state.contacts.filter(live).length + state.companies.filter(live).length,
     openDeals: state.deals.filter((deal) => live(deal) && !closed.has(deal.stageId)).length,
+    pipelines: state.pipelines.filter(live).length,
   }
 }
 
@@ -470,6 +477,13 @@ function checkLimits(
     fail('limit', 'PLAN_LIMIT_CONTACTS', { limit: String(limits.contacts) })
   if (now.openDeals > limits.openDeals && now.openDeals > was.openDeals)
     fail('limit', 'PLAN_LIMIT_OPEN_DEALS', { limit: String(limits.openDeals) })
+  // Over a limit, existing records stay readable and editable; only growth is refused.
+  if (
+    typeof limits.pipelines === 'number' &&
+    now.pipelines > limits.pipelines &&
+    now.pipelines > was.pipelines
+  )
+    fail('limit', 'PLAN_LIMIT_PIPELINES', { limit: String(limits.pipelines) })
 }
 
 export type NativeRecordsResult =

@@ -40,6 +40,8 @@ type CrmRouteDeps = {
   /** When present, list pages are limited to the actor's record scope before the cursor. */
   policies?: AccessPolicyStore
   now?: () => Date
+  /** Pipelines the plan allows (Free: 1), or null without a limit. */
+  pipelineLimit?: (workspaceId: string, at: Date) => Promise<number | null>
 }
 
 const PATH_TYPES: Record<string, CrmObjectType> = {
@@ -172,6 +174,14 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
 
   app.post(`${base}/pipelines`, async (c) => {
     const { workspaceId, actor } = await access(c, 'crm.settings')
+    // Over the plan's pipeline limit, existing pipelines stay; only a new one is refused.
+    const limit = deps.pipelineLimit
+      ? await deps.pipelineLimit(workspaceId, (deps.now ?? (() => new Date()))())
+      : null
+    if (limit !== null && (await service.listPipelines(workspaceId)).length >= limit)
+      throw new HttpError(409, 'PLAN_LIMIT_PIPELINES', 'errors.limitReached', {
+        limit: String(limit),
+      })
     const pipeline = await service.createPipeline(workspaceId, await jsonObject(c), actor)
     return c.json({ pipeline }, 201)
   })

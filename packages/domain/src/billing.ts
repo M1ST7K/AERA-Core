@@ -324,8 +324,8 @@ export const MAX_ADDON_QUANTITY = 999
 export const OPERATOR_UNLIMITED = 2_147_483_647
 
 /**
- * How many extra CRMs and AI request packs each plan may add. A plan with add-ons never gets more
- * AI requests than the next plan includes, so upgrading stays the better deal.
+ * How many extra CRMs and AI request packs each plan of the 2026-10 (and 2026-11) list may add.
+ * The 2026-12 list derives its caps from its terms: see {@link planAddonCaps}.
  */
 export const PLAN_ADDON_LIMITS = {
   START: { crm: 1, aiRequestPacks: 1 },
@@ -333,12 +333,46 @@ export const PLAN_ADDON_LIMITS = {
   PRO: { crm: MAX_ADDON_QUANTITY, aiRequestPacks: MAX_ADDON_QUANTITY },
 } as const satisfies Record<PlanCode, { crm: number; aiRequestPacks: number }>
 
+/**
+ * Most extra CRMs and AI packs (of `packUnit` credits) a plan may hold. On the 2026-12 list a plan
+ * with all its add-ons stays strictly below the next plan's base, for CRMs and for credits, so
+ * plans never overlap: Start 2 CRM + 2 extra < 5; Business 5 + 9 < 15; Start 500 credits + 2×500 <
+ * 2 000 (no +2 000 or +5 000 pack); Business 2 000 + 7×500 or 1×2 000 < 6 000 (no +5 000 pack).
+ * Pro has no cap. Other lists keep {@link PLAN_ADDON_LIMITS}.
+ */
+export function planAddonCaps(
+  catalog: CatalogVersion,
+  planCode: PlanCode,
+  packUnit?: number,
+): { crm: number; aiRequestPacks: number } {
+  if (catalog !== REPRICED_CATALOG) return PLAN_ADDON_LIMITS[planCode]
+  const next = PLAN_CODES[PLAN_CODES.indexOf(planCode) + 1]
+  if (!next) return { crm: MAX_ADDON_QUANTITY, aiRequestPacks: MAX_ADDON_QUANTITY }
+  const own = REPRICED_PLAN_TERMS[planCode]
+  const above = REPRICED_PLAN_TERMS[next]
+  const unit = packUnit ?? defaultAiPackUnit(catalog)
+  return {
+    crm: Math.max(0, above.crm - own.crm - 1),
+    aiRequestPacks: Math.max(0, Math.ceil((above.aiRequests - own.aiRequests) / unit) - 1),
+  }
+}
+
+/**
+ * Whether the add-ons fit the plan. With `catalog` (and the pack size) this is the exact check;
+ * without it, the loosest cap of any list, for early request validation before the price is known.
+ */
 export function addonsWithinPlan(
   planCode: PlanCode,
   addons: { crm: number; aiRequestPacks: number },
+  on?: { catalog: CatalogVersion; packUnit?: number },
 ): boolean {
-  const limit = PLAN_ADDON_LIMITS[planCode]
-  return addons.crm <= limit.crm && addons.aiRequestPacks <= limit.aiRequestPacks
+  const caps = on
+    ? [planAddonCaps(on.catalog, planCode, on.packUnit)]
+    : [
+        PLAN_ADDON_LIMITS[planCode],
+        planAddonCaps(REPRICED_CATALOG, planCode, AERA2_CREDIT_PACKS[0].credits),
+      ]
+  return caps.some((cap) => addons.crm <= cap.crm && addons.aiRequestPacks <= cap.aiRequestPacks)
 }
 
 export function planConnectionLimit(
@@ -625,6 +659,8 @@ export interface AiRequestMeter {
     at: Date,
     options?: AiConsumeOptions,
   ): Promise<{ allowed: boolean; usage: AiRequestUsage }>
+  /** The credit charging rules that apply to the workspace now (2026-10 when omitted). */
+  creditRules?(workspaceId: string, at: Date): Promise<AiCreditRules>
 }
 
 export interface AiConsumeOptions {
@@ -643,12 +679,64 @@ export interface AiConsumeOptions {
 export const CALL_CREDIT_MINUTE_MS = 60_000
 
 /**
- * Credits a call analysis costs: one per started minute of audio, at least one. Unknown length is
- * charged one credit now; the rest is taken once the provider reports the real length.
+ * How many AI credits each kind of AI work costs. One table, versioned: a workspace is charged by
+ * the version of the price list its plan was bought from, so a change here never reprices a period
+ * that is already paid. CRM operations (cards, deals, tasks, rights, import/export) cost nothing.
+ *
+ * 2026-12 follows the owner's AI-cost policy: one credit is planned as at most ~0.50 RUB of model
+ * capacity; a standard answer (~2k/0.5k tokens ≈ 0.23 RUB) is 1 credit; a call is transcribed at
+ * 44 credits per audio hour (STT ≈ 21.96 RUB/hour), rounded up per started second, plus 2 for the
+ * text analysis of the transcript (≈ a large 10k/1.2k-token analysis ≈ 0.94 RUB).
  */
-export function callCredits(durationMs: number | null | undefined): number {
-  if (typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs <= 0) return 1
-  return Math.max(1, Math.ceil(durationMs / CALL_CREDIT_MINUTE_MS))
+export const AI_CREDIT_RULES = {
+  '2026-10': {
+    version: '2026-10',
+    askAnswer: 1,
+    callAudioPerHour: 60,
+    callAnalysis: 0,
+    crmOperation: 0,
+  },
+  '2026-12': {
+    version: '2026-12',
+    askAnswer: 1,
+    callAudioPerHour: 44,
+    callAnalysis: 2,
+    crmOperation: 0,
+  },
+} as const satisfies Record<
+  string,
+  {
+    version: string
+    /** One Ask AERA answer, whatever the number of model steps. */
+    askAnswer: number
+    /** Transcription, per hour of audio; charged per started second, at least 1. */
+    callAudioPerHour: number
+    /** Text analysis of a transcribed call, on top of the audio. */
+    callAnalysis: number
+    crmOperation: 0
+  }
+>
+export type AiCreditRules = (typeof AI_CREDIT_RULES)[keyof typeof AI_CREDIT_RULES]
+
+/** The charging rules of a price list: 2026-10 keeps its own; newer lists use 2026-12. */
+export function aiCreditRules(catalog: CatalogVersion): AiCreditRules {
+  return catalog === LEGACY_CATALOG ? AI_CREDIT_RULES['2026-10'] : AI_CREDIT_RULES['2026-12']
+}
+
+/**
+ * Credits a call analysis costs under `rules`: the audio by length (at least one) plus the text
+ * analysis. Unknown length is charged as the minimum now; the rest is taken once the provider
+ * reports the real length.
+ */
+export function callCredits(
+  durationMs: number | null | undefined,
+  rules: AiCreditRules = AI_CREDIT_RULES['2026-10'],
+): number {
+  const known = typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0
+  const audio = known
+    ? Math.max(1, Math.ceil((durationMs * rules.callAudioPerHour) / 3_600_000))
+    : 1
+  return audio + rules.callAnalysis
 }
 
 /**
@@ -656,10 +744,16 @@ export function callCredits(durationMs: number | null | undefined): number {
  * bought from, so moving new sales to AERA 2.0 never changes what existing subscribers have.
  * 2026-10 is the list sold until AERA 2.0; 2026-11 is AERA 2.0 (Free / Start / Business / Pro).
  */
-export const CATALOG_VERSIONS = ['2026-10', '2026-11'] as const
+export const CATALOG_VERSIONS = ['2026-10', '2026-11', '2026-12'] as const
 export type CatalogVersion = (typeof CATALOG_VERSIONS)[number]
 export const LEGACY_CATALOG: CatalogVersion = '2026-10'
 export const AERA2_CATALOG: CatalogVersion = '2026-11'
+/**
+ * The owner-approved paid price list: new prices, seats, AI requests and sources for Start /
+ * Business / Pro, with −20% for a year paid in advance and AI credit packs. The extra CRM keeps
+ * its price.
+ */
+export const REPRICED_CATALOG: CatalogVersion = '2026-12'
 
 export function isCatalogVersion(value: unknown): value is CatalogVersion {
   return typeof value === 'string' && (CATALOG_VERSIONS as readonly string[]).includes(value)
@@ -678,6 +772,8 @@ export type Aera2PlanTerms = {
   externalSources: number
   contacts: number
   openDeals: number
+  /** Pipelines, or null without an artificial limit. */
+  pipelines: number | null
   deepAnalytics: boolean
 }
 
@@ -690,6 +786,7 @@ export const AERA2_PLAN_TERMS = {
     externalSources: 0,
     contacts: 1_000,
     openDeals: 100,
+    pipelines: 1,
     deepAnalytics: false,
   },
   START: {
@@ -699,6 +796,7 @@ export const AERA2_PLAN_TERMS = {
     externalSources: 2,
     contacts: 30_000,
     openDeals: 3_000,
+    pipelines: 3,
     deepAnalytics: true,
   },
   BUSINESS: {
@@ -708,6 +806,7 @@ export const AERA2_PLAN_TERMS = {
     externalSources: 5,
     contacts: 100_000,
     openDeals: 20_000,
+    pipelines: null,
     deepAnalytics: true,
   },
   PRO: {
@@ -717,6 +816,7 @@ export const AERA2_PLAN_TERMS = {
     externalSources: 15,
     contacts: 300_000,
     openDeals: 60_000,
+    pipelines: null,
     deepAnalytics: true,
   },
 } as const satisfies Record<Aera2PlanCode, Aera2PlanTerms>
@@ -744,18 +844,56 @@ export const AERA2_CREDIT_PACKS = [
 
 export const AI_PACK_UNITS = [500, 1_000, 2_000, 5_000] as const
 
-/** AI requests (2026-10) or AI credits (2026-11) a paid plan includes each month. */
+/**
+ * What each plan of the 2026-12 list includes. A plan is limited only by its external CRMs /
+ * integrations and its AI credits: no seats, contact, deal or pipeline limits.
+ */
+export const REPRICED_PLAN_TERMS = {
+  START: { crm: 2, aiRequests: 500 },
+  BUSINESS: { crm: 5, aiRequests: 2_000 },
+  PRO: { crm: 15, aiRequests: 6_000 },
+} as const satisfies Record<PlanCode, { crm: number; aiRequests: number }>
+
+/** 2026-12 monthly RUB prices in kopecks: 1 490 / 4 990 / 11 990 RUB. */
+export const REPRICED_MONTHLY_PLAN_PRICES_RUB = {
+  START: 149_000,
+  BUSINESS: 499_000,
+  PRO: 1_199_000,
+} as const satisfies Record<PlanCode, number>
+
+/** A 2026-12 plan paid for a year in advance: twelve monthly prices less this share. */
+export const REPRICED_YEARLY_DISCOUNT = 0.2
+
+/** 2026-12 yearly RUB prices: 14 304 / 47 904 / 115 104 RUB (−20% on twelve months). */
+export const REPRICED_YEARLY_PLAN_PRICES_RUB = {
+  START: Math.round(REPRICED_MONTHLY_PLAN_PRICES_RUB.START * 12 * (1 - REPRICED_YEARLY_DISCOUNT)),
+  BUSINESS: Math.round(
+    REPRICED_MONTHLY_PLAN_PRICES_RUB.BUSINESS * 12 * (1 - REPRICED_YEARLY_DISCOUNT),
+  ),
+  PRO: Math.round(REPRICED_MONTHLY_PLAN_PRICES_RUB.PRO * 12 * (1 - REPRICED_YEARLY_DISCOUNT)),
+} as const satisfies Record<PlanCode, number>
+
+/** AI requests (2026-10, 2026-12) or AI credits (2026-11) a paid plan includes each month. */
 export function planAiAllowance(catalog: CatalogVersion, planCode: PlanCode): number {
-  return catalog === AERA2_CATALOG
-    ? AERA2_PLAN_TERMS[planCode].aiCredits
-    : PLAN_TERMS[planCode].aiRequests
+  if (catalog === AERA2_CATALOG) return AERA2_PLAN_TERMS[planCode].aiCredits
+  if (catalog === REPRICED_CATALOG) return REPRICED_PLAN_TERMS[planCode].aiRequests
+  return PLAN_TERMS[planCode].aiRequests
 }
 
 /** External sources a paid plan includes before extra slots. */
 export function planSourceAllowance(catalog: CatalogVersion, planCode: PlanCode): number {
-  return catalog === AERA2_CATALOG
-    ? AERA2_PLAN_TERMS[planCode].externalSources
-    : PLAN_TERMS[planCode].crm
+  if (catalog === AERA2_CATALOG) return AERA2_PLAN_TERMS[planCode].externalSources
+  if (catalog === REPRICED_CATALOG) return REPRICED_PLAN_TERMS[planCode].crm
+  return PLAN_TERMS[planCode].crm
+}
+
+/**
+ * People a paid plan lets into the workspace, or null when the plan sets no seat limit (2026-10
+ * keeps the workspace's own; 2026-12 has no seats).
+ */
+export function planSeatAllowance(catalog: CatalogVersion, planCode: PlanCode): number | null {
+  if (catalog === AERA2_CATALOG) return AERA2_PLAN_TERMS[planCode].seats
+  return null
 }
 
 export type CatalogPriceRows = {
@@ -779,9 +917,9 @@ export type CatalogPriceRows = {
   }>
 }
 
-/** Pack size sold when the buyer does not name one: 1 000 on 2026-10, 500 on AERA 2.0. */
+/** Pack size sold when the buyer does not name one: 1 000 on 2026-10, 500 on newer lists. */
 export function defaultAiPackUnit(catalog: CatalogVersion): number {
-  return catalog === AERA2_CATALOG ? AERA2_CREDIT_PACKS[0].credits : AI_REQUEST_PACK_SIZE
+  return catalog === LEGACY_CATALOG ? AI_REQUEST_PACK_SIZE : AERA2_CREDIT_PACKS[0].credits
 }
 
 /**
@@ -820,20 +958,65 @@ export function aera2CatalogPriceRows(activeFrom: string): CatalogPriceRows {
 }
 
 /**
- * Record limits for a workspace, or null when none apply. Only the AERA 2.0 list has them: a plan
- * bought on it, or a workspace without a paid plan once AERA 2.0 is on sale (it is then on Free).
- * Operator-granted workspaces and everyone on the 2026-10 list keep working without them.
+ * The 2026-12 rows an operator adds to start selling the approved prices from `activeFrom`: the
+ * three plans for both periods and the three AI credit packs. Nothing adds them on deploy.
+ */
+export function repricedCatalogPriceRows(activeFrom: string): CatalogPriceRows {
+  const stamp = activeFrom.slice(0, 10).replaceAll('-', '_')
+  const planPrices = PLAN_CODES.flatMap((plan) =>
+    BILLING_PERIODS.map((period) => ({
+      id: `price_${plan.toLowerCase()}_${period.toLowerCase()}_rub_v2026_12_${stamp}`,
+      planCode: plan,
+      currency: 'RUB' as const,
+      amountMinor:
+        period === 'MONTH'
+          ? REPRICED_MONTHLY_PLAN_PRICES_RUB[plan]
+          : REPRICED_YEARLY_PLAN_PRICES_RUB[plan],
+      billingPeriod: period,
+      activeFrom,
+      catalogVersion: REPRICED_CATALOG,
+    })),
+  )
+  // Credit packs +500 / +2 000 / +5 000 for 990 / 2 990 / 6 990 RUB a month. Their credits are
+  // valid in the paid period's monthly window and never carry over. A yearly plan pays its packs
+  // for twelve months at once, without a discount.
+  const aiPackPrices = AERA2_CREDIT_PACKS.flatMap((pack) =>
+    BILLING_PERIODS.map((period) => ({
+      id: `ai_credit_pack_${pack.credits}_${period.toLowerCase()}_rub_v2026_12_${stamp}`,
+      unitRequests: pack.credits,
+      currency: 'RUB' as const,
+      amountMinor: period === 'MONTH' ? pack.amountMinor : pack.amountMinor * 12,
+      billingPeriod: period,
+      activeFrom,
+      catalogVersion: REPRICED_CATALOG,
+    })),
+  )
+  return { planPrices, aiPackPrices }
+}
+
+/**
+ * Record and seat limits for a workspace, or null when none apply. Only a plan bought on the
+ * AERA 2.0 draft list (2026-11) has them. 2026-10 and 2026-12 plans, the Free plan and
+ * operator-granted workspaces have none.
  */
 export function aera2WorkspaceTerms(input: {
   paid: boolean
   planCode: PlanCode | null
   catalog: CatalogVersion
-  aera2OnSale: boolean
   operatorUnlimited: boolean
 }): (Aera2PlanTerms & { plan: Aera2PlanCode }) | null {
   if (input.operatorUnlimited) return null
   if (input.paid && input.planCode && input.catalog === AERA2_CATALOG)
     return { plan: input.planCode, ...AERA2_PLAN_TERMS[input.planCode] }
-  if (!input.paid && input.aera2OnSale) return { plan: 'FREE', ...AERA2_PLAN_TERMS.FREE }
   return null
 }
+
+/**
+ * The Free plan (0, after an unpaid 7×24h trial): the same CRM with no seat or record limits; it
+ * differs only by no external integrations and 15 AI credits once.
+ */
+export const FREE_PLAN_TERMS = {
+  aiCredits: 15,
+  aiCreditsOnce: true,
+  externalSources: 0,
+} as const

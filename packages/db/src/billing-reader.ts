@@ -1,5 +1,9 @@
 import {
   aiAllowanceBucket,
+  aiCreditRules,
+  REPRICED_CATALOG,
+  type AiCreditRules,
+  type CatalogVersion,
   aiRequestLimit,
   aiRequestUsage as toAiRequestUsage,
   aiUsagePeriod,
@@ -8,7 +12,6 @@ import {
   isBillingCurrency,
   OPERATOR_UNLIMITED,
   PLAN_CODES,
-  AERA2_CATALOG,
   aera2WorkspaceTerms,
   LEGACY_CATALOG,
   isCatalogVersion,
@@ -22,7 +25,7 @@ import {
   type SubscriptionAccessState,
   type SubscriptionStatus,
 } from '@aera/domain'
-import { and, eq, gt, isNull, lte, or, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import {
   aiRequestPackPrices,
@@ -35,6 +38,7 @@ import {
 } from './billing-schema'
 import { registrationTrials, workspaceOnboarding } from './onboarding-schema'
 import { workspaces } from './schema'
+import { freePlanStatus, newPriceListOnSale } from './free-plan-store'
 import type { AeraDatabase } from './store'
 
 const isoOrNull = (value: string | null): string | null =>
@@ -44,6 +48,7 @@ const baseItems = alias(subscriptionItems, 'subscription_base_items')
 const slotItems = alias(subscriptionItems, 'subscription_slot_items')
 const aiPackItems = alias(subscriptionItems, 'subscription_ai_pack_items')
 const basePlanPrices = alias(planPrices, 'subscription_base_plan_prices')
+const heldPackPrices = alias(aiRequestPackPrices, 'subscription_held_pack_prices')
 
 export type SubscriptionOverviewState = {
   plan: { code: PlanCode; name: string } | null
@@ -59,10 +64,12 @@ export type SubscriptionOverviewState = {
     currency: 'RUB' | 'USD'
     billingPeriod: BillingPeriod
     /** Price list the plan was bought from; terms (credits, sources, seats) follow it. */
-    catalogVersion?: '2026-10' | '2026-11'
+    catalogVersion?: '2026-10' | '2026-11' | '2026-12'
   } | null
   integrationSlotQuantity: number
   aiRequestPackQuantity: number
+  /** Credits in each held pack, or null without packs. */
+  aiRequestPackUnit: number | null
 }
 
 /** Read-only billing projection. Provider/payment identifiers never leave this adapter. */
@@ -90,15 +97,24 @@ export class DrizzleBillingReader implements BillingReader {
 
     if (!row) return undefined
     if (row.status === null && row.trialStartedAt === null) return undefined
-    // Only a registration trial needs to know: once AERA 2.0 is on sale it ends in Free, not a lock.
-    const onSale = row.trialStartedAt !== null && (await aera2OnSale(this.db, new Date()))
+    // Only an unpaid registration trial needs to know: it may end in the Free plan, not a lock.
+    const now = new Date()
+    const paidNow =
+      row.status === 'ACTIVE' &&
+      row.currentPeriodEnd !== null &&
+      Date.parse(row.currentPeriodEnd) > now.getTime()
+    const free =
+      !paidNow && row.trialStartedAt !== null
+        ? await freePlanStatus(this.db, workspaceId, now)
+        : { free: false, step: null }
     return {
       workspaceId: row.workspaceId,
       status: row.status ?? 'NONE',
       currentPeriodEnd: isoOrNull(row.currentPeriodEnd),
       trialStartedAt: isoOrNull(row.trialStartedAt),
       trialEndsAt: isoOrNull(row.trialEndsAt),
-      ...(onSale ? { aera2OnSale: true } : {}),
+      ...(free.free ? { freePlan: true } : {}),
+      ...(free.step ? { freePlanStep: free.step } : {}),
     }
   }
 
@@ -121,6 +137,7 @@ export class DrizzleBillingReader implements BillingReader {
         baseCatalogVersion: basePlanPrices.catalogVersion,
         slotQuantity: slotItems.quantity,
         aiPackQuantity: aiPackItems.quantity,
+        aiPackUnit: heldPackPrices.unitRequests,
       })
       .from(subscriptions)
       .leftJoin(plans, eq(plans.id, subscriptions.planId))
@@ -149,6 +166,7 @@ export class DrizzleBillingReader implements BillingReader {
           eq(aiPackItems.type, 'AI_REQUEST_PACK'),
         ),
       )
+      .leftJoin(heldPackPrices, eq(heldPackPrices.id, aiPackItems.aiRequestPackPriceId))
       .where(eq(subscriptions.workspaceId, workspaceId))
       .limit(1)
 
@@ -196,6 +214,7 @@ export class DrizzleBillingReader implements BillingReader {
       basePrice,
       integrationSlotQuantity: row.slotQuantity ?? 0,
       aiRequestPackQuantity: row.aiPackQuantity ?? 0,
+      aiRequestPackUnit: row.aiPackQuantity ? (row.aiPackUnit ?? null) : null,
     }
   }
 }
@@ -205,28 +224,13 @@ const meterBaseItems = alias(subscriptionItems, 'meter_base_items')
 const meterPlanPrices = alias(planPrices, 'meter_plan_prices')
 
 type MeteringTerms = {
+  /** Price list of the paid plan; null without a paid period. */
+  catalog: CatalogVersion | null
   limit: number
   periodStart: string
   periodEnd: string
   paid: boolean
   planAllowance: number
-}
-
-/** True while an AERA 2.0 plan price is on sale. */
-async function aera2OnSale(db: AeraDatabase, at: Date): Promise<boolean> {
-  const iso = at.toISOString()
-  const [row] = await db
-    .select({ id: planPrices.id })
-    .from(planPrices)
-    .where(
-      and(
-        eq(planPrices.catalogVersion, AERA2_CATALOG),
-        lte(planPrices.activeFrom, iso),
-        or(isNull(planPrices.activeUntil), gt(planPrices.activeUntil, iso)),
-      ),
-    )
-    .limit(1)
-  return row !== undefined
 }
 
 function hasActivePaidPeriod(input: {
@@ -360,6 +364,18 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
     })
   }
 
+  /**
+   * Credit charging rules for the workspace now: a paid period follows its own list, so a paid
+   * 2026-10 period keeps 2026-10 rules; without a paid plan, the rules of the list on sale.
+   */
+  async creditRules(workspaceId: string, at: Date): Promise<AiCreditRules> {
+    const terms = await this.terms(workspaceId, at)
+    if (terms.catalog) return aiCreditRules(terms.catalog)
+    return aiCreditRules(
+      (await newPriceListOnSale(this.db, at)) ? REPRICED_CATALOG : LEGACY_CATALOG,
+    )
+  }
+
   /** AERA 2.0 terms of the workspace (seats, records), or null while it is on the 2026-10 list. */
   async planTerms(workspaceId: string, at: Date): Promise<ReturnType<typeof aera2WorkspaceTerms>> {
     const [row] = await this.db
@@ -384,7 +400,6 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       .where(eq(workspaces.id, workspaceId))
       .limit(1)
     if (!row) return null
-    const onSale = await aera2OnSale(this.db, at)
     const paid = hasActivePaidPeriod({
       status: row.status,
       currentPeriodEnd: row.currentPeriodEnd,
@@ -395,7 +410,6 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       paid,
       planCode: paid ? (row.planCode as PlanCode) : null,
       catalog: isCatalogVersion(row.catalogVersion) ? row.catalogVersion : LEGACY_CATALOG,
-      aera2OnSale: onSale,
       operatorUnlimited: row.maxBusinessConnections === OPERATOR_UNLIMITED,
     })
   }
@@ -453,6 +467,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
         periodEnd: FREE_AI_USAGE_PERIOD.end,
         paid: false,
         planAllowance: FREE_AI_REQUEST_LIMIT,
+        catalog: null,
       }
     }
 
@@ -475,6 +490,7 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       periodEnd: period.end,
       paid: true,
       planAllowance,
+      catalog,
     }
   }
 }
