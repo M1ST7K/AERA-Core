@@ -724,6 +724,54 @@
       "owner_label": "forward",
       "owner_reason": "прислал владелец как то, что нравится",
       "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 8720
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T23:10:00Z",
+      "reference_id": "Z4-01",
+      "source_url": "https://t.me/thedankestmemes/68285",
+      "author": "thedankestmemes",
+      "observed_mechanism": ["ИИ-глюк", "буквальное исполнение"],
+      "rights": "link_only",
+      "summary": "Алиса рисует название своей модели — выдаёт QWEN3.5",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2350
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T23:10:00Z",
+      "reference_id": "Z4-02",
+      "source_url": "https://t.me/ebanutie_otkritki/22527",
+      "author": "ebanutie_otkritki",
+      "observed_mechanism": ["работа", "кот-реакция"],
+      "rights": "link_only",
+      "summary": "кот: «я просто хочу, чтобы смена закончилась»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2770
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T23:10:00Z",
+      "reference_id": "Z4-03",
+      "source_url": "https://t.me/axaxanakanecta/20055",
+      "author": "axaxanakanecta",
+      "observed_mechanism": ["взрослая жизнь", "кот-реакция", "длинный пафосный текст"],
+      "rights": "link_only",
+      "summary": "«дорвался до взрослой жизни и случайно…»",
+      "owner_label": null,
+      "owner_reason": null
     }
   ],
   "blindTests": [
@@ -770,6 +818,42 @@
         "6": "no_forward"
       },
       "owner_comment": "все хуйня"
+    },
+    {
+      "at": "2026-11-27T23:10:00Z",
+      "key": [
+        {
+          "n": 1,
+          "id": "own-c-limits",
+          "origin": "aera"
+        },
+        {
+          "n": 2,
+          "id": "own-b-money",
+          "origin": "aera"
+        },
+        {
+          "n": 3,
+          "id": "own-a-love",
+          "origin": "aera"
+        },
+        {
+          "n": 4,
+          "id": "Z4-03",
+          "origin": "external"
+        },
+        {
+          "n": 5,
+          "id": "Z4-02",
+          "origin": "external"
+        },
+        {
+          "n": 6,
+          "id": "Z4-01",
+          "origin": "external"
+        }
+      ],
+      "owner_labels": null
     }
   ]
 }
