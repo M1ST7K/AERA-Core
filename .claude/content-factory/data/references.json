@@ -738,8 +738,9 @@
       "observed_mechanism": ["ИИ-глюк", "буквальное исполнение"],
       "rights": "link_only",
       "summary": "Алиса рисует название своей модели — выдаёт QWEN3.5",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "forward",
+      "owner_reason": "интересные, смешные мемы из зумерских пабликов",
+      "labeled_at": "2026-11-27T23:20:00Z"
     },
     {
       "hypothesis": null,
@@ -754,8 +755,9 @@
       "observed_mechanism": ["работа", "кот-реакция"],
       "rights": "link_only",
       "summary": "кот: «я просто хочу, чтобы смена закончилась»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "forward",
+      "owner_reason": "интересные, смешные мемы из зумерских пабликов",
+      "labeled_at": "2026-11-27T23:20:00Z"
     },
     {
       "hypothesis": null,
@@ -770,8 +772,9 @@
       "observed_mechanism": ["взрослая жизнь", "кот-реакция", "длинный пафосный текст"],
       "rights": "link_only",
       "summary": "«дорвался до взрослой жизни и случайно…»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "forward",
+      "owner_reason": "интересные, смешные мемы из зумерских пабликов",
+      "labeled_at": "2026-11-27T23:20:00Z"
     }
   ],
   "blindTests": [
@@ -853,7 +856,15 @@
           "origin": "external"
         }
       ],
-      "owner_labels": null
+      "owner_labels": {
+        "1": "no_forward",
+        "2": "no_forward",
+        "3": "no_forward",
+        "4": "forward",
+        "5": "forward",
+        "6": "forward"
+      },
+      "owner_comment": "1–3 (свои) — «залупа»; 4–6 (зумерские паблики) — интересные, смешные. Владелец узнал авторство вслепую."
     }
   ]
 }
