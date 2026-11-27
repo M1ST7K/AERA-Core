@@ -56,6 +56,13 @@ export function blindSet(items, seed) {
       k: createHash('sha256').update(`${seed}|${item.id}`).digest('hex'),
     }))
     .sort((a, b) => a.k.localeCompare(b.k))
+  // A hash order can put all own items in a row (round 4 did); interleave origins so position gives nothing away.
+  const groups = {}
+  for (const o of order) (groups[o.item.origin] ??= []).push(o)
+  const lists = Object.values(groups).sort((a, b) => b.length - a.length)
+  const mixed = []
+  while (lists.some((l) => l.length)) for (const l of lists) if (l.length) mixed.push(l.shift())
+  order.splice(0, order.length, ...mixed)
   return {
     shown: order.map((o, i) => ({ n: i + 1, file: o.item.file ?? null, url: o.item.url ?? null })),
     key: order.map((o, i) => ({ n: i + 1, id: o.item.id, origin: o.item.origin })),

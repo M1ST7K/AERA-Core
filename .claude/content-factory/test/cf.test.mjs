@@ -465,3 +465,13 @@ test('§0.1 references: permalink required, owner label separate, blind set hide
   assert.equal(JSON.stringify(set.shown).includes('aera'), false)
   assert.equal(set.key.length, 2)
 })
+
+test('blind set never shows more than one own item in a row when origins are balanced', async () => {
+  const R = await import('../lib/references.mjs')
+  const items = ['a', 'b', 'c'].map((id) => ({ id, origin: 'aera' }))
+  items.push(...['x', 'y', 'z'].map((id) => ({ id, origin: 'external' })))
+  for (const seed of ['round4-2026-11-27', 's1', 's2', 's3']) {
+    const origins = R.blindSet(items, seed).key.map((k) => k.origin)
+    for (let i = 1; i < origins.length; i += 1) assert.notEqual(origins[i], origins[i - 1])
+  }
+})
