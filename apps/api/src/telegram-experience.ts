@@ -377,8 +377,10 @@ export function registerTelegramExperience(
     if (!message?.chat?.id || message.chat.type !== 'private') return next()
     const text = message.text?.trim() ?? ''
     const command = text.split(/\s+/, 1)[0]?.split('@')[0]?.toLowerCase()
+    // `/start phone` (the website's Free-plan link) belongs to the main handler's phone step.
+    const phoneStart = command === '/start' && text.split(/\s+/)[1] === 'phone'
     const handled =
-      command === '/start' ||
+      (command === '/start' && !phoneStart) ||
       command === '/app' ||
       command === '/menu' ||
       command === '/payment' ||
