@@ -775,6 +775,54 @@
       "owner_label": "forward",
       "owner_reason": "интересные, смешные мемы из зумерских пабликов",
       "labeled_at": "2026-11-27T23:20:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 7130
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-28T00:20:00Z",
+      "reference_id": "Z5-01",
+      "source_url": "https://t.me/itvbia/65777",
+      "author": "itvbia",
+      "observed_mechanism": ["кот-реакция", "абсурдная должность"],
+      "rights": "link_only",
+      "summary": "кот: «я нанял … чтобы он следил за …»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2580
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-28T00:20:00Z",
+      "reference_id": "Z5-02",
+      "source_url": "https://t.me/axaxanakanecta/20038",
+      "author": "axaxanakanecta",
+      "observed_mechanism": ["постирония", "хипстерский снобизм"],
+      "rights": "link_only",
+      "summary": "«моя любимая группа? вряд ли ты слышал… это Crazy Frog»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 9100
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-28T00:20:00Z",
+      "reference_id": "Z5-03",
+      "source_url": "https://t.me/thedankestmemes/68265",
+      "author": "thedankestmemes",
+      "observed_mechanism": ["культурный ремикс", "кадр-реакция"],
+      "rights": "link_only",
+      "summary": "пара из постера шпионского фильма",
+      "owner_label": null,
+      "owner_reason": null
     }
   ],
   "blindTests": [
@@ -865,6 +913,42 @@
         "6": "forward"
       },
       "owner_comment": "1–3 (свои) — «залупа»; 4–6 (зумерские паблики) — интересные, смешные. Владелец узнал авторство вслепую."
+    },
+    {
+      "at": "2026-11-28T00:20:00Z",
+      "key": [
+        {
+          "n": 1,
+          "id": "HE001-15",
+          "origin": "aera"
+        },
+        {
+          "n": 2,
+          "id": "Z5-03",
+          "origin": "external"
+        },
+        {
+          "n": 3,
+          "id": "HE001-07",
+          "origin": "aera"
+        },
+        {
+          "n": 4,
+          "id": "Z5-02",
+          "origin": "external"
+        },
+        {
+          "n": 5,
+          "id": "HE001-10",
+          "origin": "aera"
+        },
+        {
+          "n": 6,
+          "id": "Z5-01",
+          "origin": "external"
+        }
+      ],
+      "owner_labels": null
     }
   ]
 }
