@@ -41,10 +41,16 @@
       "metrics": ["windsor:instagram"]
     },
     "telegram": {
-      "account": null,
-      "publish": [],
-      "metrics": [],
-      "status": "blocked: no Telegram channel id or bot with posting rights is available to this workspace"
+      "account": "@AeraPlatform",
+      "chatId": -1005726469119,
+      "title": "AERA | ИИ-аналитик продаж",
+      "bot": "@aera_poster_bot",
+      "publish": ["telegram-bot-api:sendPhoto/sendMediaGroup"],
+      "metrics": [
+        "telegram-bot-api (views are not exposed to bots; read from channel stats or the post page)"
+      ],
+      "credential": "environment variable TELEGRAM_BOT_TOKEN (never in Git, Obsidian or logs)",
+      "status": "verified 2026-11-27: bot is administrator with can_post_messages=true; waiting for the token in the environment variable"
     },
     "tiktok": {
       "account": "aera_platform",
