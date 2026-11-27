@@ -376,8 +376,9 @@
       "observed_mechanism": ["бытовая месть", "интерфейс как панчлайн"],
       "rights": "link_only",
       "summary": "уволенная потратила 300 тыс. на такси с корпоративного аккаунта; тариф «Месть — бесценна»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "все хуйня (слепой тест 2)",
+      "labeled_at": "2026-11-27T22:10:00Z"
     },
     {
       "hypothesis": null,
@@ -390,8 +391,9 @@
       "observed_mechanism": ["реплика в комментариях", "естественная речь"],
       "rights": "link_only",
       "summary": "«Мне 40, ей 19, советы?» — «Паспорт! Проверь паспорт!»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "все хуйня (слепой тест 2)",
+      "labeled_at": "2026-11-27T22:10:00Z"
     },
     {
       "hypothesis": null,
@@ -404,8 +406,9 @@
       "observed_mechanism": ["узнаваемый локальный контекст", "одинаковые картинки"],
       "rights": "link_only",
       "summary": "чёрно-белое и цветное фото Петербурга — одинаково серые",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "все хуйня (слепой тест 2)",
+      "labeled_at": "2026-11-27T22:10:00Z"
     },
     {
       "hypothesis": null,
@@ -418,8 +421,9 @@
       "observed_mechanism": ["реплика в комментариях", "социальный конфликт"],
       "rights": "link_only",
       "summary": "жалоба на мужа, который останавливает фильм; ответ «Вы — нехороший человек, ваш муж — молодец»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "все хуйня (слепой тест 2)",
+      "labeled_at": "2026-11-27T22:10:00Z"
     }
   ],
   "blindTests": [
@@ -457,7 +461,15 @@
           "origin": "external"
         }
       ],
-      "owner_labels": null
+      "owner_labels": {
+        "1": "no_forward",
+        "2": "no_forward",
+        "3": "no_forward",
+        "4": "no_forward",
+        "5": "no_forward",
+        "6": "no_forward"
+      },
+      "owner_comment": "все хуйня"
     }
   ]
 }
