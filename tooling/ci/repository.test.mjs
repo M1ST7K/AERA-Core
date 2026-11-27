@@ -64,6 +64,8 @@ test('repository root contains only owned entries', () => {
     'package.json',
     'pnpm-lock.yaml',
     'pnpm-workspace.yaml',
+    // Lock file of `npx skills` (vendored marketing skills, see .claude/skills/README.md).
+    'skills-lock.json',
     'tsconfig.base.json',
     'vitest.config.ts',
   ])
