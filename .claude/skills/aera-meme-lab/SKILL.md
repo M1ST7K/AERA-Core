@@ -5,6 +5,9 @@ description: Write genuinely funny AERA posts — evening «Мем дня», X/T
 
 # Meme Lab (spec §4, §4.1, §4.2)
 
+Original and remix jokes are built with the `aera-humor-engine` skill first; this lab supplies the meme protocol and
+the Taste Engine context for it.
+
 Comedy starts with a precise observation, an unexpected contradiction and timing — not with a punchline.
 Read `data/taste.json` first (owner references, rules, stop signals). Static humour follows
 `aera-static-editorial`: no series characters, no office/CRM default, one image unless a swipe adds a turn.

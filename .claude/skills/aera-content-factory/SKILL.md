@@ -36,6 +36,8 @@ Priority: owner's latest direct decision → Excel sheet «План» (videos) a
 
 ## Hard rules
 
+- Every original or remix joke goes through `aera-humor-engine` (12 stages, concepts in `data/humor.json`); the
+  ledger blocks a humor slot without a passing `humor_id`. Curated reposts and morning educational posts skip it.
 - Two desks: static posts go through `aera-static-editorial` (no series characters or styles, mostly single
   images, diversity gate); the video series goes through `aera-series-production`. Section 0.1 of the spec has
   priority over Excel formats for static posts.

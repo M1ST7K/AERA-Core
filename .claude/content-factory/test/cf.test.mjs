@@ -475,3 +475,125 @@ test('blind set never shows more than one own item in a row when origins are bal
     for (let i = 1; i < origins.length; i += 1) assert.notEqual(origins[i], origins[i - 1])
   }
 })
+
+test('HUMOR ENGINE: stages enforced, predictor separate, format after premise, ledger gate, honest A/B', async () => {
+  const H = await import('../lib/humor.mjs')
+  const store = H.emptyHumor()
+  const base = {
+    run_id: 'r1',
+    author: 'comedy-writer',
+    branch: 'deadpan',
+    observation: { text: 'Instagram: «вложить деньги в налоги»', source_url: 'https://t.me/x/1' },
+    premise: {
+      reality: 'r',
+      expectation: 'e',
+      contradiction: 'c',
+      unspoken_truth: 'u',
+      specific_detail: 'd',
+    },
+    assumption_map: { target_assumption: 't', connector: 'k', reinterpretation: 'ri' },
+    operators: ['literalization'],
+  }
+  assert.match(
+    H.premiseProblems({ ...base, observation: { text: 'x' } }).join('|'),
+    /source_url/,
+    'no invented trends',
+  )
+  assert.match(H.premiseProblems({ ...base, operators: [] }).join('|'), /no comedic operator/)
+  assert.match(
+    H.premiseProblems({
+      ...base,
+      operators: ['misdirection', 'escalation', 'parody', 'callback'],
+    }).join('|'),
+    /more than 3/,
+  )
+  assert.match(H.premiseProblems({ ...base, format: 'photo' }).join('|'), /format chosen before/)
+  const c = H.addConcept(store, base, 'now')
+  assert.ok(c.premise_locked_at)
+  assert.throws(
+    () => H.updateConcept(store, c.concept_id, { owner_label: 'forward' }, 'n'),
+    /owner/,
+  )
+  const all = Object.fromEntries(H.FILTER_TESTS.map((k) => [k, { result: 'pass' }]))
+  H.updateConcept(store, c.concept_id, { filter: all }, 'n')
+  assert.match(H.filterProblems(c).join('|'), /separate predictor/)
+  H.updateConcept(
+    store,
+    c.concept_id,
+    { predictability: { predictor: 'comedy-writer', guesses: ['x'], guessed: false } },
+    'n',
+  )
+  assert.match(H.filterProblems(c).join('|'), /must not be the author/)
+  H.updateConcept(
+    store,
+    c.concept_id,
+    { predictability: { predictor: 'humor-predictor', guesses: ['x'], guessed: true } },
+    'n',
+  )
+  assert.match(H.filterProblems(c).join('|'), /guessed the punchline/)
+  H.updateConcept(
+    store,
+    c.concept_id,
+    { predictability: { predictor: 'humor-predictor', guesses: ['x'], guessed: false } },
+    'n',
+  )
+  assert.deepEqual(H.filterProblems(c), [])
+  assert.match(H.productionProblems(c).join('|'), /blind review missing/)
+  H.updateConcept(
+    store,
+    c.concept_id,
+    {
+      timing: { first_seen: 'f', expectation: 'e', switch: 's' },
+      format: 'photo',
+      final_text: 'txt',
+      blind_review: {
+        reviewer: 'anti-cringe-reviewer',
+        verdict: 'keep',
+        saw_author_rationale: true,
+      },
+      production: { image_path: '/nope.png', post_render_review: 'ok' },
+    },
+    'n',
+  )
+  const pp = H.productionProblems(c, { fileExists: () => false }).join('|')
+  assert.match(pp, /saw the author rationale/)
+  assert.match(pp, /rendered file missing/)
+  // ledger refuses a humor slot without a passing concept
+  const entry = {
+    kind: 'evening',
+    channel: 'telegram',
+    humor: true,
+    requiresImage: true,
+    variant_id: 'v',
+    asset: { url: 'u', rights: 'original' },
+    variant: {
+      text: 't',
+      author: 'a',
+      route: 'original',
+      humor_id: c.concept_id,
+      meta: META,
+      antiCringe: { reviewer: 'r', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } },
+    },
+  }
+  assert.match(L.gateProblems(entry, { humor: store }).join('|'), /humor engine: stage 10/)
+  assert.match(
+    L.gateProblems(
+      { ...entry, variant: { ...entry.variant, humor_id: 'H-none' } },
+      { humor: store },
+    ).join('|'),
+    /no humor_id/,
+  )
+  // experiment: different budgets are invalid; equal budgets never become "proof"
+  const items = (arm, n, f) =>
+    Array.from({ length: n }, (_, i) => ({ arm, owner_label: i < f ? 'forward' : 'no_forward' }))
+  assert.match(
+    H.compareArms({ task: 't', items: [...items('engine', 3, 1), ...items('baseline', 2, 0)] })
+      .verdict,
+    /different budgets/,
+  )
+  assert.match(
+    H.compareArms({ task: 't', items: [...items('engine', 3, 2), ...items('baseline', 3, 0)] })
+      .verdict,
+    /not proof/,
+  )
+})

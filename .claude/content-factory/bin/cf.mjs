@@ -10,6 +10,7 @@ import { addSnapshot } from '../lib/metrics.mjs'
 import { diversityProblems, emptyRegistry, register } from '../lib/diversity.mjs'
 import { buildReport } from '../lib/report.mjs'
 import * as R from '../lib/references.mjs'
+import * as H from '../lib/humor.mjs'
 import { buildSlots, scheduleBlockers } from '../lib/schedule.mjs'
 import { readJson, resolveRoot, withLock, writeJson } from '../lib/store.mjs'
 
@@ -117,6 +118,7 @@ const commands = {
           registry,
           calibration: config.calibration,
           fileExists: existsSync,
+          humor: readJson(root, 'data/humor.json', H.emptyHumor()),
         }),
       ),
     )
@@ -180,6 +182,60 @@ const commands = {
       writeJson(root, 'data/references.json', store)
     })
     out(set.shown)
+  },
+  // HUMOR ENGINE: concepts move through the 12 stages as data (see skill aera-humor-engine).
+  'humor:add'() {
+    const items = [].concat(readArgJson(positional[0]))
+    out(
+      withLock(root, 'humor', () => {
+        const store = readJson(root, 'data/humor.json', H.emptyHumor())
+        const added = items.map((c) => {
+          const rec = H.addConcept(store, c, now)
+          return { id: rec.concept_id, problems: H.premiseProblems(rec) }
+        })
+        writeJson(root, 'data/humor.json', store)
+        return added
+      }),
+    )
+  },
+  'humor:update'() {
+    out(
+      withLock(root, 'humor', () => {
+        const store = readJson(root, 'data/humor.json', H.emptyHumor())
+        const c = H.updateConcept(store, positional[0], readArgJson(positional[1]), now)
+        writeJson(root, 'data/humor.json', store)
+        return { id: c.concept_id, problems: H.productionProblems(c, { fileExists: existsSync }) }
+      }),
+    )
+  },
+  'humor:check'() {
+    const store = readJson(root, 'data/humor.json', H.emptyHumor())
+    const c = store.concepts.find((x) => x.concept_id === positional[0])
+    if (!c) throw new Error(`UNKNOWN_CONCEPT ${positional[0]}`)
+    out({
+      id: c.concept_id,
+      premise: H.premiseProblems(c),
+      filter: H.filterProblems(c),
+      production: H.productionProblems(c, { fileExists: existsSync }),
+    })
+  },
+  'humor:run'() {
+    out(H.runSummary(readJson(root, 'data/humor.json', H.emptyHumor()), positional[0]))
+  },
+  'humor:experiment'() {
+    const store = readJson(root, 'data/humor.json', H.emptyHumor())
+    if (positional[1]) {
+      withLock(root, 'humor', () => {
+        const s2 = readJson(root, 'data/humor.json', H.emptyHumor())
+        const exp = { experiment_id: positional[0], ...readArgJson(positional[1]) }
+        s2.experiments = s2.experiments.filter((e) => e.experiment_id !== positional[0]).concat(exp)
+        writeJson(root, 'data/humor.json', s2)
+      })
+      return out({ saved: positional[0] })
+    }
+    const exp = store.experiments.find((e) => e.experiment_id === positional[0])
+    if (!exp) throw new Error(`UNKNOWN_EXPERIMENT ${positional[0]}`)
+    out(H.compareArms(exp))
   },
   claim() {
     out(mutateLedger(({ ledger }) => L.claim(ledger, positional[0], now)))

@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { diversityProblems } from './diversity.mjs'
 import { ROUTES } from './references.mjs'
+import { productionProblems } from './humor.mjs'
 
 export const STATES = [
   'research',
@@ -78,7 +79,7 @@ export function ensureSlots(ledger, slots) {
 // Pre-flight gate (spec §9 "Перед отправкой"). Returns a list of problems; empty means pass.
 export const STATIC_KINDS = ['morning', 'evening', 'short']
 
-export function gateProblems(entry, { now, trend, registry, calibration, fileExists } = {}) {
+export function gateProblems(entry, { now, trend, registry, calibration, fileExists, humor } = {}) {
   const problems = []
   const v = entry.variant ?? {}
   if (!entry.variant_id) problems.push('no variant attached')
@@ -102,6 +103,13 @@ export function gateProblems(entry, { now, trend, registry, calibration, fileExi
       problems.push('remix must state its new human conflict, not a substituted object')
     if (v.route !== 'curate' && v.image_path && fileExists && !fileExists(v.image_path))
       problems.push(`image file missing: ${v.image_path}`)
+    // HUMOR ENGINE: an original/remix joke must come from a concept that passed all stages.
+    if (humor && v.route !== 'curate' && (entry.humor || v.kind === 'humor')) {
+      const c = humor.concepts.find((x) => x.concept_id === v.humor_id)
+      if (!c) problems.push('humor engine: no humor_id for an original/remix joke')
+      else
+        for (const p of productionProblems(c, { fileExists })) problems.push(`humor engine: ${p}`)
+    }
     if (v.review_status === 'rejected')
       problems.push(`rejected in review: ${(v.reason_codes ?? []).join(', ') || 'no reason'}`)
     if (calibration?.active && v.ownerApproval !== 'approved')
