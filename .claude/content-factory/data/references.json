@@ -20,8 +20,9 @@
       "rights": "link_only",
       "post_date": "2026-11-27",
       "summary": "ученицу отстранили на 4 дня за вопрос учительнице, похожей на Снейпа, зачем она убила Дамблдора",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -38,8 +39,9 @@
       "rights": "link_only",
       "post_date": "2026-11-27",
       "summary": "официальные деловые костюмы JoJo для собеседований",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -56,8 +58,9 @@
       "rights": "link_only",
       "post_date": "2026-11-25",
       "summary": "в Германии оштрафовали на 25 € за то, что плакала на детской площадке",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -74,8 +77,9 @@
       "rights": "link_only",
       "post_date": "2026-11-26",
       "summary": "латинское имя фоссы переводится как «свирепый скрытоанусник»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -92,8 +96,9 @@
       "rights": "link_only",
       "post_date": "2026-11-25",
       "summary": "KPI: сын пересказывает книжку — «бананы занимают меньше места, если их выпрямить»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -110,8 +115,9 @@
       "rights": "link_only",
       "post_date": "2026-11-24",
       "summary": "измотанный качающийся заяц Kuchenland как символ конца года",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -128,8 +134,9 @@
       "rights": "link_only",
       "post_date": "2026-11-25",
       "summary": "«Словарь 40+»: ред флаг — хуйня на горизонте",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -146,8 +153,9 @@
       "rights": "link_only",
       "post_date": "2026-11-21",
       "summary": "беспилотный электрокар ночью пытался перепарковаться 868 раз",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -164,8 +172,9 @@
       "rights": "link_only",
       "post_date": "2026-11-26",
       "summary": "«Русско-японская война»: роллы с пюрешкой и соевым соусом в микроволновке",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -182,8 +191,9 @@
       "rights": "link_only",
       "post_date": "2026-11-25",
       "summary": "нейросети чаще матерятся, пока думают над сложной задачей",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T21:45:00Z"
     },
     {
       "hypothesis": null,
@@ -354,7 +364,100 @@
       "summary": "Завтра дембель у Макана, я еду его встречать   Девушка попросила выходной ради дембеля Макана  Ответ начальника убил",
       "owner_label": null,
       "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": null,
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:00:00Z",
+      "reference_id": "R2-01",
+      "source_url": "https://t.me/oldlentach/95291",
+      "author": "Лентач old (@oldlentach)",
+      "observed_mechanism": ["бытовая месть", "интерфейс как панчлайн"],
+      "rights": "link_only",
+      "summary": "уволенная потратила 300 тыс. на такси с корпоративного аккаунта; тариф «Месть — бесценна»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": null,
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:00:00Z",
+      "reference_id": "R2-02",
+      "source_url": "https://t.me/pikabu/52743",
+      "author": "Пикабу (@pikabu), скриншот Threads",
+      "observed_mechanism": ["реплика в комментариях", "естественная речь"],
+      "rights": "link_only",
+      "summary": "«Мне 40, ей 19, советы?» — «Паспорт! Проверь паспорт!»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": null,
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:00:00Z",
+      "reference_id": "R2-03",
+      "source_url": "https://t.me/pikabu/52749",
+      "author": "Пикабу (@pikabu)",
+      "observed_mechanism": ["узнаваемый локальный контекст", "одинаковые картинки"],
+      "rights": "link_only",
+      "summary": "чёрно-белое и цветное фото Петербурга — одинаково серые",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": null,
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:00:00Z",
+      "reference_id": "R2-04",
+      "source_url": "https://t.me/pikabu/52719",
+      "author": "Пикабу (@pikabu), скриншот Threads",
+      "observed_mechanism": ["реплика в комментариях", "социальный конфликт"],
+      "rights": "link_only",
+      "summary": "жалоба на мужа, который останавливает фильм; ответ «Вы — нехороший человек, ваш муж — молодец»",
+      "owner_label": null,
+      "owner_reason": null
     }
   ],
-  "blindTests": []
+  "blindTests": [
+    {
+      "at": "2026-11-27T22:00:00Z",
+      "key": [
+        {
+          "n": 1,
+          "id": "R2-03",
+          "origin": "external"
+        },
+        {
+          "n": 2,
+          "id": "own-ai",
+          "origin": "aera"
+        },
+        {
+          "n": 3,
+          "id": "own-skuf",
+          "origin": "aera"
+        },
+        {
+          "n": 4,
+          "id": "R2-02",
+          "origin": "external"
+        },
+        {
+          "n": 5,
+          "id": "R2-04",
+          "origin": "external"
+        },
+        {
+          "n": 6,
+          "id": "R2-01",
+          "origin": "external"
+        }
+      ],
+      "owner_labels": null
+    }
+  ]
 }
