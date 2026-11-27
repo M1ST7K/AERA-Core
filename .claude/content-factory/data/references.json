@@ -438,8 +438,9 @@
       "observed_mechanism": ["реплика-переименование", "абсурдный перевод смысла"],
       "rights": "link_only",
       "summary": "концепт спальника-палатки → «Ланчбокс для медведя»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -454,8 +455,9 @@
       "observed_mechanism": ["естественная речь", "мат как панчлайн", "мизантропия"],
       "rights": "link_only",
       "summary": "не хотел бы телепатию — еле вывожу хуйню, которую люди говорят вслух",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -470,8 +472,9 @@
       "observed_mechanism": ["реакционное животное", "социальный типаж"],
       "rights": "link_only",
       "summary": "обезьяна в платке: «купила пальто, но не купила манеры»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -486,8 +489,9 @@
       "observed_mechanism": ["очеловечивание ИИ", "серьёзное vs нелепое", "религия × техно"],
       "rights": "link_only",
       "summary": "75 ИИ-агентов-заступников молятся за душу со скоростью 500 «Отче наш» в минуту",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -502,8 +506,9 @@
       "observed_mechanism": ["коты-работяги", "офисный быт", "смешное имя"],
       "rights": "link_only",
       "summary": "собирать деньги на корпоратив поставили Настасью Сырокопч…",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -518,8 +523,9 @@
       "observed_mechanism": ["обнаруженный объект", "взросление"],
       "rights": "link_only",
       "summary": "вытянутый Пикачу: «когда вырос, но отказываешься развиваться»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -534,8 +540,9 @@
       "observed_mechanism": ["очеловечивание ИИ", "дворовая речь", "реакционная картинка"],
       "rights": "link_only",
       "summary": "ChatGPT: «как твоя мамаша» — «нормально, а твоя»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -550,8 +557,9 @@
       "observed_mechanism": ["график как шутка", "бытовая честность"],
       "rights": "link_only",
       "summary": "график счастья: пик — покупка аэрогриля, выше свадьбы и рождения ребёнка",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -566,8 +574,9 @@
       "observed_mechanism": ["найденная газетная вырезка", "абсурд", "контраст"],
       "rights": "link_only",
       "summary": "«Никто: / Вархаммер 40.000:» + газета «Ангелы прилетели на вертолёте…»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -582,8 +591,9 @@
       "observed_mechanism": ["переворот поговорки", "мат как панчлайн"],
       "rights": "link_only",
       "summary": "зачем откладывать дела на завтра, если можно отложить их нахуй",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -598,8 +608,9 @@
       "observed_mechanism": ["канцелярит vs нелепое", "смена регистра"],
       "rights": "link_only",
       "summary": "исковое заявление: обязать управляющего сжевать 2 мотка Хубба Буббы и надуть пузырь",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
     },
     {
       "hypothesis": null,
@@ -614,8 +625,105 @@
       "observed_mechanism": ["лудомания-сленг", "культурный персонаж"],
       "rights": "link_only",
       "summary": "фокусник: «превращу деньги на оплату хаты в додеп»",
-      "owner_label": null,
-      "owner_reason": null
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "likes": null,
+        "comments": 52,
+        "reposts": 148,
+        "sends": 9166,
+        "source": "owner screenshot 28.11 00:40"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:55:00Z",
+      "reference_id": "O-01",
+      "source_url": "https://www.instagram.com/fil_fit/",
+      "permalink": null,
+      "author": "fil_fit (Instagram, рекомендации)",
+      "observed_mechanism": [
+        "финансовый жаргон буквально",
+        "deadpan-фото с мотивационной эстетикой",
+        "деньги/работа"
+      ],
+      "rights": "internal_reference",
+      "summary": "«Думаю вложить деньги в налоги. Говорят, они будут расти» — мужик на скале над рекой",
+      "owner_label": "forward",
+      "owner_reason": "прислал владелец как то, что нравится",
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "likes": 14400,
+        "comments": 291,
+        "reposts": 784,
+        "sends": 9182,
+        "source": "owner screenshot"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:55:00Z",
+      "reference_id": "O-02",
+      "source_url": "https://www.instagram.com/kodlaristan/",
+      "permalink": null,
+      "author": "kodlaristan (Instagram)",
+      "observed_mechanism": [
+        "ИИ-трайбализм",
+        "шаблон «трон и поклонение»",
+        "узнаваемые названия моделей"
+      ],
+      "rights": "internal_reference",
+      "summary": "Claude на троне, остальные ИИ кланяются",
+      "owner_label": "forward",
+      "owner_reason": "прислал владелец как то, что нравится",
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "likes": 2722,
+        "comments": 117,
+        "reposts": 57,
+        "sends": 2378,
+        "source": "owner screenshot"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:55:00Z",
+      "reference_id": "O-03",
+      "source_url": "https://www.instagram.com/wryazanov/",
+      "permalink": null,
+      "author": "wryazanov (Instagram)",
+      "observed_mechanism": ["очеловечивание ИИ", "отношения: муж vs звонок в 3 ночи"],
+      "rights": "internal_reference",
+      "summary": "«Claude — тот, за кого выходишь замуж. GPT — тот, кому звонишь в три часа ночи»",
+      "owner_label": "forward",
+      "owner_reason": "прислал владелец как то, что нравится",
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "likes": 61500,
+        "comments": 279,
+        "reposts": 1156,
+        "sends": 147000,
+        "source": "owner screenshot"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:55:00Z",
+      "reference_id": "O-04",
+      "source_url": "https://www.instagram.com/kyaado/",
+      "permalink": null,
+      "author": "kyaado (Instagram, ИИ-контент)",
+      "observed_mechanism": ["пошлый намёк", "работа/премия", "кадр-реакция"],
+      "rights": "internal_reference",
+      "summary": "«Когда перерабатывал весь месяц и теперь ждёшь премию» + кадр у дыры в стене",
+      "owner_label": "forward",
+      "owner_reason": "прислал владелец как то, что нравится",
+      "labeled_at": "2026-11-27T22:55:00Z"
     }
   ],
   "blindTests": [
