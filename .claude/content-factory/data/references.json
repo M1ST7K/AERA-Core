@@ -424,6 +424,198 @@
       "owner_label": "no_forward",
       "owner_reason": "все хуйня (слепой тест 2)",
       "labeled_at": "2026-11-27T22:10:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 85200
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-01",
+      "source_url": "https://t.me/twitt_ota/29334",
+      "author": "Твиттота (@twitt_ota), скрин Threads",
+      "observed_mechanism": ["реплика-переименование", "абсурдный перевод смысла"],
+      "rights": "link_only",
+      "summary": "концепт спальника-палатки → «Ланчбокс для медведя»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 83600
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-02",
+      "source_url": "https://t.me/twitt_ota/29324",
+      "author": "Твиттота (@twitt_ota), скрин твита",
+      "observed_mechanism": ["естественная речь", "мат как панчлайн", "мизантропия"],
+      "rights": "link_only",
+      "summary": "не хотел бы телепатию — еле вывожу хуйню, которую люди говорят вслух",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 161000
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-03",
+      "source_url": "https://t.me/memachh/12514",
+      "author": "МЕМАЧ (@memachh)",
+      "observed_mechanism": ["реакционное животное", "социальный типаж"],
+      "rights": "link_only",
+      "summary": "обезьяна в платке: «купила пальто, но не купила манеры»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 19200
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-04",
+      "source_url": "https://t.me/NeuralShit/7925",
+      "author": "Нейрошит (@NeuralShit)",
+      "observed_mechanism": ["очеловечивание ИИ", "серьёзное vs нелепое", "религия × техно"],
+      "rights": "link_only",
+      "summary": "75 ИИ-агентов-заступников молятся за душу со скоростью 500 «Отче наш» в минуту",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 9990
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-05",
+      "source_url": "https://t.me/rabotyagikoti/1438",
+      "author": "Работяги коты (@rabotyagikoti)",
+      "observed_mechanism": ["коты-работяги", "офисный быт", "смешное имя"],
+      "rights": "link_only",
+      "summary": "собирать деньги на корпоратив поставили Настасью Сырокопч…",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 8990
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-06",
+      "source_url": "https://t.me/thedankestmemes/68262",
+      "author": "The Dankest Memes (@thedankestmemes)",
+      "observed_mechanism": ["обнаруженный объект", "взросление"],
+      "rights": "link_only",
+      "summary": "вытянутый Пикачу: «когда вырос, но отказываешься развиваться»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 10300
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-07",
+      "source_url": "https://t.me/itvbia/65783",
+      "author": "ИТВБИЯ (@itvbia)",
+      "observed_mechanism": ["очеловечивание ИИ", "дворовая речь", "реакционная картинка"],
+      "rights": "link_only",
+      "summary": "ChatGPT: «как твоя мамаша» — «нормально, а твоя»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2440
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-08",
+      "source_url": "https://t.me/ebanutie_otkritki/22525",
+      "author": "Ебанутые открытки (@ebanutie_otkritki)",
+      "observed_mechanism": ["график как шутка", "бытовая честность"],
+      "rights": "link_only",
+      "summary": "график счастья: пик — покупка аэрогриля, выше свадьбы и рождения ребёнка",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2660
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-09",
+      "source_url": "https://t.me/axaxanakanecta/20041",
+      "author": "ахахаНаконецТа (@axaxanakanecta)",
+      "observed_mechanism": ["найденная газетная вырезка", "абсурд", "контраст"],
+      "rights": "link_only",
+      "summary": "«Никто: / Вархаммер 40.000:» + газета «Ангелы прилетели на вертолёте…»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 3510
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-10",
+      "source_url": "https://t.me/thisfuckingmeme/16072",
+      "author": "This fucking meme (@thisfuckingmeme)",
+      "observed_mechanism": ["переворот поговорки", "мат как панчлайн"],
+      "rights": "link_only",
+      "summary": "зачем откладывать дела на завтра, если можно отложить их нахуй",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2180
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-11",
+      "source_url": "https://t.me/MemDoze/47136",
+      "author": "MemDoze (@MemDoze)",
+      "observed_mechanism": ["канцелярит vs нелепое", "смена регистра"],
+      "rights": "link_only",
+      "summary": "исковое заявление: обязать управляющего сжевать 2 мотка Хубба Буббы и надуть пузырь",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 1980
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-12",
+      "source_url": "https://t.me/MemDoze/47142",
+      "author": "MemDoze (@MemDoze)",
+      "observed_mechanism": ["лудомания-сленг", "культурный персонаж"],
+      "rights": "link_only",
+      "summary": "фокусник: «превращу деньги на оплату хаты в додеп»",
+      "owner_label": null,
+      "owner_reason": null
     }
   ],
   "blindTests": [
