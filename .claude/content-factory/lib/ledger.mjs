@@ -2,6 +2,7 @@
 // bounded retries and "published only with a confirmed external id".
 import { createHash } from 'node:crypto'
 import { diversityProblems } from './diversity.mjs'
+import { ROUTES } from './references.mjs'
 
 export const STATES = [
   'research',
@@ -77,7 +78,7 @@ export function ensureSlots(ledger, slots) {
 // Pre-flight gate (spec §9 "Перед отправкой"). Returns a list of problems; empty means pass.
 export const STATIC_KINDS = ['morning', 'evening', 'short']
 
-export function gateProblems(entry, { now, trend, registry } = {}) {
+export function gateProblems(entry, { now, trend, registry, calibration, fileExists } = {}) {
   const problems = []
   const v = entry.variant ?? {}
   if (!entry.variant_id) problems.push('no variant attached')
@@ -89,6 +90,22 @@ export function gateProblems(entry, { now, trend, registry } = {}) {
   const isStatic = STATIC_KINDS.includes(entry.kind)
   if (isStatic) {
     // Spec §0.1: every standalone static post passes the editorial review and the diversity gate.
+    // Spec §0.1 reset: every static material declares its route; a curated item needs a permalink and rights;
+    // a remix must name the new conflict (not a swapped noun); the image must exist as a real file.
+    if (!ROUTES.includes(v.route)) problems.push(`route must be one of ${ROUTES.join('|')}`)
+    if (v.route === 'curate') {
+      if (!v.source_url) problems.push('curated item needs the original permalink')
+      if (!['native_repost', 'licensed', 'owned'].includes(entry.asset?.rights))
+        problems.push('curated item has no publishing rights (link or internal reference only)')
+    }
+    if (v.route === 'remix' && !v.new_conflict)
+      problems.push('remix must state its new human conflict, not a substituted object')
+    if (v.route !== 'curate' && v.image_path && fileExists && !fileExists(v.image_path))
+      problems.push(`image file missing: ${v.image_path}`)
+    if (v.review_status === 'rejected')
+      problems.push(`rejected in review: ${(v.reason_codes ?? []).join(', ') || 'no reason'}`)
+    if (calibration?.active && v.ownerApproval !== 'approved')
+      problems.push('calibration: explicit owner approval required')
     if (!v.meta)
       problems.push('editorial meta missing (format_family, visual_family, topic_family, …)')
     else if (registry) {

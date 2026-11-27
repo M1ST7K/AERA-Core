@@ -1,0 +1,360 @@
+{
+  "version": 1,
+  "references": [
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 156000,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-01",
+      "source_url": "https://t.me/dvachannel/193971",
+      "author": "Двач (@dvachannel)",
+      "observed_mechanism": [
+        "узнаваемый культурный контекст",
+        "двойник знаменитости",
+        "бытовой конфликт ученик–учитель"
+      ],
+      "rights": "link_only",
+      "post_date": "2026-11-27",
+      "summary": "ученицу отстранили на 4 дня за вопрос учительнице, похожей на Снейпа, зачем она убила Дамблдора",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 148000,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-02",
+      "source_url": "https://t.me/dvachannel/193961",
+      "author": "Двач (@dvachannel)",
+      "observed_mechanism": ["серьёзный формат для нелепого", "обнаруженный реальный товар"],
+      "rights": "link_only",
+      "post_date": "2026-11-27",
+      "summary": "официальные деловые костюмы JoJo для собеседований",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 49100,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-03",
+      "source_url": "https://t.me/oldlentach/95267",
+      "author": "Лентач old (@oldlentach)",
+      "observed_mechanism": ["бюрократия против эмоции", "реальная абсурдная новость"],
+      "rights": "link_only",
+      "post_date": "2026-11-25",
+      "summary": "в Германии оштрафовали на 25 € за то, что плакала на детской площадке",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 23000,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-04",
+      "source_url": "https://t.me/pikabu/52736",
+      "author": "Пикабу (@pikabu)",
+      "observed_mechanism": ["смешное слово", "познавательный факт со сменой регистра"],
+      "rights": "link_only",
+      "post_date": "2026-11-26",
+      "summary": "латинское имя фоссы переводится как «свирепый скрытоанусник»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 23000,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-05",
+      "source_url": "https://t.me/pikabu/52723",
+      "author": "Пикабу (@pikabu), пользовательская история",
+      "observed_mechanism": ["естественная речь ребёнка", "взрослая логика в детском пересказе"],
+      "rights": "link_only",
+      "post_date": "2026-11-25",
+      "summary": "KPI: сын пересказывает книжку — «бананы занимают меньше места, если их выпрямить»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 63000,
+        "at": "2026-11-24"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-06",
+      "source_url": "https://t.me/Lepragram/63307",
+      "author": "Лепра (@Lepragram)",
+      "observed_mechanism": ["обнаруженный абсурдный объект", "проекция усталости на вещь"],
+      "rights": "link_only",
+      "post_date": "2026-11-24",
+      "summary": "измотанный качающийся заяц Kuchenland как символ конца года",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 63000,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-07",
+      "source_url": "https://t.me/Lepragram/63328",
+      "author": "Лепра (@Lepragram)",
+      "observed_mechanism": ["неологизмы", "смена регистра: сленг → мат", "конфликт поколений"],
+      "rights": "link_only",
+      "post_date": "2026-11-25",
+      "summary": "«Словарь 40+»: ред флаг — хуйня на горизонте",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 18200,
+        "at": "2026-11-21"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-08",
+      "source_url": "https://t.me/Reddit/51239",
+      "author": "Reddit r/unexpected via @Reddit",
+      "observed_mechanism": ["машина ведёт себя как человек", "число как панчлайн"],
+      "rights": "link_only",
+      "post_date": "2026-11-21",
+      "summary": "беспилотный электрокар ночью пытался перепарковаться 868 раз",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 136000,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-09",
+      "source_url": "https://t.me/rhymestg/220808",
+      "author": "Рифмы и Морган (@rhymestg)",
+      "observed_mechanism": ["неологизм-название", "бытовой кринж бати"],
+      "rights": "link_only",
+      "post_date": "2026-11-26",
+      "summary": "«Русско-японская война»: роллы с пюрешкой и соевым соусом в микроволновке",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 49900,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-10",
+      "source_url": "https://t.me/oldlentach/95269",
+      "author": "Лентач old (@oldlentach)",
+      "observed_mechanism": ["очеловечивание ИИ", "научная новость + реакционное лицо"],
+      "rights": "link_only",
+      "post_date": "2026-11-25",
+      "summary": "нейросети чаще матерятся, пока думают над сложной задачей",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 48000,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-26T08:07:50+00:00",
+      "reference_id": "C0-01",
+      "source_url": "https://t.me/mudak/109530",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Продаётся бизнес, в котором всё зависит от ваших рук   Покупаем?",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 43600,
+        "at": "2026-11-24"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-24T15:24:06+00:00",
+      "reference_id": "C0-02",
+      "source_url": "https://t.me/mudak/109495",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "До конца   😭    😭    😭",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 40600,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-25T15:50:27+00:00",
+      "reference_id": "C0-03",
+      "source_url": "https://t.me/mudak/109520",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Мастера-вязальщики дропнули тотемное животное для работяг под конец года.  Узнали себя?",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 40100,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-25T10:27:04+00:00",
+      "reference_id": "C0-04",
+      "source_url": "https://t.me/mudak/109511",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Обстановка в маленьких стартапах",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 39800,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-25T16:46:26+00:00",
+      "reference_id": "C0-05",
+      "source_url": "https://t.me/mudak/109523",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Что делать в такой ситуации?",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 37200,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-26T14:24:24+00:00",
+      "reference_id": "C0-06",
+      "source_url": "https://t.me/mudak/109548",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "GTA VI для ПК залили на торренты. В данный момент игру качают более 10 тысяч человек  Вот как она выглядит:",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 35600,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-26T15:34:59+00:00",
+      "reference_id": "C0-07",
+      "source_url": "https://t.me/mudak/109551",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "В Японии есть автоматы с маленькими трусами, которые можно купить и надеть коту на голову   Зачем",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 34400,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T12:37:11+00:00",
+      "reference_id": "C0-08",
+      "source_url": "https://t.me/mudak/109564",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "«Я в жопе»   Губернатор Хабаровского края доложил обстановку в своём канале",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 32299.999999999996,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T07:04:36+00:00",
+      "reference_id": "C0-09",
+      "source_url": "https://t.me/mudak/109558",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Тренд на протеин зашёл слишком далеко...",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 11200,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T19:31:13+00:00",
+      "reference_id": "C0-10",
+      "source_url": "https://t.me/mudak/109576",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Завтра дембель у Макана, я еду его встречать   Девушка попросила выходной ради дембеля Макана  Ответ начальника убил",
+      "owner_label": null,
+      "owner_reason": null
+    }
+  ],
+  "blindTests": []
+}

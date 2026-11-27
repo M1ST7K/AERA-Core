@@ -9,7 +9,32 @@ This desk is separate from the video series. Never use the series characters (А
 as narrator, the cat), their puppet/3D/Ronin styles, storyboard templates or the series CTA. The brand is the
 author, not the hero; a post must work with no logo, no product and no sale.
 
-## Owner directive 27.11 (overrides everything below where stricter)
+## Editorial reset 28.11 — curator first, then author (overrides everything below)
+
+Humour is found in real internet culture before it is invented. Every static item takes one route (`route` in the
+variant; the ledger gate enforces it):
+
+1. **CURATE** — a real post, photo, product, chat, comment or news item that already works. Keep the permalink,
+   author, date, visible reactions and rights in `data/references.json` (`cf ref:add`). Publish only as a native
+   repost or with permission (`rights: native_repost|licensed|owned`); otherwise a link or an internal reference.
+   No downloading and re-uploading someone else's material.
+2. **REMIX** — a new human conflict or observation (`new_conflict` is required). Swapping one noun in someone
+   else's mechanic (protein cucumbers → protein bag) is rejected. Never pass staged chats or generated photos off
+   as real documents.
+3. **ORIGINAL** — only with a concrete idea that survives comparison with the best references. The image
+   generator (local SDXL + LCM in `/home/user/sdgen`, ~60 s per frame) executes ideas; it does not supply them.
+
+What makes the references work: natural speech, a human conflict, cultural specifics, a sudden register shift, a
+funny word, discovered absurdity, recognisable context left unexplained. Unusual or stylish ≠ funny.
+
+**Calibration loop:** 10 real posts by several independent authors (not one aggregator; say honestly which feeds
+were reachable) → the owner labels `forward / no_forward` (`cf ref:label R forward --reason …`) → `cf ref:patterns`
+→ a few own materials → `cf blind items.json` mixes them with references without authorship → owner labels →
+repeat. While `config.calibration.active` is true, nothing becomes ready without `ownerApproval: approved`.
+Never show the owner self-scores or explain why something is funny; agent opinions go to `editor_note`, not
+`owner_label`. Morning educational posts are judged separately: surprise, new knowledge, verified facts.
+
+## Owner directive 27.11 (still applies where it does not contradict the reset)
 
 This is a living meme media, not a designer content-pack. Neat ≠ interesting; minimal ≠ modern; an image ≠ a
 visual idea. Minimalist cards are the exception (≤20% of the feed), never the default. Carousels ≤20%. Each 12

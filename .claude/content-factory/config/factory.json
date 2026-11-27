@@ -2,7 +2,7 @@
   "spec": {
     "repository": "M1ST7K/Obsidian",
     "path": "04 Знания/Контент-фабрика Claude.md",
-    "sha256": "7e4875ef4d65733e3921ab18be2fb034163c1d7d1e51a21befdc9aa9f27cd7e6",
+    "sha256": "4d5506e84751e00c91de67e49beb596643c1fbf4f0750fb950fc08aa3e9a2fbf",
     "commit": "8a699dd3922e873d090d3020974b6de9c0fa78a3",
     "pinnedAt": "2026-11-27T15:52:00Z"
   },
@@ -78,5 +78,10 @@
   "publishingStart": {
     "static": "2026-11-27 (owner: publish posts now)",
     "video": "2026-11-30"
+  },
+  "calibration": {
+    "active": true,
+    "since": "2026-11-28",
+    "note": "spec §0.1 editorial reset: static test materials need explicit owner approval; ends only by owner decision"
   }
 }

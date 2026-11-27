@@ -37,6 +37,7 @@ function readySlot(ledger, slotId, extra = {}) {
       author: 'comedy-writer',
       asset: { url: 'https://res.cloudinary.com/x/a.jpg', rights: 'original' },
       antiCringe: { reviewer: 'anti-cringe-reviewer', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } },
+      route: 'original',
       meta: META,
       ...extra,
     },
@@ -265,6 +266,8 @@ test('CLI end-to-end in an isolated copy', () => {
       asset: { url: 'u', rights: 'original' },
       antiCringe: { reviewer: 'r', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } },
       meta: META,
+      route: 'original',
+      ownerApproval: 'approved',
     }),
   )
   cli('attach', 'telegram@2026-11-30T10:00', variant, '--now', T0)
@@ -391,4 +394,74 @@ test('owner directive 27.11: minimal cards ≤20%, ≤2 in a row from one templa
   }).join(' | ')
   for (const re of [/same generator/, /minimalist cards/, /fewer than 5 visual families/])
     assert.match(p, re)
+})
+
+test('§0.1 reset: routes, curated rights, remix conflict, missing file, rejection, owner approval', () => {
+  const base = { kind: 'evening', channel: 'telegram', requiresImage: true, variant_id: 'v' }
+  const v = {
+    text: 't',
+    author: 'a',
+    meta: META,
+    antiCringe: { reviewer: 'r', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } },
+  }
+  const asset = { url: 'https://x/y.jpg', rights: 'original' }
+  const g = (variant, ctx = {}, a = asset) =>
+    L.gateProblems({ ...base, asset: a, variant }, ctx).join('|')
+  assert.match(g(v), /route must be/)
+  assert.match(g({ ...v, route: 'curate' }), /permalink/)
+  assert.match(
+    g(
+      { ...v, route: 'curate', source_url: 'https://t.me/a/1' },
+      {},
+      { url: 'u', rights: 'link_only' },
+    ),
+    /no publishing rights/,
+  )
+  assert.match(g({ ...v, route: 'remix' }), /new human conflict/)
+  assert.match(
+    g({ ...v, route: 'original', image_path: '/nope.jpg' }, { fileExists: () => false }),
+    /image file missing/,
+  )
+  assert.match(
+    g({ ...v, route: 'original', review_status: 'rejected', reason_codes: ['object-swap'] }),
+    /rejected in review: object-swap/,
+  )
+  assert.match(g({ ...v, route: 'original' }, { calibration: { active: true } }), /owner approval/)
+  assert.equal(
+    g({ ...v, route: 'original', ownerApproval: 'approved' }, { calibration: { active: true } }),
+    '',
+  )
+})
+
+test('§0.1 references: permalink required, owner label separate, blind set hides authorship', async () => {
+  const R = await import('../lib/references.mjs')
+  const store = R.emptyReferences()
+  const ref = {
+    reference_id: 'R1',
+    source_url: 'https://t.me/pikabu/52736',
+    viewed_at: '2026-11-27T21:00:00Z',
+    author: 'pikabu',
+    observed_mechanism: ['неологизм'],
+    rights: 'link_only',
+  }
+  assert.throws(
+    () => R.addReference(store, { ...ref, source_url: 'https://trend.example' }),
+    /permalink/,
+  )
+  assert.throws(() => R.addReference(store, { ...ref, rights: undefined }), /INCOMPLETE/)
+  assert.equal(R.addReference(store, { ...ref, owner_label: 'forward' }), true)
+  assert.equal(store.references[0].owner_label, null, 'agents cannot pre-fill the owner label')
+  assert.equal(R.addReference(store, ref), false, 'duplicate url ignored')
+  assert.throws(() => R.labelReference(store, 'R1', 'great'), /OWNER_LABEL/)
+  R.labelReference(store, 'R1', 'forward', 'смешное слово', 'now')
+  assert.deepEqual(R.patterns(store).byMechanism, { неологизм: { forward: 1, no_forward: 0 } })
+  const set = R.blindSet(
+    [
+      { id: 'own-1', origin: 'aera', file: 'a.jpg' },
+      { id: 'R1', origin: 'external', url: ref.source_url },
+    ],
+    'seed',
+  )
+  assert.equal(JSON.stringify(set.shown).includes('aera'), false)
+  assert.equal(set.key.length, 2)
 })

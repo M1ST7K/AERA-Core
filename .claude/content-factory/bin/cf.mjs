@@ -9,6 +9,7 @@ import * as L from '../lib/ledger.mjs'
 import { addSnapshot } from '../lib/metrics.mjs'
 import { diversityProblems, emptyRegistry, register } from '../lib/diversity.mjs'
 import { buildReport } from '../lib/report.mjs'
+import * as R from '../lib/references.mjs'
 import { buildSlots, scheduleBlockers } from '../lib/schedule.mjs'
 import { readJson, resolveRoot, withLock, writeJson } from '../lib/store.mjs'
 
@@ -109,7 +110,16 @@ const commands = {
       ? readJson(root, 'data/trends.json').cards.find((c) => c.trend_id === flags.trend)
       : undefined
     const registry = readJson(root, 'data/content.json', emptyRegistry())
-    out(mutateLedger(({ ledger }) => L.markReady(ledger, positional[0], now, { trend, registry })))
+    out(
+      mutateLedger(({ ledger, config }) =>
+        L.markReady(ledger, positional[0], now, {
+          trend,
+          registry,
+          calibration: config.calibration,
+          fileExists: existsSync,
+        }),
+      ),
+    )
   },
   gate() {
     const { ledger } = load()
@@ -134,6 +144,42 @@ const commands = {
       return ok.filter(Boolean).length
     })
     out({ added })
+  },
+  // Reference registry (spec §0.1): add real viewed posts, record the owner's labels, build blind sets.
+  'ref:add'() {
+    const items = [].concat(readArgJson(positional[0]))
+    out(
+      withLock(root, 'references', () => {
+        const store = readJson(root, 'data/references.json', R.emptyReferences())
+        const added = items
+          .map((i) => R.addReference(store, { viewed_at: now, ...i }))
+          .filter(Boolean)
+        writeJson(root, 'data/references.json', store)
+        return { added: added.length }
+      }),
+    )
+  },
+  'ref:label'() {
+    out(
+      withLock(root, 'references', () => {
+        const store = readJson(root, 'data/references.json', R.emptyReferences())
+        const ref = R.labelReference(store, positional[0], positional[1], flags.reason, now)
+        writeJson(root, 'data/references.json', store)
+        return ref
+      }),
+    )
+  },
+  'ref:patterns'() {
+    out(R.patterns(readJson(root, 'data/references.json', R.emptyReferences())))
+  },
+  blind() {
+    const set = R.blindSet(readArgJson(positional[0]), flags.seed ?? now)
+    withLock(root, 'references', () => {
+      const store = readJson(root, 'data/references.json', R.emptyReferences())
+      store.blindTests.push({ at: now, key: set.key, owner_labels: null })
+      writeJson(root, 'data/references.json', store)
+    })
+    out(set.shown)
   },
   claim() {
     out(mutateLedger(({ ledger }) => L.claim(ledger, positional[0], now)))
