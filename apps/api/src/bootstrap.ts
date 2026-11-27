@@ -279,6 +279,11 @@ export type BootstrapOptions = {
   onboardingReader?: OnboardingReader
   billingReader?: BillingReader
   aiRequests?: AiRequestMeter
+  /**
+   * Database for the Free plan's phone verification. With it the bot's /phone flow stores the
+   * owner's Telegram-verified phone exactly as production does (`recordOwnerPhone`).
+   */
+  freePlanDb?: AeraDatabase
   billing?: BillingPaymentService
   revenuePayments?: RevenueControlPaymentService
   checkout?: RevenueControlCheckoutSource
@@ -714,6 +719,12 @@ export async function bootstrapDemoApi(options: BootstrapOptions = {}) {
       now,
       onSyncEnqueued,
       ...(options.aiRequests ? { aiRequests: options.aiRequests } : {}),
+      ...(options.freePlanDb
+        ? {
+            verifyPhone: (input: Parameters<typeof recordOwnerPhone>[1]) =>
+              recordOwnerPhone(options.freePlanDb!, input),
+          }
+        : {}),
       ...(options.billingReader && options.onboardingReader
         ? {
             isFrozen: async (workspaceId: string) =>
