@@ -452,5 +452,44 @@
     "series": "episodes[] only; characters and styles never used in static posts",
     "static": "static[] via aera-static-editorial, §0.1 gates"
   },
-  "characters_scope": "series only"
+  "characters_scope": "series only",
+  "prelaunch": {
+    "note": "owner 27.11: publish posts now; not part of the week-1 baseline",
+    "from": "2026-11-27T18:00:00Z",
+    "shortDays": ["2026-11-27", "2026-11-28", "2026-11-29"],
+    "static": [
+      {
+        "content_id": "PRE-AM28",
+        "date": "2026-11-28",
+        "time": "10:00",
+        "kind": "morning",
+        "theme": "по живому интернету (§0.1)",
+        "format": "chosen by the idea (spec §0.1)"
+      },
+      {
+        "content_id": "PRE-PM28",
+        "date": "2026-11-28",
+        "time": "18:00",
+        "kind": "evening",
+        "theme": "по живому интернету (§0.1)",
+        "format": "chosen by the idea (spec §0.1)"
+      },
+      {
+        "content_id": "PRE-AM29",
+        "date": "2026-11-29",
+        "time": "10:00",
+        "kind": "morning",
+        "theme": "по живому интернету (§0.1)",
+        "format": "chosen by the idea (spec §0.1)"
+      },
+      {
+        "content_id": "PRE-PM29",
+        "date": "2026-11-29",
+        "time": "18:00",
+        "kind": "evening",
+        "theme": "по живому интернету (§0.1)",
+        "format": "chosen by the idea (spec §0.1)"
+      }
+    ]
+  }
 }

@@ -41,10 +41,10 @@ export function slotId(channel, date, time) {
   return `${channel}@${date}T${time}`
 }
 
-function halfHours(start, end) {
+function slotTimes(start, end, step = 60) {
   const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
   const out = []
-  for (let t = toMin(start); t <= toMin(end); t += 30) {
+  for (let t = toMin(start); t <= toMin(end); t += step) {
     out.push(`${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`)
   }
   return out
@@ -69,7 +69,8 @@ export function buildSlots(plan, config) {
       })
     }
   }
-  for (const item of plan.static) {
+  const pre = plan.prelaunch ?? { static: [], shortDays: [] }
+  for (const item of [...plan.static, ...pre.static]) {
     for (const channel of STATIC_CHANNELS) {
       slots.push({
         slot_id: slotId(channel, item.date, item.time),
@@ -86,9 +87,9 @@ export function buildSlots(plan, config) {
   }
   const { start, end } = config.xThreadsActiveHours
   if (start && end) {
-    const days = [...new Set(plan.static.map((s) => s.date))]
+    const days = [...new Set([...pre.shortDays, ...plan.static.map((s) => s.date)])]
     for (const date of days) {
-      for (const time of halfHours(start, end)) {
+      for (const time of slotTimes(start, end, config.xThreadsActiveHours.stepMinutes ?? 60)) {
         for (const channel of SHORT_CHANNELS) {
           slots.push({
             slot_id: slotId(channel, date, time),
@@ -105,7 +106,10 @@ export function buildSlots(plan, config) {
       }
     }
   }
-  return slots.sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.slot_id.localeCompare(b.slot_id))
+  const from = pre.from ?? ''
+  return slots
+    .filter((s) => s.dueAt >= from)
+    .sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.slot_id.localeCompare(b.slot_id))
 }
 
 export function scheduleBlockers(config) {

@@ -14,13 +14,14 @@
   },
   "timezone": {
     "value": "Europe/Moscow",
-    "status": "assumed",
-    "evidence": "Claude routines of the owner run in Europe/Moscow; vault commits are +03:00. Buffer account is Europe/Paris (account default, created 2026-11-26). Excel has no timezone. Owner must confirm before 2026-11-30 09:00."
+    "status": "confirmed",
+    "evidence": "owner confirmed Europe/Moscow on 2026-11-27"
   },
   "xThreadsActiveHours": {
-    "start": null,
-    "end": null,
-    "status": "blocked: no working 30-minute scheduler exists (Buffer X queue: 3 manual slots Tue–Thu; Typefully queue: 07:00 and 15:00 GMT). Owner must give the active hours."
+    "start": "09:00",
+    "end": "22:00",
+    "stepMinutes": 60,
+    "status": "owner 27.11: hourly; hours 09:00–22:00 MSK chosen by Claude as default, change on request"
   },
   "channels": {
     "x": {
@@ -67,5 +68,9 @@
   "budget": {
     "paidServicesAllowed": false,
     "note": "No new paid services without owner approval (spec §0)."
+  },
+  "publishingStart": {
+    "static": "2026-11-27 (owner: publish posts now)",
+    "video": "2026-11-30"
   }
 }

@@ -13,7 +13,8 @@ import { withLock } from '../lib/store.mjs'
 import { diversityProblems, emptyRegistry, register } from '../lib/diversity.mjs'
 import { FACTORY_ROOT, readJson } from '../lib/store.mjs'
 
-const plan = readJson(FACTORY_ROOT, 'plan/week1.json')
+const fullPlan = readJson(FACTORY_ROOT, 'plan/week1.json')
+const plan = { ...fullPlan, prelaunch: undefined }
 const config = readJson(FACTORY_ROOT, 'config/factory.json')
 const T0 = '2026-11-30T05:00:00Z'
 const META = {
@@ -56,17 +57,24 @@ test('week-1 grid: 21 episodes × 3 platforms + 28 static, Moscow → UTC', () =
   assert.equal(slots.filter((s) => s.kind === 'morning' || s.kind === 'evening').length, 28)
   assert.equal(new Set(slots.map((s) => s.slot_id)).size, slots.length, 'slot ids unique')
   assert.equal(localToUtc('2026-11-30', '09:00', 'Europe/Moscow'), '2026-11-30T06:00:00Z')
+  assert.equal(slots.filter((s) => s.kind === 'short').length, 7 * 14 * 2, 'hourly 09–22 MSK')
+  const noHours = buildSlots(plan, { ...config, xThreadsActiveHours: { start: null, end: null } })
   assert.equal(
-    slots.filter((s) => s.kind === 'short').length,
+    noHours.filter((s) => s.kind === 'short').length,
     0,
-    'X/Threads hours unknown → no invented slots',
+    'unknown hours: no invented slots',
   )
 })
 
-test('X/Threads every 30 minutes only inside configured hours', () => {
+test('X/Threads hourly (owner decision 27.11) only inside configured hours', () => {
   const cfg = { ...config, xThreadsActiveHours: { start: '09:00', end: '21:00' } }
   const shorts = buildSlots(plan, cfg).filter((s) => s.kind === 'short')
-  assert.equal(shorts.length, 7 * 25 * 2)
+  assert.equal(shorts.length, 7 * 13 * 2)
+  const half = buildSlots(plan, {
+    ...config,
+    xThreadsActiveHours: { start: '09:00', end: '21:00', stepMinutes: 30 },
+  })
+  assert.equal(half.filter((s) => s.kind === 'short').length, 7 * 25 * 2)
 })
 
 test('rerun of schedule does not reset the week', () => {
@@ -245,7 +253,7 @@ test('CLI end-to-end in an isolated copy', () => {
     execFileSync(process.execPath, [join(FACTORY_ROOT, 'bin/cf.mjs'), ...args, '--root', root], {
       encoding: 'utf8',
     })
-  assert.match(cli('schedule'), /"added": 91/)
+  assert.match(cli('schedule'), new RegExp(`"added": ${buildSlots(fullPlan, config).length}`))
   assert.match(cli('schedule'), /"added": 0/)
   const variant = join(root, 'v.json')
   writeFileSync(
