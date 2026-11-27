@@ -6,7 +6,8 @@ import {
   aiRequestLimit,
   callCredits,
   defaultAiPackUnit,
-  PLAN_ADDON_LIMITS,
+  addonsWithinPlan,
+  planAddonCaps,
   PLAN_CODES,
   planAiAllowance,
   planConnectionLimit,
@@ -68,36 +69,68 @@ describe('2026-12 price list', () => {
     expect(callCredits(hour, rules)).toBeGreaterThan(rules.askAnswer)
   })
 
-  it('gives 2026-12 plans their seats, sources and AI requests; 2026-10 keeps its own', () => {
+  it('limits 2026-12 plans only by CRMs and credits: no seats', () => {
     expect(REPRICED_PLAN_TERMS).toEqual({
-      START: { seats: 5, crm: 2, aiRequests: 500 },
-      BUSINESS: { seats: 50, crm: 5, aiRequests: 2_000 },
-      PRO: { seats: 100, crm: 15, aiRequests: 6_000 },
+      START: { crm: 2, aiRequests: 500 },
+      BUSINESS: { crm: 5, aiRequests: 2_000 },
+      PRO: { crm: 15, aiRequests: 6_000 },
     })
     expect(planAiAllowance('2026-12', 'PRO')).toBe(6_000)
     expect(planConnectionLimit('START', 1, '2026-12')).toBe(3)
-    expect(planSeatAllowance('2026-12', 'BUSINESS')).toBe(50)
+    expect(planSeatAllowance('2026-12', 'BUSINESS')).toBeNull()
     expect(planSeatAllowance('2026-10', 'BUSINESS')).toBeNull()
     expect(planConnectionLimit('BUSINESS', 0)).toBe(PLAN_TERMS.BUSINESS.crm)
     expect(
       aiRequestLimit({
         planCode: 'BUSINESS',
         aiRequestPacks: 2,
+        requestsPerPack: 500,
         operatorUnlimited: false,
         catalog: '2026-12',
       }),
-    ).toBe(4_000)
+    ).toBe(3_000)
   })
 
-  it('a plan with all its extra CRMs and smallest packs stays below the next plan', () => {
+  it('plans never overlap: a plan with its most add-ons stays below the next base', () => {
+    const packs = [500, 2_000, 5_000]
     for (const [index, code] of PLAN_CODES.slice(0, -1).entries()) {
-      const next = REPRICED_PLAN_TERMS[PLAN_CODES[index + 1]!]
       const own = REPRICED_PLAN_TERMS[code]
-      expect(own.crm + PLAN_ADDON_LIMITS[code].crm).toBeLessThan(next.crm)
-      // The smallest credit pack keeps a plan with all its packs below the next plan.
-      expect(own.aiRequests + PLAN_ADDON_LIMITS[code].aiRequestPacks * 500).toBeLessThan(
-        next.aiRequests,
-      )
+      const next = REPRICED_PLAN_TERMS[PLAN_CODES[index + 1]!]
+      const crm = planAddonCaps('2026-12', code).crm
+      expect(own.crm + crm).toBeLessThan(next.crm)
+      expect(own.crm + crm + 1).toBeGreaterThanOrEqual(next.crm)
+      for (const unit of packs) {
+        const cap = planAddonCaps('2026-12', code, unit).aiRequestPacks
+        expect(own.aiRequests + cap * unit).toBeLessThan(next.aiRequests)
+        expect(own.aiRequests + (cap + 1) * unit).toBeGreaterThanOrEqual(next.aiRequests)
+        expect(
+          addonsWithinPlan(
+            code,
+            { crm, aiRequestPacks: cap },
+            { catalog: '2026-12', packUnit: unit },
+          ),
+        ).toBe(true)
+        expect(
+          addonsWithinPlan(
+            code,
+            { crm: 0, aiRequestPacks: cap + 1 },
+            { catalog: '2026-12', packUnit: unit },
+          ),
+        ).toBe(false)
+      }
+      expect(
+        addonsWithinPlan(code, { crm: crm + 1, aiRequestPacks: 0 }, { catalog: '2026-12' }),
+      ).toBe(false)
     }
+    // The options this gives each plan.
+    expect(packs.map((unit) => planAddonCaps('2026-12', 'START', unit).aiRequestPacks)).toEqual([
+      2, 0, 0,
+    ])
+    expect(packs.map((unit) => planAddonCaps('2026-12', 'BUSINESS', unit).aiRequestPacks)).toEqual([
+      7, 1, 0,
+    ])
+    expect(planAddonCaps('2026-12', 'START').crm).toBe(2)
+    expect(planAddonCaps('2026-12', 'BUSINESS').crm).toBe(9)
+    expect(planAddonCaps('2026-12', 'PRO', 5_000)).toEqual({ crm: 999, aiRequestPacks: 999 })
   })
 })

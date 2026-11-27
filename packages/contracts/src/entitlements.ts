@@ -34,4 +34,6 @@ export type WorkspaceEntitlementsDto = {
   productAccess: ProductAccessState
   /** Present after a registration grant, including after expiry. Absent on demo/legacy workspaces. */
   trial?: WorkspaceTrialDto
+  /** After an unpaid trial: the owner must verify a phone (Telegram bot) to continue on Free. */
+  freePlanStep?: 'VERIFY_PHONE'
 }

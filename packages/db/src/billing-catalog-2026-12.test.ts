@@ -155,7 +155,8 @@ describe('2026-12 price list', () => {
     expect((await meter.creditRules('ws_new', during)).version).toBe('2026-12')
     // The paid 2026-10 period keeps the 2026-10 charging rules too.
     expect((await meter.creditRules('ws_old', during)).version).toBe('2026-10')
-    expect(await workspaceLimits('ws_new')).toEqual({ maxUsers: 50, sources: 5 })
+    // No seats on 2026-12: the workspace keeps its own user limit.
+    expect(await workspaceLimits('ws_new')).toEqual({ maxUsers: 5, sources: 5 })
 
     // The next period is a new checkout, so it is priced from the list on sale then.
     await db
@@ -170,5 +171,27 @@ describe('2026-12 price list', () => {
       at: new Date('2026-12-21T10:00:00.000Z'),
     })
     expect(renewal.checkout.amountMinor).toBe(499_000)
+  })
+
+  it('refuses add-ons that would let a plan reach the next one', async () => {
+    await activateRepricedCatalog(db, START_LIST)
+    const at = new Date('2026-12-02T10:00:00.000Z')
+    const buy = (planCode: 'START' | 'BUSINESS', packs: number, unit: number, crm = 0) =>
+      store.createOrReuseCheckout({
+        workspaceId: 'ws_new',
+        planCode,
+        integrationSlotQuantity: crm,
+        aiRequestPackQuantity: packs,
+        aiPackUnit: unit,
+        idempotencyKey: `cap-${planCode}-${packs}-${unit}-${crm}`,
+        at,
+      })
+    await expect(buy('START', 3, 500)).rejects.toThrow('exceed')
+    await expect(buy('START', 1, 2_000)).rejects.toThrow('exceed')
+    await expect(buy('BUSINESS', 1, 5_000)).rejects.toThrow('exceed')
+    await expect(buy('BUSINESS', 2, 2_000)).rejects.toThrow('exceed')
+    await expect(buy('BUSINESS', 0, 500, 10)).rejects.toThrow('exceed')
+    const ok = await buy('START', 2, 500, 2)
+    expect(ok.checkout.amountMinor).toBe(149_000 + 2 * 99_000 + 2 * 34_900)
   })
 })

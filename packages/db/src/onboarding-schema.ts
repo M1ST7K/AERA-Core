@@ -290,11 +290,31 @@ export const freePlanGrants = pgTable(
     emailKey: text('email_key').primaryKey(),
     userId: text('user_id').notNull(),
     workspaceId: text('workspace_id').notNull(),
+    /** SHA-256 of the owner's verified E.164 phone; one Free per phone. */
+    phoneKey: text('phone_key'),
     grantedAt: tstz('granted_at').notNull(),
     createdAt: tstz('created_at').notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex('free_plan_grants_user_uq').on(table.userId),
     uniqueIndex('free_plan_grants_workspace_uq').on(table.workspaceId),
+    uniqueIndex('free_plan_grants_phone_uq')
+      .on(table.phoneKey)
+      .where(sql`${table.phoneKey} is not null`),
   ],
+)
+
+/**
+ * The owner's phone, verified by Telegram: the AERA bot accepts only a contact that belongs to the
+ * same Telegram account that is linked to this AERA user. Only a hash of the number is kept.
+ */
+export const ownerPhoneVerifications = pgTable(
+  'owner_phone_verifications',
+  {
+    userId: text('user_id').primaryKey(),
+    phoneKey: text('phone_key').notNull(),
+    telegramUserId: text('telegram_user_id').notNull(),
+    verifiedAt: tstz('verified_at').notNull(),
+  },
+  (table) => [index('owner_phone_verifications_phone_idx').on(table.phoneKey)],
 )

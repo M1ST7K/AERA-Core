@@ -324,8 +324,8 @@ export const MAX_ADDON_QUANTITY = 999
 export const OPERATOR_UNLIMITED = 2_147_483_647
 
 /**
- * How many extra CRMs and AI request packs each plan may add. A plan with add-ons never gets more
- * AI requests than the next plan includes, so upgrading stays the better deal.
+ * How many extra CRMs and AI request packs each plan of the 2026-10 (and 2026-11) list may add.
+ * The 2026-12 list derives its caps from its terms: see {@link planAddonCaps}.
  */
 export const PLAN_ADDON_LIMITS = {
   START: { crm: 1, aiRequestPacks: 1 },
@@ -333,12 +333,46 @@ export const PLAN_ADDON_LIMITS = {
   PRO: { crm: MAX_ADDON_QUANTITY, aiRequestPacks: MAX_ADDON_QUANTITY },
 } as const satisfies Record<PlanCode, { crm: number; aiRequestPacks: number }>
 
+/**
+ * Most extra CRMs and AI packs (of `packUnit` credits) a plan may hold. On the 2026-12 list a plan
+ * with all its add-ons stays strictly below the next plan's base, for CRMs and for credits, so
+ * plans never overlap: Start 2 CRM + 2 extra < 5; Business 5 + 9 < 15; Start 500 credits + 2×500 <
+ * 2 000 (no +2 000 or +5 000 pack); Business 2 000 + 7×500 or 1×2 000 < 6 000 (no +5 000 pack).
+ * Pro has no cap. Other lists keep {@link PLAN_ADDON_LIMITS}.
+ */
+export function planAddonCaps(
+  catalog: CatalogVersion,
+  planCode: PlanCode,
+  packUnit?: number,
+): { crm: number; aiRequestPacks: number } {
+  if (catalog !== REPRICED_CATALOG) return PLAN_ADDON_LIMITS[planCode]
+  const next = PLAN_CODES[PLAN_CODES.indexOf(planCode) + 1]
+  if (!next) return { crm: MAX_ADDON_QUANTITY, aiRequestPacks: MAX_ADDON_QUANTITY }
+  const own = REPRICED_PLAN_TERMS[planCode]
+  const above = REPRICED_PLAN_TERMS[next]
+  const unit = packUnit ?? defaultAiPackUnit(catalog)
+  return {
+    crm: Math.max(0, above.crm - own.crm - 1),
+    aiRequestPacks: Math.max(0, Math.ceil((above.aiRequests - own.aiRequests) / unit) - 1),
+  }
+}
+
+/**
+ * Whether the add-ons fit the plan. With `catalog` (and the pack size) this is the exact check;
+ * without it, the loosest cap of any list, for early request validation before the price is known.
+ */
 export function addonsWithinPlan(
   planCode: PlanCode,
   addons: { crm: number; aiRequestPacks: number },
+  on?: { catalog: CatalogVersion; packUnit?: number },
 ): boolean {
-  const limit = PLAN_ADDON_LIMITS[planCode]
-  return addons.crm <= limit.crm && addons.aiRequestPacks <= limit.aiRequestPacks
+  const caps = on
+    ? [planAddonCaps(on.catalog, planCode, on.packUnit)]
+    : [
+        PLAN_ADDON_LIMITS[planCode],
+        planAddonCaps(REPRICED_CATALOG, planCode, AERA2_CREDIT_PACKS[0].credits),
+      ]
+  return caps.some((cap) => addons.crm <= cap.crm && addons.aiRequestPacks <= cap.aiRequestPacks)
 }
 
 export function planConnectionLimit(
@@ -810,12 +844,15 @@ export const AERA2_CREDIT_PACKS = [
 
 export const AI_PACK_UNITS = [500, 1_000, 2_000, 5_000] as const
 
-/** What each plan of the 2026-12 list includes. */
+/**
+ * What each plan of the 2026-12 list includes. A plan is limited only by its external CRMs /
+ * integrations and its AI credits: no seats, contact, deal or pipeline limits.
+ */
 export const REPRICED_PLAN_TERMS = {
-  START: { seats: 5, crm: 2, aiRequests: 500 },
-  BUSINESS: { seats: 50, crm: 5, aiRequests: 2_000 },
-  PRO: { seats: 100, crm: 15, aiRequests: 6_000 },
-} as const satisfies Record<PlanCode, { seats: number; crm: number; aiRequests: number }>
+  START: { crm: 2, aiRequests: 500 },
+  BUSINESS: { crm: 5, aiRequests: 2_000 },
+  PRO: { crm: 15, aiRequests: 6_000 },
+} as const satisfies Record<PlanCode, { crm: number; aiRequests: number }>
 
 /** 2026-12 monthly RUB prices in kopecks: 1 490 / 4 990 / 11 990 RUB. */
 export const REPRICED_MONTHLY_PLAN_PRICES_RUB = {
@@ -851,12 +888,11 @@ export function planSourceAllowance(catalog: CatalogVersion, planCode: PlanCode)
 }
 
 /**
- * People a paid plan lets into the workspace, or null when the list leaves the workspace's own
- * limit as it is (2026-10).
+ * People a paid plan lets into the workspace, or null when the plan sets no seat limit (2026-10
+ * keeps the workspace's own; 2026-12 has no seats).
  */
 export function planSeatAllowance(catalog: CatalogVersion, planCode: PlanCode): number | null {
   if (catalog === AERA2_CATALOG) return AERA2_PLAN_TERMS[planCode].seats
-  if (catalog === REPRICED_CATALOG) return REPRICED_PLAN_TERMS[planCode].seats
   return null
 }
 
@@ -959,24 +995,28 @@ export function repricedCatalogPriceRows(activeFrom: string): CatalogPriceRows {
 }
 
 /**
- * Record limits for a workspace, or null when none apply. A plan bought on AERA 2.0 (2026-11) has
- * them; a workspace on the Free plan gets the Free limits. Paid 2026-10 and 2026-12 plans and
- * operator-granted workspaces have no record limits.
+ * Record and seat limits for a workspace, or null when none apply. Only a plan bought on the
+ * AERA 2.0 draft list (2026-11) has them. 2026-10 and 2026-12 plans, the Free plan and
+ * operator-granted workspaces have none.
  */
 export function aera2WorkspaceTerms(input: {
   paid: boolean
   planCode: PlanCode | null
   catalog: CatalogVersion
-  /** The workspace is on the Free plan now (see `SubscriptionAccessState.freePlan`). */
-  freePlan: boolean
   operatorUnlimited: boolean
 }): (Aera2PlanTerms & { plan: Aera2PlanCode }) | null {
   if (input.operatorUnlimited) return null
   if (input.paid && input.planCode && input.catalog === AERA2_CATALOG)
     return { plan: input.planCode, ...AERA2_PLAN_TERMS[input.planCode] }
-  if (!input.paid && input.freePlan) return { plan: 'FREE', ...AERA2_PLAN_TERMS.FREE }
   return null
 }
 
-/** The Free plan: 0 RUB, separate from the 7×24h registration trial. */
-export const FREE_PLAN_TERMS = AERA2_PLAN_TERMS.FREE
+/**
+ * The Free plan (0, after an unpaid 7×24h trial): the same CRM with no seat or record limits; it
+ * differs only by no external integrations and 15 AI credits once.
+ */
+export const FREE_PLAN_TERMS = {
+  aiCredits: 15,
+  aiCreditsOnce: true,
+  externalSources: 0,
+} as const

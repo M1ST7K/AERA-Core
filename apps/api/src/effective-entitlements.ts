@@ -520,6 +520,7 @@ export function registerEffectiveEntitlementRoutes(
         ...(persisted ? { freeAccessStatus: persisted.status } : {}),
       }),
       ...(trialClock ? { trial: trialClock } : {}),
+      ...(frozen && subscription?.freePlanStep ? { freePlanStep: subscription.freePlanStep } : {}),
     })
   })
 

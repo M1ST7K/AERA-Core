@@ -4,6 +4,7 @@ import {
   aiCreditRules,
   AERA2_PLAN_TERMS,
   AERA2_YEARLY_DISCOUNT,
+  FREE_PLAN_TERMS,
   isBillingCurrency,
   PLAN_TERMS,
   REPRICED_CATALOG,
@@ -48,7 +49,6 @@ export function registerBillingCatalogRoute(app: Hono<Env>, deps: BillingCatalog
           ? AERA2_PLAN_TERMS[plan.code]
           : catalog.version === REPRICED_CATALOG
             ? {
-                seats: REPRICED_PLAN_TERMS[plan.code].seats,
                 externalSources: REPRICED_PLAN_TERMS[plan.code].crm,
                 aiCredits: REPRICED_PLAN_TERMS[plan.code].aiRequests,
               }
@@ -58,7 +58,11 @@ export function registerBillingCatalogRoute(app: Hono<Env>, deps: BillingCatalog
               },
       })),
       // The Free plan comes with the newer lists; 2026-10 has none.
-      free: aera2 || catalog.version === REPRICED_CATALOG ? AERA2_PLAN_TERMS.FREE : null,
+      free: aera2
+        ? AERA2_PLAN_TERMS.FREE
+        : catalog.version === REPRICED_CATALOG
+          ? FREE_PLAN_TERMS
+          : null,
       packs: catalog.packs,
       /** Versioned credit cost of each AI action, so a screen can show it before charging. */
       creditRules: aiCreditRules(catalog.version),

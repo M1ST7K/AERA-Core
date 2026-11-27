@@ -19,6 +19,7 @@ import {
   DrizzleAuthStore,
   DrizzleBillingLifecycleStore,
   DrizzleAiRequestMeter,
+  recordOwnerPhone,
   readOnSaleCatalog,
   DrizzleBillingReader,
   DrizzleBillingStore,
@@ -1507,6 +1508,7 @@ export async function bootstrapProductionApi(
       aiRequests,
       ...(askModel ? { askModel } : {}),
       isFrozen,
+      verifyPhone: (input) => recordOwnerPhone(pg.db, input),
       callTask: telegramCallTask(runtime.store, crm, now),
     })
     stopTelegramNotifications = startTelegramNotificationScheduler({

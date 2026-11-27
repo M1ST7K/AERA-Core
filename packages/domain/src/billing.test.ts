@@ -161,8 +161,14 @@ describe('billing domain', () => {
       )
     }
     expect(addonsWithinPlan('START', { crm: 1, aiRequestPacks: 1 })).toBe(true)
-    expect(addonsWithinPlan('START', { crm: 2, aiRequestPacks: 0 })).toBe(false)
-    expect(addonsWithinPlan('BUSINESS', { crm: 6, aiRequestPacks: 4 })).toBe(false)
+    expect(addonsWithinPlan('START', { crm: 2, aiRequestPacks: 0 }, { catalog: '2026-10' })).toBe(
+      false,
+    )
+    // Without a list, the loosest cap of any list (2026-12 allows 2 extra CRMs on Start).
+    expect(addonsWithinPlan('START', { crm: 3, aiRequestPacks: 0 })).toBe(false)
+    expect(
+      addonsWithinPlan('BUSINESS', { crm: 6, aiRequestPacks: 4 }, { catalog: '2026-10' }),
+    ).toBe(false)
     expect(addonsWithinPlan('PRO', { crm: 120, aiRequestPacks: 40 })).toBe(true)
   })
 

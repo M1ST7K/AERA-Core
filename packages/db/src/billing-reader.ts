@@ -38,7 +38,7 @@ import {
 } from './billing-schema'
 import { registrationTrials, workspaceOnboarding } from './onboarding-schema'
 import { workspaces } from './schema'
-import { freePlanApplies, newPriceListOnSale } from './free-plan-store'
+import { freePlanStatus, newPriceListOnSale } from './free-plan-store'
 import type { AeraDatabase } from './store'
 
 const isoOrNull = (value: string | null): string | null =>
@@ -104,14 +104,17 @@ export class DrizzleBillingReader implements BillingReader {
       row.currentPeriodEnd !== null &&
       Date.parse(row.currentPeriodEnd) > now.getTime()
     const free =
-      !paidNow && row.trialStartedAt !== null && (await freePlanApplies(this.db, workspaceId, now))
+      !paidNow && row.trialStartedAt !== null
+        ? await freePlanStatus(this.db, workspaceId, now)
+        : { free: false, step: null }
     return {
       workspaceId: row.workspaceId,
       status: row.status ?? 'NONE',
       currentPeriodEnd: isoOrNull(row.currentPeriodEnd),
       trialStartedAt: isoOrNull(row.trialStartedAt),
       trialEndsAt: isoOrNull(row.trialEndsAt),
-      ...(free ? { freePlan: true } : {}),
+      ...(free.free ? { freePlan: true } : {}),
+      ...(free.step ? { freePlanStep: free.step } : {}),
     }
   }
 
@@ -407,7 +410,6 @@ export class DrizzleAiRequestMeter implements AiRequestMeter {
       paid,
       planCode: paid ? (row.planCode as PlanCode) : null,
       catalog: isCatalogVersion(row.catalogVersion) ? row.catalogVersion : LEGACY_CATALOG,
-      freePlan: !paid && (await freePlanApplies(this.db, workspaceId, at)),
       operatorUnlimited: row.maxBusinessConnections === OPERATOR_UNLIMITED,
     })
   }

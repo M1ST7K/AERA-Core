@@ -45,6 +45,8 @@ export type SubscriptionAccessState = {
    * workspace). It then continues on Free instead of being frozen.
    */
   freePlan?: boolean
+  /** Free would apply but the owner must verify a phone first; the trial stays frozen meanwhile. */
+  freePlanStep?: 'VERIFY_PHONE'
 }
 
 /** Read-only billing authority. It intentionally exposes no provider/payment identifiers or writes. */

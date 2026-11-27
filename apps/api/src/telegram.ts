@@ -85,6 +85,8 @@ type TgMessage = {
   chat: { id: number; type: string }
   from?: TgUser
   text?: string
+  /** A shared contact. Telegram sets `user_id` when the card is a Telegram account. */
+  contact?: { phone_number: string; user_id?: number }
 }
 
 type TgCallback = {
@@ -100,13 +102,27 @@ type InlineKeyboard = {
   inline_keyboard: Array<Array<{ text: string; callback_data?: string; web_app?: { url: string } }>>
 }
 
-type ReplyMarkup = InlineKeyboard | ReturnType<typeof persistentMenu>
+/** One button that shares the sender's own Telegram-verified phone. */
+type ContactKeyboard = {
+  keyboard: Array<Array<{ text: string; request_contact: true }>>
+  resize_keyboard: true
+  one_time_keyboard: true
+}
+
+type ReplyMarkup = InlineKeyboard | ReturnType<typeof persistentMenu> | ContactKeyboard
 
 /** Chat texts of the main handler. Business numbers and their wording live in telegram-text.ts. */
 const BOT_TEXT = {
   ru: {
     open: 'Открыть AERA',
     signInFirst: 'Сначала откройте AERA и войдите в аккаунт.',
+    phonePrompt:
+      'Чтобы после пробного периода перейти на бесплатный тариф Free, подтвердите свой телефон: нажмите кнопку ниже — Telegram передаст ваш номер. Один Free на один телефон.',
+    phoneButton: 'Подтвердить мой телефон',
+    phoneVerified: 'Телефон подтверждён. После пробного периода AERA продолжит работу на Free.',
+    phoneNotOwn:
+      'Это не ваш номер. Нажмите кнопку «Подтвердить мой телефон» — так Telegram передаст номер вашего аккаунта.',
+    phoneInvalid: 'Не удалось распознать номер. Попробуйте ещё раз кнопкой ниже.',
     signInToSee:
       'Сначала откройте AERA и войдите в аккаунт — так бот узнает, чьи данные показывать.',
     wrongAdminCode: 'Код администратора неверный.',
@@ -136,7 +152,8 @@ const BOT_TEXT = {
     alertFrequencyPrompt:
       '<b>Проблемы с данными</b>\n\nКак часто напоминать, пока проблема не исправлена?',
     alertFrequencySet: (value: string) => `Частота предупреждений сохранена: ${value}.`,
-    alertFrequencyNoLink: 'Сначала привяжите Telegram к аккаунту AERA, чтобы настроить уведомления.',
+    alertFrequencyNoLink:
+      'Сначала привяжите Telegram к аккаунту AERA, чтобы настроить уведомления.',
     languageSet: 'Готово: бот и приложение теперь на русском.',
     languageNeedsLink:
       'Сначала откройте AERA и войдите в аккаунт — тогда выбор языка сохранится. Пока бот говорит на языке вашего Telegram.',
@@ -144,6 +161,13 @@ const BOT_TEXT = {
   en: {
     open: 'Open AERA',
     signInFirst: 'First open AERA and sign in.',
+    phonePrompt:
+      'To continue on the free Free plan after the trial, confirm your phone: tap the button below and Telegram shares your number. One Free per phone.',
+    phoneButton: 'Confirm my phone',
+    phoneVerified: 'Phone confirmed. After the trial AERA continues on Free.',
+    phoneNotOwn:
+      'That is not your number. Tap «Confirm my phone» so Telegram shares the number of your own account.',
+    phoneInvalid: 'Could not read the number. Try again with the button below.',
     signInToSee: 'First open AERA and sign in — this is how the bot knows whose data to show.',
     wrongAdminCode: 'The admin code is wrong.',
     adminTaken: 'The main admin is already set.',
@@ -185,7 +209,12 @@ function alertFrequencyKeyboard(current: number | undefined, lang: Lang): Inline
     callback_data: `data-alert:${minutes}`,
   }))
   return {
-    inline_keyboard: [buttons.slice(0, 2), buttons.slice(2, 4), buttons.slice(4, 6), buttons.slice(6, 7)],
+    inline_keyboard: [
+      buttons.slice(0, 2),
+      buttons.slice(2, 4),
+      buttons.slice(4, 6),
+      buttons.slice(6, 7),
+    ],
   }
 }
 
@@ -392,6 +421,14 @@ type TelegramRouteOptions = {
   askModel?: AskChannelModel
   /** True for a workspace frozen after its trial: the bot shows no business data. */
   isFrozen?: (workspaceId: string) => Promise<boolean>
+  /** Stores the owner's Telegram-verified phone for the Free plan (hash only). */
+  verifyPhone?: (input: {
+    userId: string
+    senderTelegramUserId: string
+    contactTelegramUserId: string | null
+    phone: string
+    at: Date
+  }) => Promise<'VERIFIED' | 'NOT_OWN_CONTACT' | 'INVALID_PHONE'>
   /** «Задача» under a call-without-CRM alert: creates the AERA call-back task (call-followup). */
   callTask?: (input: {
     repo: WorkspaceRepository
@@ -1034,6 +1071,48 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
       // Until the account is linked, every message follows its own Telegram language.
       const lang = resolved?.account.language ?? languageFromCode(message.from.language_code)
       const t = BOT_TEXT[lang]
+
+      const contactKeyboard = (): ContactKeyboard => ({
+        keyboard: [[{ text: t.phoneButton, request_contact: true }]],
+        resize_keyboard: true,
+        one_time_keyboard: true,
+      })
+      if (message.contact && options.verifyPhone) {
+        if (!resolved) {
+          await bot.sendMessage(message.chat.id, t.signInFirst, mainKeyboard(options.config, lang))
+          return c.json({ ok: true })
+        }
+        const result = await options.verifyPhone({
+          userId: resolved.account.userId,
+          senderTelegramUserId: tgId,
+          contactTelegramUserId:
+            message.contact.user_id === undefined ? null : String(message.contact.user_id),
+          phone: message.contact.phone_number,
+          at: now(),
+        })
+        if (result === 'VERIFIED')
+          await bot.sendMessage(
+            message.chat.id,
+            t.phoneVerified,
+            mainKeyboard(options.config, lang),
+          )
+        else
+          await bot.sendMessage(
+            message.chat.id,
+            result === 'NOT_OWN_CONTACT' ? t.phoneNotOwn : t.phoneInvalid,
+            contactKeyboard(),
+          )
+        return c.json({ ok: true })
+      }
+      if (
+        options.verifyPhone &&
+        (command === '/phone' || (command === '/start' && text.split(/\s+/)[1] === 'phone'))
+      ) {
+        if (!resolved)
+          await bot.sendMessage(message.chat.id, t.signInFirst, mainKeyboard(options.config, lang))
+        else await bot.sendMessage(message.chat.id, t.phonePrompt, contactKeyboard())
+        return c.json({ ok: true })
+      }
 
       if (command === '/claim') {
         // Legacy bootstrap command is display-only for explicitly configured admins.

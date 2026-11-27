@@ -372,6 +372,18 @@ export class DrizzleBillingStore {
       if (aiPackPriceRows.length !== 1) throw new BillingStoreError('AI_PACK_PRICE_UNAVAILABLE')
       aiPackPrice = aiPackPriceRows[0]!
     }
+    // The exact cap of the plan's own list and pack size: plans never overlap.
+    if (
+      !addonsWithinPlan(
+        input.planCode,
+        { crm: input.integrationSlotQuantity, aiRequestPacks: aiRequestPackQuantity },
+        {
+          catalog: planPrice.catalogVersion,
+          ...(aiPackPrice ? { packUnit: aiPackPrice.unitRequests } : {}),
+        },
+      )
+    )
+      throw new Error(`Add-ons exceed what plan ${input.planCode} allows`)
 
     const subscription = await this.ensureSubscription(input.workspaceId, input.at)
     if (['ACTIVE', 'PAST_DUE', 'GRACE_PERIOD'].includes(subscription.status))
@@ -567,6 +579,29 @@ export class DrizzleBillingStore {
         if (current && current.unitRequests !== aiPackPrice.unitRequests)
           throw new BillingStoreError('ADDON_PRICE_CHANGED')
       }
+    }
+    {
+      // The exact cap of the plan's own list and the held pack size: plans never overlap.
+      let packUnit = aiPackPrice?.unitRequests
+      if (packUnit === undefined && aiItem?.aiRequestPackPriceId) {
+        const [held] = await this.db
+          .select({ unitRequests: aiRequestPackPrices.unitRequests })
+          .from(aiRequestPackPrices)
+          .where(eq(aiRequestPackPrices.id, aiItem.aiRequestPackPriceId))
+          .limit(1)
+        packUnit = held?.unitRequests
+      }
+      if (
+        !addonsWithinPlan(
+          planCode,
+          {
+            crm: (crmItem?.quantity ?? 0) + input.integrationSlotQuantity,
+            aiRequestPacks: (aiItem?.quantity ?? 0) + input.aiRequestPackQuantity,
+          },
+          { catalog: planRow.price.catalogVersion, ...(packUnit ? { packUnit } : {}) },
+        )
+      )
+        throw new Error(`Add-ons exceed what plan ${planCode} allows`)
     }
 
     const amountMinor = proratedAddonMinor({
