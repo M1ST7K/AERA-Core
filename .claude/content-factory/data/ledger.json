@@ -193,7 +193,7 @@
       "content_id": "W1-PM01",
       "requiresImage": true,
       "humor": true,
-      "state": "ready",
+      "state": "review",
       "variant_id": "W1-PM01-A3",
       "idempotencyKey": "13f8f94250daf83a39d35c63",
       "attempts": 0,
@@ -225,6 +225,12 @@
           "at": "2026-11-27T15:48:20.546Z",
           "from": "review",
           "to": "ready"
+        },
+        {
+          "at": "2026-11-27T17:05:00Z",
+          "from": "ready",
+          "to": "review",
+          "note": "§0.1 re-review: editorial meta and diversity gate required"
         }
       ],
       "variant": {
@@ -265,7 +271,7 @@
       "content_id": "W1-PM01",
       "requiresImage": true,
       "humor": true,
-      "state": "ready",
+      "state": "review",
       "variant_id": "W1-PM01-A3",
       "idempotencyKey": "5eadbefba075f6cfe0089ffb",
       "attempts": 0,
@@ -297,6 +303,12 @@
           "at": "2026-11-27T15:48:20.623Z",
           "from": "review",
           "to": "ready"
+        },
+        {
+          "at": "2026-11-27T17:05:00Z",
+          "from": "ready",
+          "to": "review",
+          "note": "§0.1 re-review: editorial meta and diversity gate required"
         }
       ],
       "variant": {

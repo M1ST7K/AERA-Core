@@ -1,6 +1,6 @@
 ---
 name: aera-content-factory
-description: Run the AERA content factory (X, Threads, Telegram, Instagram, Reels/TikTok/Shorts) under the single spec «Контент-фабрика Claude». Use for any AERA social-content task: daily run, week-1 test, status, blockers, schedule, what to publish next. Orchestrates the trend, meme, visual, series, publisher and analytics skills.
+description: Run the AERA content factory (X, Threads, Telegram, Instagram, Reels/TikTok/Shorts) under the single spec «Контент-фабрика Claude». Use for any AERA social-content task: daily run, week-1 test, status, blockers, schedule, what to publish next. Orchestrates the static editorial desk, trend, meme, visual, series, publisher and analytics skills.
 ---
 
 # AERA content factory — orchestrator
@@ -24,17 +24,21 @@ Priority: owner's latest direct decision → Excel sheet «План» (videos) a
 
 ## Daily rhythm (spec §3 working mode)
 
-| Time (slot timezone)         | Work                                                                 | Skill                                  |
-| ---------------------------- | -------------------------------------------------------------------- | -------------------------------------- |
-| before 09:00                 | big trend review, freshness of reserves, prepare 10:00 morning post  | aera-trend-radar, aera-visual-studio   |
-| 09:00 / 13:00 / 19:00        | episode of the approved series on Reels + TikTok + Shorts            | aera-series-production, aera-publisher |
-| 10:00                        | morning post Telegram + Instagram (value, carousel or image+article) | aera-visual-studio, aera-publisher     |
-| before 18:00                 | trend refresh, «Мем дня» via meme protocol                           | aera-meme-lab                          |
-| 18:00                        | evening humor post Telegram + Instagram                              | aera-publisher                         |
-| every 30 min in active hours | X + Threads short post with image (only once hours are confirmed)    | aera-meme-lab, aera-publisher          |
-| daily                        | metric snapshots 1–3 h / 24 h / 72 h / 7 d                           | aera-analytics                         |
+| Time (slot timezone)         | Work                                                                                  | Skill                                  |
+| ---------------------------- | ------------------------------------------------------------------------------------- | -------------------------------------- |
+| before 09:00                 | big trend review, freshness of reserves, prepare 10:00 morning post                   | aera-trend-radar, aera-visual-studio   |
+| 09:00 / 13:00 / 19:00        | episode of the approved series on Reels + TikTok + Shorts                             | aera-series-production, aera-publisher |
+| 10:00                        | morning post Telegram + Instagram: format chosen by the idea (§0.1), mostly one image | aera-static-editorial, aera-publisher  |
+| before 18:00                 | trend refresh, «Мем дня» via meme protocol                                            | aera-meme-lab                          |
+| 18:00                        | evening humor post Telegram + Instagram                                               | aera-publisher                         |
+| every 30 min in active hours | X + Threads short post with image (only once hours are confirmed)                     | aera-meme-lab, aera-publisher          |
+| daily                        | metric snapshots 1–3 h / 24 h / 72 h / 7 d                                            | aera-analytics                         |
 
 ## Hard rules
+
+- Two desks: static posts go through `aera-static-editorial` (no series characters or styles, mostly single
+  images, diversity gate); the video series goes through `aera-series-production`. Section 0.1 of the spec has
+  priority over Excel formats for static posts.
 
 - Week 1 (30.11–06.12.2026) is a baseline: do not change frequency, topics, characters, duration or format.
   The approved series is untouchable: 21 episodes in `plan/week1.json`; no substitutes, no extra lunch episode.

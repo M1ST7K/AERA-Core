@@ -1,6 +1,7 @@
 // Publication ledger (spec §9): one record per slot, explicit state machine, idempotency key,
 // bounded retries and "published only with a confirmed external id".
 import { createHash } from 'node:crypto'
+import { diversityProblems } from './diversity.mjs'
 
 export const STATES = [
   'research',
@@ -74,7 +75,9 @@ export function ensureSlots(ledger, slots) {
 }
 
 // Pre-flight gate (spec §9 "Перед отправкой"). Returns a list of problems; empty means pass.
-export function gateProblems(entry, { now, trend } = {}) {
+export const STATIC_KINDS = ['morning', 'evening', 'short']
+
+export function gateProblems(entry, { now, trend, registry } = {}) {
   const problems = []
   const v = entry.variant ?? {}
   if (!entry.variant_id) problems.push('no variant attached')
@@ -83,7 +86,17 @@ export function gateProblems(entry, { now, trend } = {}) {
     problems.push('image required for every static post')
   if (entry.requiresCover && !entry.asset?.url) problems.push('video master/cover missing')
   if (entry.asset && !entry.asset.rights) problems.push('asset rights not recorded')
-  if (entry.humor) {
+  const isStatic = STATIC_KINDS.includes(entry.kind)
+  if (isStatic) {
+    // Spec §0.1: every standalone static post passes the editorial review and the diversity gate.
+    if (!v.meta)
+      problems.push('editorial meta missing (format_family, visual_family, topic_family, …)')
+    else if (registry) {
+      const candidate = { ...v.meta, platform: entry.channel, at: entry.dueAt, text: v.text }
+      for (const p of diversityProblems(registry, candidate)) problems.push(`diversity: ${p}`)
+    }
+  }
+  if (entry.humor || isStatic) {
     const score = v.antiCringe
     if (!score) problems.push('anti-cringe review missing')
     else {

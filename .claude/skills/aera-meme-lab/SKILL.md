@@ -1,12 +1,13 @@
 ---
 name: aera-meme-lab
-description: Write genuinely funny AERA posts — evening «Мем дня», X/Threads quick posts, humor carousels — using the meme protocol, the owner's Taste Engine and an independent anti-cringe gate. Use whenever a slot needs humor, a meme, visual comedy or a viral hook.
+description: Write genuinely funny AERA posts — evening «Мем дня», X/Threads quick posts, single-image memes — using the meme protocol, the owner's Taste Engine and an independent anti-cringe gate. Use whenever a slot needs humor, a meme, visual comedy or a viral hook.
 ---
 
 # Meme Lab (spec §4, §4.1, §4.2)
 
 Comedy starts with a precise observation, an unexpected contradiction and timing — not with a punchline.
-Read `data/taste.json` first (owner references, rules, stop signals).
+Read `data/taste.json` first (owner references, rules, stop signals). Static humour follows
+`aera-static-editorial`: no series characters, no office/CRM default, one image unless a swipe adds a turn.
 
 ## Protocol for each humor slot
 
@@ -27,7 +28,7 @@ Questions per reference: who laughs and from what experience; what exactly is fu
 the text; which friend gets it forwarded; what part is trend vs universal; can we keep the mechanism with our own
 situation, characters and frames.
 
-Humor carousel: slide 1 works alone; each next slide adds a turn; no "swipe to get the joke"; no mandatory ad slide.
+Humor carousel (rare, only when the swipe is the joke): slide 1 works alone; each next slide adds a turn; no "swipe to get the joke"; no mandatory ad slide.
 X: denser and sharper. Threads: conversational. Never copy text 1:1 between platforms, no auto hashtags/CTA.
 
 ## Taste Engine updates

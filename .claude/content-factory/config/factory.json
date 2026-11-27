@@ -25,34 +25,19 @@
   "channels": {
     "x": {
       "account": "AeraPlatform",
-      "publish": [
-        "buffer:6b08908c8541f09ecbb5590c",
-        "typefully:373447"
-      ],
-      "metrics": [
-        "buffer"
-      ],
+      "publish": ["buffer:6b08908c8541f09ecbb5590c", "typefully:373447"],
+      "metrics": ["buffer"],
       "limits": "Buffer free org: 10 scheduled posts in queue across all channels; Typefully: 10 publications per month"
     },
     "threads": {
       "account": "aeraplatform",
-      "publish": [
-        "buffer:6b0894558541f09ecbb59444",
-        "windsor:threads:29441993982133197"
-      ],
-      "metrics": [
-        "windsor:threads",
-        "buffer"
-      ]
+      "publish": ["buffer:6b0894558541f09ecbb59444", "windsor:threads:29441993982133197"],
+      "metrics": ["windsor:threads", "buffer"]
     },
     "instagram": {
       "account": "aeraplatform",
-      "publish": [
-        "windsor:instagram:17841457988656445"
-      ],
-      "metrics": [
-        "windsor:instagram"
-      ]
+      "publish": ["windsor:instagram:17841457988656445"],
+      "metrics": ["windsor:instagram"]
     },
     "telegram": {
       "account": null,
@@ -66,18 +51,12 @@
         "buffer:6b0890718541f09ecbb55674",
         "windsor:tiktok_organic:_0002Y6aOZVNBoRZmIH1Wp6LM3t6V0TpPIBa"
       ],
-      "metrics": [
-        "windsor:tiktok_organic"
-      ]
+      "metrics": ["windsor:tiktok_organic"]
     },
     "youtube": {
       "account": "aeraplatform channel",
-      "publish": [
-        "windsor:youtube:127000"
-      ],
-      "metrics": [
-        "windsor:youtube"
-      ],
+      "publish": ["windsor:youtube:127000"],
+      "metrics": ["windsor:youtube"],
       "notes": "Windsor does not expose Shorts 'stayed to watch'; store it as null unless read from YouTube Studio"
     }
   },

@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "content_id": "PRE-2026-11-26-deal",
+      "platform": "instagram",
+      "at": "2026-11-26T19:31:02Z",
+      "status": "published",
+      "external_id": "18140456476631248",
+      "format_family": "carousel",
+      "visual_family": "typographic-meme",
+      "topic_family": "продажи",
+      "meme_mechanism": "timeline",
+      "promotional": false,
+      "contains_series_character": false,
+      "note": "«Хронология одной сделки», 9 слайдов, тёмный шаблон"
+    },
+    {
+      "content_id": "PRE-2026-11-27-calls",
+      "platform": "instagram",
+      "at": "2026-11-27T06:56:04Z",
+      "status": "published",
+      "external_id": "17918177178507419",
+      "format_family": "carousel",
+      "visual_family": "typographic-meme",
+      "topic_family": "звонки",
+      "meme_mechanism": "checklist",
+      "promotional": false,
+      "contains_series_character": true,
+      "note": "«Кто говорит в ваших звонках?», 7 слайдов, персонаж Вася"
+    },
+    {
+      "content_id": "PRE-2026-11-27-calls",
+      "platform": "x",
+      "at": "2026-11-27T06:56:24Z",
+      "status": "published",
+      "external_id": "buffer:6b092997776ce21276f30956",
+      "format_family": "single",
+      "visual_family": "typographic-meme",
+      "topic_family": "звонки",
+      "meme_mechanism": "checklist",
+      "promotional": false,
+      "contains_series_character": false
+    },
+    {
+      "content_id": "PRE-2026-11-27-calls",
+      "platform": "threads",
+      "at": "2026-11-27T06:56:33Z",
+      "status": "published",
+      "external_id": "18108687182347579",
+      "format_family": "single",
+      "visual_family": "typographic-meme",
+      "topic_family": "звонки",
+      "meme_mechanism": "checklist",
+      "promotional": false,
+      "contains_series_character": false
+    },
+    {
+      "content_id": "PRE-2026-11-27-call10",
+      "platform": "instagram",
+      "at": "2026-11-27T14:12:06Z",
+      "status": "published",
+      "external_id": "18117274346175678",
+      "format_family": "carousel",
+      "visual_family": "photo-meme",
+      "topic_family": "работа",
+      "meme_mechanism": "deadpan",
+      "promotional": false,
+      "contains_series_character": false,
+      "note": "кот «Созвон на 10 минут»; кружка с логотипом"
+    },
+    {
+      "content_id": "PRE-2026-11-27-call10",
+      "platform": "threads",
+      "at": "2026-11-27T14:12:16Z",
+      "status": "published",
+      "external_id": "18109895063299604",
+      "format_family": "carousel",
+      "visual_family": "photo-meme",
+      "topic_family": "работа",
+      "meme_mechanism": "deadpan",
+      "promotional": false,
+      "contains_series_character": false
+    }
+  ]
+}

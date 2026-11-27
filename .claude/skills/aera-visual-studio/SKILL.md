@@ -1,6 +1,6 @@
 ---
 name: aera-visual-studio
-description: Produce AERA images and carousels — memes, morning explainer carousels, X/Threads images, covers — with controlled typography, rights tracking and per-platform crops. Use whenever a post needs a picture (every static post does).
+description: Produce AERA images — single-image memes, photos, collages, charts, illustrations, X/Threads images, covers — with controlled typography, rights tracking and per-platform crops. Use whenever a post needs a picture (every static post does).
 ---
 
 # Visual Studio (spec §6)
@@ -18,7 +18,10 @@ Every image has a job: hook, proof, explanation, recognisable situation or a sta
    faces, hands, logos, artefacts, mobile crop.
 5. Sizes: Instagram post 4:5 (1080×1350), carousel one size; X/Threads/Telegram: preview crop without losing the gag.
    Different platforms may get different executions of one idea — never auto-reuse one image everywhere.
-6. Upload finals to Cloudinary `aera/posts/<content_id>/` (existing account) and attach
+6. Generator: Cloudinary `generate-image` with a pinned model (`flux` standard or `nano-banana-2-lite`), never
+   the default premium tier; check the remaining quota first. Vary visual families (see `aera-static-editorial`);
+   never reuse a series character or a previous post's template.
+7. Upload finals to Cloudinary `aera/posts/<content_id>/` (existing account) and attach
    `asset: {url, rights: "original|licensed:<ref>|remix:<permission>", alt}` to the variant.
 
 Paid generators (Seedance, Kling, Veo, Runway, fal) only if already connected or approved by the owner; choose by own

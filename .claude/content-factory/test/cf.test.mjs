@@ -10,11 +10,21 @@ import { addSnapshot, normalizeSnapshot, summarize } from '../lib/metrics.mjs'
 import { buildReport } from '../lib/report.mjs'
 import { buildSlots, localToUtc } from '../lib/schedule.mjs'
 import { withLock } from '../lib/store.mjs'
+import { diversityProblems, emptyRegistry, register } from '../lib/diversity.mjs'
 import { FACTORY_ROOT, readJson } from '../lib/store.mjs'
 
 const plan = readJson(FACTORY_ROOT, 'plan/week1.json')
 const config = readJson(FACTORY_ROOT, 'config/factory.json')
 const T0 = '2026-11-30T05:00:00Z'
+const META = {
+  content_id: 'C',
+  format_family: 'single',
+  visual_family: 'photo',
+  topic_family: 'технологии',
+  meme_mechanism: 'observation',
+  promotional: false,
+  contains_series_character: false,
+}
 
 function readySlot(ledger, slotId, extra = {}) {
   L.attachVariant(
@@ -26,6 +36,7 @@ function readySlot(ledger, slotId, extra = {}) {
       author: 'comedy-writer',
       asset: { url: 'https://res.cloudinary.com/x/a.jpg', rights: 'original' },
       antiCringe: { reviewer: 'anti-cringe-reviewer', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } },
+      meta: META,
       ...extra,
     },
     T0,
@@ -239,7 +250,14 @@ test('CLI end-to-end in an isolated copy', () => {
   const variant = join(root, 'v.json')
   writeFileSync(
     variant,
-    JSON.stringify({ variant_id: 'v1', text: 'x', asset: { url: 'u', rights: 'original' } }),
+    JSON.stringify({
+      variant_id: 'v1',
+      text: 'x',
+      author: 'w',
+      asset: { url: 'u', rights: 'original' },
+      antiCringe: { reviewer: 'r', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } },
+      meta: META,
+    }),
   )
   cli('attach', 'telegram@2026-11-30T10:00', variant, '--now', T0)
   cli('ready', 'telegram@2026-11-30T10:00', '--now', T0)
@@ -247,4 +265,95 @@ test('CLI end-to-end in an isolated copy', () => {
   cli('confirm', 'telegram@2026-11-30T10:00', '--id', 'tg-1', '--now', T0)
   cli('report', '--asof', '2026-12-07T07:00:00Z')
   assert.match(readFileSync(join(root, 'reports/week-1.md'), 'utf8'), /\| telegram \| 14 \| 1 \|/)
+})
+
+test('§0.1 static gate: series characters, banned templates, repeats and carousels are blocked', () => {
+  const reg = emptyRegistry()
+  register(reg, {
+    ...META,
+    content_id: 'P1',
+    platform: 'instagram',
+    at: '2026-11-29T15:00:00Z',
+    format_family: 'carousel',
+    visual_family: 'photo-meme',
+    topic_family: 'звонки',
+  })
+  const bad = {
+    ...META,
+    content_id: 'N',
+    platform: 'instagram',
+    at: T0,
+    format_family: 'carousel',
+    visual_family: 'photo-meme',
+    topic_family: 'звонки',
+    contains_series_character: true,
+    text: 'А сколько у вас было звонков? Вася знает',
+  }
+  const p = diversityProblems(reg, bad).join(' | ')
+  for (const re of [
+    /series character in/,
+    /вася/,
+    /а сколько у вас/,
+    /two carousels/,
+    /same visual family/,
+    /same topic/,
+  ])
+    assert.match(p, re)
+  assert.deepEqual(
+    diversityProblems(reg, {
+      ...META,
+      content_id: 'G',
+      platform: 'instagram',
+      at: T0,
+      meme_mechanism: 'contrast',
+      text: 'Чек выцвел',
+    }),
+    [],
+  )
+})
+
+test('§0.1 window: ≥4 visual families, ≤2 promo, ≥5 non-sales posts in the last 10', () => {
+  const reg = emptyRegistry()
+  for (let i = 0; i < 9; i += 1)
+    register(reg, {
+      ...META,
+      content_id: `X${i}`,
+      platform: 'x',
+      at: `2026-11-2${i}T10:00:00Z`,
+      visual_family: i % 2 ? 'photo' : 'chart',
+      topic_family: i % 2 ? 'звонки' : 'crm',
+      meme_mechanism: `m${i}`,
+      format_family: i < 2 ? 'carousel' : 'single',
+      promotional: i < 3,
+    })
+  const p = diversityProblems(reg, {
+    ...META,
+    content_id: 'NEW',
+    platform: 'x',
+    at: '2026-11-30T10:00:00Z',
+    visual_family: 'parody',
+    topic_family: 'crm',
+    meme_mechanism: 'z',
+  }).join(' | ')
+  for (const re of [/visual families/, /promotional/, /outside CRM/]) assert.match(p, re)
+})
+
+test('static slot cannot become ready without editorial meta; diversity runs in markReady', () => {
+  const ledger = freshLedger()
+  const slot = 'telegram@2026-12-01T10:00'
+  const base = {
+    text: 't',
+    author: 'w',
+    asset: { url: 'u', rights: 'original' },
+    antiCringe: { reviewer: 'r', criteria: { a: 2, b: 2, c: 2, d: 1, e: 1 } },
+  }
+  L.attachVariant(ledger, slot, { variant_id: 'v', ...base }, T0)
+  assert.throws(() => L.markReady(ledger, slot, T0), /editorial meta missing/)
+  const reg = emptyRegistry()
+  register(reg, { ...META, content_id: 'Prev', platform: 'telegram', at: T0 })
+  L.attachVariant(ledger, slot, { variant_id: 'v2', ...base, meta: META }, T0)
+  assert.throws(
+    () => L.markReady(ledger, slot, '2026-12-01T06:00:00Z', { registry: reg }),
+    /same visual family/,
+  )
 })

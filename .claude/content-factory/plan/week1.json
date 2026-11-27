@@ -273,8 +273,12 @@
       "time": "10:00",
       "kind": "morning",
       "theme": "Конверсия звонка в сделку",
-      "instagram": "carousel 5–7 slides",
-      "telegram_x_threads": "carousel"
+      "excelSuggestion": {
+        "instagram": "carousel 5–7 slides",
+        "telegram_x_threads": "carousel"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn",
+      "themeRole": "orientation for usefulness, not a mandatory headline"
     },
     {
       "content_id": "W1-AM02",
@@ -282,8 +286,12 @@
       "time": "10:00",
       "kind": "morning",
       "theme": "5 признаков потери клиентов на звонках",
-      "instagram": "carousel 5–7 slides",
-      "telegram_x_threads": "image+article"
+      "excelSuggestion": {
+        "instagram": "carousel 5–7 slides",
+        "telegram_x_threads": "image+article"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn",
+      "themeRole": "orientation for usefulness, not a mandatory headline"
     },
     {
       "content_id": "W1-AM03",
@@ -291,8 +299,12 @@
       "time": "10:00",
       "kind": "morning",
       "theme": "Почему отчёт «примерно» стоит дороже",
-      "instagram": "carousel 5–7 slides",
-      "telegram_x_threads": "carousel"
+      "excelSuggestion": {
+        "instagram": "carousel 5–7 slides",
+        "telegram_x_threads": "carousel"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn",
+      "themeRole": "orientation for usefulness, not a mandatory headline"
     },
     {
       "content_id": "W1-AM04",
@@ -300,8 +312,12 @@
       "time": "10:00",
       "kind": "morning",
       "theme": "Стоимость клиента: расход на рекламу ÷ новые клиенты",
-      "instagram": "carousel 5–7 slides",
-      "telegram_x_threads": "image+article"
+      "excelSuggestion": {
+        "instagram": "carousel 5–7 slides",
+        "telegram_x_threads": "image+article"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn",
+      "themeRole": "orientation for usefulness, not a mandatory headline"
     },
     {
       "content_id": "W1-AM05",
@@ -309,8 +325,12 @@
       "time": "10:00",
       "kind": "morning",
       "theme": "Что слышно в первые 30 секунд звонка",
-      "instagram": "carousel 5–7 slides",
-      "telegram_x_threads": "carousel"
+      "excelSuggestion": {
+        "instagram": "carousel 5–7 slides",
+        "telegram_x_threads": "carousel"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn",
+      "themeRole": "orientation for usefulness, not a mandatory headline"
     },
     {
       "content_id": "W1-AM06",
@@ -318,8 +338,12 @@
       "time": "10:00",
       "kind": "morning",
       "theme": "Миф: больше рекламы — больше продаж",
-      "instagram": "carousel 5–7 slides",
-      "telegram_x_threads": "image+article"
+      "excelSuggestion": {
+        "instagram": "carousel 5–7 slides",
+        "telegram_x_threads": "image+article"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn",
+      "themeRole": "orientation for usefulness, not a mandatory headline"
     },
     {
       "content_id": "W1-AM07",
@@ -327,8 +351,12 @@
       "time": "10:00",
       "kind": "morning",
       "theme": "Откуда пришёл ваш лучший клиент?",
-      "instagram": "carousel 5–7 slides",
-      "telegram_x_threads": "carousel"
+      "excelSuggestion": {
+        "instagram": "carousel 5–7 slides",
+        "telegram_x_threads": "carousel"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn",
+      "themeRole": "orientation for usefulness, not a mandatory headline"
     },
     {
       "content_id": "W1-PM01",
@@ -336,8 +364,11 @@
       "time": "18:00",
       "kind": "evening",
       "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
-      "instagram": "single visual or humor carousel",
-      "telegram_x_threads": "post with visual"
+      "excelSuggestion": {
+        "instagram": "single visual or humor carousel",
+        "telegram_x_threads": "post with visual"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn"
     },
     {
       "content_id": "W1-PM02",
@@ -345,8 +376,11 @@
       "time": "18:00",
       "kind": "evening",
       "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
-      "instagram": "single visual or humor carousel",
-      "telegram_x_threads": "post with visual"
+      "excelSuggestion": {
+        "instagram": "single visual or humor carousel",
+        "telegram_x_threads": "post with visual"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn"
     },
     {
       "content_id": "W1-PM03",
@@ -354,8 +388,11 @@
       "time": "18:00",
       "kind": "evening",
       "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
-      "instagram": "single visual or humor carousel",
-      "telegram_x_threads": "post with visual"
+      "excelSuggestion": {
+        "instagram": "single visual or humor carousel",
+        "telegram_x_threads": "post with visual"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn"
     },
     {
       "content_id": "W1-PM04",
@@ -363,8 +400,11 @@
       "time": "18:00",
       "kind": "evening",
       "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
-      "instagram": "single visual or humor carousel",
-      "telegram_x_threads": "post with visual"
+      "excelSuggestion": {
+        "instagram": "single visual or humor carousel",
+        "telegram_x_threads": "post with visual"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn"
     },
     {
       "content_id": "W1-PM05",
@@ -372,8 +412,11 @@
       "time": "18:00",
       "kind": "evening",
       "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
-      "instagram": "single visual or humor carousel",
-      "telegram_x_threads": "post with visual"
+      "excelSuggestion": {
+        "instagram": "single visual or humor carousel",
+        "telegram_x_threads": "post with visual"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn"
     },
     {
       "content_id": "W1-PM06",
@@ -381,8 +424,11 @@
       "time": "18:00",
       "kind": "evening",
       "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
-      "instagram": "single visual or humor carousel",
-      "telegram_x_threads": "post with visual"
+      "excelSuggestion": {
+        "instagram": "single visual or humor carousel",
+        "telegram_x_threads": "post with visual"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn"
     },
     {
       "content_id": "W1-PM07",
@@ -390,13 +436,21 @@
       "time": "18:00",
       "kind": "evening",
       "theme": "Мем дня (выбирается в день публикации по живым сигналам)",
-      "instagram": "single visual or humor carousel",
-      "telegram_x_threads": "post with visual"
+      "excelSuggestion": {
+        "instagram": "single visual or humor carousel",
+        "telegram_x_threads": "post with visual"
+      },
+      "format": "chosen by the idea (spec §0.1): mostly one image; carousel only if the next slide adds a turn"
     }
   ],
   "rules": [
     "Не публиковать дополнительный обеденный эпизод из листа «Контент-план».",
     "Вторая неделя статических тем — резерв, не утверждённая видеосетка.",
     "Утро/вечер не заменять видео."
-  ]
+  ],
+  "desks": {
+    "series": "episodes[] only; characters and styles never used in static posts",
+    "static": "static[] via aera-static-editorial, §0.1 gates"
+  },
+  "characters_scope": "series only"
 }

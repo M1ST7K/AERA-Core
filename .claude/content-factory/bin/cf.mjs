@@ -7,6 +7,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import * as L from '../lib/ledger.mjs'
 import { addSnapshot } from '../lib/metrics.mjs'
+import { diversityProblems, emptyRegistry, register } from '../lib/diversity.mjs'
 import { buildReport } from '../lib/report.mjs'
 import { buildSlots, scheduleBlockers } from '../lib/schedule.mjs'
 import { readJson, resolveRoot, withLock, writeJson } from '../lib/store.mjs'
@@ -107,12 +108,32 @@ const commands = {
     const trend = flags.trend
       ? readJson(root, 'data/trends.json').cards.find((c) => c.trend_id === flags.trend)
       : undefined
-    out(mutateLedger(({ ledger }) => L.markReady(ledger, positional[0], now, { trend })))
+    const registry = readJson(root, 'data/content.json', emptyRegistry())
+    out(mutateLedger(({ ledger }) => L.markReady(ledger, positional[0], now, { trend, registry })))
   },
   gate() {
     const { ledger } = load()
     const entry = ledger.slots[positional[0]]
     out({ slot: positional[0], problems: L.gateProblems(entry, { now }) })
+  },
+  // Check a candidate against the last 10 standalone materials of its platform (spec §0.1).
+  diversity() {
+    const registry = readJson(root, 'data/content.json', emptyRegistry())
+    const candidate = { at: now, ...readArgJson(positional[0]) }
+    const problems = diversityProblems(registry, candidate)
+    out({ content_id: candidate.content_id, platform: candidate.platform, problems })
+    if (problems.length) process.exitCode = 1
+  },
+  // Record a published or planned standalone material in the content history.
+  'content:add'() {
+    const item = readArgJson(positional[0])
+    const added = withLock(root, 'content', () => {
+      const registry = readJson(root, 'data/content.json', emptyRegistry())
+      const ok = [].concat(item).map((i) => register(registry, i))
+      writeJson(root, 'data/content.json', registry)
+      return ok.filter(Boolean).length
+    })
+    out({ added })
   },
   claim() {
     out(mutateLedger(({ ledger }) => L.claim(ledger, positional[0], now)))
