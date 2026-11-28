@@ -8,7 +8,7 @@
 
 ## Подтверждённое направление
 
-Фотореализм короткого кино; познавательные посты вместо обязательных мемов;
+Чередование художественных стилей короткого кино (фотореализм и анимация); качественный динамический монтаж всех видео; познавательные посты вместо обязательных мемов;
 никаких лор-постов; оригинальные произведения. Официальная палитра и логотип
 в docs/brand. Визуальный канон — VISUAL_BIBLE. Не считать из этого утверждённым
 конкретный шрифт, фотообработку, заставку или стилевой шаблон.
@@ -16,7 +16,7 @@
 ## Эталоны и антипримеры
 
 На текущий момент финальных художественных эталонов владельца не зарегистрировано.
-Владелец передал 28 источников (см. ниже); 6 видео визуально изучены по последовательности кадров через HOME-PC, остальные 22 пока не изучены. Не подменять отсутствие эталона собственным вкусом.
+Владелец передал 30 источников; все открыты через HOME-PC. Наблюдения, видимый текст и ограничения изучения — в [REFERENCE_STUDY](REFERENCE_STUDY.md). Не подменять отсутствие эталона собственным вкусом.
 
 | ID | Статус | Наблюдение | Причина/переносимый принцип |
 | --- | --- | --- | --- |
@@ -65,41 +65,40 @@ S01/S11/S24 и один согласованный ORIGINALS/аниматик. �
 правил их создания и видеопроизводства. Это подтверждённый выбор источников
 для изучения, не утверждение каждого приёма из них. ChatGPT попытался открыть
 все 22 публикации; содержимое не получено из-за ограничений веб-доступа.
-Поиск по идентификаторам также не дал результатов. Названия, авторы, советы,
-слайды, кадры и транскрипты не проверены. Статус owner-selected / uninspected
+Поиск по идентификаторам также не дал результатов. Это первоначальная попытка; затем источники открыты через HOME-PC Chrome. Наблюдения и пробелы зафиксированы в REFERENCE_STUDY.md. Статус owner-selected / uninspected
 не равен owner-approved для отдельного художественного решения.
 
 ### Карусели и правила их создания (14)
 
 | ID | Источник | Статус |
 | --- | --- | --- |
-| C01 | [Instagram](https://www.instagram.com/p/DeyK4apjtQ-/?img_index=9) | owner-selected / uninspected |
-| C02 | [Instagram](https://www.instagram.com/p/DeWmqmBjWku/?img_index=6) | owner-selected / uninspected |
-| C03 | [Instagram](https://www.instagram.com/p/DXCDQLjFEeI/?img_index=8) | owner-selected / uninspected |
-| C04 | [Instagram](https://www.instagram.com/p/Dejhvy4DFN8/?img_index=4) | owner-selected / uninspected |
-| C05 | [Instagram](https://www.instagram.com/p/DYfVqEmk_to/?img_index=7) | owner-selected / uninspected |
-| C06 | [Instagram](https://www.instagram.com/p/DaiY7vmkoYJ/?img_index=3) | owner-selected / uninspected |
-| C07 | [Instagram](https://www.instagram.com/p/Dfppmiwmsn9/?img_index=5) | owner-selected / uninspected |
-| C08 | [Instagram](https://www.instagram.com/p/DfXvcFQGt7O/) | owner-selected / uninspected |
-| C09 | [Instagram](https://www.instagram.com/p/DG_A3kItnfv/) | owner-selected / uninspected |
-| C10 | [Instagram](https://www.instagram.com/p/DdLMKUJAcFo/?img_index=5) | owner-selected / uninspected |
-| C11 | [Instagram](https://www.instagram.com/p/DZLE5xfGg9Y/?img_index=2) | owner-selected / uninspected |
-| C12 | [Instagram](https://www.instagram.com/p/DJ1tYunMggi/?img_index=5) | owner-selected / uninspected |
-| C13 | [Instagram](https://www.instagram.com/p/CvFCGZ7pGjG/) | owner-selected / uninspected |
-| C14 | [Instagram](https://www.instagram.com/p/DZvY3bZDdEM/?img_index=4) | owner-selected / uninspected |
+| C01 | [Instagram](https://www.instagram.com/p/DeyK4apjtQ-/?img_index=9) | owner-selected / visually-reviewed (partial where noted) |
+| C02 | [Instagram](https://www.instagram.com/p/DeWmqmBjWku/?img_index=6) | owner-selected / visually-reviewed (partial where noted) |
+| C03 | [Instagram](https://www.instagram.com/p/DXCDQLjFEeI/?img_index=8) | owner-selected / visually-reviewed (partial where noted) |
+| C04 | [Instagram](https://www.instagram.com/p/Dejhvy4DFN8/?img_index=4) | owner-selected / visually-reviewed (partial where noted) |
+| C05 | [Instagram](https://www.instagram.com/p/DYfVqEmk_to/?img_index=7) | owner-selected / visually-reviewed (partial where noted) |
+| C06 | [Instagram](https://www.instagram.com/p/DaiY7vmkoYJ/?img_index=3) | owner-selected / visually-reviewed (partial where noted) |
+| C07 | [Instagram](https://www.instagram.com/p/Dfppmiwmsn9/?img_index=5) | owner-selected / visually-reviewed (partial where noted) |
+| C08 | [Instagram](https://www.instagram.com/p/DfXvcFQGt7O/) | owner-selected / visually-reviewed (partial where noted) |
+| C09 | [Instagram](https://www.instagram.com/p/DG_A3kItnfv/) | owner-selected / visually-reviewed (partial where noted) |
+| C10 | [Instagram](https://www.instagram.com/p/DdLMKUJAcFo/?img_index=5) | owner-selected / visually-reviewed (partial where noted) |
+| C11 | [Instagram](https://www.instagram.com/p/DZLE5xfGg9Y/?img_index=2) | owner-selected / visually-reviewed (partial where noted) |
+| C12 | [Instagram](https://www.instagram.com/p/DJ1tYunMggi/?img_index=5) | owner-selected / visually-reviewed (partial where noted) |
+| C13 | [Instagram](https://www.instagram.com/p/CvFCGZ7pGjG/) | owner-selected / visually-reviewed (partial where noted) |
+| C14 | [Instagram](https://www.instagram.com/p/DZvY3bZDdEM/?img_index=4) | owner-selected / visually-reviewed (partial where noted) |
 
 ### Создание видео (8)
 
 | ID | Источник | Статус |
 | --- | --- | --- |
-| V01 | [Instagram](https://www.instagram.com/reel/DfWiwyqRP33/) | owner-selected / uninspected |
-| V02 | [Instagram](https://www.instagram.com/reel/DgH3Q2luxpq/) | owner-selected / uninspected |
-| V03 | [Instagram](https://www.instagram.com/p/Dfm-Nubkfdz/?img_index=8) | owner-selected / uninspected |
-| V04 | [Instagram](https://www.instagram.com/reel/DgLDjwPBKVx/) | owner-selected / uninspected |
-| V05 | [Instagram](https://www.instagram.com/reel/Dbur1NctuAb/) | owner-selected / uninspected |
-| V06 | [Instagram](https://www.instagram.com/reel/Da5mDZEh1LT/) | owner-selected / uninspected |
-| V07 | [Instagram](https://www.instagram.com/reel/Debj2V2ovrA/) | owner-selected / uninspected |
-| V08 | [Instagram](https://www.instagram.com/p/DbYl10sksIi/?img_index=4) | owner-selected / uninspected |
+| V01 | [Instagram](https://www.instagram.com/reel/DfWiwyqRP33/) | owner-selected / visually-reviewed (partial where noted) |
+| V02 | [Instagram](https://www.instagram.com/reel/DgH3Q2luxpq/) | owner-selected / visually-reviewed (partial where noted) |
+| V03 | [Instagram](https://www.instagram.com/p/Dfm-Nubkfdz/?img_index=8) | owner-selected / visually-reviewed (partial where noted) |
+| V04 | [Instagram](https://www.instagram.com/reel/DgLDjwPBKVx/) | owner-selected / visually-reviewed (partial where noted) |
+| V05 | [Instagram](https://www.instagram.com/reel/Dbur1NctuAb/) | owner-selected / visually-reviewed (partial where noted) |
+| V06 | [Instagram](https://www.instagram.com/reel/Da5mDZEh1LT/) | owner-selected / visually-reviewed (partial where noted) |
+| V07 | [Instagram](https://www.instagram.com/reel/Debj2V2ovrA/) | owner-selected / visually-reviewed (partial where noted) |
+| V08 | [Instagram](https://www.instagram.com/p/DbYl10sksIi/?img_index=4) | owner-selected / visually-reviewed (partial where noted) |
 
 ### Порядок разбора референсов
 
@@ -107,8 +106,7 @@ S01/S11/S24 и один согласованный ORIGINALS/аниматик. �
 запросить у владельца скриншоты всех слайдов, видео/запись экрана, текст
 или транскрипт. Не обходить авторизацию и ограничения доступа.
 Ссылка с img_index указывает на выбранный слайд, но не заменяет полную
-карусель: изучить порядок всех доступных слайдов. Для видео изучить монтаж,
-звук и контекст в полном объёме; кадры/транскрипт — частичное свидетельство.
+карусель: изучить порядок всех доступных слайдов. Для внешних видео по решению владельца звук не требуется; изучать видимый текст, монтаж и контекст. Выборка кадров остаётся частичным свидетельством.
 
 Для каждого C-ID записать отдельно: наблюдаемую структуру слайдов, обложку,
 хук, ритм, порядок раскрытия мысли, композицию, типографику, цвет, визуальные
@@ -177,3 +175,18 @@ soft-character (мягкая объёмная анимация, эмоция, к
 сюжета сохранять согласованную технику и continuity. Не делать все ролики
 одной комедийной формулы, не превращать референсы в шаблоны.
 Не утверждать точный темп, звук и монтаж без полного воспроизведения.
+
+## Дополнительные референсы и мандат владельца
+
+| ID | Источник | Наблюдение |
+| --- | --- | --- |
+| SREF05 | [Instagram](https://www.instagram.com/reel/De7B1SHMWO9/) | Живописная рисованная стилизация, закатный свет, split screen, крупные детали и смена масштаба. Рабочее семейство painterly-cinematic; точный способ 2D/3D производства неизвестен. |
+| V09 | [Instagram](https://www.instagram.com/reel/DgSE1xTMwnR/) | Обучающий пример упрощённой 3D-сцены перед генерацией; видимая демонстрация движения и геометрии, не полный рецепт. |
+
+Всего 30 референсов. Рабочие семейства коротких роликов: photoreal,
+hybrid-character, graphic-angular, cinematic-dark, soft-character,
+painterly-cinematic. Чередовать художественную технику, сохранять
+целостность внутри сюжета. Прямое правило: хороший динамический монтаж
+во всех видео, включая ORIGINALS. Звук при исследовании этих внешних
+источников не требуется; собственный экспорт проверять целиком.
+См. [REFERENCE_STUDY](REFERENCE_STUDY.md) для наблюдений по всем 30 ссылкам.
