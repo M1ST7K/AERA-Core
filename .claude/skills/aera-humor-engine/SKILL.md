@@ -15,6 +15,10 @@ description: HUMOR ENGINE v1.0 — build AERA jokes from a comedic core (real ob
 - `layout` is required and finals of one run use different layouts (`batchProblems`): text-only, tweet-style,
   caption-over-image, image-only, two-panel, chat, notice, ui-screen, list, video. "News on top, photo in the
   middle, joke at the bottom" is one layout, not a house style.
+- HE-002 lesson (28.11): of 9 news items taken from Telegram aggregators only 1 was fully verified (Voyager-1,
+  NASA); quotes, numbers and «ВОЗ продлевает детство» were distorted or invented. Aggregators are for spotting
+  topics; the fact in a joke comes from the primary source found by `news-verifier`. Evergreen observations
+  (behaviour, not news) need no fact check and are often stronger.
 - Owner blind tests recognised our generated photos twice: by default no generated photos; use text, code-drawn
   layouts, public-domain images with clear rights. Others' memes are research material only — never reposted.
 
