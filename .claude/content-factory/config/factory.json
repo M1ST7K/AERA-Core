@@ -1,0 +1,123 @@
+{
+  "spec": {
+    "repository": "M1ST7K/Obsidian",
+    "path": "04 Знания/Контент-фабрика Claude.md",
+    "sha256": "4d5506e84751e00c91de67e49beb596643c1fbf4f0750fb950fc08aa3e9a2fbf",
+    "commit": "8a699dd3922e873d090d3020974b6de9c0fa78a3",
+    "pinnedAt": "2026-11-27T15:52:00Z"
+  },
+  "workbook": {
+    "name": "AERA — контент-тест, неделя 1.xlsx",
+    "location": "uploaded by owner in session 2026-11-27 (not stored in Git)",
+    "sha256": "ebb4557e68cf10c7b2892daa87897bbb14e7d54875b2dd22f9652241f486be6c",
+    "status": "read: sheets Контент-план (43 rows), План (22), Итоги, Тренды, Dropdown options"
+  },
+  "timezone": {
+    "value": "Europe/Moscow",
+    "status": "confirmed",
+    "evidence": "owner confirmed Europe/Moscow on 2026-11-27"
+  },
+  "xThreadsActiveHours": {
+    "start": null,
+    "end": null,
+    "stepMinutes": null,
+    "status": "disabled by owner 28.11 (V7): X/Threads get short native versions of the plan's posts, no hourly grid"
+  },
+  "channels": {
+    "x": {
+      "account": "AeraPlatform",
+      "publish": ["buffer:6b08908c8541f09ecbb5590c", "typefully:373447"],
+      "metrics": ["buffer"],
+      "limits": "Buffer free org: 10 scheduled posts in queue across all channels; Typefully: 10 publications per month"
+    },
+    "threads": {
+      "account": "aeraplatform",
+      "publish": ["buffer:6b0894558541f09ecbb59444", "windsor:threads:29441993982133197"],
+      "metrics": ["windsor:threads", "buffer"]
+    },
+    "instagram": {
+      "account": "aeraplatform",
+      "publish": ["windsor:instagram:17841457988656445"],
+      "metrics": ["windsor:instagram"]
+    },
+    "telegram": {
+      "account": "@AeraPlatform",
+      "chatId": -1005726469119,
+      "title": "AERA | ИИ-аналитик продаж",
+      "bot": "@aera_poster_bot",
+      "publish": ["telegram-bot-api:sendPhoto/sendMediaGroup"],
+      "metrics": [
+        "telegram-bot-api (views are not exposed to bots; read from channel stats or the post page)"
+      ],
+      "credential": "environment variable TELEGRAM_BOT_TOKEN (never in Git, Obsidian or logs)",
+      "status": "verified 2026-11-27: bot is administrator with can_post_messages=true; waiting for the token in the environment variable"
+    },
+    "tiktok": {
+      "account": "aera_platform",
+      "publish": [
+        "buffer:6b0890718541f09ecbb55674",
+        "windsor:tiktok_organic:_0002Y6aOZVNBoRZmIH1Wp6LM3t6V0TpPIBa"
+      ],
+      "metrics": ["windsor:tiktok_organic"]
+    },
+    "youtube": {
+      "account": "aeraplatform channel",
+      "publish": ["windsor:youtube:127000"],
+      "metrics": ["windsor:youtube"],
+      "notes": "Windsor does not expose Shorts 'stayed to watch'; store it as null unless read from YouTube Studio"
+    }
+  },
+  "assets": {
+    "imageHost": "cloudinary:lo4ejxmc",
+    "folder": "aera/posts"
+  },
+  "budget": {
+    "paidServicesAllowed": "only the owner's Higgsfield subscription from 2026-11-30; anything else needs approval",
+    "note": "V7 «Запуск»: monthly cap and per-video limits are still blank — paid generation beyond the subscription stays on hold"
+  },
+  "publishingStart": {
+    "static": "2026-11-27 (owner: publish posts now)",
+    "video": "2026-11-30"
+  },
+  "calibration": {
+    "active": true,
+    "since": "2026-11-28",
+    "note": "spec §0.1 editorial reset: static test materials need explicit owner approval; ends only by owner decision"
+  },
+  "activePlan": {
+    "file": "plan/v7.json",
+    "version": "V7",
+    "since": "2026-11-28",
+    "sha256": "ab7fe104ffb4c42d1ff5fb2515a632add06ae6ec9cad796cac8c29bb0d98aba0",
+    "note": "owner 28.11: V7 replaces the week-1 series and the hourly X/Threads grid; week-1 ledger archived in data/ledger.week1-archive.json"
+  },
+  "v7Channels": {
+    "post": ["telegram", "x", "threads", "instagram"],
+    "video30": ["youtube_shorts", "tiktok", "telegram", "instagram_reels"],
+    "premiere120": ["youtube_shorts", "tiktok", "telegram", "instagram_reels"]
+  },
+  "channelPolicy": {
+    "vk": "removed (owner 28.11)",
+    "dzen": "not used",
+    "vc": "not used",
+    "instagram": "hold: legal clearance per material (Meta restrictions in RF, ad marking) — V7 «Запуск» P0 · Право",
+    "instagram_reels": "hold: same as instagram",
+    "telegram": "open; publish via @aera_poster_bot once TELEGRAM_BOT_TOKEN is set; re-check ad rules after 31.12.2026",
+    "youtube_shorts": "open; re-check ad rules after 31.12.2026",
+    "tiktok": "open",
+    "x": "open",
+    "threads": "open"
+  },
+  "production": {
+    "video": {
+      "tool": "higgsfield",
+      "from": "2026-11-30",
+      "plan": "owner's top subscription (owner 28.11)",
+      "access": "not reachable from this cloud session yet: needs an API key for the Higgsfield host or a local session with the owner's browser"
+    },
+    "productScreens": {
+      "source": "AERA-Core local demo workspace (pnpm dev:api + desktop Vite, VITE_AERA_AUTO_DEMO=1); every frame shows «Демо-пространство: все данные вымышлены»",
+      "capture": ".claude/content-factory/tools/capture-aera-screens.mjs"
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "cards": [
+    {
+      "trend_id": "TR-2026-11-27-01",
+      "topic": "«Чёрная пятница» растянулась на недели",
+      "observedAt": "2026-11-27T16:00:00Z",
+      "region": "RU",
+      "language": "ru",
+      "sources": [
+        {
+          "url": "https://www.rbc.ru/life/news/6af0b9925b114771fd2e07ac",
+          "outlet": "РБК Life",
+          "published": "2026-11-10 (upd. 2026-11-23)",
+          "fact": "«Чёрная пятница» 27–29 ноября; Ozon 13.11–02.12, AliExpress 20.11–03.12, Wildberries 16–30.11 (приблизительные даты)"
+        },
+        {
+          "url": "https://new-retail.ru/novosti/retail/riteylery_nachali_rasprodazhi_ranshe_obychnogo/",
+          "outlet": "New Retail со ссылкой на «Известия»",
+          "published": "2026-11-06",
+          "fact": "Ozon: распродажа 11.11 с 22 октября, затем «Чёрная пятница» до 2 декабря; Wildberries с 13 ноября на 18 дней"
+        },
+        {
+          "url": "https://finance.mail.ru/article/chernaya-pyatnitsa-teryaet-kraski-69227617/",
+          "outlet": "Коммерсантъ-FM / Mail.ru Финансы",
+          "published": "2026-09-14",
+          "fact": "участники рынка ждут максимум 5–10% скидки; доля участников «по подсчётам СМИ» без методики"
+        }
+      ],
+      "factCheck": "passed for: dates of Black Friday and Ozon window (2 independent sources). NOT usable: discount size and participation share (sources conflict, methodology unknown).",
+      "jokeMechanism": "столкновение названия (одна пятница) с реальностью (распродажа на три недели); узнавание у покупателей и у маркетологов, которые готовят акции",
+      "visualPattern": "календарь, где «пятница» занимает весь месяц; формальный документ, подрываемый абсурдом",
+      "metrics": null,
+      "authorBaseline": null,
+      "independentExamples": "news coverage only; social adaptations not observed (personal feeds unavailable in this session)",
+      "stage": "peak",
+      "expiresAt": "2026-12-02T21:00:00Z",
+      "expiryReason": "Ozon window ends 02.12; after Cyber Monday (30.11) the joke ages fast",
+      "risk": "low: no brands named in the visual; no fabricated numbers",
+      "rights": "original visual; news used as fact source only",
+      "adaptationIdea": "Вечерний «Мем дня» 30.11 (Киберпонедельник) — перепроверить свежесть перед отправкой",
+      "score": {
+        "freshness": 4,
+        "growth": null,
+        "audienceFit": 4,
+        "clarity": 5,
+        "shareability": 3,
+        "originality": 4,
+        "saturationPenalty": -1,
+        "note": "growth unknown → null, not scored"
+      },
+      "confidence": "medium"
+    }
+  ]
+}

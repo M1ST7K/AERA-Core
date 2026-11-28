@@ -1,0 +1,959 @@
+{
+  "version": 1,
+  "references": [
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 156000,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-01",
+      "source_url": "https://t.me/dvachannel/193971",
+      "author": "Двач (@dvachannel)",
+      "observed_mechanism": [
+        "узнаваемый культурный контекст",
+        "двойник знаменитости",
+        "бытовой конфликт ученик–учитель"
+      ],
+      "rights": "link_only",
+      "post_date": "2026-11-27",
+      "summary": "ученицу отстранили на 4 дня за вопрос учительнице, похожей на Снейпа, зачем она убила Дамблдора",
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 148000,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-02",
+      "source_url": "https://t.me/dvachannel/193961",
+      "author": "Двач (@dvachannel)",
+      "observed_mechanism": ["серьёзный формат для нелепого", "обнаруженный реальный товар"],
+      "rights": "link_only",
+      "post_date": "2026-11-27",
+      "summary": "официальные деловые костюмы JoJo для собеседований",
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 49100,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-03",
+      "source_url": "https://t.me/oldlentach/95267",
+      "author": "Лентач old (@oldlentach)",
+      "observed_mechanism": ["бюрократия против эмоции", "реальная абсурдная новость"],
+      "rights": "link_only",
+      "post_date": "2026-11-25",
+      "summary": "в Германии оштрафовали на 25 € за то, что плакала на детской площадке",
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 23000,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-04",
+      "source_url": "https://t.me/pikabu/52736",
+      "author": "Пикабу (@pikabu)",
+      "observed_mechanism": ["смешное слово", "познавательный факт со сменой регистра"],
+      "rights": "link_only",
+      "post_date": "2026-11-26",
+      "summary": "латинское имя фоссы переводится как «свирепый скрытоанусник»",
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 23000,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-05",
+      "source_url": "https://t.me/pikabu/52723",
+      "author": "Пикабу (@pikabu), пользовательская история",
+      "observed_mechanism": ["естественная речь ребёнка", "взрослая логика в детском пересказе"],
+      "rights": "link_only",
+      "post_date": "2026-11-25",
+      "summary": "KPI: сын пересказывает книжку — «бананы занимают меньше места, если их выпрямить»",
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 63000,
+        "at": "2026-11-24"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-06",
+      "source_url": "https://t.me/Lepragram/63307",
+      "author": "Лепра (@Lepragram)",
+      "observed_mechanism": ["обнаруженный абсурдный объект", "проекция усталости на вещь"],
+      "rights": "link_only",
+      "post_date": "2026-11-24",
+      "summary": "измотанный качающийся заяц Kuchenland как символ конца года",
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 63000,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-07",
+      "source_url": "https://t.me/Lepragram/63328",
+      "author": "Лепра (@Lepragram)",
+      "observed_mechanism": ["неологизмы", "смена регистра: сленг → мат", "конфликт поколений"],
+      "rights": "link_only",
+      "post_date": "2026-11-25",
+      "summary": "«Словарь 40+»: ред флаг — хуйня на горизонте",
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 18200,
+        "at": "2026-11-21"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-08",
+      "source_url": "https://t.me/Reddit/51239",
+      "author": "Reddit r/unexpected via @Reddit",
+      "observed_mechanism": ["машина ведёт себя как человек", "число как панчлайн"],
+      "rights": "link_only",
+      "post_date": "2026-11-21",
+      "summary": "беспилотный электрокар ночью пытался перепарковаться 868 раз",
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 136000,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-09",
+      "source_url": "https://t.me/rhymestg/220808",
+      "author": "Рифмы и Морган (@rhymestg)",
+      "observed_mechanism": ["неологизм-название", "бытовой кринж бати"],
+      "rights": "link_only",
+      "post_date": "2026-11-26",
+      "summary": "«Русско-японская война»: роллы с пюрешкой и соевым соусом в микроволновке",
+      "owner_label": "no_forward",
+      "owner_reason": "даже не обратил бы внимания",
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 49900,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T21:30:00Z",
+      "reference_id": "P1-10",
+      "source_url": "https://t.me/oldlentach/95269",
+      "author": "Лентач old (@oldlentach)",
+      "observed_mechanism": ["очеловечивание ИИ", "научная новость + реакционное лицо"],
+      "rights": "link_only",
+      "post_date": "2026-11-25",
+      "summary": "нейросети чаще матерятся, пока думают над сложной задачей",
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T21:45:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 48000,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-26T08:07:50+00:00",
+      "reference_id": "C0-01",
+      "source_url": "https://t.me/mudak/109530",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Продаётся бизнес, в котором всё зависит от ваших рук   Покупаем?",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 43600,
+        "at": "2026-11-24"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-24T15:24:06+00:00",
+      "reference_id": "C0-02",
+      "source_url": "https://t.me/mudak/109495",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "До конца   😭    😭    😭",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 40600,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-25T15:50:27+00:00",
+      "reference_id": "C0-03",
+      "source_url": "https://t.me/mudak/109520",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Мастера-вязальщики дропнули тотемное животное для работяг под конец года.  Узнали себя?",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 40100,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-25T10:27:04+00:00",
+      "reference_id": "C0-04",
+      "source_url": "https://t.me/mudak/109511",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Обстановка в маленьких стартапах",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 39800,
+        "at": "2026-11-25"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-25T16:46:26+00:00",
+      "reference_id": "C0-05",
+      "source_url": "https://t.me/mudak/109523",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Что делать в такой ситуации?",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 37200,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-26T14:24:24+00:00",
+      "reference_id": "C0-06",
+      "source_url": "https://t.me/mudak/109548",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "GTA VI для ПК залили на торренты. В данный момент игру качают более 10 тысяч человек  Вот как она выглядит:",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 35600,
+        "at": "2026-11-26"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-26T15:34:59+00:00",
+      "reference_id": "C0-07",
+      "source_url": "https://t.me/mudak/109551",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "В Японии есть автоматы с маленькими трусами, которые можно купить и надеть коту на голову   Зачем",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 34400,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T12:37:11+00:00",
+      "reference_id": "C0-08",
+      "source_url": "https://t.me/mudak/109564",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "«Я в жопе»   Губернатор Хабаровского края доложил обстановку в своём канале",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 32299.999999999996,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T07:04:36+00:00",
+      "reference_id": "C0-09",
+      "source_url": "https://t.me/mudak/109558",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Тренд на протеин зашёл слишком далеко...",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 11200,
+        "at": "2026-11-27"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T19:31:13+00:00",
+      "reference_id": "C0-10",
+      "source_url": "https://t.me/mudak/109576",
+      "author": "MDK (@mudak)",
+      "observed_mechanism": ["owner corpus 27.11"],
+      "rights": "internal_reference",
+      "summary": "Завтра дембель у Макана, я еду его встречать   Девушка попросила выходной ради дембеля Макана  Ответ начальника убил",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": null,
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:00:00Z",
+      "reference_id": "R2-01",
+      "source_url": "https://t.me/oldlentach/95291",
+      "author": "Лентач old (@oldlentach)",
+      "observed_mechanism": ["бытовая месть", "интерфейс как панчлайн"],
+      "rights": "link_only",
+      "summary": "уволенная потратила 300 тыс. на такси с корпоративного аккаунта; тариф «Месть — бесценна»",
+      "owner_label": "no_forward",
+      "owner_reason": "все хуйня (слепой тест 2)",
+      "labeled_at": "2026-11-27T22:10:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": null,
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:00:00Z",
+      "reference_id": "R2-02",
+      "source_url": "https://t.me/pikabu/52743",
+      "author": "Пикабу (@pikabu), скриншот Threads",
+      "observed_mechanism": ["реплика в комментариях", "естественная речь"],
+      "rights": "link_only",
+      "summary": "«Мне 40, ей 19, советы?» — «Паспорт! Проверь паспорт!»",
+      "owner_label": "no_forward",
+      "owner_reason": "все хуйня (слепой тест 2)",
+      "labeled_at": "2026-11-27T22:10:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": null,
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:00:00Z",
+      "reference_id": "R2-03",
+      "source_url": "https://t.me/pikabu/52749",
+      "author": "Пикабу (@pikabu)",
+      "observed_mechanism": ["узнаваемый локальный контекст", "одинаковые картинки"],
+      "rights": "link_only",
+      "summary": "чёрно-белое и цветное фото Петербурга — одинаково серые",
+      "owner_label": "no_forward",
+      "owner_reason": "все хуйня (слепой тест 2)",
+      "labeled_at": "2026-11-27T22:10:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": null,
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:00:00Z",
+      "reference_id": "R2-04",
+      "source_url": "https://t.me/pikabu/52719",
+      "author": "Пикабу (@pikabu), скриншот Threads",
+      "observed_mechanism": ["реплика в комментариях", "социальный конфликт"],
+      "rights": "link_only",
+      "summary": "жалоба на мужа, который останавливает фильм; ответ «Вы — нехороший человек, ваш муж — молодец»",
+      "owner_label": "no_forward",
+      "owner_reason": "все хуйня (слепой тест 2)",
+      "labeled_at": "2026-11-27T22:10:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 85200
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-01",
+      "source_url": "https://t.me/twitt_ota/29334",
+      "author": "Твиттота (@twitt_ota), скрин Threads",
+      "observed_mechanism": ["реплика-переименование", "абсурдный перевод смысла"],
+      "rights": "link_only",
+      "summary": "концепт спальника-палатки → «Ланчбокс для медведя»",
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 83600
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-02",
+      "source_url": "https://t.me/twitt_ota/29324",
+      "author": "Твиттота (@twitt_ota), скрин твита",
+      "observed_mechanism": ["естественная речь", "мат как панчлайн", "мизантропия"],
+      "rights": "link_only",
+      "summary": "не хотел бы телепатию — еле вывожу хуйню, которую люди говорят вслух",
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 161000
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-03",
+      "source_url": "https://t.me/memachh/12514",
+      "author": "МЕМАЧ (@memachh)",
+      "observed_mechanism": ["реакционное животное", "социальный типаж"],
+      "rights": "link_only",
+      "summary": "обезьяна в платке: «купила пальто, но не купила манеры»",
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 19200
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-04",
+      "source_url": "https://t.me/NeuralShit/7925",
+      "author": "Нейрошит (@NeuralShit)",
+      "observed_mechanism": ["очеловечивание ИИ", "серьёзное vs нелепое", "религия × техно"],
+      "rights": "link_only",
+      "summary": "75 ИИ-агентов-заступников молятся за душу со скоростью 500 «Отче наш» в минуту",
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 9990
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-05",
+      "source_url": "https://t.me/rabotyagikoti/1438",
+      "author": "Работяги коты (@rabotyagikoti)",
+      "observed_mechanism": ["коты-работяги", "офисный быт", "смешное имя"],
+      "rights": "link_only",
+      "summary": "собирать деньги на корпоратив поставили Настасью Сырокопч…",
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 8990
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-06",
+      "source_url": "https://t.me/thedankestmemes/68262",
+      "author": "The Dankest Memes (@thedankestmemes)",
+      "observed_mechanism": ["обнаруженный объект", "взросление"],
+      "rights": "link_only",
+      "summary": "вытянутый Пикачу: «когда вырос, но отказываешься развиваться»",
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 10300
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-07",
+      "source_url": "https://t.me/itvbia/65783",
+      "author": "ИТВБИЯ (@itvbia)",
+      "observed_mechanism": ["очеловечивание ИИ", "дворовая речь", "реакционная картинка"],
+      "rights": "link_only",
+      "summary": "ChatGPT: «как твоя мамаша» — «нормально, а твоя»",
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2440
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-08",
+      "source_url": "https://t.me/ebanutie_otkritki/22525",
+      "author": "Ебанутые открытки (@ebanutie_otkritki)",
+      "observed_mechanism": ["график как шутка", "бытовая честность"],
+      "rights": "link_only",
+      "summary": "график счастья: пик — покупка аэрогриля, выше свадьбы и рождения ребёнка",
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2660
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-09",
+      "source_url": "https://t.me/axaxanakanecta/20041",
+      "author": "ахахаНаконецТа (@axaxanakanecta)",
+      "observed_mechanism": ["найденная газетная вырезка", "абсурд", "контраст"],
+      "rights": "link_only",
+      "summary": "«Никто: / Вархаммер 40.000:» + газета «Ангелы прилетели на вертолёте…»",
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 3510
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-10",
+      "source_url": "https://t.me/thisfuckingmeme/16072",
+      "author": "This fucking meme (@thisfuckingmeme)",
+      "observed_mechanism": ["переворот поговорки", "мат как панчлайн"],
+      "rights": "link_only",
+      "summary": "зачем откладывать дела на завтра, если можно отложить их нахуй",
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2180
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-11",
+      "source_url": "https://t.me/MemDoze/47136",
+      "author": "MemDoze (@MemDoze)",
+      "observed_mechanism": ["канцелярит vs нелепое", "смена регистра"],
+      "rights": "link_only",
+      "summary": "исковое заявление: обязать управляющего сжевать 2 мотка Хубба Буббы и надуть пузырь",
+      "owner_label": "no_forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 1980
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:30:00Z",
+      "reference_id": "Z3-12",
+      "source_url": "https://t.me/MemDoze/47142",
+      "author": "MemDoze (@MemDoze)",
+      "observed_mechanism": ["лудомания-сленг", "культурный персонаж"],
+      "rights": "link_only",
+      "summary": "фокусник: «превращу деньги на оплату хаты в додеп»",
+      "owner_label": "forward",
+      "owner_reason": null,
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "likes": null,
+        "comments": 52,
+        "reposts": 148,
+        "sends": 9166,
+        "source": "owner screenshot 28.11 00:40"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:55:00Z",
+      "reference_id": "O-01",
+      "source_url": "https://www.instagram.com/fil_fit/",
+      "permalink": null,
+      "author": "fil_fit (Instagram, рекомендации)",
+      "observed_mechanism": [
+        "финансовый жаргон буквально",
+        "deadpan-фото с мотивационной эстетикой",
+        "деньги/работа"
+      ],
+      "rights": "internal_reference",
+      "summary": "«Думаю вложить деньги в налоги. Говорят, они будут расти» — мужик на скале над рекой",
+      "owner_label": "forward",
+      "owner_reason": "прислал владелец как то, что нравится",
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "likes": 14400,
+        "comments": 291,
+        "reposts": 784,
+        "sends": 9182,
+        "source": "owner screenshot"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:55:00Z",
+      "reference_id": "O-02",
+      "source_url": "https://www.instagram.com/kodlaristan/",
+      "permalink": null,
+      "author": "kodlaristan (Instagram)",
+      "observed_mechanism": [
+        "ИИ-трайбализм",
+        "шаблон «трон и поклонение»",
+        "узнаваемые названия моделей"
+      ],
+      "rights": "internal_reference",
+      "summary": "Claude на троне, остальные ИИ кланяются",
+      "owner_label": "forward",
+      "owner_reason": "прислал владелец как то, что нравится",
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "likes": 2722,
+        "comments": 117,
+        "reposts": 57,
+        "sends": 2378,
+        "source": "owner screenshot"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:55:00Z",
+      "reference_id": "O-03",
+      "source_url": "https://www.instagram.com/wryazanov/",
+      "permalink": null,
+      "author": "wryazanov (Instagram)",
+      "observed_mechanism": ["очеловечивание ИИ", "отношения: муж vs звонок в 3 ночи"],
+      "rights": "internal_reference",
+      "summary": "«Claude — тот, за кого выходишь замуж. GPT — тот, кому звонишь в три часа ночи»",
+      "owner_label": "forward",
+      "owner_reason": "прислал владелец как то, что нравится",
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "likes": 61500,
+        "comments": 279,
+        "reposts": 1156,
+        "sends": 147000,
+        "source": "owner screenshot"
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T22:55:00Z",
+      "reference_id": "O-04",
+      "source_url": "https://www.instagram.com/kyaado/",
+      "permalink": null,
+      "author": "kyaado (Instagram, ИИ-контент)",
+      "observed_mechanism": ["пошлый намёк", "работа/премия", "кадр-реакция"],
+      "rights": "internal_reference",
+      "summary": "«Когда перерабатывал весь месяц и теперь ждёшь премию» + кадр у дыры в стене",
+      "owner_label": "forward",
+      "owner_reason": "прислал владелец как то, что нравится",
+      "labeled_at": "2026-11-27T22:55:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 8720
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T23:10:00Z",
+      "reference_id": "Z4-01",
+      "source_url": "https://t.me/thedankestmemes/68285",
+      "author": "thedankestmemes",
+      "observed_mechanism": ["ИИ-глюк", "буквальное исполнение"],
+      "rights": "link_only",
+      "summary": "Алиса рисует название своей модели — выдаёт QWEN3.5",
+      "owner_label": "forward",
+      "owner_reason": "интересные, смешные мемы из зумерских пабликов",
+      "labeled_at": "2026-11-27T23:20:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2350
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T23:10:00Z",
+      "reference_id": "Z4-02",
+      "source_url": "https://t.me/ebanutie_otkritki/22527",
+      "author": "ebanutie_otkritki",
+      "observed_mechanism": ["работа", "кот-реакция"],
+      "rights": "link_only",
+      "summary": "кот: «я просто хочу, чтобы смена закончилась»",
+      "owner_label": "forward",
+      "owner_reason": "интересные, смешные мемы из зумерских пабликов",
+      "labeled_at": "2026-11-27T23:20:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2770
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-27T23:10:00Z",
+      "reference_id": "Z4-03",
+      "source_url": "https://t.me/axaxanakanecta/20055",
+      "author": "axaxanakanecta",
+      "observed_mechanism": ["взрослая жизнь", "кот-реакция", "длинный пафосный текст"],
+      "rights": "link_only",
+      "summary": "«дорвался до взрослой жизни и случайно…»",
+      "owner_label": "forward",
+      "owner_reason": "интересные, смешные мемы из зумерских пабликов",
+      "labeled_at": "2026-11-27T23:20:00Z"
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 7130
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-28T00:20:00Z",
+      "reference_id": "Z5-01",
+      "source_url": "https://t.me/itvbia/65777",
+      "author": "itvbia",
+      "observed_mechanism": ["кот-реакция", "абсурдная должность"],
+      "rights": "link_only",
+      "summary": "кот: «я нанял … чтобы он следил за …»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 2580
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-28T00:20:00Z",
+      "reference_id": "Z5-02",
+      "source_url": "https://t.me/axaxanakanecta/20038",
+      "author": "axaxanakanecta",
+      "observed_mechanism": ["постирония", "хипстерский снобизм"],
+      "rights": "link_only",
+      "summary": "«моя любимая группа? вряд ли ты слышал… это Crazy Frog»",
+      "owner_label": null,
+      "owner_reason": null
+    },
+    {
+      "hypothesis": null,
+      "actual_performance": {
+        "views": 9100
+      },
+      "editor_note": null,
+      "viewed_at": "2026-11-28T00:20:00Z",
+      "reference_id": "Z5-03",
+      "source_url": "https://t.me/thedankestmemes/68265",
+      "author": "thedankestmemes",
+      "observed_mechanism": ["культурный ремикс", "кадр-реакция"],
+      "rights": "link_only",
+      "summary": "пара из постера шпионского фильма",
+      "owner_label": null,
+      "owner_reason": null
+    }
+  ],
+  "blindTests": [
+    {
+      "at": "2026-11-27T22:00:00Z",
+      "key": [
+        {
+          "n": 1,
+          "id": "R2-03",
+          "origin": "external"
+        },
+        {
+          "n": 2,
+          "id": "own-ai",
+          "origin": "aera"
+        },
+        {
+          "n": 3,
+          "id": "own-skuf",
+          "origin": "aera"
+        },
+        {
+          "n": 4,
+          "id": "R2-02",
+          "origin": "external"
+        },
+        {
+          "n": 5,
+          "id": "R2-04",
+          "origin": "external"
+        },
+        {
+          "n": 6,
+          "id": "R2-01",
+          "origin": "external"
+        }
+      ],
+      "owner_labels": {
+        "1": "no_forward",
+        "2": "no_forward",
+        "3": "no_forward",
+        "4": "no_forward",
+        "5": "no_forward",
+        "6": "no_forward"
+      },
+      "owner_comment": "все хуйня"
+    },
+    {
+      "at": "2026-11-27T23:10:00Z",
+      "key": [
+        {
+          "n": 1,
+          "id": "own-c-limits",
+          "origin": "aera"
+        },
+        {
+          "n": 2,
+          "id": "own-b-money",
+          "origin": "aera"
+        },
+        {
+          "n": 3,
+          "id": "own-a-love",
+          "origin": "aera"
+        },
+        {
+          "n": 4,
+          "id": "Z4-03",
+          "origin": "external"
+        },
+        {
+          "n": 5,
+          "id": "Z4-02",
+          "origin": "external"
+        },
+        {
+          "n": 6,
+          "id": "Z4-01",
+          "origin": "external"
+        }
+      ],
+      "owner_labels": {
+        "1": "no_forward",
+        "2": "no_forward",
+        "3": "no_forward",
+        "4": "forward",
+        "5": "forward",
+        "6": "forward"
+      },
+      "owner_comment": "1–3 (свои) — «залупа»; 4–6 (зумерские паблики) — интересные, смешные. Владелец узнал авторство вслепую."
+    },
+    {
+      "at": "2026-11-28T00:20:00Z",
+      "key": [
+        {
+          "n": 1,
+          "id": "HE001-15",
+          "origin": "aera"
+        },
+        {
+          "n": 2,
+          "id": "Z5-03",
+          "origin": "external"
+        },
+        {
+          "n": 3,
+          "id": "HE001-07",
+          "origin": "aera"
+        },
+        {
+          "n": 4,
+          "id": "Z5-02",
+          "origin": "external"
+        },
+        {
+          "n": 5,
+          "id": "HE001-10",
+          "origin": "aera"
+        },
+        {
+          "n": 6,
+          "id": "Z5-01",
+          "origin": "external"
+        }
+      ],
+      "owner_labels": {
+        "1": "no_forward",
+        "3": "no_forward",
+        "5": "no_forward"
+      },
+      "owner_comment": "«1, 3, 5 твои, почти смешные, но нет» — авторство снова угадано; внешние 2/4/6 не оценены"
+    }
+  ]
+}

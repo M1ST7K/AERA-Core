@@ -45,6 +45,22 @@ skill (it runs the third-party Hyperframes CLI through `npx` and bundles ~110 MB
 sound effects whose license the repo itself asks to verify). Output goes to `brag-output/`,
 which stays out of git.
 
+## Marketing skills (coreyhaines31/marketingskills)
+
+`copywriting` and `social` from [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills)
+@ `2bf95ed`, installed with `npx skills add … --agent claude-code` (hashes in `skills-lock.json`), content unchanged.
+The requested `social-content` skill was renamed upstream to `social`. Reviewed: instruction files and references
+only, no scripts; `social` reads `.claude/product-marketing.md` for AERA context.
+
+## AERA content factory (this repository)
+
+`aera-content-factory`, `aera-trend-radar`, `aera-meme-lab`, `aera-visual-studio`, `aera-series-production`,
+`aera-publisher`, `aera-analytics` and agents `feed-scanner`, `trend-hunter`, `news-verifier`, `meme-researcher`,
+`comedy-writer`, `anti-cringe-reviewer`, `hook-engineer`, `visual-editor`, `video-producer`, `publisher`, `analyst`
+form the execution layer (ledger, publishing, metrics) in `.claude/content-factory/`. Since 28.11 the
+editorial method is the eight AERA Media skills below; `aera-meme-lab`, `aera-humor-engine` and the meme rules of
+`aera-static-editorial` apply only to humor inside an approved material, never as a separate meme quota.
+
 ## AERA Media — редакционные skills
 
 Восемь проектных навыков AERA: `aera-story-lab`, `aera-research-desk`,

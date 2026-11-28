@@ -1,0 +1,270 @@
+{
+  "version": 1,
+  "policy": "Owner ratings, editor predictions and audience reactions are stored separately. A permanent rule needs repeated evidence; record confidence and exceptions. Targets: ~100 positive and 30–50 negative examples, collected over time, never padded.",
+  "references": [
+    {
+      "ref_id": "T-001",
+      "source": "Excel «Тренды» (owner screenshot, 27.11.2026)",
+      "author": "kotkefir98",
+      "url": null,
+      "urlStatus": "profile-level only; find the exact post before use",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "recurring mascot",
+        "deadpan face vs absurd situation",
+        "seasonal hook",
+        "cultural format parody (press conference, TV credits)"
+      ],
+      "why": "узнаваемый маскот + контраст серьёзного лица и нелепой ситуации",
+      "doNotCopy": "author, images, texts, mascot",
+      "verified": false
+    },
+    {
+      "ref_id": "T-002",
+      "source": "Excel «Тренды»",
+      "author": "kyaado",
+      "url": null,
+      "urlStatus": "unverified",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "persistent AI heroine",
+        "first-person bold voice",
+        "recognisable work pain (waiting for a bonus)"
+      ],
+      "why": "характер персонажа важнее отдельной фразы",
+      "verified": false
+    },
+    {
+      "ref_id": "T-003",
+      "source": "Excel «Тренды»",
+      "author": "arty0m10",
+      "url": null,
+      "urlStatus": "unverified",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "pompous b/w motivational framing",
+        "admission of failure",
+        "expectation flip",
+        "self-irony"
+      ],
+      "why": "переворот ожиданий и самоирония",
+      "claimedMetrics": {
+        "likes": 159000,
+        "shares": 121000,
+        "status": "from reference screenshot, unverified"
+      },
+      "verified": false
+    },
+    {
+      "ref_id": "T-004",
+      "source": "Excel «Тренды»",
+      "author": "nurmagomed.aliev777",
+      "url": null,
+      "urlStatus": "unverified",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "formal genre broken from inside (resignation letter)",
+        "touching human detail"
+      ],
+      "why": "нарушение ожиданий внутри формального жанра",
+      "verified": false
+    },
+    {
+      "ref_id": "T-005",
+      "source": "Excel «Тренды»",
+      "author": "lisavyazovetskaya",
+      "url": null,
+      "urlStatus": "unverified",
+      "rating": {
+        "owner": "positive",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "background visual carries the punchline (bank notifications during a couple's talk)"
+      ],
+      "why": "визуальная информация — часть шутки, а не подпись",
+      "verified": false
+    },
+    {
+      "ref_id": "T-006",
+      "source": "owner rating 27.11 (own output)",
+      "what": "Федотов «Анкор, ещё анкор!» + «В этом городе все идут на корпоратив кроме меня. Хусс. Хусс. Хусс.»",
+      "rating": {
+        "owner": "positive: «это смешно, потому что абсурдно… невероятный кринж, но реально смешно»",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "столкновение эпох: классическая живопись XIX века + зумерский мем-звук",
+        "нелепая серьёзность",
+        "кринж как приём, а не ошибка"
+      ],
+      "why": "абсурдное несоответствие формы и текста, а не точное наблюдение"
+    },
+    {
+      "ref_id": "T-007",
+      "source": "owner rating 27.11 (own output)",
+      "what": "крошечный человечек на чугунной батарее, обведён красным, «я до марта»",
+      "rating": {
+        "owner": "positive (same message)",
+        "editor": null,
+        "audience": null
+      },
+      "mechanics": [
+        "бессмысленная деталь, оформленная как улика",
+        "любительское фото",
+        "лоу-эффорт брейнрот-оформление"
+      ],
+      "why": "абсурд и кринж в бытовой картинке"
+    }
+  ],
+  "negative": [
+    {
+      "ref_id": "N-001",
+      "what": "утренние карусели 30.11 v1–v4 «Конверсия звонка в сделку» с Васей, Олегом и котом",
+      "rating": {
+        "owner": "negative",
+        "editor": "v4 8/10",
+        "audience": null
+      },
+      "why_owner": "однотипная корпоративная карусель, персонажи сериала в статике, тема звонков/CRM, вопрос-реклама вместо мысли",
+      "lesson": "проходной балл редактора не равен вкусу владельца; темы шире бизнеса, формат по идее"
+    },
+    {
+      "ref_id": "N-002",
+      "what": "PRE-2026-11-27-calls: карусель «Кто говорит в ваших звонках?» с Васей",
+      "rating": {
+        "owner": "negative (27.11 feedback)",
+        "editor": null,
+        "audience": "reach 1–5"
+      },
+      "why_owner": "персонаж сериала и тема звонков в статике"
+    },
+    {
+      "ref_id": "N-003",
+      "what": "контрольный набор v1: фото-объявление в подъезде, конверт с мандарином, «прогноз на декабрь», «перевод с офисного»",
+      "rating": {
+        "owner": null,
+        "editor": "5/10, 5/10, 5/10, 4/10"
+      },
+      "why_editor": "шаблонный офисный юмор, картинка-декорация, непонятно без подписи"
+    },
+    {
+      "ref_id": "N-004",
+      "what": "Пакет-майка PROTEIN+ (своё, 27.11)",
+      "owner": "negative",
+      "reason_codes": ["object-swap", "derivative-of-reference"],
+      "lesson": "замена предмета в чужой механике (протеиновые огурцы → пакет) — не новая идея"
+    },
+    {
+      "ref_id": "N-005",
+      "what": "Ковёр с рабочим QR (своё, 27.11)",
+      "owner": "negative",
+      "reason_codes": ["novelty-not-humor", "no-human-conflict"],
+      "lesson": "необычный объект без человеческого конфликта — дизайн, а не юмор"
+    },
+    {
+      "ref_id": "N-006",
+      "what": "Карточка «100 млн вон за донос» (своё, 27.11)",
+      "owner": "negative",
+      "reason_codes": ["news-card-not-meme", "stale-fact"],
+      "lesson": "новостная карточка — отдельный жанр; сумма устарела (с 23.11 от 100 до 500 млн вон за дело), сильнейший факт (паузы авиарейсов) был спрятан"
+    },
+    {
+      "ref_id": "N-007",
+      "what": "Постановочный семейный чат «Валерий (не скуф)» (своё, слепой тест 2)",
+      "owner": "negative",
+      "reason_codes": ["staged-chat", "neat-punchline"]
+    },
+    {
+      "ref_id": "N-008",
+      "what": "Постановочные «размышления» ИИ с матом (своё, слепой тест 2)",
+      "owner": "negative",
+      "reason_codes": ["staged-chat", "derivative-of-positive-reference"]
+    },
+    {
+      "ref_id": "N-009",
+      "what": "Три своих фото-мема с подписями (раунд 4: «ждёт ответ от нейросети», «деньги ушли на больничный», «лимиты Claude → ChatGPT»)",
+      "owner": "negative",
+      "reason_codes": ["generated-photo-look", "formula-caption", "recognisable-as-ours"],
+      "lesson": "владелец вслепую отличил свои от чужих: сгенерированное фото + аккуратная подпись по формуле читается как искусственное; живые мемы — найденные кадры (коты, глюки ИИ), кривые и неотшлифованные"
+    }
+  ],
+  "rules": [
+    "28.11, EXP-001: HUMOR ENGINE 0/3 против базы 0/3, но оценка сдвинулась с «залупа» на «почти смешно». Владелец оба раза узнал наши работы вслепую — выдаёт форма (SDXL-фото, одинаковая вёрстка Inter с обводкой). Следующая итерация меняет форму, а не только текст.",
+    "После 4 раундов (28.11): собственные ORIGINAL-мемы проигрывают найденным и владелец распознаёт их вслепую. Основной маршрут сейчас — CURATE из зумерских пабликов (twitt_ota, thisfuckingmeme, MemDoze, thedankestmemes, itvbia, axaxanakanecta, NeuralShit) с правами/ссылкой; ORIGINAL только вне калибровочного потока и не на сгенерированных фото.",
+    "Редакционная перезагрузка 28.11: сначала куратор (CURATE), затем REMIX с новым человеческим конфликтом, ORIGINAL только при сильной идее. Генератор — инструмент исполнения, не источник юмора. Реестр референсов и метки владельца — data/references.json.",
+    "Гипотеза редактора 28.11 (по 11 положительным меткам владельца, не правило): пересылает короткую взрослую шутку одной-двумя строками поверх фото/кадра (формат Reels/Instagram), где 1) ИИ ведёт себя как человек или ИИ-модели как фанатские лагеря (Claude/GPT), 2) деньги/работа/премия/налоги через буквальное прочтение жаргона, 3) мат или пошлый намёк как панчлайн, 4) абсурдное переименование вещи. Не пересылает: Пикабу-истории, скрины Threads-комментариев, курьёзные новости, котиков и милоту, постановочные переписки, «картинки с умным графиком». Источник его ленты — Instagram рекомендации; публичные Telegram-агрегаторы — только приближение.",
+    {
+      "rule": "Абсурд и осознанный кринж смешнее аккуратных наблюдений: нелепое столкновение формы и содержания (классика + зумерский мем, улика из бытовой мелочи), лоу-эффорт оформление (капс с обводкой, красный кружок от руки) вместо дизайна.",
+      "source": "owner 27.11",
+      "confidence": "owner-mandated, 2 positive examples"
+    },
+    {
+      "rule": "Комедия начинается с точного наблюдения, противоречия и тайминга; не с панчлайна-анекдота.",
+      "source": "spec §4",
+      "confidence": "owner-mandated"
+    },
+    {
+      "rule": "Не объяснять шутку подписью; подпись добавляет второй слой.",
+      "source": "spec §4, §5",
+      "confidence": "owner-mandated"
+    },
+    {
+      "rule": "Кот сериала — оригинальный повторяющийся свидетель; не копия кота Кефира.",
+      "source": "spec §4.1",
+      "confidence": "owner-mandated"
+    },
+    {
+      "rule": "Часть юмора — про обычную жизнь аудитории, не только офис/продукт.",
+      "source": "spec §4.1",
+      "confidence": "owner-mandated"
+    },
+    {
+      "rule": "Статика — самостоятельное медиа: без персонажей сериала, без продукта по умолчанию, темы — вся жизнь.",
+      "source": "owner 27.11 + spec §0.1",
+      "confidence": "owner-mandated"
+    },
+    {
+      "rule": "Картинка — суть поста; если без подписи непонятно, переделать.",
+      "source": "owner 27.11",
+      "confidence": "owner-mandated"
+    },
+    {
+      "rule": "Сильнее всего проходили предметные визуальные контрасты: «в двух словах» + 4:37, курьер на орбите, 4811 дней.",
+      "source": "anti-cringe 27.11 control set",
+      "confidence": "editor hypothesis, needs audience data"
+    }
+  ],
+  "stopSignals": [
+    "анекдот с искусственным панчлайном",
+    "банальная мотивация",
+    "«топ секретов»",
+    "шаблонный корпоративный юмор",
+    "объяснение собственной шутки",
+    "декоративное стоковое фото",
+    "фальшивый скриншот",
+    "заимствование без прав",
+    "шутка на трагедии",
+    "engagement bait",
+    "повтор собственного материала",
+    "«тот самый момент» + три эмодзи"
+  ]
+}

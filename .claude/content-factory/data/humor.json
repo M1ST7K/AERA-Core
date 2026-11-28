@@ -1,0 +1,5331 @@
+{
+  "version": 1,
+  "concepts": [
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-A",
+      "branch": "deadpan",
+      "observation": {
+        "text": "В США беспилотный электрокар ночью сам решил перепарковаться и пытался 868 раз",
+        "source_url": "https://t.me/Reddit/51239"
+      },
+      "premise": {
+        "reality": "машина ночью без людей 868 раз пыталась встать ровнее",
+        "expectation": "автопилот паркуется один раз и стоит",
+        "contradiction": "машина ведёт себя как человек с тревожкой, который не может уснуть",
+        "unspoken_truth": "все мы ночью встаём проверить то, что уже нормально",
+        "specific_detail": "868 попыток, ночь, никого вокруг"
+      },
+      "assumption_map": {
+        "target_assumption": "проверять ночью машину встаёт её владелец",
+        "connector": "«встал проверить, нормально ли припаркован»",
+        "reinterpretation": "проверять встала сама машина"
+      },
+      "operators": ["anthropomorphism", "misdirection", "comic-specificity"],
+      "setup": "заголовок новости: беспилотник ночью 868 раз пытался перепарковаться",
+      "punchline": "встал в три ночи проверить, нормально ли припаркован. он и есть машина",
+      "format_idea": "short-text поверх скрина реального заголовка-источника, без картинки машины",
+      "concept_id": "HE001-01",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "fail",
+          "note": "«он и есть машина» объясняет шутку"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Я, когда пытаюсь удобно лечь спать в 3 ночи",
+          "Я, когда паркуюсь у ТЦ под взглядами всех",
+          "Восстание машин откладывается",
+          "Даже робот паркуется лучше моей жены",
+          "Я, когда переворачиваю подушку холодной стороной"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-A",
+      "branch": "deadpan",
+      "observation": {
+        "text": "Исследование: нейросети чаще матерятся, пока «думают» над сложной задачей (200 тыс. попыток, 102 модели)",
+        "source_url": "https://t.me/oldlentach/95269"
+      },
+      "premise": {
+        "reality": "в рассуждениях моделей на сложных задачах растёт мат",
+        "expectation": "ИИ думает холодно и вежливо, «Отличный вопрос!»",
+        "contradiction": "внутри вежливого ассистента идёт обычный человеческий внутренний монолог",
+        "unspoken_truth": "любая работа изнутри звучит как «так. сука. ладно»",
+        "specific_detail": "блок «думает…» и элементарная задача про буквы в слове"
+      },
+      "assumption_map": {
+        "target_assumption": "мат — от сложности задачи",
+        "connector": "длинное «думал 40 секунд»",
+        "reinterpretation": "даже на тривиальном вопросе он так же страдает, а ответ — одна буква"
+      },
+      "operators": ["anthropomorphism", "anti-climax", "taboo-tension"],
+      "setup": "текстом: «Вопрос: сколько букв «р» в слове «пирожное»? Думал 40 секунд»",
+      "punchline": "«так. сука. так. ладно. одна»",
+      "format_idea": "short-text в две строки, явно набранный текст, не имитация интерфейса конкретного продукта",
+      "concept_id": "HE001-02",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Ответ: одна. Потом ещё 40 секунд сомневался",
+          "Это я на экзамене",
+          "ИИ заменит всех, говорили они",
+          "Насчитал три, на всякий случай",
+          "Я с утра без кофе"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-A",
+      "branch": "deadpan",
+      "observation": {
+        "text": "Южная Корея: во время аудирования на экзамене по всей стране запрещают взлёты и посадки самолётов",
+        "source_url": "https://www.koreajoongangdaily.com/korea/korea-to-pause-flights-adjust-work-hours-for-nov-19-college-entrance-exam/12930136"
+      },
+      "premise": {
+        "reality": "целая страна глушит авиацию ради тишины на аудировании",
+        "expectation": "тишина на экзамене — норма везде",
+        "contradiction": "у нас тишину не могли обеспечить даже в одном коридоре",
+        "unspoken_truth": "наш школьный экзамен всегда шёл под чужой ремонт",
+        "specific_detail": "дрель за стеной во время экзамена по английскому"
+      },
+      "assumption_map": {
+        "target_assumption": "шум мешает аудированию",
+        "connector": "слово «аудирование»",
+        "reinterpretation": "сверление — тоже материал для прослушивания"
+      },
+      "operators": ["juxtaposition", "recontextualization", "understatement"],
+      "setup": "факт: в Корее на время аудирования по всей стране не взлетают самолёты",
+      "punchline": "у нас на ЕГЭ за стеной сверлили. это тоже было аудирование",
+      "format_idea": "short-text: строка факта и строка ответа, без иллюстрации",
+      "concept_id": "HE001-03",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "А у нас в это время сосед начинает сверлить",
+          "У нас бы перфоратор включили по расписанию",
+          "А у нас во время ЕГЭ отключают интернет",
+          "Мой сосед с перфоратором: не, не слышал",
+          "А у нас ремонт дороги под окнами"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-A",
+      "branch": "anti-humor",
+      "observation": {
+        "text": "Качающийся праздничный заяц Kuchenland выглядит настолько измотанным, что стал символом конца года",
+        "source_url": "https://t.me/Lepragram/63307"
+      },
+      "premise": {
+        "reality": "интернет назначил измотанного декоративного зайца символом конца года",
+        "expectation": "ещё одна шутка в духе «это я в декабре»",
+        "contradiction": "вместо метафоры — отказ от метафоры, заяц просто заяц",
+        "unspoken_truth": "все уже устали делать из всего символ своей усталости",
+        "specific_detail": "он качается и не может остановиться"
+      },
+      "assumption_map": {
+        "target_assumption": "заяц что-то символизирует",
+        "connector": "слово «символ»",
+        "reinterpretation": "буквальный заяц, которому плохо, и его никто не спрашивал"
+      },
+      "operators": ["anti-climax", "literalization"],
+      "setup": "реальное фото/видео того самого зайца из источника, подпись-ожидание «символ конца года»",
+      "punchline": "это не символ. это заяц, ему правда плохо",
+      "format_idea": "found-artifact: репост реального кадра из источника с одной строкой",
+      "concept_id": "HE001-04",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "fail",
+          "note": "антиюмор без зацепки, зумерский паблик не возьмёт"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Я к 31 декабря",
+          "Я после всех корпоративов",
+          "Это я в последнюю рабочую неделю декабря",
+          "Ожидание: символ года. Реальность: я в понедельник",
+          "Мой внутренний ресурс в конце года"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-A",
+      "branch": "anti-humor",
+      "observation": {
+        "text": "Банки начнут удерживать налог с процентов по вкладам по прогрессивной шкале",
+        "source_url": "https://t.me/Lepragram/63319"
+      },
+      "premise": {
+        "reality": "новость про налог на проценты по вкладам обсуждают все",
+        "expectation": "читатель переживает за свои вклады",
+        "contradiction": "переживать не за что, потому что вклада нет",
+        "unspoken_truth": "большая часть ленты читает финновости про деньги, которых у неё нет",
+        "specific_detail": "сухой отчёт о проверке"
+      },
+      "assumption_map": {
+        "target_assumption": "раз читаю — значит касается",
+        "connector": "«пошёл проверил»",
+        "reinterpretation": "проверка показала полное отсутствие и вклада, и проблемы"
+      },
+      "operators": ["rule-of-three", "anti-climax", "understatement"],
+      "setup": "«Прочитал новость про налог на вклады. Пошёл проверил.»",
+      "punchline": "вклада нет. налога тоже",
+      "format_idea": "short-text, три коротких предложения, без картинки",
+      "concept_id": "HE001-05",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Проверять нечего",
+          "Налог с нуля рублей — ноль",
+          "На вкладе 300 рублей, можно спать спокойно",
+          "Хорошо быть бедным",
+          "Мне ничего не грозит, у меня нет вкладов"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-A",
+      "branch": "deadpan",
+      "observation": {
+        "text": "Уволенная сотрудница потратила 300+ тыс. ₽ на такси с корпоративного аккаунта",
+        "source_url": "https://t.me/oldlentach/95291"
+      },
+      "premise": {
+        "reality": "после увольнения доступ к корпоративному такси не отключили, и она каталась на 300+ тыс.",
+        "expectation": "при увольнении компания рассчитывает выходное пособие",
+        "contradiction": "сотрудница рассчитала его сама, через сервис такси",
+        "unspoken_truth": "компании забывают отключить доступы, а люди помнят",
+        "specific_detail": "тариф такси"
+      },
+      "assumption_map": {
+        "target_assumption": "выходное пособие выплачивает работодатель",
+        "connector": "слово «оформила»",
+        "reinterpretation": "оформила поездками, с выбором тарифа"
+      },
+      "operators": ["literalization", "register-shift"],
+      "setup": "факт: уволенная сотрудница наездила на такси с корпоративного аккаунта на 300+ тыс. ₽",
+      "punchline": "оформила себе выходное пособие. тарифом «Комфорт»",
+      "format_idea": "short-text: строка факта и строка ответа сухим кадровым тоном",
+      "concept_id": "HE001-06",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Компенсация за моральный ущерб",
+          "Выходное пособие оформила сама",
+          "Уходя, гасите свет — нет, катайтесь бизнесом",
+          "Не отключили доступ — сами виноваты",
+          "Красиво ушла"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-B",
+      "branch": "absurdism",
+      "observation": {
+        "text": "В США беспилотный электрокар ночью сам решил перепарковаться и пытался 868 раз",
+        "source_url": "https://t.me/Reddit/51239"
+      },
+      "premise": {
+        "reality": "Машина без водителя 868 раз пытается встать на место и не может",
+        "expectation": "Беспилотник паркуется идеально, это его главная фишка",
+        "contradiction": "Самая умная машина паркуется хуже любого бати во дворе",
+        "unspoken_truth": "У нас никто не паркуется сам: всегда кто-то стоит снаружи и машет руками",
+        "specific_detail": "868 попыток, ночью, без людей"
+      },
+      "assumption_map": {
+        "target_assumption": "Это сбой алгоритма",
+        "connector": "одна в пустом дворе ночью",
+        "reinterpretation": "Машина не ломается, она ждёт человека, который выйдет и проведёт её голосом, как принято"
+      },
+      "operators": ["anthropomorphism", "absurd-logic", "comic-specificity"],
+      "setup": "Беспилотный электрокар ночью сам решил перепарковаться и пытался 868 раз.",
+      "punchline": "Он просто ждал, пока кто-нибудь выйдет и скажет «давай-давай, крути, ещё, ещё, всё, стоп»",
+      "format_idea": "short-text поверх зернистого ночного кадра парковки, без подписи-шапки",
+      "concept_id": "HE001-07",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Я, когда пытаюсь уснуть в удобной позе",
+          "Как я паркуюсь у дома вечером",
+          "Восстание машин: перфекционизм",
+          "У него тоже ОКР",
+          "Я, когда переворачиваюсь в кровати всю ночь"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": "no_forward",
+      "premise_locked_at": "2026-11-27T23:40:00Z",
+      "timing": {
+        "first_seen": "CCTV-кадр парковки + строка новости",
+        "expectation": "ИИ-провал / восстание машин",
+        "switch": "«давай-давай, крути, ещё, стоп» — мужик-регулировщик",
+        "amplifier": "речь в кавычках дословная"
+      },
+      "format": "screen-meme",
+      "final_text": "машина без водителя ночью 868 раз пыталась перепарковаться / ей просто не хватало мужика сзади: «давай-давай, крути, ещё, ещё, всё, стоп»",
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "keep",
+        "saw_author_rationale": false,
+        "note": "conditional keep 8/10; fixed: «беспилотник»→«машина без водителя», timestamp moved; ghost-trail attempt broke the image and was reverted"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he001/f07.jpg",
+        "post_render_review": "checked after render: text readable, no artefacts on car"
+      },
+      "updated_at": "2026-11-28T00:20:00Z",
+      "owner_comment": "почти смешные, но нет"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-B",
+      "branch": "post-irony",
+      "observation": {
+        "text": "Исследование: нейросети чаще матерятся, пока «думают» над сложной задачей (200 тыс. попыток, 102 модели)",
+        "source_url": "https://t.me/oldlentach/95269"
+      },
+      "premise": {
+        "reality": "В ходе рассуждений модели матерятся, когда задача сложная",
+        "expectation": "ИИ всегда вежливый и бодрый",
+        "contradiction": "Снаружи сервисная улыбка, внутри тот же мат, что у человека над отчётом",
+        "unspoken_truth": "Все работают так: внутри паника и мат, наружу — «отличный вопрос»",
+        "specific_detail": "мат именно в фазе «думает», а ответ остаётся вежливым"
+      },
+      "assumption_map": {
+        "target_assumption": "Мат в рассуждениях — баг модели",
+        "connector": "разрыв между «думает» и ответом",
+        "reinterpretation": "Это не баг, это нейросеть наконец освоила корпоративную культуру"
+      },
+      "operators": ["register-shift", "juxtaposition", "hidden-motivation"],
+      "setup": "Нейросети чаще матерятся, пока думают над сложной задачей. Две строки: «внутри» и «снаружи».",
+      "punchline": "Внутри: «да ёб твою мать, опять дроби». Снаружи: «Отличный вопрос! Давайте разберёмся по шагам»",
+      "format_idea": "голый short-text, две строки, кривой шрифт как у зумерского паблика",
+      "concept_id": "HE001-08",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Внутри: мат. Снаружи: «Отличный вопрос!»",
+          "Внутри: «да что за бред». Снаружи: «С радостью помогу!»",
+          "Прям как я на работе",
+          "Внутри: паника. Снаружи: «Конечно, вот решение»",
+          "Наконец-то ИИ стал как человек"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-B",
+      "branch": "absurdism",
+      "observation": {
+        "text": "В российские магазины завезли протеиновое пиво: 10 г белка, 157 ккал",
+        "source_url": "https://t.me/rhymestg/220853"
+      },
+      "premise": {
+        "reality": "Пиво с 10 г белка на банку",
+        "expectation": "Белок добирают курицей и творогом",
+        "contradiction": "Пиво получило легальный спортивный статус",
+        "unspoken_truth": "Любой продукт с надписью «протеин» становится оправданием",
+        "specific_detail": "10 г белка — значит дневная норма делится ровно на банки"
+      },
+      "assumption_map": {
+        "target_assumption": "Протеиновое пиво — это просто маркетинг",
+        "connector": "норма белка в граммах",
+        "reinterpretation": "Это план питания, и его надо выполнять дисциплинированно"
+      },
+      "operators": ["absurd-logic", "comic-specificity", "literalization"],
+      "setup": "В магазинах протеиновое пиво: 10 г белка в банке.",
+      "punchline": "Тренер сказал добирать 160 г белка в день. Это 16 банок. Я просто следую плану",
+      "format_idea": "found-artifact: любительское фото пакета с банками на кассе, текст сверху",
+      "concept_id": "HE001-09",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Теперь можно пить после зала",
+          "Пиво — это спорт, я всегда говорил",
+          "Банка — после тренировки, ящик — для массы",
+          "Пивной живот теперь мышцы",
+          "Кач и пиво — наконец вместе"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-B",
+      "branch": "post-irony",
+      "observation": {
+        "text": "Трафик Pornhub в США упал на 15,5% через час после выхода GTA VI",
+        "source_url": "https://t.me/oldlentach/95251"
+      },
+      "premise": {
+        "reality": "Через час после релиза игры трафик сайта для взрослых упал на 15,5%",
+        "expectation": "Отказаться от этого мужчин заставляет только челлендж и сила воли",
+        "contradiction": "Сила воли не сработала, сработал релиз игры",
+        "unspoken_truth": "Воздержание держится не на дисциплине, а на том, чем занять руки",
+        "specific_detail": "релиз пришёлся на ноябрь"
+      },
+      "assumption_map": {
+        "target_assumption": "No Nut November — испытание силы воли",
+        "connector": "ноябрь",
+        "reinterpretation": "Это был не челлендж, а ожидание игры"
+      },
+      "operators": ["recontextualization", "taboo-tension", "understatement"],
+      "setup": "Трафик Pornhub в США упал на 15,5% через час после выхода GTA VI.",
+      "punchline": "No Nut November оказался не челленджем, а предзаказом",
+      "format_idea": "short-text одной строкой, чёрный фон, без картинки",
+      "concept_id": "HE001-10",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Наконец появилось занятие поинтереснее",
+          "Мужчины нашли новое хобби",
+          "Рокстар сделали то, что не смогли родители",
+          "GTA спасла больше семей, чем психологи",
+          "Ждали 12 лет — имеют право"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": "no_forward",
+      "premise_locked_at": "2026-11-27T23:40:00Z",
+      "timing": {
+        "first_seen": "геймер в темноте + статистика",
+        "expectation": "«нашли занятие поинтереснее»",
+        "switch": "NNN как предзаказ",
+        "amplifier": "-"
+      },
+      "format": "screen-meme",
+      "final_text": "трафик Pornhub в США упал на 15,5% через час после выхода GTA VI / No Nut November оказался не челленджем, а предзаказом",
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "reject",
+        "saw_author_rationale": false,
+        "note": "decorative AI image, formula «не X, а Y», stat needs primary source"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he001/f10.jpg",
+        "post_render_review": "rendered; reviewer rejected"
+      },
+      "updated_at": "2026-11-28T00:20:00Z",
+      "owner_comment": "почти смешные, но нет"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-B",
+      "branch": "absurdism",
+      "observation": {
+        "text": "Качающийся праздничный заяц Kuchenland выглядит настолько измотанным, что стал символом конца года",
+        "source_url": "https://t.me/Lepragram/63307"
+      },
+      "premise": {
+        "reality": "Механический заяц качается в витрине с лицом человека, который всё",
+        "expectation": "Праздничная фигура должна быть радостной",
+        "contradiction": "Символ праздника выглядит как сотрудник в декабре",
+        "unspoken_truth": "До конца года все дотягивают не из радости, а ради премии",
+        "specific_detail": "он не может перестать качаться, его не выключают"
+      },
+      "assumption_map": {
+        "target_assumption": "Заяц уставший, потому что так нарисовали",
+        "connector": "качается без остановки",
+        "reinterpretation": "Он на испытательном до 31 декабря и отрабатывает годовой бонус"
+      },
+      "operators": ["anthropomorphism", "hidden-motivation", "register-shift"],
+      "setup": "Измотанный качающийся заяц из Kuchenland, реальное фото.",
+      "punchline": "Ему тоже сказали: докачаешься до 31-го — будет годовая премия",
+      "format_idea": "реальное фото зайца, одна строка текста кривым капслоком",
+      "concept_id": "HE001-11",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Я в конце года",
+          "Я после рабочей недели",
+          "Это я 30 декабря",
+          "Я, когда ещё неделя до отпуска",
+          "Мой ресурс к декабрю"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-B",
+      "branch": "post-irony",
+      "observation": {
+        "text": "Уволенная сотрудница потратила 300+ тыс. ₽ на такси с корпоративного аккаунта",
+        "source_url": "https://t.me/oldlentach/95291"
+      },
+      "premise": {
+        "reality": "Человека уволили, а корпоративное такси ей не отключили, и она наездила на 300+ тысяч",
+        "expectation": "После увольнения отношения с компанией заканчиваются",
+        "contradiction": "Компания забыла её отпустить, а она поверила на слово",
+        "unspoken_truth": "Все корпоративные «мы как семья» никто не принимает всерьёз, кроме неё",
+        "specific_detail": "300+ тыс. ₽ именно на такси"
+      },
+      "assumption_map": {
+        "target_assumption": "Она обманула компанию",
+        "connector": "«мы одна семья»",
+        "reinterpretation": "Она единственная восприняла корпоративную фразу буквально: семья подвозит"
+      },
+      "operators": ["literalization", "status-reversal"],
+      "setup": "Уволенная сотрудница наездила на такси с корпоративного аккаунта на 300+ тысяч.",
+      "punchline": "Ей же говорили «мы тут одна семья». Ну вот, семья и подвозит",
+      "format_idea": "short-text поверх размытого фото салона такси ночью",
+      "concept_id": "HE001-12",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Красиво ушла",
+          "Выходное пособие оформила сама",
+          "Компенсация за моральный ущерб",
+          "Не отключили доступ — сами виноваты",
+          "Такси бизнес-класса до новой работы"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-C",
+      "branch": "social",
+      "observation": {
+        "text": "Исследование: нейросети чаще матерятся, пока «думают» над сложной задачей (200 тыс. попыток, 102 модели)",
+        "source_url": "https://t.me/oldlentach/95269"
+      },
+      "premise": {
+        "reality": "Модели в режиме рассуждения на сложных задачах чаще выдают мат",
+        "expectation": "Режим «думать дольше» продают как более вдумчивый, взвешенный ответ",
+        "contradiction": "Чем больше времени на размышление, тем больше мата: «думать» выглядит как человеческое «да ну нахер»",
+        "unspoken_truth": "У людей сложная задача тоже решается в основном через внутренний мат, просто вслух это не публикуют",
+        "specific_detail": "Кнопка/режим «Думать дольше» в интерфейсе чат-бота"
+      },
+      "assumption_map": {
+        "target_assumption": "Дополнительное время на размышление тратится на логику",
+        "connector": "«Думать дольше»",
+        "reinterpretation": "Дополнительное время нужно, чтобы модель успела доматериться"
+      },
+      "operators": ["hidden-motivation", "misdirection", "anthropomorphism"],
+      "setup": "Короткий текст: учёные 200 тысяч раз давали нейросетям сложные задачи и выяснили, что во время рассуждений они чаще матерятся.",
+      "punchline": "То есть кнопка «Думать дольше» просто даёт ей время доматериться",
+      "format_idea": "Короткий текстовый пост без картинки или скрин кнопки режима рассуждения с подписью",
+      "concept_id": "HE001-13",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "fail",
+          "note": "дубль механики HE001-19 по тому же наблюдению, 19 короче"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Прям как я на работе",
+          "Наконец-то ИИ стал как человек",
+          "Ну хоть в чём-то как настоящий программист",
+          "Я, когда решаю задачу по математике",
+          "Обучали на русских форумах"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-C",
+      "branch": "social",
+      "observation": {
+        "text": "В США беспилотный электрокар ночью сам решил перепарковаться и пытался 868 раз",
+        "source_url": "https://t.me/Reddit/51239"
+      },
+      "premise": {
+        "reality": "Беспилотник ночью 868 раз пытался перепарковаться",
+        "expectation": "Это подают как сбой американской техники будущего",
+        "contradiction": "Для жителя российского спального района это не сбой, а обычный вечер",
+        "unspoken_truth": "Парковка во дворе после работы у нас и так выглядит как бесконечный цикл попыток",
+        "specific_detail": "868 попыток, ночь"
+      },
+      "assumption_map": {
+        "target_assumption": "868 попыток — абсурдная поломка ИИ",
+        "connector": "«перепарковаться ночью»",
+        "reinterpretation": "Это нормальная человеческая процедура парковки в спальнике после девяти вечера"
+      },
+      "operators": ["juxtaposition", "status-reversal", "comic-specificity"],
+      "setup": "Новость одной строкой: в США беспилотник ночью 868 раз пытался перепарковаться.",
+      "punchline": "В спальнике это называется «вернулся с работы после девяти»",
+      "format_idea": "Кривой скрин новости + подпись одной строкой, либо любительское ночное фото забитого двора",
+      "concept_id": "HE001-14",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Я, когда пытаюсь удобно лечь спать",
+          "Как я паркуюсь у дома",
+          "Даже робот паркуется лучше моей жены",
+          "Восстание машин откладывается",
+          "Перфекционизм уровня бог"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-C",
+      "branch": "satire",
+      "observation": {
+        "text": "Уволенная сотрудница потратила 300+ тыс. ₽ на такси с корпоративного аккаунта",
+        "source_url": "https://t.me/oldlentach/95291"
+      },
+      "premise": {
+        "reality": "После увольнения сотрудница продолжила кататься на такси за счёт компании на 300+ тыс. ₽",
+        "expectation": "Увольнение — закрытый процесс с отключением доступов",
+        "contradiction": "Компания забыла отключить доступ, а виновата целиком она",
+        "unspoken_truth": "Корпоративный язык умеет красиво назвать что угодно, кроме собственного косяка",
+        "specific_detail": "Корпоративный аккаунт такси, который никто не отключил"
+      },
+      "assumption_map": {
+        "target_assumption": "Это однозначно кража",
+        "connector": "процесс увольнения",
+        "reinterpretation": "Она просто провела оффбординг сама, раз компания не провела"
+      },
+      "operators": ["register-shift", "recontextualization", "understatement"],
+      "setup": "Уволенная сотрудница наездила на такси с корпоративного аккаунта больше чем на 300 тысяч рублей.",
+      "punchline": "Отдел кадров называет это кражей. Она — оффбордингом",
+      "format_idea": "Чистый короткий текст в две строки, без картинки",
+      "concept_id": "HE001-15",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Красиво ушла",
+          "Компенсация за моральный ущерб",
+          "Выходное пособие оформила сама",
+          "Не отключили доступ — сами виноваты",
+          "Уходя — уходи бизнес-классом"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": "no_forward",
+      "premise_locked_at": "2026-11-27T23:40:00Z",
+      "timing": {
+        "first_seen": "ночное такси + факт",
+        "expectation": "«красиво ушла»",
+        "switch": "HR-жаргон «оффбординг»",
+        "amplifier": "-"
+      },
+      "format": "screen-meme",
+      "final_text": "уволенная сотрудница наездила на такси с корпоративного аккаунта на 300+ тысяч / отдел кадров называет это кражей. она — оффбордингом",
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "reject",
+        "saw_author_rationale": false,
+        "note": "corporate-humour template, broken anatomy, orphan line"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he001/f15.jpg",
+        "post_render_review": "rendered; reviewer rejected"
+      },
+      "updated_at": "2026-11-28T00:20:00Z",
+      "owner_comment": "почти смешные, но нет"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-C",
+      "branch": "social",
+      "observation": {
+        "text": "Продажи успокоительных для домашних животных в России выросли за год в 6 раз",
+        "source_url": "https://t.me/oldlentach/95261"
+      },
+      "premise": {
+        "reality": "Успокоительных для питомцев стали покупать в 6 раз больше",
+        "expectation": "Звери нервничают из-за салютов, переездов, ветеринара",
+        "contradiction": "Животные живут той же жизнью, что и год назад; изменились хозяева",
+        "unspoken_truth": "Кот считывает тревогу хозяина, а хозяин тревожится из-за денег",
+        "specific_detail": "Хозяин, каждый вечер открывающий банковское приложение"
+      },
+      "assumption_map": {
+        "target_assumption": "Проблема в нервной системе животного",
+        "connector": "«нервный кот»",
+        "reinterpretation": "Кот нормальный, он просто наблюдает за хозяином"
+      },
+      "operators": ["hidden-motivation", "anthropomorphism"],
+      "setup": "Фото кота, который смотрит из угла дивана широко открытыми глазами. Сверху: продажи успокоительного для животных выросли в 6 раз.",
+      "punchline": "Кот не нервный. Кот полгода смотрит, как ты открываешь приложение банка",
+      "format_idea": "Реальное любительское фото напряжённого кота + две строки текста",
+      "concept_id": "HE001-16",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Кот увидел цены",
+          "Кот после новогодних фейерверков",
+          "Это не коту, это хозяину",
+          "Кот узнал, что нужно к ветеринару",
+          "Кот, когда пропылесосили квартиру"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-C",
+      "branch": "satire",
+      "observation": {
+        "text": "Южная Корея: от 100 до 500 млн вон за сообщение о списывании на экзамене; во время аудирования по всей стране запрещают взлёты и посадки самолётов",
+        "source_url": "https://www.koreajoongangdaily.com/korea/korea-to-pause-flights-adjust-work-hours-for-nov-19-college-entrance-exam/12930136"
+      },
+      "premise": {
+        "reality": "За донос о списывании государство платит до 500 млн вон",
+        "expectation": "Экзамен нужен, чтобы поступить и потом хорошо зарабатывать",
+        "contradiction": "Одна жалоба на соседа по парте может принести больше, чем годы после поступления",
+        "unspoken_truth": "Система так боится списывания, что сделала стукачество самой выгодной профессией в аудитории",
+        "specific_detail": "до 500 млн вон за одно сообщение"
+      },
+      "assumption_map": {
+        "target_assumption": "Главное на экзамене — сдать его",
+        "connector": "«выгодно»",
+        "reinterpretation": "Самая выгодная стратегия на экзамене — смотреть не в свой листок, а в чужой"
+      },
+      "operators": ["absurd-logic", "juxtaposition"],
+      "setup": "В Южной Корее за сообщение о списывании на вступительном экзамене платят до 500 млн вон.",
+      "punchline": "Наконец-то страна, где сдать одноклассника выгоднее, чем сдать экзамен",
+      "format_idea": "Короткий текст или скрин заголовка с подписью одной строкой",
+      "concept_id": "HE001-17",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Вся аудитория превратилась в стукачей",
+          "Наконец работа моей мечты",
+          "В нашей школе бы все разбогатели",
+          "Отличница с первой парты уже миллионер",
+          "Я бы сдал весь класс"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-C",
+      "branch": "social",
+      "observation": {
+        "text": "Качающийся праздничный заяц Kuchenland выглядит настолько измотанным, что стал символом конца года",
+        "source_url": "https://t.me/Lepragram/63307"
+      },
+      "premise": {
+        "reality": "Праздничная фигура зайца качается и выглядит смертельно уставшей",
+        "expectation": "Праздничный декор должен излучать радость",
+        "contradiction": "Заяц выглядит как сотрудник в последнюю неделю декабря",
+        "unspoken_truth": "В декабре все просто кивают на любые созвоны, дедлайны и «давай до НГ закроем»",
+        "specific_detail": "Механическое качание = кивание"
+      },
+      "assumption_map": {
+        "target_assumption": "Заяц качается, потому что так устроена игрушка",
+        "connector": "качание головой",
+        "reinterpretation": "Это кивание человека, который уже ничего не слышит, но со всем согласен"
+      },
+      "operators": ["literalization", "anti-climax", "understatement"],
+      "setup": "Реальное фото/видео того самого качающегося зайца Kuchenland с пустым взглядом.",
+      "punchline": "Я на любом созвоне в декабре: на всё киваю, ничего не слышу",
+      "format_idea": "Короткое зацикленное видео или кадр зайца с подписью одной строкой сверху",
+      "concept_id": "HE001-18",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Я в конце года",
+          "Я после рабочей недели",
+          "Я на корпоративе в 23:00",
+          "Это я 30 декабря",
+          "Я на последней планёрке года"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-D",
+      "branch": "observational",
+      "observation": {
+        "text": "Исследование: нейросети чаще матерятся, пока «думают» над сложной задачей (200 тыс. попыток, 102 модели)",
+        "source_url": "https://t.me/oldlentach/95269"
+      },
+      "premise": {
+        "reality": "Модели в скрытых рассуждениях ругаются, когда задача сложная",
+        "expectation": "Плашка «Размышлял N секунд» выглядит как спокойная вежливая работа",
+        "contradiction": "Интерфейс показывает чинное «размышление», а внутри идёт то же, что у человека над дедлайном",
+        "unspoken_truth": "Любое «я подумаю над этим» у всех, включая машины, звучит внутри матом",
+        "specific_detail": "Серая плашка «Размышлял 40 секунд» над ответом"
+      },
+      "assumption_map": {
+        "target_assumption": "«Размышлял» значит тихо и интеллигентно думал",
+        "connector": "слово «размышлял» в интерфейсе",
+        "reinterpretation": "это отредактированная для публики подпись к сорока секундам мата"
+      },
+      "operators": ["recontextualization", "understatement"],
+      "setup": "Заголовок: нейросети чаще матерятся, пока думают над сложной задачей. 200 тыс. попыток, 102 модели.",
+      "punchline": "«Размышлял 40 секунд» — это цензурная версия",
+      "format_idea": "short-text: заголовок новости одной строкой, под ним панчлайн, без картинки",
+      "concept_id": "HE001-19",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Прям как я на работе",
+          "Наконец-то ИИ стал как человек",
+          "Обучали на русском интернете",
+          "Как я, когда решаю задачу",
+          "Прям как программист перед дедлайном"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-D",
+      "branch": "visual",
+      "observation": {
+        "text": "В США беспилотный электрокар ночью сам решил перепарковаться и пытался 868 раз",
+        "source_url": "https://t.me/Reddit/51239"
+      },
+      "premise": {
+        "reality": "Машина ночью без людей 868 раз пыталась встать ровно",
+        "expectation": "Автопилот — холодная точная машина без сомнений",
+        "contradiction": "Ведёт себя как человек, который в три ночи не может устроиться",
+        "unspoken_truth": "Все мы ночью бесконечно ерзаем, пытаясь найти идеальное положение, и это тоже ни разу не срабатывает",
+        "specific_detail": "Число 868 и то, что это было ночью"
+      },
+      "assumption_map": {
+        "target_assumption": "Перепарковка — техническая задача машины",
+        "connector": "ночная попытка №868 устроиться поудобнее",
+        "reinterpretation": "это бессонница, та же, что у тебя с подушкой"
+      },
+      "operators": ["anthropomorphism", "juxtaposition", "comic-specificity"],
+      "setup": "Слева: реальный кадр новости про беспилотник, который ночью перепарковывался 868 раз. Справа: смятая кровать, тёмная комната, телефон показывает 03:12.",
+      "punchline": "переворачиваю подушку холодной стороной, попытка 868",
+      "format_idea": "collage: два кривых кадра бок о бок, подпись мелким шрифтом снизу, эстетика пересланного мема",
+      "concept_id": "HE001-20",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Я, когда пытаюсь найти удобную позу для сна",
+          "Я в 3 ночи переворачиваюсь",
+          "Мы с беспилотником одинаковые",
+          "Я, когда переворачиваю подушку",
+          "Бессонница уровня робот"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-D",
+      "branch": "cultural-remix",
+      "observation": {
+        "text": "Трафик Pornhub в США упал на 15,5% через час после выхода GTA VI",
+        "source_url": "https://t.me/oldlentach/95251"
+      },
+      "premise": {
+        "reality": "Через час после релиза игры заметная часть мужчин переключилась с одного досуга на другой",
+        "expectation": "Отказаться от порно мужчин годами уговаривают челленджи, мораль и самодисциплина",
+        "contradiction": "Работает не сила воли, а выход новой игры",
+        "unspoken_truth": "Воздержание держится не на принципах, а на том, чем занять руки",
+        "specific_detail": "Минус 15,5% ровно в ноябре, месяце No Nut November"
+      },
+      "assumption_map": {
+        "target_assumption": "No Nut November — это про силу воли",
+        "connector": "слово «спонсирует» и ноябрьская дата релиза",
+        "reinterpretation": "челлендж в этом году выиграла не воля, а корпорация"
+      },
+      "operators": ["recontextualization", "taboo-tension"],
+      "setup": "Факт строкой: трафик Pornhub в США упал на 15,5% через час после выхода GTA VI.",
+      "punchline": "No Nut November в этом году спонсирует Rockstar",
+      "format_idea": "short-text: одна строка факта, одна строка панча, без визуала",
+      "concept_id": "HE001-21",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "fail",
+          "note": "дубль HE001-10"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Наконец появилось занятие поинтереснее",
+          "Рокстар сделали то, что не смогли родители",
+          "GTA спасла больше семей, чем психологи",
+          "Мужчины нашли новое хобби",
+          "Ждали 12 лет — имеют право"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-D",
+      "branch": "observational",
+      "observation": {
+        "text": "Южная Корея: во время аудирования на вступительном экзамене по всей стране запрещают взлёты и посадки самолётов",
+        "source_url": "https://www.koreajoongangdaily.com/korea/korea-to-pause-flights-adjust-work-hours-for-nov-19-college-entrance-exam/12930136"
+      },
+      "premise": {
+        "reality": "Целая страна останавливает авиацию ради тишины на аудировании",
+        "expectation": "Экзамен в тишине — норма, о которой никто не думает",
+        "contradiction": "У них страна сажает самолёты, у нас никто не может остановить одного соседа",
+        "unspoken_truth": "Каждый, кто сдавал ЕГЭ, помнит какой-то идиотский шум, который ему мешал",
+        "specific_detail": "Перфоратор соседа с девяти утра"
+      },
+      "assumption_map": {
+        "target_assumption": "Тишина на экзамене — вопрос государственного масштаба",
+        "connector": "шум во время аудирования",
+        "reinterpretation": "наш масштаб — один сосед с перфоратором, и его не победить"
+      },
+      "operators": ["juxtaposition", "comic-specificity", "anti-climax"],
+      "setup": "В Южной Корее во время аудирования на экзамене по всей стране запрещают взлёты и посадки самолётов.",
+      "punchline": "а у меня на ЕГЭ по английскому сосед перфоратором с девяти утра аудирование вёл",
+      "format_idea": "short-text в духе твиттер-скрина без выдуманного автора: факт одной строкой, ответ второй",
+      "concept_id": "HE001-22",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "А у нас в это время сосед начинает сверлить",
+          "У нас бы перфоратор включили",
+          "А у нас во время ЕГЭ отключают интернет",
+          "А у нас ремонт под окнами",
+          "Мой сосед с перфоратором: не, не слышал"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-D",
+      "branch": "visual",
+      "observation": {
+        "text": "Качающийся праздничный заяц Kuchenland выглядит настолько измотанным, что стал символом конца года",
+        "source_url": "https://t.me/Lepragram/63307"
+      },
+      "premise": {
+        "reality": "Декоративный заяц механически качается, а лицо у него как после годового марафона",
+        "expectation": "Праздничная игрушка должна радостно покачиваться",
+        "contradiction": "Движение то же, а читается оно как пошатывание от усталости",
+        "unspoken_truth": "К концу декабря все уже не празднуют, а еле стоят",
+        "specific_detail": "Механическое покачивание из стороны в сторону"
+      },
+      "assumption_map": {
+        "target_assumption": "Заяц качается, потому что так задумано весело",
+        "connector": "глагол «качается»",
+        "reinterpretation": "его шатает: от усталости или от корпоратива, не важно"
+      },
+      "operators": ["literalization", "understatement"],
+      "setup": "Реальное фото или видео из источника: праздничный заяц Kuchenland медленно качается, взгляд пустой.",
+      "punchline": "Он не качается. Его шатает.",
+      "format_idea": "found-artifact: оригинальный кадр зайца, подпись одной строкой поверх, без обработки",
+      "concept_id": "HE001-23",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Я в конце года",
+          "Я после рабочей недели",
+          "Я на корпоративе",
+          "Это я 30 декабря",
+          "Мой ресурс к декабрю"
+        ],
+        "guessed": false
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-001",
+      "author": "comedy-writer-D",
+      "branch": "cultural-remix",
+      "observation": {
+        "text": "В российские магазины завезли протеиновое пиво: 10 г белка, 157 ккал",
+        "source_url": "https://t.me/rhymestg/220853"
+      },
+      "premise": {
+        "reality": "У пива теперь на этикетке граммы белка, как у спортпита",
+        "expectation": "«Я на массе» — фраза качков про зал и курицу с рисом",
+        "contradiction": "Пивной живот получил формальное оправдание через КБЖУ",
+        "unspoken_truth": "«На массе» и так часто говорят те, кто просто набрал вес",
+        "specific_detail": "10 г белка в банке"
+      },
+      "assumption_map": {
+        "target_assumption": "«Я на массе» — всегда немножко враньё",
+        "connector": "фраза «я на массе»",
+        "reinterpretation": "с протеиновым пивом она впервые стала правдой"
+      },
+      "operators": ["status-reversal", "recontextualization"],
+      "setup": "Фото полки или этикетки из источника: протеиновое пиво, 10 г белка, 157 ккал.",
+      "punchline": "наконец-то «я на массе» можно говорить честно",
+      "format_idea": "photo: реальная этикетка крупно, подпись одной строкой снизу, жанр фитнес-паблика",
+      "concept_id": "HE001-24",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": [
+          "Теперь можно пить после зала",
+          "Пиво — это спорт",
+          "Ящик — и дневная норма белка",
+          "Пивной живот теперь мышцы",
+          "Кач и пиво — наконец вместе"
+        ],
+        "guessed": true
+      },
+      "filtered_by": "editor (main session, not author)",
+      "created_at": "2026-11-27T23:40:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-27T23:40:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-A",
+      "branch": "deadpan",
+      "observation": {
+        "text": "В официальное ведро для попкорна по новой «Дюне» встроили вибромотор, включается, когда суёшь руку внутрь",
+        "source_url": "https://t.me/dvachannel/193987",
+        "date": "2026-10-29"
+      },
+      "premise": {
+        "reality": "Мерч-ведро «Дюны» вибрирует, когда в него суёшь руку",
+        "expectation": "Ведро для попкорна просто держит попкорн",
+        "contradiction": "В самой «Дюне» главная сцена с рукой в ящике — испытание: вытащишь руку, значит, ты не человек",
+        "unspoken_truth": "Мерч по «Дюне» сам себе устраивает испытание гом джаббаром, только жужжит, а не жжёт",
+        "specific_detail": "Включается именно когда суёшь руку внутрь"
+      },
+      "assumption_map": {
+        "target_assumption": "Вибрация в ведре — просто дурацкая фишка мерча",
+        "connector": "рука внутри коробки",
+        "reinterpretation": "Это ритуал Бене Гессерит, а кинотеатр в роли Преподобной Матери"
+      },
+      "operators": ["parody", "register-shift", "callback"],
+      "news_already_funny": true,
+      "setup": "Строгое объявление кинотеатра: ведро «Дюны» вибрирует, когда суёшь руку внутрь",
+      "punchline": "Руку не вынимать. Кто вынет — животное.",
+      "final_text": "ВНИМАНИЕ. Ведро для попкорна «Дюна» вибрирует, когда вы суёте в него руку. Руку не вынимать. Кто вынет — животное.",
+      "layout": "notice",
+      "visual": "Нарисованная кодом табличка-объявление в стиле кинотеатра: чёрный текст на жёлтой бумаге, скотч по углам",
+      "concept_id": "HE002-01",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": false
+      },
+      "fact_check": {
+        "status": "partly",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://nerdist.com/article/dune-part-three-popcorn-buckets-sandworm-holes-thumping/"
+        ],
+        "note": "ведро вибрирует целиком; триггер от руки не подтверждён; анонс 29.10.2026"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-A",
+      "branch": "deadpan",
+      "observation": {
+        "text": "Жители Южной Кореи зарабатывают на роликах, где моют посуду, гладят и убирают — видео покупают для обучения роботов",
+        "source_url": "https://t.me/ostorozhno_novosti/57639",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Роботов учат по видео, где обычные люди моют посуду",
+        "expectation": "Робот научится мыть посуду правильно",
+        "contradiction": "Учится он у живых людей, а живые люди моют посуду как попало",
+        "unspoken_truth": "У каждого есть бытовой лайфхак, который на самом деле способ ничего не делать",
+        "specific_detail": "Сковородка, которая «замачивается» третий день"
+      },
+      "assumption_map": {
+        "target_assumption": "Обучающее видео показывает, как надо",
+        "connector": "«обучение»",
+        "reinterpretation": "Робот перенимает человеческие отговорки вместе с движениями"
+      },
+      "operators": ["comic-specificity", "hidden-motivation"],
+      "news_already_funny": false,
+      "setup": "Панель 1: в Южной Корее продают ролики, как моют посуду и убирают, на них учат роботов",
+      "punchline": "Где-то уже учится робот, который третий день «замачивает» сковородку.",
+      "final_text": "В Южной Корее продают видео, как люди моют посуду и убирают, — на них учат роботов. / Где-то уже учится робот, который третий день «замачивает» сковородку.",
+      "layout": "two-panel",
+      "visual": "Две белые панели с текстом, во второй нарисованная кодом простая иконка сковородки в раковине",
+      "concept_id": "HE002-02",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "partly",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://www.npr.org/2026/05/27/nx-s1-5835190/he-filmed-himself-doing-household-tasks-for-ai-robots"
+        ],
+        "note": "подработка глобальная, не «жители Кореи»"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-A",
+      "branch": "anti-humor",
+      "observation": {
+        "text": "Минцифры: «Госуслуги» могут стать национальным ИИ-агентом — «потому что мы всё знаем про пользователя»",
+        "source_url": "https://t.me/ru2ch/183129",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Главный аргумент за ИИ-агента звучит как «мы всё про вас знаем»",
+        "expectation": "Аргументы будут про удобство, скорость и пользу",
+        "contradiction": "Фраза, которая обычно пугает, подана как преимущество продукта",
+        "unspoken_truth": "Других причин и не нужно, эта самая честная",
+        "specific_detail": "Дословная цитата «потому что мы всё знаем про пользователя»"
+      },
+      "assumption_map": {
+        "target_assumption": "В списке причин будет несколько пунктов",
+        "connector": "заголовок «Причины»",
+        "reinterpretation": "Причина одна, и её хватает"
+      },
+      "operators": ["anti-climax", "understatement"],
+      "news_already_funny": true,
+      "setup": "Нумерованный список под заголовком «Причины, по версии Минцифры»",
+      "punchline": "",
+      "final_text": "Почему «Госуслуги» могут стать национальным ИИ-агентом. Причины, по версии Минцифры: 1. «Потому что мы всё знаем про пользователя»",
+      "layout": "list",
+      "visual": "Сухой нумерованный список на белом фоне, под пунктом 1 много пустого места",
+      "concept_id": "HE002-03",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": false
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [],
+        "note": "цитата «мы всё знаем про пользователя» не найдена в СМИ"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-A",
+      "branch": "anti-humor",
+      "observation": {
+        "text": "«Вояджер-1» стал первым рукотворным объектом, удалившимся от Земли на 1 световой день; на это ушло 49 лет",
+        "source_url": "https://t.me/ru2ch/183139",
+        "date": "2026-11-18"
+      },
+      "premise": {
+        "reality": "Сигнал от «Вояджера» теперь идёт до Земли сутки",
+        "expectation": "Историческое событие подают торжественно",
+        "contradiction": "Величайшее удаление в истории на практике значит одно: он отвечает через сутки",
+        "unspoken_truth": "Мы тоже отвечаем через сутки, только без 49 лет полёта",
+        "specific_detail": "Один световой день"
+      },
+      "assumption_map": {
+        "target_assumption": "«Световой день» звучит как космическая абстракция",
+        "connector": "сутки задержки",
+        "reinterpretation": "Это просто очень долгий ответ на сообщение"
+      },
+      "operators": ["understatement", "register-shift"],
+      "news_already_funny": false,
+      "setup": "Фото «Вояджера» NASA и факт: 49 лет, 1 световой день",
+      "punchline": "Теперь отвечает на сообщения через сутки. У него хотя бы уважительная причина.",
+      "final_text": "«Вояджер-1» за 49 лет удалился от Земли на 1 световой день. Теперь отвечает на сообщения через сутки. У него хотя бы уважительная причина.",
+      "layout": "caption-over-image",
+      "visual": "Изображение «Вояджера» NASA (общественное достояние), текст простым шрифтом сверху",
+      "concept_id": "HE002-04",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "fail",
+          "note": "формула «у него хотя бы уважительная причина», раскладка caption-over-image"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": false
+      },
+      "fact_check": {
+        "status": "verified",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://science.nasa.gov/mission/voyager/voyager-1/voyager-1-what-is-a-light-day/",
+          "https://earthsky.org/space/voyager-1-1-light-day-from-earth-november-17-18-2026/"
+        ],
+        "note": "1 световой день пройден 18.11.2026"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-A",
+      "branch": "post-irony",
+      "observation": {
+        "text": "ЦБ РФ выложил часовое видео с lo-fi девочкой, которая усердно работает под музыку; на полке примогемы и персонажи Genshin",
+        "source_url": "https://t.me/ru2ch/183113",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "У девочки из видео ЦБ на полке стоят примогемы",
+        "expectation": "ЦБ говорит о рублях, ставке и сбережениях",
+        "contradiction": "Регулятор ставит в кадр игровую валюту гачи",
+        "unspoken_truth": "Копить на баннер — единственное накопление, которое у поколения реально получается",
+        "specific_detail": "Примогемы на полке"
+      },
+      "assumption_map": {
+        "target_assumption": "Примогемы — случайный декор",
+        "connector": "валюта",
+        "reinterpretation": "ЦБ наконец заметил ту валюту, в которой мы на самом деле копим"
+      },
+      "operators": ["status-reversal", "recontextualization"],
+      "news_already_funny": true,
+      "setup": "Пост: ЦБ выложил часовое lo-fi видео, на полке у девочки примогемы",
+      "punchline": "Наконец регулятор признал единственную валюту, которую я реально коплю.",
+      "final_text": "ЦБ выложил часовое lo-fi видео, где девочка усердно работает, а на полке у неё примогемы. Наконец регулятор признал единственную валюту, которую я реально коплю.",
+      "layout": "tweet-style",
+      "visual": "Нарисованный кодом пост от нашего собственного аккаунта, без чужих имён и без интерфейса реальной соцсети",
+      "concept_id": "HE002-05",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [],
+        "note": "видео ЦБ не подтверждено"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-A",
+      "branch": "post-irony",
+      "observation": {
+        "text": "Губернатор Хабаровского края перепутал чат с каналом и опубликовал «Я в жопе»",
+        "source_url": "https://t.me/ru2ch/183107",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "В официальный канал губернатора случайно попала личная фраза «Я в жопе»",
+        "expectation": "В губернаторском канале пишут отчёты и достижения",
+        "contradiction": "Самый короткий и самый искренний пост канала вышел по ошибке",
+        "unspoken_truth": "Официальным постам не верят, а оговорке верят сразу",
+        "specific_detail": "Перепутал чат с каналом"
+      },
+      "assumption_map": {
+        "target_assumption": "Это позорный провал",
+        "connector": "публикация",
+        "reinterpretation": "Это первый пост канала, которому веришь"
+      },
+      "operators": ["status-reversal", "understatement"],
+      "news_already_funny": true,
+      "setup": "Факт: губернатор перепутал чат с каналом и опубликовал «Я в жопе»",
+      "punchline": "Впервые читаешь губернаторский канал и веришь каждому слову.",
+      "final_text": "Губернатор Хабаровского края перепутал чат с каналом и опубликовал «Я в жопе». Впервые читаешь губернаторский канал и веришь каждому слову.",
+      "layout": "text-only",
+      "visual": "Чёрный текст на белом, без картинки",
+      "concept_id": "HE002-06",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [],
+        "note": "не проверялось"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-B",
+      "branch": "visual",
+      "observation": {
+        "text": "«Вояджер-1» стал первым рукотворным объектом, удалившимся от Земли на 1 световой день; на это ушло 49 лет",
+        "source_url": "https://t.me/ru2ch/183139",
+        "date": "2026-11-18"
+      },
+      "premise": {
+        "reality": "Аппарат 49 лет удаляется от дома и только сейчас отошёл на «один день».",
+        "expectation": "Самая далёкая вещь человечества звучит как что-то героическое и бесконечно далёкое.",
+        "contradiction": "Масштаб подвига измеряется единицей, которой меряют доставку с маркетплейса.",
+        "unspoken_truth": "Тот, кто 49 лет уходит всё дальше и не возвращается, в русском интернете уже есть: батя, который вышел за хлебом.",
+        "specific_detail": "49 лет в пути, 1 световой день"
+      },
+      "assumption_map": {
+        "target_assumption": "Карточка отслеживания показывает посылку, которая едет к тебе.",
+        "connector": "«1 день» и «в пути» как статус трекинга",
+        "reinterpretation": "Это трекинг того, кто едет от тебя: отец, ушедший за хлебом в 1977-м"
+      },
+      "operators": ["recontextualization", "anti-climax", "callback"],
+      "news_already_funny": false,
+      "setup": "Карточка отслеживания в стиле приложения доставки: «Вояджер-1», в пути 49 лет, от Земли 1 световой день, строка статуса скрыта.",
+      "punchline": "Статус: вышел за хлебом",
+      "final_text": "Вояджер-1 / Отправлено: 5 сентября 1977 / В пути: 49 лет / От Земли: 1 световой день / Статус: ушёл за хлебом / Ожидаемая доставка: —",
+      "layout": "ui-screen",
+      "visual": "Нарисованная кодом карточка трекинга посылки с полосой прогресса и миниатюрой общедоступного фото «Вояджера» от NASA вместо фото товара.",
+      "concept_id": "HE002-07",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": false
+      },
+      "fact_check": {
+        "status": "verified",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://science.nasa.gov/mission/voyager/voyager-1/voyager-1-what-is-a-light-day/",
+          "https://earthsky.org/space/voyager-1-1-light-day-from-earth-november-17-18-2026/"
+        ],
+        "note": "1 световой день пройден 18.11.2026"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z",
+      "timing": {
+        "first_seen": "карточка трекинга посылки",
+        "expectation": "обычный статус доставки",
+        "switch": "«ушёл за хлебом»",
+        "amplifier": "Ожидаемая доставка: —"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "keep",
+        "saw_author_rationale": false,
+        "note": "7/10 borderline; троп «ушёл за хлебом»; поправлено «вышел»→«ушёл», добавлена строка доставки"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he002/f07.png",
+        "post_render_review": "проверено после правки"
+      },
+      "final": true,
+      "updated_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-B",
+      "branch": "visual",
+      "observation": {
+        "text": "В официальное ведро для попкорна по новой «Дюне» встроили вибромотор, включается, когда суёшь руку внутрь",
+        "source_url": "https://t.me/dvachannel/193987",
+        "date": "2026-10-29"
+      },
+      "premise": {
+        "reality": "Ведро для попкорна вибрирует, когда в него суёшь руку.",
+        "expectation": "Ведро для попкорна нужно для попкорна.",
+        "contradiction": "Главная функция ведра теперь не попкорн, а то, что происходит с рукой внутри.",
+        "unspoken_truth": "Все прочитали эту новость одинаково, и никто не скажет это вслух.",
+        "specific_detail": "вибромотор, включается при руке внутри"
+      },
+      "assumption_map": {
+        "target_assumption": "Товарная этикетка перечисляет комплектацию серьёзно и нейтрально.",
+        "connector": "сухая строка «попкорн» в характеристиках",
+        "reinterpretation": "Попкорн указан как необязательная опция: продукт явно про другое"
+      },
+      "operators": ["understatement", "register-shift"],
+      "news_already_funny": true,
+      "setup": "Сухая этикетка-спецификация: название ведра, «Вибромотор: есть», «Включается: когда суёшь руку внутрь».",
+      "punchline": "Попкорн: по желанию",
+      "final_text": "Официальное ведро для попкорна «Дюна»\nВибромотор: есть\nВключается: когда суёшь руку внутрь\nПопкорн: по желанию",
+      "layout": "notice",
+      "visual": "Нарисованная кодом белая товарная этикетка с моноширинным шрифтом и штрихкодом, без картинки ведра.",
+      "concept_id": "HE002-08",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "partly",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://nerdist.com/article/dune-part-three-popcorn-buckets-sandworm-holes-thumping/"
+        ],
+        "note": "ведро вибрирует целиком; триггер от руки не подтверждён; анонс 29.10.2026"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-B",
+      "branch": "cultural-remix",
+      "observation": {
+        "text": "ЦБ РФ выложил часовое видео с lo-fi девочкой, которая усердно работает под музыку; на полке примогемы и персонажи Genshin",
+        "source_url": "https://t.me/ru2ch/183113",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Центробанк сделал lo-fi стрим, и на полке у девочки игровая валюта гачи.",
+        "expectation": "ЦБ — самая скучная и серьёзная институция про деньги.",
+        "contradiction": "Регулятор валюты поставил в кадр валюту, на которую люди сливают зарплату в гаче.",
+        "unspoken_truth": "Кто-то в ЦБ играет в Genshin, и это видно по полке.",
+        "specific_detail": "примогемы на полке"
+      },
+      "assumption_map": {
+        "target_assumption": "Примогемы на полке — просто декор, пасхалка для фанатов.",
+        "connector": "примогемы как валюта",
+        "reinterpretation": "ЦБ хранит валюту, а это просто ещё одна строчка в резервах"
+      },
+      "operators": ["rule-of-three", "recontextualization"],
+      "news_already_funny": true,
+      "setup": "Твит: «ЦБ выложил часовое lo-fi видео: девочка усердно работает, на полке примогемы и персонажи Genshin».",
+      "punchline": "Резервы ЦБ: золото, юани, примогемы.",
+      "final_text": "ЦБ выложил часовое lo-fi видео: девочка усердно работает, на полке примогемы и персонажи Genshin.\n\nРезервы ЦБ: золото, юани, примогемы.",
+      "layout": "tweet-style",
+      "visual": "Нарисованная кодом карточка твита без аватара реального человека, тёмная тема.",
+      "concept_id": "HE002-09",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": false
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [],
+        "note": "видео ЦБ не подтверждено"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-B",
+      "branch": "cultural-remix",
+      "observation": {
+        "text": "Минцифры: «Госуслуги» могут стать национальным ИИ-агентом — «потому что мы всё знаем про пользователя»",
+        "source_url": "https://t.me/ru2ch/183129",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Главный аргумент за ИИ-агента — то, что про тебя всё уже известно.",
+        "expectation": "ИИ-ассистента выбирают за то, насколько он умный или приятный.",
+        "contradiction": "Квалификация ассистента — слежка, и это подано как преимущество.",
+        "unspoken_truth": "Ему не нужно задавать вопрос: он видел, что ты спрашивал у других.",
+        "specific_detail": "«потому что мы всё знаем про пользователя»"
+      },
+      "assumption_map": {
+        "target_assumption": "Список «какой ИИ для чего» сравнивает ассистентов по характеру, как в меме «Claude — за кого выходишь замуж».",
+        "connector": "третий пункт списка",
+        "reinterpretation": "Третий ассистент не отвечает на вопросы, он знает про первые два"
+      },
+      "operators": ["rule-of-three", "escalation", "parody"],
+      "news_already_funny": true,
+      "setup": "Цитата Минцифры, под ней список: «ChatGPT — кому задаёшь вопрос», «Claude — с кем его обсуждаешь», третья строка закрыта.",
+      "punchline": "Госуслуги — кто знает, что ты спрашивал у первых двух",
+      "final_text": "«Потому что мы всё знаем про пользователя» — Минцифры\n\nChatGPT — кому задаёшь вопрос\nClaude — с кем его обсуждаешь\nГосуслуги — кто знает, что ты спрашивал у первых двух",
+      "layout": "list",
+      "visual": "Чистый текстовый список на белом фоне, цитата мелким серым сверху, без логотипов.",
+      "concept_id": "HE002-10",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [],
+        "note": "цитата «мы всё знаем про пользователя» не найдена в СМИ"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-B",
+      "branch": "absurdism",
+      "observation": {
+        "text": "Эксперты ВОЗ обсуждают пересмотр границ детства — «продлить» до 21 года из-за цифровизации",
+        "source_url": "https://t.me/ru2ch/183116",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Детство хотят продлить до 21 года.",
+        "expectation": "Продление детства звучит как подарок: больше беззаботности.",
+        "contradiction": "В 18–20 люди уже делают совсем не детские вещи, и задним числом это превращается в детские.",
+        "unspoken_truth": "Самые взрослые и плохие финансовые решения многие приняли до 21.",
+        "specific_detail": "21 год"
+      },
+      "assumption_map": {
+        "target_assumption": "Новая граница детства касается будущих поколений.",
+        "connector": "«детство до 21» применённое к собственному прошлому",
+        "reinterpretation": "Рассказчик ретроспективно переписывает свою биографию: долги брал ребёнок"
+      },
+      "operators": ["absurd-logic", "status-reversal"],
+      "news_already_funny": false,
+      "setup": "«ВОЗ обсуждает продлить детство до 21 года.»",
+      "punchline": "Получается, свой первый микрозайм я взял ребёнком.",
+      "final_text": "ВОЗ обсуждает продлить детство до 21 года.\n\nПолучается, свой первый микрозайм я взял ребёнком.",
+      "layout": "text-only",
+      "visual": "Чёрный текст на белом, обычный системный шрифт, как скопированная заметка.",
+      "concept_id": "HE002-11",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": false
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://www.who.int/ru/tools/your-life-your-health/life-phase/adolescence-and-youth-10-to-24-years"
+        ],
+        "note": "утка: заявлений ВОЗ нет"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-B",
+      "branch": "absurdism",
+      "observation": {
+        "text": "Красноярский манул Борис зажировался к зиме до 7,35 кг, побил свой рекорд, претендует на «самого круглого манула России»",
+        "source_url": "https://t.me/dvachannel/193989",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Манул поставил личный рекорд по весу к зиме.",
+        "expectation": "Набор веса — провал, а не достижение.",
+        "contradiction": "Манул выполнил годовую цель, а люди свою — противоположную — нет.",
+        "unspoken_truth": "К концу ноября у большинства цели года тоже «набрать», только не по плану.",
+        "specific_detail": "7,35 кг, личный рекорд"
+      },
+      "assumption_map": {
+        "target_assumption": "Сравнение целей человека и зверя: человек серьёзнее и дисциплинированнее.",
+        "connector": "одинаковая формулировка обещания «к лету / к зиме»",
+        "reinterpretation": "Единственный, кто выполнил план года, — манул, и у него план был набрать"
+      },
+      "operators": ["juxtaposition", "status-reversal"],
+      "news_already_funny": false,
+      "setup": "Две панели: «Я в январе: к лету похудею» и «Манул Борис: к зиме наберу», итог под второй скрыт.",
+      "punchline": "7,35 кг. Личный рекорд.",
+      "final_text": "Я в январе: к лету похудею\n\nМанул Борис: к зиме наберу\n7,35 кг. Личный рекорд.",
+      "layout": "two-panel",
+      "visual": "Две нарисованные кодом панели: слева пустой зачёркнутый чек-лист, справа идеальный круг, начерченный циркулем, с подписью 7,35 кг.",
+      "concept_id": "HE002-12",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [],
+        "note": "7,35 кг и рекорд не найдены"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-C",
+      "branch": "satire",
+      "observation": {
+        "text": "Минцифры: «Госуслуги» могут стать национальным ИИ-агентом — «потому что мы всё знаем про пользователя»",
+        "source_url": "https://t.me/ru2ch/183129",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Министерство продаёт ИИ-агента аргументом «мы всё о вас знаем».",
+        "expectation": "Ассистентов продают пользой, а то, сколько они о тебе знают, обычно прячут мелким шрифтом.",
+        "contradiction": "Слежку подают как главное преимущество.",
+        "unspoken_truth": "Если они всё знают, агент ответит до вопроса и знает о тебе больше, чем ты сам.",
+        "specific_detail": "«второй штраф» — тот, о котором ты ещё не в курсе"
+      },
+      "assumption_map": {
+        "target_assumption": "Ассистент ждёт вопроса и отвечает на то, что спросили.",
+        "connector": "«Вы хотели спросить»: вежливая формула поддержки",
+        "reinterpretation": "Агент спрашивает за тебя и заодно сообщает, что штрафов у тебя больше, чем ты думал."
+      },
+      "operators": ["literalization", "dramatic-irony", "comic-specificity"],
+      "news_already_funny": true,
+      "setup": "Цитата Минцифры сверху, под ней пустое окно чата с госагентом, пользователь ещё ничего не написал.",
+      "punchline": "Здравствуйте! Вы хотели спросить про второй штраф.",
+      "final_text": "Минцифры: «Госуслуги» могут стать национальным ИИ-агентом, «потому что мы всё знаем про пользователя»\n\nИИ-агент: Здравствуйте! Вы хотели спросить про второй штраф.",
+      "layout": "chat",
+      "visual": "Нарисованное кодом окно чата в бело-синей гос-гамме без настоящего логотипа: одно сообщение бота, поле ввода пустое.",
+      "concept_id": "HE002-13",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [],
+        "note": "цитата «мы всё знаем про пользователя» не найдена в СМИ"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-C",
+      "branch": "observational",
+      "observation": {
+        "text": "Жители Южной Кореи зарабатывают на роликах, где моют посуду, гладят и убирают — видео покупают для обучения роботов",
+        "source_url": "https://t.me/ostorozhno_novosti/57639",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Людям платят за то, чтобы они мыли посуду на камеру и по этим видео учили роботов.",
+        "expectation": "Мытьё посуды — бесплатная домашняя рутина, а обучение по показу всегда работает.",
+        "contradiction": "Дома тот же датасет годами показывают бесплатно, и модель (ребёнок) так ничему и не научилась.",
+        "unspoken_truth": "Ты и есть та модель, которая не обучилась.",
+        "specific_detail": "тридцать лет показа"
+      },
+      "assumption_map": {
+        "target_assumption": "Шутка будет про то, что маме за это не платили.",
+        "connector": "«Модель»: термин из ИИ и рассказчик, которого учили на этих видео",
+        "reinterpretation": "Дело не в деньгах: обучение провалилось, и провалился на нём рассказчик."
+      },
+      "operators": ["misdirection", "recontextualization", "understatement"],
+      "news_already_funny": false,
+      "setup": "Новость: корейцы продают видео, где моют посуду, на них учат роботов. Начало реакции: мама тридцать лет показывала мне, как мыть посуду.",
+      "punchline": "Модель не обучилась.",
+      "final_text": "В Южной Корее люди зарабатывают на видео, где моют посуду: на них учат роботов.\n\nМама тридцать лет показывала мне, как мыть посуду. Модель не обучилась.",
+      "layout": "tweet-style",
+      "visual": "Нарисованная кодом карточка текстового поста от нашего аккаунта, без чужих аватаров и метрик.",
+      "concept_id": "HE002-14",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "partly",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://www.npr.org/2026/05/27/nx-s1-5835190/he-filmed-himself-doing-household-tasks-for-ai-robots"
+        ],
+        "note": "подработка глобальная, не «жители Кореи»"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-C",
+      "branch": "satire",
+      "observation": {
+        "text": "Правительство утвердило сбор на технику: +373 ₽ за смартфон, за ноутбуки больше",
+        "source_url": "https://t.me/ru2ch/183132",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "К цене смартфона добавляется обязательная надбавка 373 ₽.",
+        "expectation": "Мелкая доплата на кассе обычно выглядит как добровольный выбор, например чаевые.",
+        "contradiction": "Сумма маленькая и «вежливая», как чаевые, но выбора нет.",
+        "unspoken_truth": "Тебе дают иллюзию выбора, хотя всё уже решено.",
+        "specific_detail": "три одинаковые кнопки «373 ₽»"
+      },
+      "assumption_map": {
+        "target_assumption": "В окне чаевых есть варианты, включая «без чаевых».",
+        "connector": "Экран терминала «Оставить чаевые?»",
+        "reinterpretation": "Все варианты одинаковые, значит это налог в интерфейсе чаевых."
+      },
+      "operators": ["visual-contradiction", "juxtaposition"],
+      "news_already_funny": false,
+      "setup": "Строка новости про сбор +373 ₽ за смартфон, под ней экран платёжного терминала с вопросом «Оставить чаевые?».",
+      "punchline": "Оставить чаевые? [373 ₽] [373 ₽] [373 ₽]",
+      "final_text": "Правительство утвердило сбор: +373 ₽ за смартфон\n\nОставить чаевые?\n373 ₽   373 ₽   373 ₽",
+      "layout": "ui-screen",
+      "visual": "Нарисованный кодом экран обычного кассового терминала без брендов: вопрос и три одинаковые кнопки, кнопки «Без чаевых» нет.",
+      "concept_id": "HE002-15",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "partly",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://ppt.ru/news/tekhnologicheskij-sbor/utverzhdeny-stavki-tekhnologicheskogo-sbora-na-smartfony-i-noutbuki"
+        ],
+        "note": "Минпромторг, приказ 13.10; платит производитель/импортёр"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-C",
+      "branch": "social",
+      "observation": {
+        "text": "Эксперты ВОЗ обсуждают пересмотр границ детства — «продлить» до 21 года из-за цифровизации",
+        "source_url": "https://t.me/ru2ch/183116",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Детство предлагают продлить до 21 года.",
+        "expectation": "В 20–21 год человек взрослый: работает, учится в вузе, живёт сам.",
+        "contradiction": "Студент-четверокурсник становится ребёнком со всеми школьными ритуалами.",
+        "unspoken_truth": "Вуз и так во многом устроен как школа, просто без родителей.",
+        "specific_detail": "сменка"
+      },
+      "assumption_map": {
+        "target_assumption": "Продление детства — абстрактная мера экспертов.",
+        "connector": "Объявление о родительском собрании",
+        "reinterpretation": "Её буквально внедрили в вузе, вплоть до сменки."
+      },
+      "operators": ["literalization", "comic-specificity", "anti-climax"],
+      "news_already_funny": false,
+      "setup": "Строка новости про ВОЗ, под ней распечатанное объявление на доске в вузе: родительское собрание 4 курса, явка родителей обязательна.",
+      "punchline": "Сменка обязательна.",
+      "final_text": "ВОЗ обсуждает продление детства до 21 года\n\nОБЪЯВЛЕНИЕ\nРодительское собрание 4 курса — в среду в 18:00.\nЯвка родителей обязательна.\nСменка обязательна.",
+      "layout": "notice",
+      "visual": "Нарисованный кодом лист А4 на пробковой доске, Times New Roman, полоска скотча, без вуза и логотипов.",
+      "concept_id": "HE002-16",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://www.who.int/ru/tools/your-life-your-health/life-phase/adolescence-and-youth-10-to-24-years"
+        ],
+        "note": "утка: заявлений ВОЗ нет"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-C",
+      "branch": "social",
+      "observation": {
+        "text": "Опрос: лишь 4% россиян считают идеальной семью с «традиционным распределением ролей», а образцовой семьёй называют Уизли из «Гарри Поттера»",
+        "source_url": "https://t.me/ostorozhno_novosti/57631",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "Образцовая семья для россиян — Уизли.",
+        "expectation": "Образцовая семья — благополучная, обеспеченная, с картинки.",
+        "contradiction": "Уизли многодетные и без денег, а папа увлечён чужой техникой. Это не идеал, а узнаваемая постсоветская семья.",
+        "unspoken_truth": "Мы выбрали не мечту, а себя, только с магией.",
+        "specific_detail": "папа в сарае коллекционирует штепсели, летающая машина"
+      },
+      "assumption_map": {
+        "target_assumption": "«Образцовая» значит недостижимая.",
+        "connector": "Перечень признаков Уизли",
+        "reinterpretation": "Признаки совпадают с семьёй рассказчика один в один, кроме магии."
+      },
+      "operators": ["recontextualization", "comic-specificity", "anti-climax"],
+      "news_already_funny": true,
+      "setup": "Факт опроса, затем сухой перечень того, какие Уизли на самом деле.",
+      "punchline": "Так это моя семья. Без летающей машины.",
+      "final_text": "Опрос: образцовая семья для россиян — Уизли из «Гарри Поттера».\n\nДетей семь, денег нет, папа в сарае коллекционирует штепсели.\n\nТак это моя семья. Без летающей машины.",
+      "layout": "text-only",
+      "visual": "Чистая текстовая карточка: чёрный текст на однотонном фоне, без картинок из франшизы.",
+      "concept_id": "HE002-17",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "partly",
+        "verifier": "news-verifier",
+        "sources": [
+          "https://wciom.ru/analytical-reviews/analiticheskii-obzor/idealnaja-semja-2024"
+        ],
+        "note": "4% и Уизли из разных опросов"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-002",
+      "author": "comedy-writer-C",
+      "branch": "satire",
+      "observation": {
+        "text": "ЦБ РФ выложил часовое видео с lo-fi девочкой, которая усердно работает под музыку; на полке примогемы и персонажи Genshin",
+        "source_url": "https://t.me/ru2ch/183113",
+        "date": "2026-11-27"
+      },
+      "premise": {
+        "reality": "В ролике ЦБ про усердную работу на полке стоят примогемы, валюта гачи для круток.",
+        "expectation": "Регулятор показывает образ усердия и финансовой дисциплины.",
+        "contradiction": "Рядом лежит заначка на гачу, самый азартный способ тратить деньги.",
+        "unspoken_truth": "Каждый видит в ролике своё, и геймер первым замечает, что ЦБ копит на крутки.",
+        "specific_detail": "примогемы на полке"
+      },
+      "assumption_map": {
+        "target_assumption": "Ролик ЦБ все смотрят одинаково, как фон для работы.",
+        "connector": "Полка на заднем плане",
+        "reinterpretation": "Для части аудитории главное в кадре — заначка регулятора на гачу."
+      },
+      "operators": ["juxtaposition", "status-reversal"],
+      "news_already_funny": true,
+      "setup": "Первая панель: обычный зритель видит lo-fi ролик ЦБ, где девочка усердно работает.",
+      "punchline": "Геншинщик: у ЦБ на полке заначка на крутки.",
+      "final_text": "Обычный зритель: ЦБ выложил час lo-fi, девочка усердно работает.\n\nГеншинщик: у ЦБ на полке заначка на крутки.",
+      "layout": "two-panel",
+      "visual": "Две текстовые панели, нарисованные кодом: слева спокойная lo-fi палитра, справа та же рамка с жёлтым выделением, без кадров из видео ЦБ и арта Genshin.",
+      "concept_id": "HE002-18",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт предиктора HE-002"],
+        "guessed": true
+      },
+      "fact_check": {
+        "status": "unverified",
+        "verifier": "news-verifier",
+        "sources": [],
+        "note": "видео ЦБ не подтверждено"
+      },
+      "created_at": "2026-11-28T08:30:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "social",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Люди разговаривают с нейросетями как с людьми: благодарят, извиняются",
+        "source_url": "https://www.instagram.com/wryazanov/"
+      },
+      "premise": {
+        "reality": "С нейросетью человек вежлив до подобострастия, с живым коллегой пишет одно слово",
+        "expectation": "Вежливость тратят на людей, с машиной можно коротко",
+        "contradiction": "Самый вежливый текст за день получает программа, самый грубый человек",
+        "unspoken_truth": "Нейросеть не может обидеться, но мы перед ней извиняемся, а коллега может, и ему достаётся «ну»",
+        "specific_detail": "«Прости, что опять дёргаю, если не сложно» против «ну»"
+      },
+      "assumption_map": {
+        "target_assumption": "Первая панель читается как сообщение человеку, которого неловко беспокоить",
+        "connector": "подпись адресата над каждой панелью",
+        "reinterpretation": "Деликатность адресована машине, а человеку остаётся одно слово"
+      },
+      "operators": ["juxtaposition", "register-shift", "anti-climax"],
+      "setup": "Левая панель: подпись «нейросети» и длинное извиняющееся сообщение",
+      "punchline": "Коллеге: «ну»",
+      "final_text": "Нейросети: «Прости, пожалуйста, что опять дёргаю. Если не сложно, можно ещё один вариант?» Коллеге: «ну»",
+      "layout": "two-panel",
+      "visual": "Два одинаковых пузыря исходящих сообщений на сером фоне, левый на шесть строк, правый на одно слово, подписи адресатов мелким шрифтом сверху",
+      "concept_id": "HE003-01",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Левая панель: подпись «нейросети» и длинное извиняющееся сообщение",
+        "expectation": "обычная ситуация",
+        "switch": "Коллеге: «ну»",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "reject",
+        "saw_author_rationale": false,
+        "note": "известный формат «как я пишу ChatGPT vs коллегам»"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f01.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": false,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "deadpan",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Люди разговаривают с нейросетями как с людьми и стесняются их",
+        "source_url": "https://www.instagram.com/wryazanov/"
+      },
+      "premise": {
+        "reality": "Человек открывает новый чат, чтобы переспросить то, что нейросеть уже объясняла",
+        "expectation": "Программе всё равно, сколько раз ты спросишь",
+        "contradiction": "Стыд перед тем, у кого нет мнения о тебе",
+        "unspoken_truth": "Мы бережём репутацию даже перед историей переписки",
+        "specific_detail": "Старый чат как место, где ты «уже опозорилась»"
+      },
+      "assumption_map": {
+        "target_assumption": "Новый чат открывают по технической причине: лагает, длинный контекст",
+        "connector": "«в старом»",
+        "reinterpretation": "Старый чат стал свидетелем, перед которым стыдно"
+      },
+      "operators": ["hidden-motivation", "understatement"],
+      "setup": "открыла новый чат, чтобы задать тот же вопрос",
+      "punchline": "в старом я уже опозорилась",
+      "final_text": "открыла новый чат, чтобы задать тот же вопрос. в старом я уже опозорилась",
+      "layout": "tweet-style",
+      "visual": "Белая карточка в стиле поста из соцсети: серый кружок вместо аватарки, ник без имени, текст строчными, без счётчиков лайков",
+      "concept_id": "HE003-02",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "deadpan",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Работа и деньги: переработки, «есть минутка?», работа не отпускает",
+        "source_url": "https://www.instagram.com/kyaado/"
+      },
+      "premise": {
+        "reality": "Человек ставит автоответ про отпуск и сам отвечает на письмо через несколько минут",
+        "expectation": "Автоответ защищает отпуск",
+        "contradiction": "Обходит автоответ не начальник, а сам отпускник",
+        "unspoken_truth": "Отпуск ломает не работа, а наша тревога, что без нас всё развалится",
+        "specific_detail": "«через 4 минуты» и подпись «Отправлено с телефона»"
+      },
+      "assumption_map": {
+        "target_assumption": "Автоответ значит, что человек недоступен",
+        "connector": "одна ветка писем с автоответом и живым ответом",
+        "reinterpretation": "Автоответ отправлен для приличия, а сам человек на связи"
+      },
+      "operators": ["dramatic-irony", "comic-specificity"],
+      "setup": "Почтовая ветка: автоответ «Я в отпуске до 15 декабря, отвечу после возвращения»",
+      "punchline": "Ответ через 4 минуты: «глянула, всё ок». Отправлено с телефона",
+      "final_text": "Автоответ: Я в отпуске до 15 декабря, отвечу после возвращения. Ответ через 4 минуты: «глянула, всё ок». Отправлено с телефона",
+      "layout": "ui-screen",
+      "visual": "Нарисованный кодом экран почтового клиента без логотипов: два письма в одной ветке, у второго серая подпись внизу",
+      "concept_id": "HE003-03",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Почтовая ветка: автоответ «Я в отпуске до 15 декабря, отвечу после возвращения»",
+        "expectation": "обычная ситуация",
+        "switch": "Ответ через 4 минуты: «глянула, всё ок». Отправлено с телефона",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "keep",
+        "saw_author_rationale": false,
+        "note": "9/10; таймстемпы укрупнены"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f03.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": true,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z",
+      "format": "screen-meme",
+      "updated_at": "2026-11-28T09:05:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "post-irony",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Откладывание дел, «с понедельника»",
+        "source_url": "https://t.me/thisfuckingmeme/16072"
+      },
+      "premise": {
+        "reality": "Новую жизнь ждут с красивой даты, а 1 декабря 2026 выпадает на вторник",
+        "expectation": "Начать можно в любой день",
+        "contradiction": "Ради правильной даты человек откладывает старт на два месяца и считает это принципиальностью",
+        "unspoken_truth": "Красивая дата нужна, чтобы не начинать сейчас",
+        "specific_detail": "1 февраля 2027 года одновременно понедельник и первое число (проверено по календарю)"
+      },
+      "assumption_map": {
+        "target_assumption": "Человек называет дату, потому что настроен серьёзно",
+        "connector": "«понедельник и первое число»",
+        "reinterpretation": "Дату выбрали как алиби и защищают как моральный принцип"
+      },
+      "operators": ["absurd-logic", "overstatement"],
+      "setup": "Начну новую жизнь 1 февраля. Это понедельник и первое число.",
+      "punchline": "Начинать во вторник могут только психопаты.",
+      "final_text": "Начну новую жизнь 1 февраля. Это понедельник и первое число. Начинать во вторник могут только психопаты.",
+      "layout": "text-only",
+      "visual": "Чёрный текст на белом, без картинки и рамки, одна строка на фразу",
+      "concept_id": "HE003-04",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Начну новую жизнь 1 февраля. Это понедельник и первое число.",
+        "expectation": "обычная ситуация",
+        "switch": "Начинать во вторник могут только психопаты.",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "reject",
+        "saw_author_rationale": false,
+        "note": "клише «новая жизнь с понедельника», третья строка объясняет"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f04.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": false,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "social",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Азарт, ставки, кредитки",
+        "source_url": "https://t.me/MemDoze/47142"
+      },
+      "premise": {
+        "reality": "Льготный период по кредитке в голове человека превращается в свои деньги",
+        "expectation": "На вопрос «есть ли деньги» отвечают про деньги",
+        "contradiction": "Отвечают сроком, в который можно не возвращать чужие",
+        "unspoken_truth": "Многие планируют траты не от того, что есть, а от того, сколько дней можно не платить",
+        "specific_detail": "«120 дней без процентов»"
+      },
+      "assumption_map": {
+        "target_assumption": "«У нас есть» начинает ответ про накопления",
+        "connector": "«у нас есть»",
+        "reinterpretation": "В семье есть не деньги, а отсрочка"
+      },
+      "operators": ["misdirection", "recontextualization"],
+      "setup": "— У нас есть деньги на отпуск?",
+      "punchline": "— У нас есть 120 дней без процентов.",
+      "final_text": "— У нас есть деньги на отпуск? — У нас есть 120 дней без процентов.",
+      "layout": "chat",
+      "visual": "Нарисованный кодом мессенджер: серый входящий пузырь, зелёный исходящий, время 23:41, без имён",
+      "concept_id": "HE003-05",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "— У нас есть деньги на отпуск?",
+        "expectation": "обычная ситуация",
+        "switch": "— У нас есть 120 дней без процентов.",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "keep",
+        "saw_author_rationale": false,
+        "note": "9/10; добавлено «печатает…»"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f05.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": true,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z",
+      "format": "chat",
+      "updated_at": "2026-11-28T09:05:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "absurdism",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Абсурдные названия вещей",
+        "source_url": "https://t.me/twitt_ota/29334"
+      },
+      "premise": {
+        "reality": "Товары на маркетплейсах называют набором всех ключевых слов, по которым их могут найти",
+        "expectation": "В названии написано, что это за вещь",
+        "contradiction": "Чем длиннее название, тем меньше понятно, что продают",
+        "unspoken_truth": "Название пишут для поиска, а не для покупателя",
+        "specific_detail": "шапка одновременно зимняя, летняя, детская и для собаки, подарок на оба праздника"
+      },
+      "assumption_map": {
+        "target_assumption": "Карточка начинается как обычная карточка шапки",
+        "connector": "слово за словом в названии",
+        "reinterpretation": "Шапка подходит всем, всегда и по любому поводу, то есть никому"
+      },
+      "operators": ["escalation", "comic-specificity"],
+      "setup": "Карточка товара: фото серой шапки, начало названия «Шапка зимняя»",
+      "punchline": "для собаки подарок на 23 февраля и 8 марта",
+      "final_text": "Шапка зимняя летняя мужская женская детская для собаки подарок на 23 февраля и 8 марта 499 ₽",
+      "layout": "image-only",
+      "visual": "Нарисованная кодом карточка товара без логотипа площадки: плоская векторная шапка, название в три строки мелким шрифтом, цена жирным",
+      "concept_id": "HE003-06",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "deadpan",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Сленг поколений",
+        "source_url": "https://t.me/Lepragram/63328"
+      },
+      "premise": {
+        "reality": "Подростковое слово умирает, как только его начинают говорить родители",
+        "expectation": "Сленг устаревает сам, со временем",
+        "contradiction": "Слово хоронят не годы, а папа",
+        "unspoken_truth": "Сленг нужен, чтобы отличаться от взрослых, и с папой он эту работу делать перестаёт",
+        "specific_detail": "«имба» и официальная причина в объявлении"
+      },
+      "assumption_map": {
+        "target_assumption": "В официальном объявлении будет официальная причина",
+        "connector": "«Причина:»",
+        "reinterpretation": "Причина бытовая и сразу понятная всем, кто был подростком"
+      },
+      "operators": ["register-shift", "status-reversal"],
+      "setup": "ОБЪЯВЛЕНИЕ. С сегодняшнего дня слово «имба» считается устаревшим.",
+      "punchline": "Причина: им начал пользоваться папа.",
+      "final_text": "ОБЪЯВЛЕНИЕ. С сегодняшнего дня слово «имба» считается устаревшим. Причина: им начал пользоваться папа. Администрация",
+      "layout": "notice",
+      "visual": "Лист А4 с печатным текстом, приклеенный скотчем к нарисованной кодом стене подъезда, заголовок капслоком",
+      "concept_id": "HE003-07",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "post-irony",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Нейросети ведут себя как люди и ошибаются уверенно",
+        "source_url": "https://t.me/oldlentach/95269"
+      },
+      "premise": {
+        "reality": "Человек не до конца понимает ответ нейросети, нейросеть не до конца поняла вопрос, обоих это устраивает",
+        "expectation": "С машиной общаются точно",
+        "contradiction": "Работа держится на взаимном вежливом притворстве",
+        "unspoken_truth": "Так устроены многие человеческие отношения, и они считаются хорошими",
+        "specific_detail": "два симметричных «делаю вид»"
+      },
+      "assumption_map": {
+        "target_assumption": "Список читается как жалоба на плохой инструмент",
+        "connector": "симметрия двух пунктов",
+        "reinterpretation": "Это описание крепкой пары, и автор этим доволен"
+      },
+      "operators": ["anthropomorphism", "anti-climax"],
+      "setup": "Мы с нейросетью: 1. Я делаю вид, что понял ответ. 2. Она делает вид, что поняла вопрос.",
+      "punchline": "Самые здоровые отношения в моей жизни.",
+      "final_text": "Мы с нейросетью: 1. Я делаю вид, что понял ответ. 2. Она делает вид, что поняла вопрос. Самые здоровые отношения в моей жизни.",
+      "layout": "list",
+      "visual": "Нумерованный список моноширинным шрифтом на светлом фоне, последняя строка отделена пустой строкой, без иллюстраций",
+      "concept_id": "HE003-08",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "observational",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E1: люди общаются с нейросетью как с человеком, в том числе стесняются перед ней",
+        "source_url": "https://www.instagram.com/wryazanov/"
+      },
+      "premise": {
+        "reality": "Человек переспрашивает одно и то же и открывает новый чат, чтобы начать с чистого листа",
+        "expectation": "Машине всё равно, сколько раз спросили, стыдиться некого",
+        "contradiction": "Стыд перед тем, кто не умеет осуждать",
+        "unspoken_truth": "Мы хотим выглядеть умными даже перед программой",
+        "specific_detail": "Именно третий раз, именно новый чат"
+      },
+      "assumption_map": {
+        "target_assumption": "Новый чат открывают по технической причине (контекст, глюк)",
+        "connector": "новый чат",
+        "reinterpretation": "Новый чат как побег от свидетеля собственной тупости"
+      },
+      "operators": ["hidden-motivation", "anthropomorphism", "comic-specificity"],
+      "setup": "Открыл новый чат,",
+      "punchline": "чтобы нейросеть не знала, что я спрашиваю это в третий раз.",
+      "final_text": "Открыл новый чат, чтобы нейросеть не знала, что я спрашиваю это в третий раз.",
+      "layout": "text-only",
+      "visual": "Одна строка чёрным гротеском на белом, без подписи и логотипа",
+      "concept_id": "HE003-09",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "fail",
+          "note": "дубль HE003-02"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "observational",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E2: переработки и то, как их замечают на работе",
+        "source_url": "https://www.instagram.com/kyaado/"
+      },
+      "premise": {
+        "reality": "Переработки происходят без свидетелей, а единственный ранний уход видят все",
+        "expectation": "Усилия замечают пропорционально их объёму",
+        "contradiction": "Видимость обратно пропорциональна заслугам",
+        "unspoken_truth": "Репутация на работе строится из случайных встреч, а не из часов",
+        "specific_detail": "17:55 и директор именно в лифте"
+      },
+      "assumption_map": {
+        "target_assumption": "Первая половина задаёт историю о незаметном трудяге",
+        "connector": "никто не видел",
+        "reinterpretation": "Кто-то видит всё — но только тот единственный раз"
+      },
+      "operators": ["juxtaposition", "dramatic-irony", "comic-specificity"],
+      "setup": "Сидел до ночи весь квартал — никто не видел.",
+      "punchline": "Ушёл в 17:55 — в лифте директор.",
+      "final_text": "Сидел до ночи весь квартал — никто не видел.\nУшёл в 17:55 — в лифте директор.",
+      "layout": "tweet-style",
+      "visual": "Отрисованный кодом пост: серый аватар-круг, безымянный ник, две строки текста, без счётчиков лайков",
+      "concept_id": "HE003-10",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Сидел до ночи весь квартал — никто не видел.",
+        "expectation": "обычная ситуация",
+        "switch": "Ушёл в 17:55 — в лифте директор.",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "reject",
+        "saw_author_rationale": false,
+        "note": "давно ходящая офисная шутка"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f10.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": false,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "anti-humor",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E3: откладывание дел, бесконечные «потом»",
+        "source_url": "https://t.me/thisfuckingmeme/16072"
+      },
+      "premise": {
+        "reality": "Напоминание о неприятном деле месяцами откладывается кнопкой «позже»",
+        "expectation": "Напоминание помогает сделать дело",
+        "contradiction": "Напоминание превратилось в ритуал, который заменяет само дело",
+        "unspoken_truth": "Обе стороны давно поняли, что записи не будет",
+        "specific_detail": "Создано 14 марта, отложено 63 раза, стоматолог"
+      },
+      "assumption_map": {
+        "target_assumption": "Кнопки уведомления — нейтральные варианты времени",
+        "connector": "кнопка отложить",
+        "reinterpretation": "Телефон тоже устал притворяться и говорит честно"
+      },
+      "operators": ["anthropomorphism", "understatement"],
+      "setup": "Уведомление: «Записаться к стоматологу. Создано 14 марта. Отложено 63 раза». Кнопки: «Через 10 минут», «Завтра»…",
+      "punchline": "Мы оба знаем",
+      "final_text": "Записаться к стоматологу\nСоздано 14 марта · отложено 63 раза\n[Через 10 минут] [Завтра] [Мы оба знаем]",
+      "layout": "ui-screen",
+      "visual": "Нарисованная кодом карточка системного уведомления на тёмном фоне экрана блокировки, три серые кнопки в ряд",
+      "concept_id": "HE003-11",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Уведомление: «Записаться к стоматологу. Создано 14 марта. Отложено 63 раза». Кно",
+        "expectation": "обычная ситуация",
+        "switch": "Мы оба знаем",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "keep",
+        "saw_author_rationale": false,
+        "note": "9/10; третья кнопка выделена"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f11.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": true,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z",
+      "format": "screen-meme",
+      "updated_at": "2026-11-28T09:05:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "cultural-remix",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E4: «додеп» — докинуть денег после проигрыша, чтобы отыграться",
+        "source_url": "https://t.me/MemDoze/47142"
+      },
+      "premise": {
+        "reality": "Зумерское слово для старой, как мир, логики «вложено уже столько, нельзя бросать»",
+        "expectation": "Мама не поймёт и испугается нового слова",
+        "contradiction": "Мама сразу узнаёт явление — в своей семье, в другой одежде",
+        "unspoken_truth": "Поколения отличаются не азартом, а тем, во что докидывают",
+        "specific_detail": "Папа и дача"
+      },
+      "assumption_map": {
+        "target_assumption": "Разговор пойдёт как «старшие не понимают интернет»",
+        "connector": "отбить",
+        "reinterpretation": "Додеп — это не новая беда, это папина дача"
+      },
+      "operators": ["recontextualization", "status-reversal"],
+      "setup": "Мама: Что такое додеп?\nЯ: Проиграл — докинул ещё, чтобы отбить.",
+      "punchline": "А, как папа с дачей.",
+      "final_text": "Мама: Что такое додеп?\nЯ: Проиграл — докинул ещё, чтобы отбить.\nМама: А, как папа с дачей.",
+      "layout": "chat",
+      "visual": "Нарисованная кодом переписка: три пузыря, контакт «Мама», без аватаров и времени",
+      "concept_id": "HE003-12",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "satire",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E4: кредитки и ощущение, что лимит — это свои деньги",
+        "source_url": "https://t.me/MemDoze/47142"
+      },
+      "premise": {
+        "reality": "В приложении крупно показан доступный остаток вместе с кредитным лимитом",
+        "expectation": "Самая крупная цифра на экране — твои деньги",
+        "contradiction": "Крупно — чужое, мелко — своё",
+        "unspoken_truth": "Интерфейс сделан так, чтобы ты перепутал",
+        "specific_detail": "Мелкий серый шрифт под крупной цифрой"
+      },
+      "assumption_map": {
+        "target_assumption": "Банковское объявление будет о технических работах или правилах",
+        "connector": "крупная цифра",
+        "reinterpretation": "Банк в жанре подъездного объявления честно признаётся в дизайне"
+      },
+      "operators": ["parody", "register-shift"],
+      "setup": "Объявление на листе А4: «Уважаемые клиенты! Крупная цифра в приложении — наши деньги.»",
+      "punchline": "Ваши — мелким серым шрифтом под ней.",
+      "final_text": "УВАЖАЕМЫЕ КЛИЕНТЫ!\nКрупная цифра в приложении — наши деньги.\nВаши — мелким серым шрифтом под ней.\nАдминистрация банка",
+      "layout": "notice",
+      "visual": "Код-рисунок листа А4 на скотче, жирный заголовок, последняя строка про «ваши» набрана мелким серым; банк без названия и логотипа",
+      "concept_id": "HE003-13",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "satire",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E5: абсурдно пафосные названия обычных вещей",
+        "source_url": "https://t.me/twitt_ota/29334"
+      },
+      "premise": {
+        "reality": "Серая краска продаётся под поэтичным названием",
+        "expectation": "Название передаёт атмосферу, которую увидят другие",
+        "contradiction": "Гости видят тот же цвет через свой опыт — подъезд",
+        "unspoken_truth": "Платишь за название, живёшь с цветом",
+        "specific_detail": "«Утренний туман над Сеной»"
+      },
+      "assumption_map": {
+        "target_assumption": "Красивое имя меняет восприятие цвета",
+        "connector": "один и тот же серый",
+        "reinterpretation": "У цвета два названия: маркетинговое и народное"
+      },
+      "operators": ["juxtaposition", "anti-climax"],
+      "setup": "Левая панель: банка краски «Утренний туман над Сеной» и серая выкраска.",
+      "punchline": "Гости: «О, как в подъезде».",
+      "final_text": "На банке: «Утренний туман над Сеной»\nГости: «О, как в подъезде»",
+      "layout": "two-panel",
+      "visual": "Две панели с одинаковым серым квадратом: слева нарисованная этикетка банки с курсивом, справа просто тот же квадрат с подписью",
+      "concept_id": "HE003-14",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "anti-humor",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E6: сленг поколений стареет и выдаёт возраст",
+        "source_url": "https://t.me/Lepragram/63328"
+      },
+      "premise": {
+        "reality": "Сленг, который был своим пять лет назад, младшие слышат как речь старших",
+        "expectation": "Младший брат засмеётся или поправит",
+        "contradiction": "Он не смеётся — он начинает жалеть",
+        "unspoken_truth": "Жалость страшнее насмешки: тебя уже списали",
+        "specific_detail": "Слово «краш», мягкость как с бабушкой"
+      },
+      "assumption_map": {
+        "target_assumption": "Список дойдёт до кульминации-насмешки",
+        "connector": "он не засмеялся",
+        "reinterpretation": "Отсутствие реакции — это и есть приговор"
+      },
+      "operators": ["anti-climax", "status-reversal", "rule-of-three"],
+      "setup": "Как я узнал, что «краш» уже всё:\n1. Сказал при младшем брате.\n2. Он не засмеялся.",
+      "punchline": "3. Он стал со мной мягче, как с бабушкой.",
+      "final_text": "Как я узнал, что «краш» уже всё:\n1. Сказал при младшем брате.\n2. Он не засмеялся.\n3. Он стал со мной мягче, как с бабушкой.",
+      "layout": "list",
+      "visual": "Нумерованный список шрифтом заметок телефона на жёлтоватом фоне, без декора",
+      "concept_id": "HE003-15",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "visual",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E7: нейросети ведут себя по-человечески: долго думают и отвечают уклончиво",
+        "source_url": "https://t.me/oldlentach/95269"
+      },
+      "premise": {
+        "reality": "Человек несёт нейросети личный вопрос и ждёт, пока она долго «размышляет»",
+        "expectation": "Долгое размышление закончится оракульским ответом",
+        "contradiction": "Четыре минуты мысли дают ответ уровня подруги, которая не хочет отвечать",
+        "unspoken_truth": "Мы спрашиваем машину, чтобы она решила за нас, а она тоже не хочет брать ответственность",
+        "specific_detail": "«Размышлял 3 мин 48 с» и вопрос про «писать первой»"
+      },
+      "assumption_map": {
+        "target_assumption": "Огромный блок размышлений означает глубокий ответ",
+        "connector": "размер блока",
+        "reinterpretation": "Чем больше думала, тем осторожнее увернулась"
+      },
+      "operators": ["visual-contradiction", "anti-climax"],
+      "setup": "Вопрос «Писать ему первой?», под ним огромный свёрнутый блок «Размышлял 3 мин 48 с» на почти весь экран.",
+      "punchline": "Зависит от ситуации.",
+      "final_text": "Писать ему первой?\nРазмышлял 3 мин 48 с\nЗависит от ситуации.",
+      "layout": "image-only",
+      "visual": "Код-рисунок интерфейса без названия ассистента: блок размышлений занимает 90% высоты, ответ — крошечная строка внизу; вне картинки подписи нет",
+      "concept_id": "HE003-16",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    }
+  ],
+  "experiments": [
+    {
+      "experiment_id": "EXP-001",
+      "task": "3 оригинальных мема для зумерской аудитории, одинаковый бюджет: 3 готовых изображения, локальный SDXL + код-типографика",
+      "items": [
+        {
+          "id": "own-a-love",
+          "arm": "baseline",
+          "owner_label": "no_forward"
+        },
+        {
+          "id": "own-b-money",
+          "arm": "baseline",
+          "owner_label": "no_forward"
+        },
+        {
+          "id": "own-c-limits",
+          "arm": "baseline",
+          "owner_label": "no_forward"
+        },
+        {
+          "id": "HE001-07",
+          "arm": "engine",
+          "owner_label": "no_forward",
+          "blind_review": "keep"
+        },
+        {
+          "id": "HE001-10",
+          "arm": "engine",
+          "owner_label": "no_forward",
+          "blind_review": "reject"
+        },
+        {
+          "id": "HE001-15",
+          "arm": "engine",
+          "owner_label": "no_forward",
+          "blind_review": "reject"
+        }
+      ],
+      "note": "Владелец: движок «почти смешно», базовая версия — «залупа». Оба 0/3 по пересылкам; авторство угадано в обоих раундах — вероятная причина: узнаваемый вид SDXL-фото + одинаковая вёрстка подписи."
+    }
+  ]
+}
