@@ -47,9 +47,10 @@ which stays out of git.
 
 ## AERA Media — редакционные skills
 
-Восемь проектных навыков AERA: `aera-story-lab`, `aera-research-desk`,
+Десять проектных навыков AERA: `aera-story-lab`, `aera-research-desk`,
 `aera-postcraft`, `aera-blind-edit`, `aera-commercial-proof`,
-`aera-magi-director`, `aera-content-ops`, `aera-content-cycle`.
+`aera-magi-director`, `aera-content-ops`, `aera-content-cycle`,
+`aera-carousel-engine`, `aera-cinema-engine`.
 
 Использовать только для редакционных задач. Обязателен цикл критика → правка → повторная проверка каждого ID.
 По умолчанию не более трёх раундов за запуск; нерешённое — HOLD, без автоматического расхода или публикации.
@@ -59,3 +60,13 @@ which stays out of git.
 Перед редакционной задачей прочитать [MEDIA_BIBLE](../../docs/media/MEDIA_BIBLE.md)
 и четыре связанных руководства. Контекст объясняет цели и границы, Skills —
 метод, актуальный Excel — конкретные материалы. Не заменять книгу сводкой.
+
+## AERA Media — модель и маршрутизация
+
+Десять read-only рабочих агентов в `.claude/agents/aera-media-*.md` закреплены
+на `claude-sonnet-5-5`; `aera-media-final-acceptance` — `claude-opus-5-5`.
+Вызовы и фактические модели проверять по [PRODUCTION_PROTOCOL](../../docs/media/PRODUCTION_PROTOCOL.md),
+не переопределять глобальную модель. Реестр предпочтений и release gate — там же.
+
+Карусели: aera-carousel-engine. Все видео: aera-cinema-engine, обязательный
+динамический монтаж. Подробный разбор источников в docs/media/REFERENCE_STUDY.md.
