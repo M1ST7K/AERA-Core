@@ -81,3 +81,7 @@ License for redistribution not identified; internal private use only.
 Read PRODUCTION_PROTOCOL §9.3 for positive/negative activation and examples.
 The fight archive is inert; the adapter handles only fictional screen
 staging. No scripts, hooks, plugins or new tool permissions installed.
+
+## Active static operations
+
+Read [STATIC_MEDIA_OPERATIONS](../../docs/media/STATIC_MEDIA_OPERATIONS.md) before static production or scheduling. It defines required tool fallback, free image generation, exact V7 Moscow-time snapshot, video hold and actual scheduled-task setup. Existing creative Skills and acceptance/gate remain in force.
