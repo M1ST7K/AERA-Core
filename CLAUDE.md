@@ -48,3 +48,7 @@ anamorphic look). Apply PRODUCTION_PROTOCOL §9.3 BEFORE reading any of them:
 select zero or only the needed method per scene. Do not read the entire
 vendor library or activate all four on a content ID. No author skill may
 override the existing AERA rules, V7, models, budget, roles or release gate.
+
+## Active static-media operation (owner decision, 2026-11-28)
+
+Before any media task read [STATIC_MEDIA_OPERATIONS](docs/media/STATIC_MEDIA_OPERATIONS.md) and follow its startup checklist as actions, not a summary. Video production/release is paused until Higgsfield is available and authorized; preserve all video IDs/dates. For static posts and permitted comments use Claude in Chrome first, then mandatory Desktop Commander fallback check when the first route fails, with reconciliation before any retry and the same release gate. Generate the main visuals with a genuinely free permitted image model; code only for supporting charts/text/assembly, not full carousels. On receipt of V7 create/update actual scheduled tasks in the existing scheduler using the exact Moscow-time calendar and verify their IDs, next runs and dry-run. Do not invent dates, duplicate queues, bypass approvals, publish tests or spend. The current workbook and operational permission remain authoritative.
