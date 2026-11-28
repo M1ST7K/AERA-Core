@@ -389,32 +389,8 @@ const onec: ApiPreset = {
 
 const moysklad: ApiPreset = {
   id: 'moysklad',
-  accountLogin: {
-    fields: [
-      secret(
-        'login',
-        'username',
-        L('Логин МойСклад', 'MoySklad login'),
-        L(
-          'Логин пользователя МойСклад, например employee@company.',
-          'Your MoySklad user login, e.g. employee@company.',
-        ),
-      ),
-      {
-        ...secret(
-          'password',
-          'password',
-          L('Пароль', 'Password'),
-          L('Пароль этого пользователя.', 'This user’s password.'),
-        ),
-        trim: false,
-      },
-    ],
-    notice: L(
-      'Войдите в МойСклад. AERA проверит доступ и автоматически начнёт загрузку. Логин и пароль сохраняются на сервере в зашифрованном виде. Используйте пользователя с правами на чтение.',
-      'Sign in to MoySklad. AERA checks access and starts importing automatically. Your login and password are stored encrypted on the server. Use a read-only user.',
-    ),
-  },
+  // Connected by an API token (Настройки → Пользователи → Токены). Login/password sign-in is
+  // not offered: MoySklad sources created that way are moved to a token on reconnect.
   name: 'МойСклад',
   category: 'ecommerce',
   region: 'ru',
