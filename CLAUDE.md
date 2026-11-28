@@ -19,3 +19,7 @@ If missing, request the actual file; never recreate a second calendar.
 These instructions apply to media tasks only; engineering rules still take precedence.
 Review every requested content ID, revise concrete defects and review the revised artifact again.
 Do not treat self-review as independent acceptance. No automatic publishing, spend, or unrelated code changes.
+
+For static media, follow the editorial-artwork workflow and visual acceptance tests
+in [VISUAL_BIBLE](docs/media/VISUAL_BIBLE.md). Default KPI-slide templates are not
+acceptable. Review the actual exported image, not merely a prompt or description.
