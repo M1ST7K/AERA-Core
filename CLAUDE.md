@@ -52,3 +52,16 @@ override the existing AERA rules, V7, models, budget, roles or release gate.
 ## Active static-media operation (owner decision, 2026-11-28)
 
 Before any media task read [STATIC_MEDIA_OPERATIONS](docs/media/STATIC_MEDIA_OPERATIONS.md) and follow its startup checklist as actions, not a summary. Video production/release is paused until Higgsfield is available and authorized; preserve all video IDs/dates. For static posts and permitted comments use Claude in Chrome first, then mandatory Desktop Commander fallback check when the first route fails, with reconciliation before any retry and the same release gate. Generate the main visuals with a genuinely free permitted image model; code only for supporting charts/text/assembly, not full carousels. On receipt of V7 create/update actual scheduled tasks in the existing scheduler using the exact Moscow-time calendar and verify their IDs, next runs and dry-run. Do not invent dates, duplicate queues, bypass approvals, publish tests or spend. The current workbook and operational permission remain authoritative.
+
+## AI-first editorial scope (owner decision, 2026-11-28)
+
+For static content, the governing editorial topic is artificial intelligence,
+with business, CRM and business analytics as its natural context. Read
+EDITORIAL_POLICY §1/1.1 before producing an ID. Do not generate generic
+psychology, company history or economics content merely because it appears
+in the old V7. P01A IKEA effect is explicitly rejected; hold its old topic.
+Audit the 72 static topics and propose a revised plan for owner approval;
+preserve IDs, dates, time zone and video/ORIGINALS canon. No silent replacement
+of the workbook or publication permissions. AI-first is not a requirement to
+mention AERA in every post; distinguish market news from verified product
+capabilities. Existing tools, costs, approvals and release gate remain.
