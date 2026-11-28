@@ -59,3 +59,10 @@ which stays out of git.
 Перед редакционной задачей прочитать [MEDIA_BIBLE](../../docs/media/MEDIA_BIBLE.md)
 и четыре связанных руководства. Контекст объясняет цели и границы, Skills —
 метод, актуальный Excel — конкретные материалы. Не заменять книгу сводкой.
+
+## AERA Media — модель и маршрутизация
+
+Десять read-only рабочих агентов в `.claude/agents/aera-media-*.md` закреплены
+на `claude-sonnet-5-5`; `aera-media-final-acceptance` — `claude-opus-5-5`.
+Вызовы и фактические модели проверять по [PRODUCTION_PROTOCOL](../../docs/media/PRODUCTION_PROTOCOL.md),
+не переопределять глобальную модель. Реестр предпочтений и release gate — там же.

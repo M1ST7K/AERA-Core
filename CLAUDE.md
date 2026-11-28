@@ -23,3 +23,10 @@ Do not treat self-review as independent acceptance. No automatic publishing, spe
 For static media, follow the editorial-artwork workflow and visual acceptance tests
 in [VISUAL_BIBLE](docs/media/VISUAL_BIBLE.md). Default KPI-slide templates are not
 acceptable. Review the actual exported image, not merely a prompt or description.
+
+For media tasks, route work to the pinned Sonnet 5.5 project agents and final
+acceptance to the separate Opus 5.5 agent. Follow the executable handoff and
+release gate in [PRODUCTION_PROTOCOL](docs/media/PRODUCTION_PROTOCOL.md).
+No alias, model fallback, self-approval, or publishing without the existing
+authorization and successful gate. Check actual runtime model; missing evidence
+means HOLD. Consult [TASTE_PROFILE](docs/media/TASTE_PROFILE.md) for owner feedback.
