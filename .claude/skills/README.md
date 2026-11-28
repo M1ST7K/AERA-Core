@@ -57,4 +57,21 @@ only, no scripts; `social` reads `.claude/product-marketing.md` for AERA context
 `aera-content-factory`, `aera-trend-radar`, `aera-meme-lab`, `aera-visual-studio`, `aera-series-production`,
 `aera-publisher`, `aera-analytics` and agents `feed-scanner`, `trend-hunter`, `news-verifier`, `meme-researcher`,
 `comedy-writer`, `anti-cringe-reviewer`, `hook-engineer`, `visual-editor`, `video-producer`, `publisher`, `analyst`
-implement the Obsidian spec «Контент-фабрика Claude»; code and registries in `.claude/content-factory/`.
+form the execution layer (ledger, publishing, metrics) in `.claude/content-factory/`. Since 28.11 the
+editorial method is the eight AERA Media skills below; `aera-meme-lab`, `aera-humor-engine` and the meme rules of
+`aera-static-editorial` apply only to humor inside an approved material, never as a separate meme quota.
+
+## AERA Media — редакционные skills
+
+Восемь проектных навыков AERA: `aera-story-lab`, `aera-research-desk`,
+`aera-postcraft`, `aera-blind-edit`, `aera-commercial-proof`,
+`aera-magi-director`, `aera-content-ops`, `aera-content-cycle`.
+
+Использовать только для редакционных задач. Обязателен цикл критика → правка → повторная проверка каждого ID.
+По умолчанию не более трёх раундов за запуск; нерешённое — HOLD, без автоматического расхода или публикации.
+Запуск: `/aera-content-cycle <workbook> <ID или диапазон> <задача>`.
+Никаких hooks, runtime или изменений действующего контент-плана.
+
+Перед редакционной задачей прочитать [MEDIA_BIBLE](../../docs/media/MEDIA_BIBLE.md)
+и четыре связанных руководства. Контекст объясняет цели и границы, Skills —
+метод, актуальный Excel — конкретные материалы. Не заменять книгу сводкой.

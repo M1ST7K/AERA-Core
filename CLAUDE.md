@@ -9,17 +9,27 @@ Quick reminders:
 - Unknown is `null` → `—`, never `0`. Expected revenue is never mixed with paid.
 - Run `pnpm format:check && pnpm check` before committing.
 
-## AERA content factory
+## AERA Media tasks only
 
-- Single source of requirements: Obsidian `M1ST7K/Obsidian` → `04 Знания/Контент-фабрика Claude.md`
-  (pinned sha256 in `.claude/content-factory/config/factory.json`; check with
-  `node .claude/content-factory/bin/cf.mjs spec:check`). Re-read it when the hash changes.
-- For any AERA social-content work start with the `aera-content-factory` skill; it routes to
-  `aera-trend-radar`, `aera-meme-lab`, `aera-visual-studio`, `aera-series-production`, `aera-publisher`,
-  `aera-analytics` and the agents in `.claude/agents/`.
-- Active plan: AERA Media Master Plan V7 (30.11.2026–04.01.2027, `.claude/content-factory/plan/v7.json`). Owner
-  28.11: V7 replaces the week-1 series and the hourly X/Threads grid; no VK/Dzen/VC; video on Higgsfield from 30.11;
-  product proofs only from real AERA screens (local fictional demo workspace, banner visible). Calendar changes need
-  the owner. Every publish goes through the `cf` ledger (claim → API → confirm/fail); calibration mode = owner
-  approval per material. Other authors' posts are research only — never reposted.
+For content tasks, first read [MEDIA_BIBLE](docs/media/MEDIA_BIBLE.md) and its
+four linked guides. Then use the project skills in
+[.claude/skills](.claude/skills/README.md). Confirm the actual workbook, version,
+IDs, approvals and budget. A named attachment is not an accessible file.
+If missing, request the actual file; never recreate a second calendar.
+These instructions apply to media tasks only; engineering rules still take precedence.
+Review every requested content ID, revise concrete defects and review the revised artifact again.
+Do not treat self-review as independent acceptance. No automatic publishing, spend, or unrelated code changes.
+
+### Execution layer: content factory (`.claude/content-factory/`)
+
+- Canon and method: `docs/media/*` and the eight editorial skills (`aera-content-cycle` is user-invoked:
+  `/aera-content-cycle <workbook> <ID> <task>`). Materials, slots and revisions: the owner's workbook
+  (current: AERA_Media_Master_Plan_V7.xlsx, mirrored read-only in `plan/v7.json`; never a second calendar).
+  The older Obsidian spec «Контент-фабрика Claude» still describes ledger/metrics mechanics; where it
+  conflicts with `docs/media` (meme desk, hourly X/Threads, week-1 series), `docs/media` and V7 win.
+- Every material carries an editorial cycle record (`cf cycle:*`, `data/cycles.json`): create → SMM critique →
+  client critique → viewer critique → fix → recheck → visual QA of the actual file; max three rounds per run,
+  then HOLD with a blocker and a proposed fix. Statuses follow PRODUCTION_PROTOCOL; APPROVED is the owner's.
+- The ledger (`cf claim → API → cf confirm/fail`) publishes only RELEASE_READY materials inside an explicit
+  permission. No reposts of other authors, no lore posts, no paid generation without the owner's budget.
 - Knowledge persists in `.claude/content-factory/data/*` (committed); commit it at the end of each run.

@@ -1117,30 +1117,24 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
   app.get('/workspaces/:workspaceId/connections/:connectionId', async (c) => {
     const { repo } = await access(c, 'integrations.read')
     const connection = await restConnection(repo, c.req.param('connectionId') ?? '')
-    const [recordCount, jobPage, mapping, versions, rules, issues, auditSummary] = await Promise.all([
-      repo.countActiveCanonicalRecords(connection.id),
-      repo.listSyncJobsPage(connection.id, 10, 0),
-      repo.getMapping(connection.id),
-      repo.listMappingVersions(connection.id),
-      repo.listLinkRules(connection.id),
-      repo.listDataQualityIssues(connection.id),
-      repo.getConnectionAuditSummary(connection.id),
-    ])
+    const [recordCount, jobPage, mapping, versions, rules, issues, auditSummary] =
+      await Promise.all([
+        repo.countActiveCanonicalRecords(connection.id),
+        repo.listSyncJobsPage(connection.id, 10, 0),
+        repo.getMapping(connection.id),
+        repo.listMappingVersions(connection.id),
+        repo.listLinkRules(connection.id),
+        repo.listDataQualityIssues(connection.id),
+        repo.getConnectionAuditSummary(connection.id),
+      ])
     const source = sourceDescription(connection)
     // Database returns the newest ten in a stable order; never load the full history.
     const recent = jobPage.jobs
     return c.json<ConnectionOperationsDetailDto>({
-      connection: connectionDto(
-        connection,
-        recordCount,
-        now(),
-        recent[0],
-      ),
+      connection: connectionDto(connection, recordCount, now(), recent[0]),
       owner: auditSummary.createdBy ? { id: auditSummary.createdBy } : null,
       grantedScopes:
-        source?.authKind === 'oauth2'
-          ? grantedScopesFromAudit(auditSummary.grantedScopes)
-          : [],
+        source?.authKind === 'oauth2' ? grantedScopesFromAudit(auditSummary.grantedScopes) : [],
       source,
       mapping: mapping
         ? {
@@ -1207,10 +1201,18 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       throw new HttpError(409, 'OAUTH_REAUTH_REQUIRED', 'errors.oauthReauthRequired')
     const transport = deps.restTransport ? { transport: deps.restTransport } : {}
     let credentials: Record<string, string>
+    let nextConfig: RestConfig = config
     if (body['values'] !== undefined) {
       // A catalog source: the person re-enters the preset form, as when connecting it.
       const preset = config.template ? presetById(config.template) : undefined
-      if (!preset || preset.method !== 'api' || isOAuthOnly(preset) || !preset.account?.length)
+      // MoySklad proves its account through /context/employee (reconnectMatchesAccount), so it
+      // can be reconnected by token even though its preset has no account field.
+      if (
+        !preset ||
+        preset.method !== 'api' ||
+        isOAuthOnly(preset) ||
+        (!preset.account?.length && preset.id !== 'moysklad')
+      )
         throw new HttpError(
           409,
           'PRESET_RECONNECT_UNSUPPORTED',
@@ -1231,19 +1233,28 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       })()
       assertSameSource(config, compiled.config)
       credentials = secretsForVault(compiled.secrets)
+      // A MoySklad source first connected by login/password (Basic) moves to the API token
+      // (Bearer) the owner just pasted. Only the auth kind changes: same account, same datasets.
+      if (config.template === 'moysklad' && compiled.config.auth.kind !== config.auth.kind) {
+        nextConfig = { ...config, auth: compiled.config.auth }
+      }
     } else {
       const parsed = parseRestSecrets(config.auth, body['secrets'])
       if (!parsed.ok)
         throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation', parsed.errors)
       credentials = secretsForVault(parsed.value)
     }
-    const first = config.resources[0]
+    const first = nextConfig.resources[0]
     if (!first) throw new HttpError(422, 'VALIDATION_FAILED', 'errors.validation')
-    await createRestClient({ config, policy, ...transport })
+    await createRestClient({ config: nextConfig, policy, ...transport })
       .fetchPage(first, credentials, null)
       .catch(draftError)
+    const target =
+      nextConfig === config
+        ? connection
+        : { ...connection, config: nextConfig as unknown as Record<string, unknown> }
     return c.json<ConnectionMutationDto>(
-      await replaceSourceCredentials(repo, deps, connection, config, credentials, c.get('userId')),
+      await replaceSourceCredentials(repo, deps, target, nextConfig, credentials, c.get('userId')),
     )
   })
 
@@ -1253,7 +1264,10 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     const currentConfig = storedConfig(connection)
     // An SQNS singleton has no provider-attested clinic identity. Do not allow
     // resource/mapping edits to bypass the limited-data preset or rebind a clinic.
-    if (currentConfig.template === 'sqns' && connection.sourceIdentity === 'rest-api:singleton:sqns')
+    if (
+      currentConfig.template === 'sqns' &&
+      connection.sourceIdentity === 'rest-api:singleton:sqns'
+    )
       throw new HttpError(409, 'SOURCE_IDENTITY_UNVERIFIED', 'errors.sourceAccountMismatch')
     const rawConnection = body['connection']
     if (!rawConnection || typeof rawConnection !== 'object' || Array.isArray(rawConnection))
@@ -1456,9 +1470,11 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
     // could revoke their webhook secret or remove the placeholder from the UI.
     // Keep arbitrary non-REST providers out of this route.
     if (connection.providerKey === REST_CONNECTOR_KEY) storedConfig(connection)
-    else if (connection.providerKey !== 'generic-webhook' &&
+    else if (
+      connection.providerKey !== 'generic-webhook' &&
       connection.providerKey !== 'tbank-eacq' &&
-      connection.providerKey !== 'tbank-tacq')
+      connection.providerKey !== 'tbank-tacq'
+    )
       throw new HttpError(400, 'NOT_A_REST_SOURCE', 'errors.notRestSource')
     await runtime.removeConnection(repo, connection.id, c.get('userId'))
     return c.body(null, 204)
