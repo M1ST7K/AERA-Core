@@ -1,9 +1,9 @@
 import { UNATTRIBUTED_CHANNEL } from '@aera/attribution'
 import {
   ATTRIBUTION_COVERAGE_THRESHOLDS,
-  isConnectionDegrading,
-  isConnectionDataStale,
+  sourceHealthModel,
   type Connection,
+  type SourceHealthModel,
   type DataQualityIssue,
   type MetricResult,
   type Period,
@@ -39,6 +39,14 @@ export const INSIGHT_TYPES = [
 ] as const
 export type InsightType = (typeof INSIGHT_TYPES)[number]
 
+/**
+ * The machine code a client turns into words: the action reason when a person must act
+ * (`credentials_invalid`, `access_denied`, …), otherwise `delayed` or `retrying`.
+ */
+export function connectionHealthCode(health: SourceHealthModel): string {
+  return health.state === 'needs_action' ? (health.reason ?? 'source_error') : health.state
+}
+
 export type InsightSeverity = 'critical' | 'warning' | 'info'
 
 export type InsightEvidence = {
@@ -47,6 +55,8 @@ export type InsightEvidence = {
   comparison: number | null
   unit: MetricResult['unit'] | 'text'
   note?: string
+  /** The one connection this evidence is about (connection-health evidence). */
+  connectionId?: string
 }
 
 /** Evidence-backed insight card (blueprint §42). Wording is resolved from keys in the client. */
@@ -424,34 +434,34 @@ export const INSIGHT_RULES: InsightRule[] = [
     key: 'CONNECTION_STALE',
     requiredMetrics: [],
     evaluate({ connections, now, current, comparison }) {
-      const stale = connections.filter(
-        (c) =>
-          isConnectionDegrading(c.health.status) ||
-          isConnectionDataStale(c, now, STALE_AFTER_SECONDS),
-      )
+      // One shared health model: a single retried transient error or a partial scan with fresh
+      // data is not a connection problem; a delay is two missed scheduled syncs, at least an hour.
+      const stale = connections
+        .map((c) => ({ c, health: sourceHealthModel(c, now) }))
+        .filter(({ health }) => health.state !== 'ok')
       if (stale.length === 0) return null
       return {
-        id: `CONNECTION_STALE:${stale.map((c) => c.id).join(',')}`,
+        id: `CONNECTION_STALE:${stale.map(({ c }) => c.id).join(',')}`,
         type: 'CONNECTION_STALE',
-        severity: stale.some(
-          (c) => c.health.status === 'action_required' || c.health.status === 'disconnected',
-        )
-          ? 'critical'
-          : 'warning',
+        severity: stale.some(({ health }) => health.state === 'needs_action') ? 'critical' : 'warning',
         trust: 'VERIFIED',
         titleKey: 'insight.connectionStale',
-        params: { connections: stale.map((c) => c.displayName).join(', '), count: stale.length },
+        params: {
+          connections: stale.map(({ c }) => c.displayName).join(', '),
+          count: stale.length,
+        },
         magnitude: null,
-        evidence: stale.map((c) => ({
+        evidence: stale.map(({ c, health }) => ({
           metricKey: 'connection_health',
           current: null,
           comparison: null,
           unit: 'text' as const,
-          note: `${c.displayName}: ${c.health.status}${c.health.lastIncrementalSyncAt ? ` @ ${c.health.lastIncrementalSyncAt}` : ''}`,
+          note: `${c.displayName}: ${connectionHealthCode(health)}${health.lastSuccessAt ? ` @ ${health.lastSuccessAt}` : ''}`,
+          connectionId: c.id,
         })),
         period: current.period,
         comparisonPeriod: comparison.period,
-        affected: stale.map((c) => ({ kind: 'connection' as const, id: c.id })),
+        affected: stale.map(({ c }) => ({ kind: 'connection' as const, id: c.id })),
         nextView: 'integrations',
         calculationVersion: RULES_VERSION,
       }
