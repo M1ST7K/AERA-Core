@@ -253,7 +253,7 @@ test('concurrent run is refused by the lock', () => {
   )
 })
 
-test('CLI end-to-end in an isolated copy', () => {
+test('CLI end-to-end in an isolated copy', async () => {
   const root = mkdtempSync(join(tmpdir(), 'cf-cli-'))
   cpSync(join(FACTORY_ROOT, 'config'), join(root, 'config'), { recursive: true })
   cpSync(join(FACTORY_ROOT, 'plan'), join(root, 'plan'), { recursive: true })
@@ -278,6 +278,42 @@ test('CLI end-to-end in an isolated copy', () => {
       ownerApproval: 'approved',
     }),
   )
+  // docs/media: the material passes its editorial cycle before the slot can become ready
+  const round = join(root, 'round.json')
+  writeFileSync(
+    round,
+    JSON.stringify({
+      critiques: {
+        smm: {
+          reviewer: 's',
+          defects: [{ id: 'D1', locator: 'hook', severity: 'major', issue: 'vague' }],
+        },
+        client: { reviewer: 'c', defects: [], no_defect_reason: 'claim is sourced and limited' },
+        viewer: {
+          reviewer: 'v',
+          defects: [],
+          no_defect_reason: 'concrete scene in the first line',
+        },
+      },
+      fix: { revision: 'v2', changes: [{ defect: 'D1', change: 'concrete hook' }] },
+      recheck: { reviewer: 'b', revision: 'v2', resolved: ['D1'], remaining: [] },
+    }),
+  )
+  const card = join(root, 'card.png')
+  writeFileSync(card, 'png')
+  const qa = join(root, 'qa.json')
+  writeFileSync(
+    qa,
+    JSON.stringify({ file: card, reviewer: 'qa', checks: ['mobile'], result: 'pass' }),
+  )
+  cli('cycle:round', 'P01A', round, '--author', 'w', '--now', T0)
+  const sha = JSON.parse(cli('cycle:status', 'P01A'))[0]
+  assert.equal(sha.status, 'REVIEWED')
+  cli('cycle:qa', 'P01A', qa, '--now', T0)
+  const { createHash } = await import('node:crypto')
+  const h = createHash('sha256').update(readFileSync(card)).digest('hex')
+  cli('cycle:approve', 'P01A', '--by', 'owner', '--sha', h, '--evidence', 'test', '--now', T0)
+  cli('cycle:release', 'P01A', '--now', T0)
   cli('attach', 'telegram@2026-11-30T10:00', variant, '--now', T0)
   cli('ready', 'telegram@2026-11-30T10:00', '--now', T0)
   cli('claim', 'telegram@2026-11-30T10:00', '--now', T0)
@@ -664,4 +700,95 @@ test('V7 plan (owner 28.11): 121 items, posts on 4 channels, video on 4, conditi
     L.gateProblems(ig, { channelPolicy: liveConfig.channelPolicy }).join('|'),
     /instagram: hold/,
   )
+})
+
+test('docs/media editorial cycle: 3 critics, fix, recheck, visual QA, owner approval, max 3 rounds', async () => {
+  const Cy = await import('../lib/cycle.mjs')
+  const st = Cy.emptyCycles()
+  const crit = (role, defects) => ({ reviewer: `${role}-critic`, defects })
+  const good = {
+    critiques: {
+      smm: crit('smm', [
+        { id: 'D1', locator: 'hook', severity: 'major', issue: 'hook promises more than text' },
+      ]),
+      client: crit('client', [{ id: 'D2', locator: 'para 2', severity: 'minor', issue: 'jargon' }]),
+      viewer: {
+        reviewer: 'viewer-critic',
+        defects: [],
+        no_defect_reason: 'reads to the end: concrete scene in line 1',
+      },
+    },
+    fix: { revision: 'v2', changes: [{ defect: 'D1', change: 'new hook' }] },
+    recheck: { reviewer: 'blind-editor', revision: 'v2', resolved: ['D1'], remaining: [] },
+  }
+  assert.throws(
+    () =>
+      Cy.addRound(
+        st,
+        'P1',
+        { ...good, critiques: { ...good.critiques, viewer: { reviewer: 'v', defects: [] } } },
+        'n',
+      ),
+    /no concrete defect/,
+  )
+  assert.throws(() => Cy.addRound(st, 'P1', { ...good, recheck: undefined }, 'n'), /recheck/)
+  assert.throws(
+    () => Cy.addRound(st, 'P1', { ...good, recheck: { ...good.recheck, revision: 'v1' } }, 'n'),
+    /revised version/,
+  )
+  assert.throws(
+    () => Cy.addRound(st, 'P1', { ...good, fix: { revision: 'v2', changes: [] } }, 'n'),
+    /D1/,
+  )
+  const rec = Cy.addRound(st, 'P1', good, 'n', { author: 'writer' })
+  assert.equal(rec.status, 'REVIEWED')
+  assert.match(Cy.releaseProblems(rec).join('|'), /visual QA/)
+  assert.throws(
+    () => Cy.approve(st, 'P1', { by: 'claude', sha256: 'x', evidence: 'e' }, 'n'),
+    /owner/,
+  )
+  Cy.visualQa(
+    st,
+    'P1',
+    { file: 'f.png', sha256: 'abc', reviewer: 'qa', checks: ['mobile'], result: 'pass' },
+    'n',
+  )
+  assert.equal(rec.status, 'RENDER_QA')
+  assert.throws(
+    () => Cy.approve(st, 'P1', { by: 'owner', sha256: 'zzz', evidence: 'ok' }, 'n'),
+    /visual-QA-passed/,
+  )
+  Cy.approve(st, 'P1', { by: 'owner', sha256: 'abc', evidence: 'owner: «да» 28.11' }, 'n')
+  rec.evidence = [{ claim: 'c', status: 'unverified' }]
+  assert.throws(() => Cy.markReleaseReady(st, 'P1', 'n'), /claim not verified/)
+  rec.evidence = [{ claim: 'c', status: 'illustrative', labelled: true }]
+  assert.equal(Cy.markReleaseReady(st, 'P1', 'n').status, 'RELEASE_READY')
+  // three rounds with a remaining critical defect → HOLD; a HOLD needs a proposal
+  const bad = {
+    ...good,
+    critiques: {
+      ...good.critiques,
+      smm: crit('smm', [
+        { id: 'K', locator: '0–2 s', severity: 'critical', issue: 'no visible event' },
+      ]),
+    },
+    fix: { revision: 'r', changes: [{ defect: 'K', change: 'try' }] },
+    recheck: { reviewer: 'b', revision: 'r', resolved: [], remaining: ['K'] },
+  }
+  for (let i = 0; i < 3; i += 1) Cy.addRound(st, 'S1', bad, 'n', { author: 'w' })
+  assert.equal(st.records.S1.status, 'HOLD')
+  assert.throws(() => Cy.addRound(st, 'S1', bad, 'n'), /HOLD/)
+  assert.throws(() => Cy.hold(st, 'S1', { reason: 'x' }, 'n'), /proposed solution/)
+  // ledger: a V7 slot without RELEASE_READY is refused
+  const entry = {
+    kind: 'morning',
+    planKind: 'morning',
+    channel: 'telegram',
+    content_id: 'S1',
+    variant_id: 'v',
+    variant: { text: 't' },
+  }
+  assert.match(L.gateProblems(entry, { cycles: st }).join('|'), /editorial cycle S1: HOLD/)
+  entry.content_id = 'P1'
+  assert.doesNotMatch(L.gateProblems(entry, { cycles: st }).join('|'), /editorial cycle/)
 })

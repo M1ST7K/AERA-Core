@@ -5,6 +5,9 @@ description: Produce AERA standalone static posts (morning and evening Telegram/
 
 # Static editorial desk (spec §0.1)
 
+> **Scope since 28.11 (docs/media, V7):** see the routing table in `aera-content-factory`. Where this skill conflicts
+> with `docs/media/*` or the V7 workbook (meme quotas, hourly X/Threads, week-1 series), `docs/media` and V7 win.
+
 This desk is separate from the video series. Never use the series characters (Артём, Алина, Олег, Вася, AERA
 as narrator, the cat), their puppet/3D/Ronin styles, storyboard templates or the series CTA. The brand is the
 author, not the hero; a post must work with no logo, no product and no sale.

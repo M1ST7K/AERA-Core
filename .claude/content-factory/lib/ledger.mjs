@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { diversityProblems } from './diversity.mjs'
 import { ROUTES } from './references.mjs'
 import { productionProblems } from './humor.mjs'
+import { releaseProblems } from './cycle.mjs'
 
 export const STATES = [
   'research',
@@ -81,7 +82,7 @@ export const STATIC_KINDS = ['morning', 'evening', 'short']
 
 export function gateProblems(
   entry,
-  { now, trend, registry, calibration, fileExists, humor, channelPolicy } = {},
+  { now, trend, registry, calibration, fileExists, humor, channelPolicy, cycles } = {},
 ) {
   const problems = []
   const v = entry.variant ?? {}
@@ -94,15 +95,21 @@ export function gateProblems(
     problems.push('image required for every static post')
   if (entry.requiresCover && !entry.asset?.url) problems.push('video master/cover missing')
   if (entry.asset && !entry.asset.rights) problems.push('asset rights not recorded')
-  const isStatic = STATIC_KINDS.includes(entry.kind)
+  if (v.route === 'curate')
+    problems.push('curate is research-only: reposting/forwarding other authors is forbidden')
+  // docs/media (28.11): a V7 material is published only after its editorial cycle reached RELEASE_READY.
+  if (cycles && entry.planKind) {
+    const rec = cycles.records[entry.content_id]
+    if (rec?.status !== 'RELEASE_READY')
+      for (const p of releaseProblems(rec))
+        problems.push(`editorial cycle ${entry.content_id}: ${p}`)
+  }
+  const isStatic = STATIC_KINDS.includes(entry.kind) && !entry.planKind
   if (isStatic) {
     // Spec §0.1: every standalone static post passes the editorial review and the diversity gate.
     // Spec §0.1 reset: every static material declares its route; a curated item needs a permalink and rights;
     // a remix must name the new conflict (not a swapped noun); the image must exist as a real file.
     if (!ROUTES.includes(v.route)) problems.push(`route must be one of ${ROUTES.join('|')}`)
-    // Owner 28.11: other people's posts are research material only — never reposted or forwarded.
-    if (v.route === 'curate')
-      problems.push('curate is research-only: reposting/forwarding other authors is forbidden')
     if (v.route === 'remix' && !v.new_conflict)
       problems.push('remix must state its new human conflict, not a substituted object')
     if (v.route !== 'curate' && v.image_path && fileExists && !fileExists(v.image_path))

@@ -11,6 +11,7 @@ import { diversityProblems, emptyRegistry, register } from '../lib/diversity.mjs
 import { buildReport } from '../lib/report.mjs'
 import * as R from '../lib/references.mjs'
 import * as H from '../lib/humor.mjs'
+import * as Cy from '../lib/cycle.mjs'
 import { buildSlots, buildSlotsV7, scheduleBlockers } from '../lib/schedule.mjs'
 import { readJson, resolveRoot, withLock, writeJson } from '../lib/store.mjs'
 
@@ -128,6 +129,7 @@ const commands = {
           channelPolicy: config.channelPolicy,
           fileExists: existsSync,
           humor: readJson(root, 'data/humor.json', H.emptyHumor()),
+          cycles: readJson(root, 'data/cycles.json', Cy.emptyCycles()),
         }),
       ),
     )
@@ -251,6 +253,101 @@ const commands = {
     if (!exp) throw new Error(`UNKNOWN_EXPERIMENT ${positional[0]}`)
     out(H.compareArms(exp))
   },
+  // Editorial cycle (docs/media): rounds, evidence, visual QA of the actual file, owner approval, release.
+  ...(() => {
+    const withCycles = (fn) =>
+      withLock(root, 'cycles', () => {
+        const store = readJson(root, 'data/cycles.json', Cy.emptyCycles())
+        const r = fn(store)
+        writeJson(root, 'data/cycles.json', store)
+        return r
+      })
+    const brief = (rec) => ({
+      content_id: rec.content_id,
+      status: rec.status,
+      rounds: rec.rounds.length,
+      open: Cy.remainingBlocking(rec),
+      release: Cy.releaseProblems(rec),
+    })
+    return {
+      'cycle:round'() {
+        out(
+          brief(
+            withCycles((st) =>
+              Cy.addRound(st, positional[0], readArgJson(positional[1]), now, {
+                kind: flags.kind,
+                author: flags.author,
+              }),
+            ),
+          ),
+        )
+      },
+      'cycle:evidence'() {
+        const add = readArgJson(positional[1])
+        out(
+          brief(
+            withCycles((st) => {
+              const rec = st.records[positional[0]]
+              if (!rec) throw new Error(`UNKNOWN ${positional[0]}`)
+              rec.evidence = add.evidence ?? rec.evidence
+              rec.product = add.product ?? rec.product
+              return rec
+            }),
+          ),
+        )
+      },
+      'cycle:qa'() {
+        out(
+          brief(
+            withCycles((st) =>
+              Cy.visualQa(st, positional[0], readArgJson(positional[1]), now, {
+                fileExists: existsSync,
+                sha: Cy.fileSha,
+              }),
+            ),
+          ),
+        )
+      },
+      'cycle:hold'() {
+        out(
+          brief(
+            withCycles((st) =>
+              Cy.hold(st, positional[0], { reason: flags.reason, proposal: flags.proposal }, now),
+            ),
+          ),
+        )
+      },
+      'cycle:resume'() {
+        out(brief(withCycles((st) => Cy.resume(st, positional[0], flags.evidence, now))))
+      },
+      'cycle:approve'() {
+        out(
+          brief(
+            withCycles((st) =>
+              Cy.approve(
+                st,
+                positional[0],
+                { by: flags.by, sha256: flags.sha, evidence: flags.evidence },
+                now,
+              ),
+            ),
+          ),
+        )
+      },
+      'cycle:release'() {
+        out(brief(withCycles((st) => Cy.markReleaseReady(st, positional[0], now))))
+      },
+      'cycle:status'() {
+        const st = readJson(root, 'data/cycles.json', Cy.emptyCycles())
+        const ids = positional.length ? positional : Object.keys(st.records)
+        out(
+          ids.map((id) =>
+            st.records[id] ? brief(st.records[id]) : { content_id: id, status: null },
+          ),
+        )
+      },
+    }
+  })(),
   claim() {
     out(mutateLedger(({ ledger }) => L.claim(ledger, positional[0], now)))
   },

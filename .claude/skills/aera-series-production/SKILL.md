@@ -5,6 +5,9 @@ description: Produce the approved AERA week-1 video series (21 episodes on Reels
 
 # Series production and Hook Lab (spec §2, §7)
 
+> **Scope since 28.11 (docs/media, V7):** see the routing table in `aera-content-factory`. Where this skill conflicts
+> with `docs/media/*` or the V7 workbook (meme quotas, hourly X/Threads, week-1 series), `docs/media` and V7 win.
+
 Series characters, styles and storyboards belong to this desk only and never appear in static posts.
 
 The series is **untouchable**: `plan/week1.json` (21 episodes, 30.11–06.12, 09:00/13:00/19:00). Allowed: better

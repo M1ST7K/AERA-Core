@@ -5,6 +5,9 @@ description: HUMOR ENGINE v1.0 — build AERA jokes from a comedic core (real ob
 
 # HUMOR ENGINE v1.1
 
+> **Scope since 28.11 (docs/media, V7):** see the routing table in `aera-content-factory`. Where this skill conflicts
+> with `docs/media/*` or the V7 workbook (meme quotas, hourly X/Threads, week-1 series), `docs/media` and V7 win.
+
 **v1.1 (owner 28.11 after EXP-001: "лучше, но неудовлетворительно; снова один шаблон").** New hard checks:
 
 - `forced_pun`, `jargon`, `news_already_funny`, `brevity` join the filter. Do not bolt a pun onto every news item;

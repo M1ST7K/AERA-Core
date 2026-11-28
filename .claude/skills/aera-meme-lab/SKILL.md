@@ -5,6 +5,9 @@ description: Write genuinely funny AERA posts — evening «Мем дня», X/T
 
 # Meme Lab (spec §4, §4.1, §4.2)
 
+> **Scope since 28.11 (docs/media, V7):** see the routing table in `aera-content-factory`. Where this skill conflicts
+> with `docs/media/*` or the V7 workbook (meme quotas, hourly X/Threads, week-1 series), `docs/media` and V7 win.
+
 Original and remix jokes are built with the `aera-humor-engine` skill first; this lab supplies the meme protocol and
 the Taste Engine context for it.
 
