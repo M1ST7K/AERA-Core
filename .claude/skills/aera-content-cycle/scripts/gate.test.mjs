@@ -1,0 +1,74 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { validateContract, inspectArtifacts, checkRelease } from './gate.mjs'
+
+function fixture() {
+  const digest = 'a'.repeat(64), fileHash = 'b'.repeat(64), now=Date.parse('2026-11-28T15:00:00Z')
+  const c={schemaVersion:1,id:'P01A',revision:2,workbookVersion:'V7',slotId:'pilot-vk',channel:'vk',format:'post',purpose:'editorial',topicFamily:'economics',visualFamily:'photo',mechanism:'contrast',audience:'owners',hypothesis:'save',concepts:['object','scene','graph'],artifacts:['media','caption','sources','review-log','technical-report'].map(role=>({role,path:role+'.test',sha256:fileHash}))}
+  const observations=Object.fromEntries(c.artifacts.map(f=>[f.path,{sha256:fileHash,size:5,...(f.role==='media'?{media:{valid:true,kind:'image',width:1080,height:1350}}:{})}]))
+  const roles=['producer','smm-strategist','commercial-strategist','independent-critic','art-director','fact-checker','researcher','copywriter']
+  const runs=roles.map(role=>({agent:'aera-media-'+role,model:'claude-sonnet-5-5',runId:role,runtimeEvidence:'synthetic-fixture-only',candidateSha256:digest,status:'COMPLETE'}))
+  const a={schemaVersion:1,candidateSha256:digest,runs,critic:{runId:'independent-critic',candidateSha256:digest,verdict:'PASS'},final:{agent:'aera-media-final-acceptance',model:'claude-opus-5-5',runId:'final',runtimeEvidence:'synthetic-fixture-only',candidateSha256:digest,verdict:'PASS',reviewedAt:'2026-11-28T14:00:00Z',checks:Object.fromEntries(['hook','originality','meaning','structure','naturalness','visual','facts','product','rights','legal','platform','commercial','budget','technical','diversity','funnel'].map(key=>[key,{status:'PASS',reason:'synthetic test',evidence:'fixture'}]))},authorization:{approved:true,authorizationId:'test-only',evidence:'fixture',id:c.id,revision:c.revision,slotId:c.slotId,channel:c.channel,candidateSha256:digest,expiresAt:'2026-11-29T15:00:00Z'},slotState:'UNPUBLISHED',slotEvidence:'fixture'}
+  return {c,a,digest,observations,now}
+}
+
+const cases = [
+  ["valid", ()=>{}, null],
+  ["wrong Sonnet", ({a})=>{a.runs[0].model='sonnet'}, "WORKER_MODEL:producer"],
+  ["wrong Opus", ({a})=>{a.final.model='claude-sonnet-5-5'}, "FINAL_MODEL"],
+  ["missing Opus", ({a})=>{delete a.final}, "FINAL_MODEL"],
+  ["Opus rework", ({a})=>{a.final.verdict='REWORK'}, "FINAL_ACCEPTANCE"],
+  ["same run", ({a})=>{a.final.runId=a.runs[0].runId}, "FINAL_INDEPENDENCE"],
+  ["missing evidence", ({a})=>{delete a.final.runtimeEvidence}, "FINAL_INDEPENDENCE"],
+  ["old revision", ({a})=>{a.final.candidateSha256='c'.repeat(64)}, "FINAL_ACCEPTANCE"],
+  ["changed media", ({observations})=>{observations['media.test'].sha256='c'.repeat(64)}, "ARTIFACT_HASH:media.test"],
+  ["missing file", ({observations})=>{delete observations['media.test']}, "ARTIFACT_HASH:media.test"],
+  ["missing check", ({a})=>{delete a.final.checks.visual}, "FINAL_CHECK:visual"],
+  ["fact HOLD", ({a})=>{a.final.checks.facts.status='HOLD'}, "FINAL_CHECK:facts"],
+  ["missing worker", ({a})=>{a.runs=a.runs.filter(r=>r.agent!=='aera-media-fact-checker')}, "MISSING_WORKER:fact-checker"],
+  ["critic rework", ({a})=>{a.critic.verdict='REWORK'}, "CRITIC_ACCEPTANCE"],
+  ["wrong slot", ({a})=>{a.authorization.slotId='wrong'}, "AUTHORIZATION_slotId"],
+  ["wrong channel", ({a})=>{a.authorization.channel='wrong'}, "AUTHORIZATION_channel"],
+  ["expired", ({a})=>{a.authorization.expiresAt='2020-01-01'}, "AUTHORIZATION_EXPIRY"],
+  ["not authorized", ({a})=>{a.authorization.approved=false}, "PUBLICATION_AUTHORIZATION"],
+  ["already published", ({a})=>{a.slotState='PUBLISHED'}, "SLOT_STATE"],
+  ["invalid media", ({observations})=>{observations['media.test'].media.valid=false}, "MEDIA_PROBE:media.test"],
+  ["duplicate concepts", ({c})=>{c.concepts=['same','same','same']}, "CONCEPTS"],
+  ["product proof absent", ({c})=>{c.purpose='product'}, "PRODUCT_PROOF"],
+  ["product NA", ({c,a})=>{c.purpose='product';a.final.checks.product.status='NA'}, "FINAL_CHECK:product"],
+]
+for (const [name, mutate, expected] of cases) {
+  test(name, () => {
+    const f = fixture()
+    mutate(f)
+    const errors = validateContract(f.c, f.a, f.digest, f.observations, f.now)
+    if (expected === null) assert.deepEqual(errors, [])
+    else assert.ok(errors.includes(expected), errors.join(', '))
+  })
+}
+
+test('actual file hash and relative path checks', () => {
+  const root = mkdtempSync(join(tmpdir(), 'aera-gate-'))
+  try {
+    const work = join(root, 'candidate')
+    mkdirSync(work)
+    const payload = 'test asset'
+    writeFileSync(join(work, 'caption.txt'), payload)
+    writeFileSync(join(root, 'outside.txt'), 'outside')
+    const c = { artifacts: [{ role: 'caption', path: 'caption.txt' }] }
+    const observed = inspectArtifacts(c, work)
+    assert.equal(observed['caption.txt'].sha256, createHash('sha256').update(payload).digest('hex'))
+    assert.throws(() => inspectArtifacts({ artifacts: [{ role: 'caption', path: '../outside.txt' }] }, work), /PATH_ESCAPE/)
+    symlinkSync(join(root, 'outside.txt'), join(work, 'link.txt'))
+    assert.throws(() => inspectArtifacts({ artifacts: [{ role: 'caption', path: 'link.txt' }] }, work), /PATH_ESCAPE/)
+    writeFileSync(join(work, 'candidate.json'), '{}')
+    writeFileSync(join(work, 'authority.json'), '{}')
+    assert.throws(() => checkRelease(join(work, 'candidate.json'), join(work, 'authority.json')), /AUTHORITY_MUST_BE_OUTSIDE/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
