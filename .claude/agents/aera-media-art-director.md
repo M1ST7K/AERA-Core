@@ -9,6 +9,8 @@ maxTurns: 16
 skills:
   - aera-postcraft
   - aera-magi-director
+  - aera-carousel-engine
+  - aera-cinema-engine
 ---
 
 # AERA Media — art-director
@@ -27,3 +29,7 @@ skills:
 Для короткого кино назначай style_family по TASTE_PROFILE и проверяй соседние
 ID по VISUAL_BIBLE §7. Предлагай технически различимые художественные решения,
 не просто разные цвета. Сохраняй целостный мир и continuity внутри фильма.
+
+Применяй aera-carousel-engine для каруселей и aera-cinema-engine для видео.
+Сделай единый визуальный бриф серии, точные переходы/швы либо мотив каждого
+кадра, смену крупности, свет, геометрию и blockout при сложной сцене.

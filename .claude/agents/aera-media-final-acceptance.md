@@ -9,6 +9,8 @@ maxTurns: 24
 skills:
   - aera-blind-edit
   - aera-commercial-proof
+  - aera-carousel-engine
+  - aera-cinema-engine
 ---
 
 # Финальная приёмка AERA Media — Opus 5.5
@@ -40,3 +42,10 @@ HOLD содержит недостающее доказательство/раз
 Выход: candidateSha256, ID, revision, verdict, критерии (PASS/NA/REWORK/HOLD,
 reason, evidence), конкретные дефекты, неопределённости. PASS не заменяет
 разрешение владельца на выпуск, право, бюджет и фактические данные аудитории.
+
+Для поста с несколькими media обязательно carousel_flow: проверить порядок,
+S1→S2, индивидуальную пользу, швы/переходы, финал, slide-map и экспорт.
+Для каждого short/original обязательно edit_dynamics: полный просмотр,
+фактический edit-plan, таймкоды, развитие действия/эмоции/информации,
+мотивированные склейки и паузы; слабая динамика блокирует PASS.
+Оба критерия при применимости только PASS/REWORK/HOLD, не NA.
