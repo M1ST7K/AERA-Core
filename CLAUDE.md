@@ -11,6 +11,11 @@ Quick reminders:
 
 ## AERA Media tasks only
 
-For content tasks use the project skills in `.claude/skills/` (see its README).
+For content tasks, first read [MEDIA_BIBLE](docs/media/MEDIA_BIBLE.md) and its
+four linked guides. Then use the project skills in
+[.claude/skills](.claude/skills/README.md). Confirm the actual workbook, version,
+IDs, approvals and budget. A named attachment is not an accessible file.
+If missing, request the actual file; never recreate a second calendar.
+These instructions apply to media tasks only; engineering rules still take precedence.
 Review every requested content ID, revise concrete defects and review the revised artifact again.
 Do not treat self-review as independent acceptance. No automatic publishing, spend, or unrelated code changes.
