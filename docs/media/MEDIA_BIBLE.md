@@ -135,4 +135,6 @@ Excel находится во вложении ChatGPT, не включён в �
 [aera-carousel-engine](../../.claude/skills/aera-carousel-engine/SKILL.md),
 [aera-cinema-engine](../../.claude/skills/aera-cinema-engine/SKILL.md),
 [разбор источников](REFERENCE_STUDY.md). Финальная приёмка Opus проверяет
-динамику видео и последовательность карусели отдельно. Разрешения не расширены.
+динамику видео и последовательность карусели отдельно. Шесть рабочих
+семейств стиля коротких: photoreal, hybrid-character, graphic-angular,
+cinematic-dark, soft-character, painterly-cinematic; выбор по сюжету и ротации. Разрешения не расширены.
