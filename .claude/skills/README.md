@@ -44,3 +44,18 @@ scripts, no network calls, no bundled assets. Deliberately **not** installed: th
 skill (it runs the third-party Hyperframes CLI through `npx` and bundles ~110 MB of music and
 sound effects whose license the repo itself asks to verify). Output goes to `brag-output/`,
 which stays out of git.
+
+## AERA Media — редакционные skills
+
+Восемь проектных навыков AERA: `aera-story-lab`, `aera-research-desk`,
+`aera-postcraft`, `aera-blind-edit`, `aera-commercial-proof`,
+`aera-magi-director`, `aera-content-ops`, `aera-content-cycle`.
+
+Использовать только для редакционных задач. Обязателен цикл критика → правка → повторная проверка каждого ID.
+По умолчанию не более трёх раундов за запуск; нерешённое — HOLD, без автоматического расхода или публикации.
+Запуск: `/aera-content-cycle <workbook> <ID или диапазон> <задача>`.
+Никаких hooks, runtime или изменений действующего контент-плана.
+
+Перед редакционной задачей прочитать [MEDIA_BIBLE](../../docs/media/MEDIA_BIBLE.md)
+и четыре связанных руководства. Контекст объясняет цели и границы, Skills —
+метод, актуальный Excel — конкретные материалы. Не заменять книгу сводкой.
