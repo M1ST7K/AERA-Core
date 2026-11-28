@@ -408,14 +408,14 @@ test('§0.1 reset: routes, curated rights, remix conflict, missing file, rejecti
   const g = (variant, ctx = {}, a = asset) =>
     L.gateProblems({ ...base, asset: a, variant }, ctx).join('|')
   assert.match(g(v), /route must be/)
-  assert.match(g({ ...v, route: 'curate' }), /permalink/)
   assert.match(
     g(
       { ...v, route: 'curate', source_url: 'https://t.me/a/1' },
       {},
-      { url: 'u', rights: 'link_only' },
+      { url: 'u', rights: 'licensed' },
     ),
-    /no publishing rights/,
+    /research-only/,
+    'owner 28.11: no reposts even with a license',
   )
   assert.match(g({ ...v, route: 'remix' }), /new human conflict/)
   assert.match(
@@ -595,5 +595,43 @@ test('HUMOR ENGINE: stages enforced, predictor separate, format after premise, l
     H.compareArms({ task: 't', items: [...items('engine', 3, 2), ...items('baseline', 3, 0)] })
       .verdict,
     /not proof/,
+  )
+})
+
+test('HUMOR ENGINE v1.1: brevity, layout, verified fresh facts, batch layout diversity', async () => {
+  const H = await import('../lib/humor.mjs')
+  const pass = Object.fromEntries(H.FILTER_TESTS.map((k) => [k, { result: 'pass' }]))
+  const c = {
+    author: 'w',
+    branch: 'deadpan',
+    observation: { text: 'news', source_url: 'https://t.me/x/1', date: '2026-11-01T00:00:00Z' },
+    premise: {
+      reality: 'r',
+      expectation: 'e',
+      contradiction: 'c',
+      unspoken_truth: 'u',
+      specific_detail: 'd',
+    },
+    assumption_map: { target_assumption: 't', connector: 'k', reinterpretation: 'r' },
+    operators: ['understatement'],
+    premise_locked_at: 'x',
+    filter: pass,
+    predictability: { predictor: 'p', guesses: ['g'], guessed: false },
+    punchline:
+      'раз два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать',
+  }
+  const p = H.productionProblems(c, { now: '2026-11-28T00:00:00Z' }).join('|')
+  assert.match(p, /punchline 15 words/)
+  assert.match(p, /layout missing/)
+  assert.match(p, /not verified by news-verifier/)
+  assert.match(p, /27 days old/)
+  assert.match(
+    H.filterProblems({ ...c, filter: { ...pass, forced_pun: { result: 'fail' } } }).join('|'),
+    /forced_pun/,
+  )
+  assert.deepEqual(H.batchProblems([{ layout: 'text-only' }, { layout: 'notice' }]), [])
+  assert.match(
+    H.batchProblems([{ layout: 'caption-over-image' }, { layout: 'caption-over-image' }]).join('|'),
+    /used 2 times/,
   )
 })

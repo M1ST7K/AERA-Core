@@ -14,10 +14,9 @@ author, not the hero; a post must work with no logo, no product and no sale.
 Humour is found in real internet culture before it is invented. Every static item takes one route (`route` in the
 variant; the ledger gate enforces it):
 
-1. **CURATE** — a real post, photo, product, chat, comment or news item that already works. Keep the permalink,
-   author, date, visible reactions and rights in `data/references.json` (`cf ref:add`). Publish only as a native
-   repost or with permission (`rights: native_repost|licensed|owned`); otherwise a link or an internal reference.
-   No downloading and re-uploading someone else's material.
+1. **CURATE = research only (owner 28.11).** Other authors' posts are studied, rated and stored in
+   `data/references.json` (`cf ref:add`) to learn mechanics. They are never reposted, forwarded or re-uploaded; the
+   ledger blocks `route: curate`. Do not propose reposting again.
 2. **REMIX** — a new human conflict or observation (`new_conflict` is required). Swapping one noun in someone
    else's mechanic (protein cucumbers → protein bag) is rejected. Never pass staged chats or generated photos off
    as real documents.

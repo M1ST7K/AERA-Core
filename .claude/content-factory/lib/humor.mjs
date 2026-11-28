@@ -49,6 +49,26 @@ export const FILTER_TESTS = [
   'punchline',
   'context',
   'meme_dna',
+  // v1.1 (owner 28.11): no forced puns, no jargon for its own sake, don't spoil an already funny fact, keep it short
+  'forced_pun',
+  'jargon',
+  'news_already_funny',
+  'brevity',
+]
+export const MAX_PUNCH_WORDS = 14
+export const MAX_TEXT_WORDS = 30
+export const FRESH_DAYS = 10
+export const LAYOUTS = [
+  'text-only',
+  'tweet-style',
+  'caption-over-image',
+  'image-only',
+  'two-panel',
+  'chat',
+  'notice',
+  'ui-screen',
+  'list',
+  'video',
 ]
 export const FORMATS = [
   'photo',
@@ -109,9 +129,27 @@ export function filterProblems(c) {
   return p
 }
 
+const words = (t) => (t ?? '').split(/\s+/).filter(Boolean).length
+
 // Stages 7–11 before a concept may feed a ledger slot.
-export function productionProblems(c, { fileExists } = {}) {
+export function productionProblems(c, { fileExists, now } = {}) {
   const p = [...premiseProblems(c), ...filterProblems(c)]
+  if (c.punchline && words(c.punchline) > MAX_PUNCH_WORDS)
+    p.push(`stage 9: punchline ${words(c.punchline)} words > ${MAX_PUNCH_WORDS}`)
+  if (c.final_text && words(c.final_text) > MAX_TEXT_WORDS)
+    p.push(`stage 9: final text ${words(c.final_text)} words > ${MAX_TEXT_WORDS}`)
+  if (!LAYOUTS.includes(c.layout)) p.push(`stage 8: layout missing or unknown (${c.layout})`)
+  // facts: every factual claim verified by a separate agent and still fresh
+  if (c.observation?.kind !== 'evergreen') {
+    const fc = c.fact_check
+    if (!fc || fc.status !== 'verified' || !fc.verifier || !(fc.sources ?? []).length)
+      p.push('stage 1: factual claim not verified by news-verifier')
+    else if (fc.verifier === c.author) p.push('stage 1: verifier must not be the author')
+    if (now && c.observation?.date) {
+      const age = (Date.parse(now) - Date.parse(c.observation.date)) / 86400000
+      if (age > FRESH_DAYS) p.push(`stage 1: news is ${Math.round(age)} days old (> ${FRESH_DAYS})`)
+    } else if (!c.observation?.date) p.push('stage 1: observation.date missing (freshness unknown)')
+  }
   for (const k of ['first_seen', 'expectation', 'switch'])
     if (!filled(c.timing?.[k])) p.push(`stage 7: timing.${k} missing`)
   if (!FORMATS.includes(c.format)) p.push(`stage 8: format missing or unknown (${c.format})`)
@@ -168,6 +206,23 @@ export function runSummary(store, runId) {
       ...(branches.size < 4 ? [`only ${branches.size} branches`] : []),
     ],
   }
+}
+
+// A batch of finals must not repeat one layout (owner 28.11: "новость сверху, фото посередине, шутка снизу").
+export function batchProblems(concepts) {
+  const p = []
+  const seen = {}
+  for (const c of concepts) {
+    seen[c.layout] = (seen[c.layout] ?? 0) + 1
+  }
+  for (const [layout, n] of Object.entries(seen))
+    if (n > 1) p.push(`batch: layout ${layout} used ${n} times`)
+  const ops = {}
+  for (const c of concepts) for (const o of c.operators ?? []) ops[o] = (ops[o] ?? 0) + 1
+  const top = Object.entries(ops).sort((a, b) => b[1] - a[1])[0]
+  if (top && concepts.length >= 3 && top[1] === concepts.length)
+    p.push(`batch: every final uses operator ${top[0]}`)
+  return p
 }
 
 // Stage 12: engine vs plain generation on the same task and budget; no claim without owner/audience data.

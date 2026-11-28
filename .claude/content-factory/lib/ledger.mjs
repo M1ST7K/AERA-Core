@@ -94,11 +94,9 @@ export function gateProblems(entry, { now, trend, registry, calibration, fileExi
     // Spec §0.1 reset: every static material declares its route; a curated item needs a permalink and rights;
     // a remix must name the new conflict (not a swapped noun); the image must exist as a real file.
     if (!ROUTES.includes(v.route)) problems.push(`route must be one of ${ROUTES.join('|')}`)
-    if (v.route === 'curate') {
-      if (!v.source_url) problems.push('curated item needs the original permalink')
-      if (!['native_repost', 'licensed', 'owned'].includes(entry.asset?.rights))
-        problems.push('curated item has no publishing rights (link or internal reference only)')
-    }
+    // Owner 28.11: other people's posts are research material only — never reposted or forwarded.
+    if (v.route === 'curate')
+      problems.push('curate is research-only: reposting/forwarding other authors is forbidden')
     if (v.route === 'remix' && !v.new_conflict)
       problems.push('remix must state its new human conflict, not a substituted object')
     if (v.route !== 'curate' && v.image_path && fileExists && !fileExists(v.image_path))

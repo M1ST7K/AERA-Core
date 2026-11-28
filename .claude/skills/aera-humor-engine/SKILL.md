@@ -3,7 +3,20 @@ name: aera-humor-engine
 description: HUMOR ENGINE v1.0 — build AERA jokes from a comedic core (real observation → contradiction → assumption map → operators → 12–24 concepts in independent branches → 12 filters with a separate predictability branch → timing → format → language → blind review → render → learning). Use for every original or remix meme, joke, humorous post or video gag; curated reposts and morning educational posts do not need it.
 ---
 
-# HUMOR ENGINE v1.0
+# HUMOR ENGINE v1.1
+
+**v1.1 (owner 28.11 after EXP-001: "лучше, но неудовлетворительно; снова один шаблон").** New hard checks:
+
+- `forced_pun`, `jargon`, `news_already_funny`, `brevity` join the filter. Do not bolt a pun onto every news item;
+  no professional jargon for the sake of a joke; when the fact itself is funny, show the fact and add nothing or
+  only a human reaction; punchline ≤ 14 words, whole text ≤ 30.
+- Every news claim is verified by `news-verifier` (`fact_check.{status: verified, verifier, sources}`) and is
+  ≤ 10 days old (`observation.date`); evergreen observations set `observation.kind: evergreen`.
+- `layout` is required and finals of one run use different layouts (`batchProblems`): text-only, tweet-style,
+  caption-over-image, image-only, two-panel, chat, notice, ui-screen, list, video. "News on top, photo in the
+  middle, joke at the bottom" is one layout, not a house style.
+- Owner blind tests recognised our generated photos twice: by default no generated photos; use text, code-drawn
+  layouts, public-domain images with clear rights. Others' memes are research material only — never reposted.
 
 The comedic core comes first; picture, template, character and style come last. Every concept is a record in
 `.claude/content-factory/data/humor.json` and moves through the stages with `cf humor:*`. The ledger refuses an
@@ -32,7 +45,7 @@ node .claude/content-factory/bin/cf.mjs humor:experiment <id> [items.json]  # en
   al., NeurIPS 2024; Hessel et al., ACL 2023) show LLM captions trail top human ones and LLM ranking of humour is
   weak; professional comedians judged LLM material bland and safe (Mirowski et al., FAccT 2024). Therefore the
   author's own judgement never ranks: a separate predictor, a blind reviewer and finally the owner/audience do.
-- Owner calibration 28.11 (`data/references.json`, `data/taste.json`): found zoomer-public memes beat our polished
+- Owner calibration 28.11 (CURATE is research-only; no reposts) (`data/references.json`, `data/taste.json`): found zoomer-public memes beat our polished
   generated photo + formula caption in every blind round. The engine has to beat that baseline, not a strawman.
 
 ## Stages

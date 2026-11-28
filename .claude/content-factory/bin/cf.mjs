@@ -204,7 +204,10 @@ const commands = {
         const store = readJson(root, 'data/humor.json', H.emptyHumor())
         const c = H.updateConcept(store, positional[0], readArgJson(positional[1]), now)
         writeJson(root, 'data/humor.json', store)
-        return { id: c.concept_id, problems: H.productionProblems(c, { fileExists: existsSync }) }
+        return {
+          id: c.concept_id,
+          problems: H.productionProblems(c, { fileExists: existsSync, now }),
+        }
       }),
     )
   },
@@ -216,11 +219,13 @@ const commands = {
       id: c.concept_id,
       premise: H.premiseProblems(c),
       filter: H.filterProblems(c),
-      production: H.productionProblems(c, { fileExists: existsSync }),
+      production: H.productionProblems(c, { fileExists: existsSync, now }),
     })
   },
   'humor:run'() {
-    out(H.runSummary(readJson(root, 'data/humor.json', H.emptyHumor()), positional[0]))
+    const store = readJson(root, 'data/humor.json', H.emptyHumor())
+    const finals = store.concepts.filter((c) => c.run_id === positional[0] && c.final)
+    out({ ...H.runSummary(store, positional[0]), batch: H.batchProblems(finals) })
   },
   'humor:experiment'() {
     const store = readJson(root, 'data/humor.json', H.emptyHumor())
