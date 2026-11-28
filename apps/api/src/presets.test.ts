@@ -66,16 +66,18 @@ async function hubspot(request: SafeRequest): Promise<JsonResponse> {
       })
     if (request.url.pathname === '/api/v2/visit')
       return ok({
-        data: [{
-          id: 123,
-          clientId: 55,
-          totalCost: '3500',
-          attendance: 1,
-          deleted: false,
-          create_date: '2026-09-01 10:00:00',
-          update_date: '2026-09-02 12:00:00',
-          clinicalNote: 'Fixture clinical secret',
-        }],
+        data: [
+          {
+            id: 123,
+            clientId: 55,
+            totalCost: '3500',
+            attendance: 1,
+            deleted: false,
+            create_date: '2026-09-01 10:00:00',
+            update_date: '2026-09-02 12:00:00',
+            clinicalNote: 'Fixture clinical secret',
+          },
+        ],
         meta,
       })
     return { status: 404, headers: {}, body: null, bytes: 0, durationMs: 1 }
@@ -209,7 +211,9 @@ describe('api: connector presets', () => {
     expect(ru.text).not.toMatch(/"(resources|fieldMaps|statusMaps|baseUrl)":/)
     const en = await call<ConnectorPresetsDto>('GET', '/connector-presets?locale=en')
     expect(en.body.presets.find((p) => p.id === 'tilda')!.instructions!.steps[0]).toMatch(/^Create/)
-    expect(en.body.presets.find((p) => p.id === 'tilda')!.instructions!.steps[1]).toContain('X-AERA-Token')
+    expect(en.body.presets.find((p) => p.id === 'tilda')!.instructions!.steps[1]).toContain(
+      'X-AERA-Token',
+    )
   })
 
   it('validates required values and never echoes secrets', async () => {
@@ -254,14 +258,6 @@ describe('api: connector presets', () => {
           webhook: '1/example-secret-not-real',
         },
       },
-      {
-        id: 'moysklad',
-        code: 'ACCOUNT_LOGIN_REQUIRED',
-        values: {
-          token: 'example-customer-token-not-real',
-          currency: 'RUB',
-        },
-      },
     ]
     for (const { id, code, values } of fixtures) {
       const res = await call<ApiErrorDto>(
@@ -277,17 +273,15 @@ describe('api: connector presets', () => {
     expect((await repo.listConnections()).length).toBe(before)
   })
 
-  it('still routes MoySklad account login through an authenticated provider read', async () => {
+  it('no longer accepts a MoySklad login/password sign-in', async () => {
     const secret = 'test-only-moysklad-password'
     const res = await call<ApiErrorDto>(
       'POST',
       `/workspaces/${workspaceId}/sources/presets/moysklad/login`,
       { values: { login: 'owner@example.invalid', password: secret, currency: 'RUB' } },
     )
-    // Our fake transport has no MoySklad account. The provider rejects this
-    // credential; critically the endpoint did not fall back to token activation.
-    expect(res.status).toBe(502)
-    expect(res.body.error.code).toMatch(/^SOURCE_/)
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('ACCOUNT_LOGIN_UNSUPPORTED')
     expect(res.text).not.toContain(secret)
   })
 
@@ -320,7 +314,9 @@ describe('api: connector presets', () => {
   it('activates SQNS with a manual Auth token, stores no patient PII and blocks a duplicate', async () => {
     const values = { server: 'crm3.sqns.ru', accessToken: SQNS_TOKEN, currency: 'RUB' }
     const response = await call<ActivatedPresetSourceDto>(
-      'POST', `/workspaces/${workspaceId}/sources/presets/sqns`, { values },
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/sqns`,
+      { values },
     )
     expect(response.status).toBe(201)
     expect(response.text).not.toContain(SQNS_TOKEN)
@@ -338,12 +334,17 @@ describe('api: connector presets', () => {
         auth: { kind: 'bearer' },
       })
       expect(JSON.stringify(connection.config)).not.toContain(SQNS_TOKEN)
-      expect(await api.runtime.vault.get(repo, {
-        workspaceId, connectionId: connection.id,
-      })).toEqual({ token: SQNS_TOKEN })
+      expect(
+        await api.runtime.vault.get(repo, {
+          workspaceId,
+          connectionId: connection.id,
+        }),
+      ).toEqual({ token: SQNS_TOKEN })
 
       await api.syncIdle()
-      const records = (await repo.listRecords()).filter((record) => record.connectionId === connection.id)
+      const records = (await repo.listRecords()).filter(
+        (record) => record.connectionId === connection.id,
+      )
       expect(records.some((record) => record.canonicalType === 'customer')).toBe(true)
       expect(records.some((record) => record.canonicalType === 'booking')).toBe(true)
       const stored = JSON.stringify(records)
@@ -354,20 +355,26 @@ describe('api: connector presets', () => {
       // The singleton is NOT proof of upstream identity; rotation cannot mix clinic histories.
       const requestCount = requests.length
       const rotation = await call<ApiErrorDto>(
-        'PUT', `/workspaces/${workspaceId}/connections/${connection.id}/credentials`,
+        'PUT',
+        `/workspaces/${workspaceId}/connections/${connection.id}/credentials`,
         { values },
       )
       expect(rotation.status).toBe(409)
       expect(rotation.body.error.code).toBe('SOURCE_IDENTITY_UNVERIFIED')
       expect(rotation.text).not.toContain(SQNS_TOKEN)
       expect(requests.length).toBe(requestCount)
-      expect(await api.runtime.vault.get(repo, {
-        workspaceId, connectionId: connection.id,
-      })).toEqual({ token: SQNS_TOKEN })
+      expect(
+        await api.runtime.vault.get(repo, {
+          workspaceId,
+          connectionId: connection.id,
+        }),
+      ).toEqual({ token: SQNS_TOKEN })
 
       // No provider-attested clinic identity: the configured API resource map is immutable.
       const mappingChange = await call<ApiErrorDto>(
-        'PUT', `/workspaces/${workspaceId}/connections/${connection.id}/config`, {},
+        'PUT',
+        `/workspaces/${workspaceId}/connections/${connection.id}/config`,
+        {},
       )
       expect(mappingChange.status).toBe(409)
       expect(mappingChange.body.error.code).toBe('SOURCE_IDENTITY_UNVERIFIED')
@@ -375,7 +382,8 @@ describe('api: connector presets', () => {
 
       const before = (await repo.listConnections()).length
       const duplicate = await call<ApiErrorDto>(
-        'POST', `/workspaces/${workspaceId}/sources/presets/sqns`,
+        'POST',
+        `/workspaces/${workspaceId}/sources/presets/sqns`,
         { values, displayName: 'Same SQNS Again' },
       )
       expect(duplicate.status).toBe(409)
@@ -548,19 +556,26 @@ describe('api: connector presets', () => {
     expect(linked.status).toBe(409)
     expect(linked.body.error.code).toBe('CONNECT_ATTEMPT_UNVERIFIED')
     const repo = await api.runtime.store.forWorkspace(workspaceId)
-    expect((await repo.getConnectAttempt(attempt.body.attempt.id))?.state).toBe('WAITING_INTEGRATOR')
+    expect((await repo.getConnectAttempt(attempt.body.attempt.id))?.state).toBe(
+      'WAITING_INTEGRATOR',
+    )
     const source = await repo.getConnection(provisioned.body.connection.id)
     expect(source?.providerKey).toBe('generic-webhook')
     expect(source?.config?.['template']).toBe('tilda')
     expect(await repo.getCredential(provisioned.body.connection.id)).toBeDefined()
-    const removed = await call('DELETE',
-      `/workspaces/${workspaceId}/connections/${provisioned.body.connection.id}`)
+    const removed = await call(
+      'DELETE',
+      `/workspaces/${workspaceId}/connections/${provisioned.body.connection.id}`,
+    )
     expect(removed.status).toBe(204)
-    expect((await repo.getConnection(provisioned.body.connection.id))?.health.status).toBe('disconnected')
+    expect((await repo.getConnection(provisioned.body.connection.id))?.health.status).toBe(
+      'disconnected',
+    )
     expect(await repo.getCredential(provisioned.body.connection.id)).toBeUndefined()
     // The user can safely create another Tilda endpoint after removing the first.
     const retry = await call<ActivatedPresetSourceDto>(
-      'POST', `/workspaces/${workspaceId}/sources/presets/tilda`,
+      'POST',
+      `/workspaces/${workspaceId}/sources/presets/tilda`,
       { displayName: 'Tilda replacement' },
     )
     expect(retry.status).toBe(201)
@@ -576,14 +591,20 @@ describe('api: connector presets', () => {
         body: payload,
       })
     expect((await post('test=test')).status).toBe(200)
-    expect((await repo.getConnection(retry.body.connection.id))?.health.status).toBe('action_required')
-    expect((await repo.getConnection(retry.body.connection.id))?.health.lastWebhookAt ?? null).toBeNull()
+    expect((await repo.getConnection(retry.body.connection.id))?.health.status).toBe(
+      'action_required',
+    )
+    expect(
+      (await repo.getConnection(retry.body.connection.id))?.health.lastWebhookAt ?? null,
+    ).toBeNull()
     expect((await post('tranid=1111%3A2222', 'invalid-secret')).status).toBe(401)
     const accepted = await post('tranid=1111%3A2222&Email=private%40mail.com&Name=Private')
     expect(accepted.status).toBe(200)
     expect(await accepted.json()).toMatchObject({ accepted: 1, duplicates: 0 })
     expect((await repo.getConnection(retry.body.connection.id))?.health.status).toBe('healthy')
-    expect(Date.parse((await repo.getConnection(retry.body.connection.id))?.health.lastWebhookAt ?? '')).not.toBeNaN()
+    expect(
+      Date.parse((await repo.getConnection(retry.body.connection.id))?.health.lastWebhookAt ?? ''),
+    ).not.toBeNaN()
     const repeated = await post('tranid=1111%3A2222&Email=private%40mail.com')
     expect(repeated.status).toBe(200)
     expect(await repeated.json()).toMatchObject({ duplicates: 1 })
