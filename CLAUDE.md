@@ -51,4 +51,23 @@ override the existing AERA rules, V7, models, budget, roles or release gate.
 
 ## Active static-media operation (owner decision, 2026-11-28)
 
-Before any media task read [STATIC_MEDIA_OPERATIONS](docs/media/STATIC_MEDIA_OPERATIONS.md) and follow its startup checklist as actions, not a summary. Video production/release is paused until Higgsfield is available and authorized; preserve all video IDs/dates. For static posts and permitted comments use Claude in Chrome first, then mandatory Desktop Commander fallback check when the first route fails, with reconciliation before any retry and the same release gate. Generate the main visuals with a genuinely free permitted image model; code only for supporting charts/text/assembly, not full carousels. On receipt of V7 create/update actual scheduled tasks in the existing scheduler using the exact Moscow-time calendar and verify their IDs, next runs and dry-run. Do not invent dates, duplicate queues, bypass approvals, publish tests or spend. The current workbook and operational permission remain authoritative.
+Before any media task read [STATIC_MEDIA_OPERATIONS](docs/media/STATIC_MEDIA_OPERATIONS.md) and follow its startup checklist as actions, not a summary. Video production is planned to start on 2026-11-30; actual generation and release require working Higgsfield, authorization and the existing gate. Preserve all video IDs/dates. For static posts and permitted comments use Claude in Chrome first, then mandatory Desktop Commander fallback check when the first route fails, with reconciliation before any retry and the same release gate. Generate the main visuals with a genuinely free permitted image model; code only for supporting charts/text/assembly, not full carousels. On receipt of V7 create/update actual scheduled tasks in the existing scheduler using the exact Moscow-time calendar and verify their IDs, next runs and dry-run. Do not invent dates, duplicate queues, bypass approvals, publish tests or spend. The current workbook and operational permission remain authoritative.
+
+## AI-first editorial scope (owner decision, 2026-11-28)
+
+For static content, the governing editorial topic is artificial intelligence,
+with business, CRM and business analytics as its natural context. Read
+EDITORIAL_POLICY §1/1.1 before producing an ID. Do not generate generic
+psychology, company history or economics content merely because it appears
+in the old V7. P01A IKEA effect is explicitly rejected; hold its old topic.
+Use the completed AI-first revision of the 72 static topics when the owner supplies that workbook;
+preserve IDs, dates, time zone and video/ORIGINALS canon. No silent replacement
+of the workbook or publication permissions. AI-first is not a requirement to
+mention AERA in every post; distinguish market news from verified product
+capabilities. Existing tools, costs, approvals and release gate remain.
+
+## V7 AI-first — готовая редакция статических материалов
+
+Владелец поручил переписать все 72 статических материала. Подготовлен новый файл AERA_Media_Master_Plan_V7_AI-first.xlsx (SHA-256 57237f51af24f4db6bc147ac16a32afaa26d95ddfaaaac7232f09b6877da88b6), 26 листов, 121 ID, 7137 исходных формул без изменений. 36 утренних каруселей (181 послайдовое ТЗ), 36 вечерних одиночных постов; 43 ключа источников, включая внутренние. Даты/слоты МСК и все 49 видео сохранены. Файл передаётся владельцем отдельно; не заявлять доступ к нему по имени. Это единственный кандидат на новую редакцию календаря, не разрешение публикации.
+
+В листе «Посты» написаны полные тексты и короткие версии; «Посты — дизайн» содержит визуальный бриф; «Карусели — слайды» задаёт по ID точный заголовок, текст, композицию, переход и источники каждого слайда. Сначала открыть эти строки, не писать новую карусель с нуля и не менять смысл/формат ради удобства генерации. «AI — источники» — локаторы и ограничения; «AI — редакция» — инструкция запуска. Старый P01A (IKEA) отвергнут: новый P01A «Чат, который открывает CRM», 30.11.2026 10:00 МСК. Аудиты V5/V6 и «Тренды» — архив. Статические задания HOLD до проверки актуальности, claim-by-claim, фактического экспорта, Sonnet/Opus и действующего release gate. Внутренние ссылки/данные не публиковать без допуска. При устаревании новости предложить согласованную замену в исходном слоте, не выдумывать релизы или результаты тестов. Генерация/автоматизация/публикация в этом цикле не запускались. Видео: плановый старт 30.11.2026 при доступном Higgsfield и разрешениях.
