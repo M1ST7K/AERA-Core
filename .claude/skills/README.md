@@ -70,3 +70,14 @@ which stays out of git.
 
 Карусели: aera-carousel-engine. Все видео: aera-cinema-engine, обязательный
 динамический монтаж. Подробный разбор источников в docs/media/REFERENCE_STUDY.md.
+
+## Optional Higgsfield P01 author methods
+
+Four AERA routing adapters (not wholesale automatic installation of upstream
+triggers): `higgsfield-prompt-engine`, `higgsfield-acting-skill`,
+`higgsfield-fight-scene`, `anamorphic-look`. Exact author originals,
+source hashes and attribution are in [vendor/higgsfield-p01](../../docs/media/vendor/higgsfield-p01/README.md).
+License for redistribution not identified; internal private use only.
+Read PRODUCTION_PROTOCOL §9.3 for positive/negative activation and examples.
+The fight archive is inert; the adapter handles only fictional screen
+staging. No scripts, hooks, plugins or new tool permissions installed.
