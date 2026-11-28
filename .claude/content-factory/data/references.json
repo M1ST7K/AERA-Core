@@ -948,7 +948,12 @@
           "origin": "external"
         }
       ],
-      "owner_labels": null
+      "owner_labels": {
+        "1": "no_forward",
+        "3": "no_forward",
+        "5": "no_forward"
+      },
+      "owner_comment": "«1, 3, 5 твои, почти смешные, но нет» — авторство снова угадано; внешние 2/4/6 не оценены"
     }
   ]
 }

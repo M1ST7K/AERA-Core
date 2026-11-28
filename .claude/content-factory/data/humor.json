@@ -564,7 +564,7 @@
       "filtered_by": "editor (main session, not author)",
       "created_at": "2026-11-27T23:40:00Z",
       "audience": null,
-      "owner_label": null,
+      "owner_label": "no_forward",
       "premise_locked_at": "2026-11-27T23:40:00Z",
       "timing": {
         "first_seen": "CCTV-кадр парковки + строка новости",
@@ -584,7 +584,8 @@
         "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he001/f07.jpg",
         "post_render_review": "checked after render: text readable, no artefacts on car"
       },
-      "updated_at": "2026-11-28T00:20:00Z"
+      "updated_at": "2026-11-28T00:20:00Z",
+      "owner_comment": "почти смешные, но нет"
     },
     {
       "run_id": "HE-001",
@@ -825,7 +826,7 @@
       "filtered_by": "editor (main session, not author)",
       "created_at": "2026-11-27T23:40:00Z",
       "audience": null,
-      "owner_label": null,
+      "owner_label": "no_forward",
       "premise_locked_at": "2026-11-27T23:40:00Z",
       "timing": {
         "first_seen": "геймер в темноте + статистика",
@@ -845,7 +846,8 @@
         "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he001/f10.jpg",
         "post_render_review": "rendered; reviewer rejected"
       },
-      "updated_at": "2026-11-28T00:20:00Z"
+      "updated_at": "2026-11-28T00:20:00Z",
+      "owner_comment": "почти смешные, но нет"
     },
     {
       "run_id": "HE-001",
@@ -1245,7 +1247,7 @@
       "filtered_by": "editor (main session, not author)",
       "created_at": "2026-11-27T23:40:00Z",
       "audience": null,
-      "owner_label": null,
+      "owner_label": "no_forward",
       "premise_locked_at": "2026-11-27T23:40:00Z",
       "timing": {
         "first_seen": "ночное такси + факт",
@@ -1265,7 +1267,8 @@
         "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he001/f15.jpg",
         "post_render_review": "rendered; reviewer rejected"
       },
-      "updated_at": "2026-11-28T00:20:00Z"
+      "updated_at": "2026-11-28T00:20:00Z",
+      "owner_comment": "почти смешные, но нет"
     },
     {
       "run_id": "HE-001",
@@ -2017,22 +2020,23 @@
         {
           "id": "HE001-07",
           "arm": "engine",
-          "owner_label": null,
+          "owner_label": "no_forward",
           "blind_review": "keep"
         },
         {
           "id": "HE001-10",
           "arm": "engine",
-          "owner_label": null,
+          "owner_label": "no_forward",
           "blind_review": "reject"
         },
         {
           "id": "HE001-15",
           "arm": "engine",
-          "owner_label": null,
+          "owner_label": "no_forward",
           "blind_review": "reject"
         }
-      ]
+      ],
+      "note": "Владелец: движок «почти смешно», базовая версия — «залупа». Оба 0/3 по пересылкам; авторство угадано в обоих раундах — вероятная причина: узнаваемый вид SDXL-фото + одинаковая вёрстка подписи."
     }
   ]
 }
