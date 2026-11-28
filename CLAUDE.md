@@ -32,3 +32,9 @@ release gate in [PRODUCTION_PROTOCOL](docs/media/PRODUCTION_PROTOCOL.md).
 No alias, model fallback, self-approval, or publishing without the existing
 authorization and successful gate. Check actual runtime model; missing evidence
 means HOLD. Consult [TASTE_PROFILE](docs/media/TASTE_PROFILE.md) for owner feedback.
+
+For carousels invoke aera-carousel-engine; for every video invoke
+aera-cinema-engine (dynamic editing is a non-negotiable owner requirement).
+Both are part of the existing Sonnet → independent Sonnet critic → Opus
+acceptance workflow, not additional agents. Read REFERENCE_STUDY for actual
+source observations; do not copy source assets or claim guaranteed virality.
