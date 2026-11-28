@@ -106,3 +106,47 @@ test('media agent definitions pin ten Sonnet workers and one separate read-only 
   const cycle = readFileSync(new URL('../SKILL.md', import.meta.url), 'utf8')
   assert.doesNotMatch(cycle, /^disable-model-invocation:\s*true/m)
 })
+
+function addArtifact(f, role, media) {
+  const path = role + '-' + f.c.artifacts.length + '.test'
+  const sha256 = 'b'.repeat(64)
+  f.c.artifacts.push({ role, path, sha256 })
+  f.observations[path] = { sha256, size: 5, ...(media ? { media } : {}) }
+}
+
+test('carousel must have ordered slide map, equal sizes and Opus flow PASS', () => {
+  const f = fixture()
+  addArtifact(f, 'media', { valid: true, kind: 'image', width: 1080, height: 1440 })
+  let errors = validateContract(f.c, f.a, f.digest, f.observations, f.now)
+  assert.ok(errors.includes('REQUIRED_ROLE:slide-map'))
+  assert.ok(errors.includes('CAROUSEL_DIMENSIONS'))
+  assert.ok(errors.includes('FINAL_CHECK:carousel_flow'))
+  const media = f.c.artifacts.filter((item) => item.role === 'media')
+  f.observations[media[1].path].media.height = 1350
+  addArtifact(f, 'slide-map')
+  f.a.final.checks.carousel_flow = { status: 'PASS', evidence: 'fixture', reason: 'fixture' }
+  assert.deepEqual(validateContract(f.c, f.a, f.digest, f.observations, f.now), [])
+  f.a.final.checks.carousel_flow.status = 'NA'
+  assert.ok(validateContract(f.c, f.a, f.digest, f.observations, f.now).includes('FINAL_CHECK:carousel_flow'))
+})
+
+for (const format of ['short', 'original']) {
+  test(format + ' requires edit plan and Opus edit dynamics PASS', () => {
+    const f = fixture()
+    f.c.format = format
+    f.observations['media.test'].media = { valid: true, kind: 'video', width: 1080, height: 1920, seconds: format === 'short' ? 30 : 100 }
+    for (const role of ['creative-director', 'screenwriter']) {
+      f.a.runs.push({ agent: 'aera-media-' + role, model: 'claude-sonnet-5-5', runId: role, runtimeEvidence: 'fixture', candidateSha256: f.digest, status: 'COMPLETE' })
+    }
+    const errors = validateContract(f.c, f.a, f.digest, f.observations, f.now)
+    assert.ok(errors.includes('REQUIRED_ROLE:edit-plan'))
+    assert.ok(errors.includes('FINAL_CHECK:edit_dynamics'))
+    addArtifact(f, 'edit-plan')
+    f.a.final.checks.edit_dynamics = { status: 'PASS', evidence: 'fixture', reason: 'fixture' }
+    assert.deepEqual(validateContract(f.c, f.a, f.digest, f.observations, f.now), [])
+    for (const status of ['NA', 'HOLD', 'REWORK']) {
+      f.a.final.checks.edit_dynamics.status = status
+      assert.ok(validateContract(f.c, f.a, f.digest, f.observations, f.now).includes('FINAL_CHECK:edit_dynamics'))
+    }
+  })
+}

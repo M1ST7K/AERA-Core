@@ -16,7 +16,9 @@ files only, no path escape; SHA-256 lowercase hex. Include each final asset
 that will actually be sent (including caption, covers, subtitles, if sent).
 Required roles: media (one or more ordered images for a post, one video for
 short/original), caption, sources, review-log, technical-report. Product
-purpose requires product-proof. Sources/technical/rights may contain
+purpose requires product-proof. A post with multiple media requires exactly
+one slide-map and identical media dimensions; every short/original requires
+exactly one edit-plan. Media array order is publication order. Sources/technical/rights may contain
 explicit reviewed limitations; a file existing is not proof of its contents.
 Images PNG/JPEG/WebP, minimum 720 pixels each dimension; video MP4/MOV,
 vertical, short 29.5–30.5 seconds, original 90–120.5 seconds. These are working
@@ -56,7 +58,10 @@ candidateSha256,expiresAt}, slotState=UNPUBLISHED, slotEvidence.
 Final model exactly claude-opus-5-5, run different from all workers.
 Each required check has status, evidence, reason. Keys: hook, originality,
 meaning, structure, naturalness, visual, facts, product, rights, legal,
-platform, commercial, budget, technical, diversity, funnel. Only product
+platform, commercial, budget, technical, diversity, funnel. In addition,
+carousel_flow is required for a post with multiple media, edit_dynamics for
+every short/original; neither may be NA. These are review receipts, not an
+automatic aesthetic or shot-timing analysis. Only product
 and funnel may be NA for non-product purpose, with rationale. All other
 checks PASS; missing evidence, REWORK/HOLD, expiration, published slot,
 mismatched hash/ID/channel or missing model blocks. Timestamps ISO UTC.

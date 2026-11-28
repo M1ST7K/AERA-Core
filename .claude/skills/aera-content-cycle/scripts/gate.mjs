@@ -51,6 +51,17 @@ export function validateContract(c, a, digest, observations, now) {
     check(artifacts.filter((f) => f?.role === role).length === 1, 'REQUIRED_ROLE:' + role)
   }
   check(c.format === 'post' ? media.length >= 1 : media.length === 1, 'MEDIA_COUNT')
+  const carousel = c.format === 'post' && media.length > 1
+  const video = c.format === 'short' || c.format === 'original'
+  if (carousel) {
+    check(artifacts.filter((f) => f?.role === 'slide-map').length === 1, 'REQUIRED_ROLE:slide-map')
+    const first = observations[media[0].path]?.media
+    check(media.every((f) => {
+      const m = observations[f.path]?.media
+      return !!first && !!m && m.width === first.width && m.height === first.height
+    }), 'CAROUSEL_DIMENSIONS')
+  }
+  if (video) check(artifacts.filter((f) => f?.role === 'edit-plan').length === 1, 'REQUIRED_ROLE:edit-plan')
   if (c.purpose === 'product') check(artifacts.some((f) => f?.role === 'product-proof'), 'PRODUCT_PROOF')
   check(a.candidateSha256 === digest, 'AUTHORITY_CANDIDATE_HASH')
   const runs = Array.isArray(a.runs) ? a.runs : []
@@ -77,6 +88,8 @@ export function validateContract(c, a, digest, observations, now) {
   check(final.candidateSha256 === digest && final.verdict === 'PASS', 'FINAL_ACCEPTANCE')
   check(date(final.reviewedAt) && Date.parse(final.reviewedAt) <= now, 'FINAL_DATE')
   const checks = ['hook', 'originality', 'meaning', 'structure', 'naturalness', 'visual', 'facts', 'product', 'rights', 'legal', 'platform', 'commercial', 'budget', 'technical', 'diversity', 'funnel']
+  if (carousel) checks.push('carousel_flow')
+  if (video) checks.push('edit_dynamics')
   for (const key of checks) {
     const v = final.checks?.[key]
     const na = ['product', 'funnel'].includes(key) && c.purpose !== 'product' && v?.status === 'NA'
