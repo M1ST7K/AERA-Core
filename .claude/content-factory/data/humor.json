@@ -2602,7 +2602,7 @@
       "news_already_funny": false,
       "setup": "Карточка отслеживания в стиле приложения доставки: «Вояджер-1», в пути 49 лет, от Земли 1 световой день, строка статуса скрыта.",
       "punchline": "Статус: вышел за хлебом",
-      "final_text": "Вояджер-1\nВ пути: 49 лет\nОт Земли: 1 световой день\nСтатус: вышел за хлебом",
+      "final_text": "Вояджер-1 / Отправлено: 5 сентября 1977 / В пути: 49 лет / От Земли: 1 световой день / Статус: ушёл за хлебом / Ожидаемая доставка: —",
       "layout": "ui-screen",
       "visual": "Нарисованная кодом карточка трекинга посылки с полосой прогресса и миниатюрой общедоступного фото «Вояджера» от NASA вместо фото товара.",
       "concept_id": "HE002-07",
@@ -2673,7 +2673,25 @@
       "created_at": "2026-11-28T08:30:00Z",
       "audience": null,
       "owner_label": null,
-      "premise_locked_at": "2026-11-28T08:30:00Z"
+      "premise_locked_at": "2026-11-28T08:30:00Z",
+      "timing": {
+        "first_seen": "карточка трекинга посылки",
+        "expectation": "обычный статус доставки",
+        "switch": "«ушёл за хлебом»",
+        "amplifier": "Ожидаемая доставка: —"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "keep",
+        "saw_author_rationale": false,
+        "note": "7/10 borderline; троп «ушёл за хлебом»; поправлено «вышел»→«ушёл», добавлена строка доставки"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he002/f07.png",
+        "post_render_review": "проверено после правки"
+      },
+      "final": true,
+      "updated_at": "2026-11-28T09:00:00Z"
     },
     {
       "run_id": "HE-002",
@@ -3740,6 +3758,1526 @@
       "audience": null,
       "owner_label": null,
       "premise_locked_at": "2026-11-28T08:30:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "social",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Люди разговаривают с нейросетями как с людьми: благодарят, извиняются",
+        "source_url": "https://www.instagram.com/wryazanov/"
+      },
+      "premise": {
+        "reality": "С нейросетью человек вежлив до подобострастия, с живым коллегой пишет одно слово",
+        "expectation": "Вежливость тратят на людей, с машиной можно коротко",
+        "contradiction": "Самый вежливый текст за день получает программа, самый грубый человек",
+        "unspoken_truth": "Нейросеть не может обидеться, но мы перед ней извиняемся, а коллега может, и ему достаётся «ну»",
+        "specific_detail": "«Прости, что опять дёргаю, если не сложно» против «ну»"
+      },
+      "assumption_map": {
+        "target_assumption": "Первая панель читается как сообщение человеку, которого неловко беспокоить",
+        "connector": "подпись адресата над каждой панелью",
+        "reinterpretation": "Деликатность адресована машине, а человеку остаётся одно слово"
+      },
+      "operators": ["juxtaposition", "register-shift", "anti-climax"],
+      "setup": "Левая панель: подпись «нейросети» и длинное извиняющееся сообщение",
+      "punchline": "Коллеге: «ну»",
+      "final_text": "Нейросети: «Прости, пожалуйста, что опять дёргаю. Если не сложно, можно ещё один вариант?» Коллеге: «ну»",
+      "layout": "two-panel",
+      "visual": "Два одинаковых пузыря исходящих сообщений на сером фоне, левый на шесть строк, правый на одно слово, подписи адресатов мелким шрифтом сверху",
+      "concept_id": "HE003-01",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Левая панель: подпись «нейросети» и длинное извиняющееся сообщение",
+        "expectation": "обычная ситуация",
+        "switch": "Коллеге: «ну»",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "reject",
+        "saw_author_rationale": false,
+        "note": "известный формат «как я пишу ChatGPT vs коллегам»"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f01.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": false,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "deadpan",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Люди разговаривают с нейросетями как с людьми и стесняются их",
+        "source_url": "https://www.instagram.com/wryazanov/"
+      },
+      "premise": {
+        "reality": "Человек открывает новый чат, чтобы переспросить то, что нейросеть уже объясняла",
+        "expectation": "Программе всё равно, сколько раз ты спросишь",
+        "contradiction": "Стыд перед тем, у кого нет мнения о тебе",
+        "unspoken_truth": "Мы бережём репутацию даже перед историей переписки",
+        "specific_detail": "Старый чат как место, где ты «уже опозорилась»"
+      },
+      "assumption_map": {
+        "target_assumption": "Новый чат открывают по технической причине: лагает, длинный контекст",
+        "connector": "«в старом»",
+        "reinterpretation": "Старый чат стал свидетелем, перед которым стыдно"
+      },
+      "operators": ["hidden-motivation", "understatement"],
+      "setup": "открыла новый чат, чтобы задать тот же вопрос",
+      "punchline": "в старом я уже опозорилась",
+      "final_text": "открыла новый чат, чтобы задать тот же вопрос. в старом я уже опозорилась",
+      "layout": "tweet-style",
+      "visual": "Белая карточка в стиле поста из соцсети: серый кружок вместо аватарки, ник без имени, текст строчными, без счётчиков лайков",
+      "concept_id": "HE003-02",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "deadpan",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Работа и деньги: переработки, «есть минутка?», работа не отпускает",
+        "source_url": "https://www.instagram.com/kyaado/"
+      },
+      "premise": {
+        "reality": "Человек ставит автоответ про отпуск и сам отвечает на письмо через несколько минут",
+        "expectation": "Автоответ защищает отпуск",
+        "contradiction": "Обходит автоответ не начальник, а сам отпускник",
+        "unspoken_truth": "Отпуск ломает не работа, а наша тревога, что без нас всё развалится",
+        "specific_detail": "«через 4 минуты» и подпись «Отправлено с телефона»"
+      },
+      "assumption_map": {
+        "target_assumption": "Автоответ значит, что человек недоступен",
+        "connector": "одна ветка писем с автоответом и живым ответом",
+        "reinterpretation": "Автоответ отправлен для приличия, а сам человек на связи"
+      },
+      "operators": ["dramatic-irony", "comic-specificity"],
+      "setup": "Почтовая ветка: автоответ «Я в отпуске до 15 декабря, отвечу после возвращения»",
+      "punchline": "Ответ через 4 минуты: «глянула, всё ок». Отправлено с телефона",
+      "final_text": "Автоответ: Я в отпуске до 15 декабря, отвечу после возвращения. Ответ через 4 минуты: «глянула, всё ок». Отправлено с телефона",
+      "layout": "ui-screen",
+      "visual": "Нарисованный кодом экран почтового клиента без логотипов: два письма в одной ветке, у второго серая подпись внизу",
+      "concept_id": "HE003-03",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Почтовая ветка: автоответ «Я в отпуске до 15 декабря, отвечу после возвращения»",
+        "expectation": "обычная ситуация",
+        "switch": "Ответ через 4 минуты: «глянула, всё ок». Отправлено с телефона",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "keep",
+        "saw_author_rationale": false,
+        "note": "9/10; таймстемпы укрупнены"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f03.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": true,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "post-irony",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Откладывание дел, «с понедельника»",
+        "source_url": "https://t.me/thisfuckingmeme/16072"
+      },
+      "premise": {
+        "reality": "Новую жизнь ждут с красивой даты, а 1 декабря 2026 выпадает на вторник",
+        "expectation": "Начать можно в любой день",
+        "contradiction": "Ради правильной даты человек откладывает старт на два месяца и считает это принципиальностью",
+        "unspoken_truth": "Красивая дата нужна, чтобы не начинать сейчас",
+        "specific_detail": "1 февраля 2027 года одновременно понедельник и первое число (проверено по календарю)"
+      },
+      "assumption_map": {
+        "target_assumption": "Человек называет дату, потому что настроен серьёзно",
+        "connector": "«понедельник и первое число»",
+        "reinterpretation": "Дату выбрали как алиби и защищают как моральный принцип"
+      },
+      "operators": ["absurd-logic", "overstatement"],
+      "setup": "Начну новую жизнь 1 февраля. Это понедельник и первое число.",
+      "punchline": "Начинать во вторник могут только психопаты.",
+      "final_text": "Начну новую жизнь 1 февраля. Это понедельник и первое число. Начинать во вторник могут только психопаты.",
+      "layout": "text-only",
+      "visual": "Чёрный текст на белом, без картинки и рамки, одна строка на фразу",
+      "concept_id": "HE003-04",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Начну новую жизнь 1 февраля. Это понедельник и первое число.",
+        "expectation": "обычная ситуация",
+        "switch": "Начинать во вторник могут только психопаты.",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "reject",
+        "saw_author_rationale": false,
+        "note": "клише «новая жизнь с понедельника», третья строка объясняет"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f04.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": false,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "social",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Азарт, ставки, кредитки",
+        "source_url": "https://t.me/MemDoze/47142"
+      },
+      "premise": {
+        "reality": "Льготный период по кредитке в голове человека превращается в свои деньги",
+        "expectation": "На вопрос «есть ли деньги» отвечают про деньги",
+        "contradiction": "Отвечают сроком, в который можно не возвращать чужие",
+        "unspoken_truth": "Многие планируют траты не от того, что есть, а от того, сколько дней можно не платить",
+        "specific_detail": "«120 дней без процентов»"
+      },
+      "assumption_map": {
+        "target_assumption": "«У нас есть» начинает ответ про накопления",
+        "connector": "«у нас есть»",
+        "reinterpretation": "В семье есть не деньги, а отсрочка"
+      },
+      "operators": ["misdirection", "recontextualization"],
+      "setup": "— У нас есть деньги на отпуск?",
+      "punchline": "— У нас есть 120 дней без процентов.",
+      "final_text": "— У нас есть деньги на отпуск? — У нас есть 120 дней без процентов.",
+      "layout": "chat",
+      "visual": "Нарисованный кодом мессенджер: серый входящий пузырь, зелёный исходящий, время 23:41, без имён",
+      "concept_id": "HE003-05",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "— У нас есть деньги на отпуск?",
+        "expectation": "обычная ситуация",
+        "switch": "— У нас есть 120 дней без процентов.",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "keep",
+        "saw_author_rationale": false,
+        "note": "9/10; добавлено «печатает…»"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f05.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": true,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "absurdism",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Абсурдные названия вещей",
+        "source_url": "https://t.me/twitt_ota/29334"
+      },
+      "premise": {
+        "reality": "Товары на маркетплейсах называют набором всех ключевых слов, по которым их могут найти",
+        "expectation": "В названии написано, что это за вещь",
+        "contradiction": "Чем длиннее название, тем меньше понятно, что продают",
+        "unspoken_truth": "Название пишут для поиска, а не для покупателя",
+        "specific_detail": "шапка одновременно зимняя, летняя, детская и для собаки, подарок на оба праздника"
+      },
+      "assumption_map": {
+        "target_assumption": "Карточка начинается как обычная карточка шапки",
+        "connector": "слово за словом в названии",
+        "reinterpretation": "Шапка подходит всем, всегда и по любому поводу, то есть никому"
+      },
+      "operators": ["escalation", "comic-specificity"],
+      "setup": "Карточка товара: фото серой шапки, начало названия «Шапка зимняя»",
+      "punchline": "для собаки подарок на 23 февраля и 8 марта",
+      "final_text": "Шапка зимняя летняя мужская женская детская для собаки подарок на 23 февраля и 8 марта 499 ₽",
+      "layout": "image-only",
+      "visual": "Нарисованная кодом карточка товара без логотипа площадки: плоская векторная шапка, название в три строки мелким шрифтом, цена жирным",
+      "concept_id": "HE003-06",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "deadpan",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Сленг поколений",
+        "source_url": "https://t.me/Lepragram/63328"
+      },
+      "premise": {
+        "reality": "Подростковое слово умирает, как только его начинают говорить родители",
+        "expectation": "Сленг устаревает сам, со временем",
+        "contradiction": "Слово хоронят не годы, а папа",
+        "unspoken_truth": "Сленг нужен, чтобы отличаться от взрослых, и с папой он эту работу делать перестаёт",
+        "specific_detail": "«имба» и официальная причина в объявлении"
+      },
+      "assumption_map": {
+        "target_assumption": "В официальном объявлении будет официальная причина",
+        "connector": "«Причина:»",
+        "reinterpretation": "Причина бытовая и сразу понятная всем, кто был подростком"
+      },
+      "operators": ["register-shift", "status-reversal"],
+      "setup": "ОБЪЯВЛЕНИЕ. С сегодняшнего дня слово «имба» считается устаревшим.",
+      "punchline": "Причина: им начал пользоваться папа.",
+      "final_text": "ОБЪЯВЛЕНИЕ. С сегодняшнего дня слово «имба» считается устаревшим. Причина: им начал пользоваться папа. Администрация",
+      "layout": "notice",
+      "visual": "Лист А4 с печатным текстом, приклеенный скотчем к нарисованной кодом стене подъезда, заголовок капслоком",
+      "concept_id": "HE003-07",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-A3",
+      "branch": "post-irony",
+      "observation": {
+        "kind": "evergreen",
+        "text": "Нейросети ведут себя как люди и ошибаются уверенно",
+        "source_url": "https://t.me/oldlentach/95269"
+      },
+      "premise": {
+        "reality": "Человек не до конца понимает ответ нейросети, нейросеть не до конца поняла вопрос, обоих это устраивает",
+        "expectation": "С машиной общаются точно",
+        "contradiction": "Работа держится на взаимном вежливом притворстве",
+        "unspoken_truth": "Так устроены многие человеческие отношения, и они считаются хорошими",
+        "specific_detail": "два симметричных «делаю вид»"
+      },
+      "assumption_map": {
+        "target_assumption": "Список читается как жалоба на плохой инструмент",
+        "connector": "симметрия двух пунктов",
+        "reinterpretation": "Это описание крепкой пары, и автор этим доволен"
+      },
+      "operators": ["anthropomorphism", "anti-climax"],
+      "setup": "Мы с нейросетью: 1. Я делаю вид, что понял ответ. 2. Она делает вид, что поняла вопрос.",
+      "punchline": "Самые здоровые отношения в моей жизни.",
+      "final_text": "Мы с нейросетью: 1. Я делаю вид, что понял ответ. 2. Она делает вид, что поняла вопрос. Самые здоровые отношения в моей жизни.",
+      "layout": "list",
+      "visual": "Нумерованный список моноширинным шрифтом на светлом фоне, последняя строка отделена пустой строкой, без иллюстраций",
+      "concept_id": "HE003-08",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "observational",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E1: люди общаются с нейросетью как с человеком, в том числе стесняются перед ней",
+        "source_url": "https://www.instagram.com/wryazanov/"
+      },
+      "premise": {
+        "reality": "Человек переспрашивает одно и то же и открывает новый чат, чтобы начать с чистого листа",
+        "expectation": "Машине всё равно, сколько раз спросили, стыдиться некого",
+        "contradiction": "Стыд перед тем, кто не умеет осуждать",
+        "unspoken_truth": "Мы хотим выглядеть умными даже перед программой",
+        "specific_detail": "Именно третий раз, именно новый чат"
+      },
+      "assumption_map": {
+        "target_assumption": "Новый чат открывают по технической причине (контекст, глюк)",
+        "connector": "новый чат",
+        "reinterpretation": "Новый чат как побег от свидетеля собственной тупости"
+      },
+      "operators": ["hidden-motivation", "anthropomorphism", "comic-specificity"],
+      "setup": "Открыл новый чат,",
+      "punchline": "чтобы нейросеть не знала, что я спрашиваю это в третий раз.",
+      "final_text": "Открыл новый чат, чтобы нейросеть не знала, что я спрашиваю это в третий раз.",
+      "layout": "text-only",
+      "visual": "Одна строка чёрным гротеском на белом, без подписи и логотипа",
+      "concept_id": "HE003-09",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "fail",
+          "note": "дубль HE003-02"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "observational",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E2: переработки и то, как их замечают на работе",
+        "source_url": "https://www.instagram.com/kyaado/"
+      },
+      "premise": {
+        "reality": "Переработки происходят без свидетелей, а единственный ранний уход видят все",
+        "expectation": "Усилия замечают пропорционально их объёму",
+        "contradiction": "Видимость обратно пропорциональна заслугам",
+        "unspoken_truth": "Репутация на работе строится из случайных встреч, а не из часов",
+        "specific_detail": "17:55 и директор именно в лифте"
+      },
+      "assumption_map": {
+        "target_assumption": "Первая половина задаёт историю о незаметном трудяге",
+        "connector": "никто не видел",
+        "reinterpretation": "Кто-то видит всё — но только тот единственный раз"
+      },
+      "operators": ["juxtaposition", "dramatic-irony", "comic-specificity"],
+      "setup": "Сидел до ночи весь квартал — никто не видел.",
+      "punchline": "Ушёл в 17:55 — в лифте директор.",
+      "final_text": "Сидел до ночи весь квартал — никто не видел.\nУшёл в 17:55 — в лифте директор.",
+      "layout": "tweet-style",
+      "visual": "Отрисованный кодом пост: серый аватар-круг, безымянный ник, две строки текста, без счётчиков лайков",
+      "concept_id": "HE003-10",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Сидел до ночи весь квартал — никто не видел.",
+        "expectation": "обычная ситуация",
+        "switch": "Ушёл в 17:55 — в лифте директор.",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "reject",
+        "saw_author_rationale": false,
+        "note": "давно ходящая офисная шутка"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f10.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": false,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "anti-humor",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E3: откладывание дел, бесконечные «потом»",
+        "source_url": "https://t.me/thisfuckingmeme/16072"
+      },
+      "premise": {
+        "reality": "Напоминание о неприятном деле месяцами откладывается кнопкой «позже»",
+        "expectation": "Напоминание помогает сделать дело",
+        "contradiction": "Напоминание превратилось в ритуал, который заменяет само дело",
+        "unspoken_truth": "Обе стороны давно поняли, что записи не будет",
+        "specific_detail": "Создано 14 марта, отложено 63 раза, стоматолог"
+      },
+      "assumption_map": {
+        "target_assumption": "Кнопки уведомления — нейтральные варианты времени",
+        "connector": "кнопка отложить",
+        "reinterpretation": "Телефон тоже устал притворяться и говорит честно"
+      },
+      "operators": ["anthropomorphism", "understatement"],
+      "setup": "Уведомление: «Записаться к стоматологу. Создано 14 марта. Отложено 63 раза». Кнопки: «Через 10 минут», «Завтра»…",
+      "punchline": "Мы оба знаем",
+      "final_text": "Записаться к стоматологу\nСоздано 14 марта · отложено 63 раза\n[Через 10 минут] [Завтра] [Мы оба знаем]",
+      "layout": "ui-screen",
+      "visual": "Нарисованная кодом карточка системного уведомления на тёмном фоне экрана блокировки, три серые кнопки в ряд",
+      "concept_id": "HE003-11",
+      "filter": {
+        "predictability": {
+          "result": "pass"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": false
+      },
+      "timing": {
+        "first_seen": "Уведомление: «Записаться к стоматологу. Создано 14 марта. Отложено 63 раза». Кно",
+        "expectation": "обычная ситуация",
+        "switch": "Мы оба знаем",
+        "amplifier": "-"
+      },
+      "blind_review": {
+        "reviewer": "anti-cringe-reviewer",
+        "verdict": "keep",
+        "saw_author_rationale": false,
+        "note": "9/10; третья кнопка выделена"
+      },
+      "production": {
+        "image_path": "/tmp/claude-0/-home-user/266c1df1-41ad-5108-9816-d11455108412/scratchpad/he003/f11.png",
+        "post_render_review": "проверено после рендера и правок ревьюера"
+      },
+      "final": true,
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "cultural-remix",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E4: «додеп» — докинуть денег после проигрыша, чтобы отыграться",
+        "source_url": "https://t.me/MemDoze/47142"
+      },
+      "premise": {
+        "reality": "Зумерское слово для старой, как мир, логики «вложено уже столько, нельзя бросать»",
+        "expectation": "Мама не поймёт и испугается нового слова",
+        "contradiction": "Мама сразу узнаёт явление — в своей семье, в другой одежде",
+        "unspoken_truth": "Поколения отличаются не азартом, а тем, во что докидывают",
+        "specific_detail": "Папа и дача"
+      },
+      "assumption_map": {
+        "target_assumption": "Разговор пойдёт как «старшие не понимают интернет»",
+        "connector": "отбить",
+        "reinterpretation": "Додеп — это не новая беда, это папина дача"
+      },
+      "operators": ["recontextualization", "status-reversal"],
+      "setup": "Мама: Что такое додеп?\nЯ: Проиграл — докинул ещё, чтобы отбить.",
+      "punchline": "А, как папа с дачей.",
+      "final_text": "Мама: Что такое додеп?\nЯ: Проиграл — докинул ещё, чтобы отбить.\nМама: А, как папа с дачей.",
+      "layout": "chat",
+      "visual": "Нарисованная кодом переписка: три пузыря, контакт «Мама», без аватаров и времени",
+      "concept_id": "HE003-12",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "satire",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E4: кредитки и ощущение, что лимит — это свои деньги",
+        "source_url": "https://t.me/MemDoze/47142"
+      },
+      "premise": {
+        "reality": "В приложении крупно показан доступный остаток вместе с кредитным лимитом",
+        "expectation": "Самая крупная цифра на экране — твои деньги",
+        "contradiction": "Крупно — чужое, мелко — своё",
+        "unspoken_truth": "Интерфейс сделан так, чтобы ты перепутал",
+        "specific_detail": "Мелкий серый шрифт под крупной цифрой"
+      },
+      "assumption_map": {
+        "target_assumption": "Банковское объявление будет о технических работах или правилах",
+        "connector": "крупная цифра",
+        "reinterpretation": "Банк в жанре подъездного объявления честно признаётся в дизайне"
+      },
+      "operators": ["parody", "register-shift"],
+      "setup": "Объявление на листе А4: «Уважаемые клиенты! Крупная цифра в приложении — наши деньги.»",
+      "punchline": "Ваши — мелким серым шрифтом под ней.",
+      "final_text": "УВАЖАЕМЫЕ КЛИЕНТЫ!\nКрупная цифра в приложении — наши деньги.\nВаши — мелким серым шрифтом под ней.\nАдминистрация банка",
+      "layout": "notice",
+      "visual": "Код-рисунок листа А4 на скотче, жирный заголовок, последняя строка про «ваши» набрана мелким серым; банк без названия и логотипа",
+      "concept_id": "HE003-13",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "satire",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E5: абсурдно пафосные названия обычных вещей",
+        "source_url": "https://t.me/twitt_ota/29334"
+      },
+      "premise": {
+        "reality": "Серая краска продаётся под поэтичным названием",
+        "expectation": "Название передаёт атмосферу, которую увидят другие",
+        "contradiction": "Гости видят тот же цвет через свой опыт — подъезд",
+        "unspoken_truth": "Платишь за название, живёшь с цветом",
+        "specific_detail": "«Утренний туман над Сеной»"
+      },
+      "assumption_map": {
+        "target_assumption": "Красивое имя меняет восприятие цвета",
+        "connector": "один и тот же серый",
+        "reinterpretation": "У цвета два названия: маркетинговое и народное"
+      },
+      "operators": ["juxtaposition", "anti-climax"],
+      "setup": "Левая панель: банка краски «Утренний туман над Сеной» и серая выкраска.",
+      "punchline": "Гости: «О, как в подъезде».",
+      "final_text": "На банке: «Утренний туман над Сеной»\nГости: «О, как в подъезде»",
+      "layout": "two-panel",
+      "visual": "Две панели с одинаковым серым квадратом: слева нарисованная этикетка банки с курсивом, справа просто тот же квадрат с подписью",
+      "concept_id": "HE003-14",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "anti-humor",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E6: сленг поколений стареет и выдаёт возраст",
+        "source_url": "https://t.me/Lepragram/63328"
+      },
+      "premise": {
+        "reality": "Сленг, который был своим пять лет назад, младшие слышат как речь старших",
+        "expectation": "Младший брат засмеётся или поправит",
+        "contradiction": "Он не смеётся — он начинает жалеть",
+        "unspoken_truth": "Жалость страшнее насмешки: тебя уже списали",
+        "specific_detail": "Слово «краш», мягкость как с бабушкой"
+      },
+      "assumption_map": {
+        "target_assumption": "Список дойдёт до кульминации-насмешки",
+        "connector": "он не засмеялся",
+        "reinterpretation": "Отсутствие реакции — это и есть приговор"
+      },
+      "operators": ["anti-climax", "status-reversal", "rule-of-three"],
+      "setup": "Как я узнал, что «краш» уже всё:\n1. Сказал при младшем брате.\n2. Он не засмеялся.",
+      "punchline": "3. Он стал со мной мягче, как с бабушкой.",
+      "final_text": "Как я узнал, что «краш» уже всё:\n1. Сказал при младшем брате.\n2. Он не засмеялся.\n3. Он стал со мной мягче, как с бабушкой.",
+      "layout": "list",
+      "visual": "Нумерованный список шрифтом заметок телефона на жёлтоватом фоне, без декора",
+      "concept_id": "HE003-15",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
+    },
+    {
+      "run_id": "HE-003",
+      "author": "comedy-writer-B3",
+      "branch": "visual",
+      "observation": {
+        "kind": "evergreen",
+        "text": "E7: нейросети ведут себя по-человечески: долго думают и отвечают уклончиво",
+        "source_url": "https://t.me/oldlentach/95269"
+      },
+      "premise": {
+        "reality": "Человек несёт нейросети личный вопрос и ждёт, пока она долго «размышляет»",
+        "expectation": "Долгое размышление закончится оракульским ответом",
+        "contradiction": "Четыре минуты мысли дают ответ уровня подруги, которая не хочет отвечать",
+        "unspoken_truth": "Мы спрашиваем машину, чтобы она решила за нас, а она тоже не хочет брать ответственность",
+        "specific_detail": "«Размышлял 3 мин 48 с» и вопрос про «писать первой»"
+      },
+      "assumption_map": {
+        "target_assumption": "Огромный блок размышлений означает глубокий ответ",
+        "connector": "размер блока",
+        "reinterpretation": "Чем больше думала, тем осторожнее увернулась"
+      },
+      "operators": ["visual-contradiction", "anti-climax"],
+      "setup": "Вопрос «Писать ему первой?», под ним огромный свёрнутый блок «Размышлял 3 мин 48 с» на почти весь экран.",
+      "punchline": "Зависит от ситуации.",
+      "final_text": "Писать ему первой?\nРазмышлял 3 мин 48 с\nЗависит от ситуации.",
+      "layout": "image-only",
+      "visual": "Код-рисунок интерфейса без названия ассистента: блок размышлений занимает 90% высоты, ответ — крошечная строка внизу; вне картинки подписи нет",
+      "concept_id": "HE003-16",
+      "filter": {
+        "predictability": {
+          "result": "fail",
+          "note": "humor-predictor угадал по смыслу"
+        },
+        "substitution": {
+          "result": "pass"
+        },
+        "compression": {
+          "result": "pass"
+        },
+        "explanation": {
+          "result": "pass"
+        },
+        "novelty": {
+          "result": "pass"
+        },
+        "specificity": {
+          "result": "pass"
+        },
+        "logic": {
+          "result": "pass"
+        },
+        "visual": {
+          "result": "pass"
+        },
+        "natural_language": {
+          "result": "pass"
+        },
+        "punchline": {
+          "result": "pass"
+        },
+        "context": {
+          "result": "pass"
+        },
+        "meme_dna": {
+          "result": "pass"
+        },
+        "forced_pun": {
+          "result": "pass"
+        },
+        "jargon": {
+          "result": "pass"
+        },
+        "news_already_funny": {
+          "result": "pass"
+        },
+        "brevity": {
+          "result": "pass"
+        }
+      },
+      "predictability": {
+        "predictor": "humor-predictor",
+        "guesses": ["см. отчёт HE-003"],
+        "guessed": true
+      },
+      "created_at": "2026-11-28T09:00:00Z",
+      "audience": null,
+      "owner_label": null,
+      "premise_locked_at": "2026-11-28T09:00:00Z"
     }
   ],
   "experiments": [
