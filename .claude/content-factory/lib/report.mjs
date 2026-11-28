@@ -11,11 +11,18 @@ function stage(asOf) {
 }
 
 export function buildReport({ ledger, metrics, plan, config, notes, asOf }) {
-  const slots = Object.values(ledger.slots).filter(
-    (s) => s.date >= plan.window.start && s.date <= plan.window.end,
-  )
+  const from = plan.window.start ?? plan.window.from
+  const to =
+    asOf.slice(0, 10) < (plan.window.end ?? plan.window.to)
+      ? asOf.slice(0, 10)
+      : (plan.window.end ?? plan.window.to)
+  const slots = Object.values(ledger.slots).filter((s) => s.date >= from && s.date <= to)
+  const isV7 = plan.version === 'V7'
   const lines = []
-  lines.push('# AERA — отчёт первой недели контент-теста', '')
+  lines.push(
+    isV7 ? `# AERA Media V7 — отчёт ${from} – ${to}` : '# AERA — отчёт первой недели контент-теста',
+    '',
+  )
   lines.push(
     `Статус отчёта: **${stage(asOf)}**. Данные на ${asOf}. Часовой пояс слотов: ${config.timezone.value} (${config.timezone.status}).`,
     '',
@@ -42,19 +49,24 @@ export function buildReport({ ledger, metrics, plan, config, notes, asOf }) {
     )
   }
   const shortHours = config.xThreadsActiveHours.start
-  if (!shortHours)
+  if (!shortHours && !isV7)
     lines.push(
       '',
       'X/Threads: 30-минутная сетка не построена — часы активности не подтверждены владельцем.',
     )
+  const episodes = isV7
+    ? plan.items
+        .filter((i) => ['video30', 'video30_extra', 'premiere120'].includes(i.kind) && i.date <= to)
+        .map((i) => ({ episode_id: i.content_id, date: i.date, time: i.time, title: i.title }))
+    : plan.episodes
   lines.push(
     '',
-    '### Эпизоды сериала',
+    isV7 ? '### Видео (30 с и ORIGINALS)' : '### Эпизоды сериала',
     '',
     '| episode_id | Дата/время | Название | Reels | TikTok | Shorts |',
     '|---|---|---|---|---|---|',
   )
-  for (const ep of plan.episodes) {
+  for (const ep of episodes) {
     const cell = (p) => {
       const s = ledger.slots[`${p}@${ep.date}T${ep.time}`]
       if (!s) return '—'

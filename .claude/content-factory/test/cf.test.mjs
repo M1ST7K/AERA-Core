@@ -8,14 +8,22 @@ import { test } from 'node:test'
 import * as L from '../lib/ledger.mjs'
 import { addSnapshot, normalizeSnapshot, summarize } from '../lib/metrics.mjs'
 import { buildReport } from '../lib/report.mjs'
-import { buildSlots, localToUtc } from '../lib/schedule.mjs'
+import { buildSlots, buildSlotsV7, localToUtc } from '../lib/schedule.mjs'
 import { withLock } from '../lib/store.mjs'
 import { diversityProblems, emptyRegistry, register } from '../lib/diversity.mjs'
 import { FACTORY_ROOT, readJson } from '../lib/store.mjs'
 
 const fullPlan = readJson(FACTORY_ROOT, 'plan/week1.json')
 const plan = { ...fullPlan, prelaunch: undefined }
-const config = readJson(FACTORY_ROOT, 'config/factory.json')
+const liveConfig = readJson(FACTORY_ROOT, 'config/factory.json')
+// Week-1 grid tests keep the 27.11 decisions (hourly X/Threads 09–22) as a legacy fixture; V7 is tested separately.
+const config = {
+  ...liveConfig,
+  activePlan: undefined,
+  channelPolicy: undefined,
+  xThreadsActiveHours: { start: '09:00', end: '22:00', stepMinutes: 60 },
+}
+const v7plan = readJson(FACTORY_ROOT, 'plan/v7.json')
 const T0 = '2026-11-30T05:00:00Z'
 const META = {
   content_id: 'C',
@@ -254,7 +262,7 @@ test('CLI end-to-end in an isolated copy', () => {
     execFileSync(process.execPath, [join(FACTORY_ROOT, 'bin/cf.mjs'), ...args, '--root', root], {
       encoding: 'utf8',
     })
-  assert.match(cli('schedule'), new RegExp(`"added": ${buildSlots(fullPlan, config).length}`))
+  assert.match(cli('schedule'), new RegExp(`"added": ${buildSlotsV7(v7plan, liveConfig).length}`))
   assert.match(cli('schedule'), /"added": 0/)
   const variant = join(root, 'v.json')
   writeFileSync(
@@ -275,7 +283,12 @@ test('CLI end-to-end in an isolated copy', () => {
   cli('claim', 'telegram@2026-11-30T10:00', '--now', T0)
   cli('confirm', 'telegram@2026-11-30T10:00', '--id', 'tg-1', '--now', T0)
   cli('report', '--asof', '2026-12-07T07:00:00Z')
-  assert.match(readFileSync(join(root, 'reports/week-1.md'), 'utf8'), /\| telegram \| 14 \| 1 \|/)
+  const md = readFileSync(join(root, 'reports/week-1.md'), 'utf8')
+  assert.match(md, /AERA Media V7/)
+  assert.match(md, /\| telegram \| \d+ \| 1 \|/)
+  // Instagram is on legal hold in V7: the gate refuses it even with a perfect variant.
+  cli('attach', 'instagram@2026-11-30T10:00', variant, '--now', T0)
+  assert.throws(() => cli('ready', 'instagram@2026-11-30T10:00', '--now', T0))
 })
 
 test('§0.1 static gate: series characters, banned templates, repeats and carousels are blocked', () => {
@@ -633,5 +646,22 @@ test('HUMOR ENGINE v1.1: brevity, layout, verified fresh facts, batch layout div
   assert.match(
     H.batchProblems([{ layout: 'caption-over-image' }, { layout: 'caption-over-image' }]).join('|'),
     /used 2 times/,
+  )
+})
+
+test('V7 plan (owner 28.11): 121 items, posts on 4 channels, video on 4, conditional extras, no VK, holds', () => {
+  assert.equal(v7plan.items.length, 121)
+  const slots = buildSlotsV7(v7plan, liveConfig)
+  assert.equal(new Set(slots.map((s) => s.slot_id)).size, slots.length, 'unique slot ids')
+  assert.equal(slots.filter((s) => s.kind === 'morning').length, 36 * 4)
+  assert.equal(slots.filter((s) => s.kind === 'video').length, (36 + 7 + 6) * 4)
+  assert.equal(slots.filter((s) => s.conditional).length, 7 * 4)
+  assert.ok(!slots.some((s) => /vk|dzen|vc/i.test(s.channel)), 'no VK/Dzen/VC')
+  assert.equal(slots.filter((s) => s.kind === 'short').length, 0, 'no hourly X/Threads grid')
+  assert.equal(slots[0].dueAt, '2026-11-30T07:00:00Z', 'first post 10:00 MSK')
+  const ig = { kind: 'morning', channel: 'instagram', variant_id: 'v', variant: { text: 't' } }
+  assert.match(
+    L.gateProblems(ig, { channelPolicy: liveConfig.channelPolicy }).join('|'),
+    /instagram: hold/,
   )
 })

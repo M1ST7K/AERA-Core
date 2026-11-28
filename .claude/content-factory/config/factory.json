@@ -18,10 +18,10 @@
     "evidence": "owner confirmed Europe/Moscow on 2026-11-27"
   },
   "xThreadsActiveHours": {
-    "start": "09:00",
-    "end": "22:00",
-    "stepMinutes": 60,
-    "status": "owner 27.11: hourly; hours 09:00–22:00 MSK chosen by Claude as default, change on request"
+    "start": null,
+    "end": null,
+    "stepMinutes": null,
+    "status": "disabled by owner 28.11 (V7): X/Threads get short native versions of the plan's posts, no hourly grid"
   },
   "channels": {
     "x": {
@@ -72,8 +72,8 @@
     "folder": "aera/posts"
   },
   "budget": {
-    "paidServicesAllowed": false,
-    "note": "No new paid services without owner approval (spec §0)."
+    "paidServicesAllowed": "only the owner's Higgsfield subscription from 2026-11-30; anything else needs approval",
+    "note": "V7 «Запуск»: monthly cap and per-video limits are still blank — paid generation beyond the subscription stays on hold"
   },
   "publishingStart": {
     "static": "2026-11-27 (owner: publish posts now)",
@@ -83,5 +83,41 @@
     "active": true,
     "since": "2026-11-28",
     "note": "spec §0.1 editorial reset: static test materials need explicit owner approval; ends only by owner decision"
+  },
+  "activePlan": {
+    "file": "plan/v7.json",
+    "version": "V7",
+    "since": "2026-11-28",
+    "sha256": "ab7fe104ffb4c42d1ff5fb2515a632add06ae6ec9cad796cac8c29bb0d98aba0",
+    "note": "owner 28.11: V7 replaces the week-1 series and the hourly X/Threads grid; week-1 ledger archived in data/ledger.week1-archive.json"
+  },
+  "v7Channels": {
+    "post": ["telegram", "x", "threads", "instagram"],
+    "video30": ["youtube_shorts", "tiktok", "telegram", "instagram_reels"],
+    "premiere120": ["youtube_shorts", "tiktok", "telegram", "instagram_reels"]
+  },
+  "channelPolicy": {
+    "vk": "removed (owner 28.11)",
+    "dzen": "not used",
+    "vc": "not used",
+    "instagram": "hold: legal clearance per material (Meta restrictions in RF, ad marking) — V7 «Запуск» P0 · Право",
+    "instagram_reels": "hold: same as instagram",
+    "telegram": "open; publish via @aera_poster_bot once TELEGRAM_BOT_TOKEN is set; re-check ad rules after 31.12.2026",
+    "youtube_shorts": "open; re-check ad rules after 31.12.2026",
+    "tiktok": "open",
+    "x": "open",
+    "threads": "open"
+  },
+  "production": {
+    "video": {
+      "tool": "higgsfield",
+      "from": "2026-11-30",
+      "plan": "owner's top subscription (owner 28.11)",
+      "access": "not reachable from this cloud session yet: needs an API key for the Higgsfield host or a local session with the owner's browser"
+    },
+    "productScreens": {
+      "source": "AERA-Core local demo workspace (pnpm dev:api + desktop Vite, VITE_AERA_AUTO_DEMO=1); every frame shows «Демо-пространство: все данные вымышлены»",
+      "capture": ".claude/content-factory/tools/capture-aera-screens.mjs"
+    }
   }
 }

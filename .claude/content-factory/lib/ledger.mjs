@@ -79,10 +79,16 @@ export function ensureSlots(ledger, slots) {
 // Pre-flight gate (spec §9 "Перед отправкой"). Returns a list of problems; empty means pass.
 export const STATIC_KINDS = ['morning', 'evening', 'short']
 
-export function gateProblems(entry, { now, trend, registry, calibration, fileExists, humor } = {}) {
+export function gateProblems(
+  entry,
+  { now, trend, registry, calibration, fileExists, humor, channelPolicy } = {},
+) {
   const problems = []
   const v = entry.variant ?? {}
   if (!entry.variant_id) problems.push('no variant attached')
+  const policy = channelPolicy?.[entry.channel]
+  if (typeof policy === 'string' && /^(hold|removed|not used)/.test(policy))
+    problems.push(`channel ${entry.channel}: ${policy}`)
   if (!v.text && entry.kind !== 'video') problems.push('no text')
   if (entry.requiresImage && !entry.asset?.url)
     problems.push('image required for every static post')

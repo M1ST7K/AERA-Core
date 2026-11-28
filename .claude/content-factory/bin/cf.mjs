@@ -11,7 +11,7 @@ import { diversityProblems, emptyRegistry, register } from '../lib/diversity.mjs
 import { buildReport } from '../lib/report.mjs'
 import * as R from '../lib/references.mjs'
 import * as H from '../lib/humor.mjs'
-import { buildSlots, scheduleBlockers } from '../lib/schedule.mjs'
+import { buildSlots, buildSlotsV7, scheduleBlockers } from '../lib/schedule.mjs'
 import { readJson, resolveRoot, withLock, writeJson } from '../lib/store.mjs'
 
 const [cmd, ...rest] = process.argv.slice(2)
@@ -29,11 +29,16 @@ const now = flags.now ?? new Date().toISOString()
 const out = (v) =>
   process.stdout.write(`${typeof v === 'string' ? v : JSON.stringify(v, null, 2)}\n`)
 
-const load = () => ({
-  config: readJson(root, 'config/factory.json'),
-  plan: readJson(root, 'plan/week1.json'),
-  ledger: readJson(root, 'data/ledger.json', L.emptyLedger()),
-})
+const load = () => {
+  const config = readJson(root, 'config/factory.json')
+  return {
+    config,
+    plan: readJson(root, config.activePlan?.file ?? 'plan/week1.json'),
+    ledger: readJson(root, 'data/ledger.json', L.emptyLedger()),
+  }
+}
+const slotsFor = (plan, config) =>
+  plan.version === 'V7' ? buildSlotsV7(plan, config) : buildSlots(plan, config)
 
 function mutateLedger(fn) {
   return withLock(root, 'ledger', () => {
@@ -64,10 +69,13 @@ const commands = {
   },
   schedule() {
     const added = mutateLedger(({ ledger, plan, config }) =>
-      L.ensureSlots(ledger, buildSlots(plan, config)),
+      L.ensureSlots(ledger, slotsFor(plan, config)),
     )
     const { config, ledger } = load()
-    out({ added, totalSlots: Object.keys(ledger.slots).length, blockers: scheduleBlockers(config) })
+    const blockers = scheduleBlockers(config)
+    if (!process.env.TELEGRAM_BOT_TOKEN)
+      blockers.push('telegram: TELEGRAM_BOT_TOKEN is not set in this environment')
+    out({ added, totalSlots: Object.keys(ledger.slots).length, blockers })
   },
   status() {
     const { ledger, config } = load()
@@ -117,6 +125,7 @@ const commands = {
           trend,
           registry,
           calibration: config.calibration,
+          channelPolicy: config.channelPolicy,
           fileExists: existsSync,
           humor: readJson(root, 'data/humor.json', H.emptyHumor()),
         }),

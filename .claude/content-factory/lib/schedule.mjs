@@ -116,9 +116,47 @@ export function scheduleBlockers(config) {
   const blockers = []
   if (config.timezone.status !== 'confirmed')
     blockers.push(`timezone ${config.timezone.value} is ${config.timezone.status}`)
-  if (!config.xThreadsActiveHours.start)
+  if (!config.xThreadsActiveHours.start && !config.activePlan)
     blockers.push('X/Threads active hours unknown: 30-minute slots not generated')
   if (!config.channels.telegram.publish.length) blockers.push('Telegram: no publishing integration')
   if (!config.workbook.sha256) blockers.push('Excel workbook unavailable: episode scripts missing')
+  const video = config.production?.video
+  if (video?.access?.startsWith('not reachable'))
+    blockers.push(`video: ${video.tool} from ${video.from} — ${video.access}`)
   return blockers
+}
+
+// V7 media plan (owner 28.11): posts 10:00/18:00, 30-second videos 13:00 (+16:00 conditional), films 19:30.
+// Each item becomes one slot per channel; channels on legal hold get slots that the gate keeps closed.
+const V7_KIND = {
+  morning: 'post',
+  evening: 'post',
+  video30: 'video30',
+  video30_extra: 'video30',
+  premiere120: 'premiere120',
+}
+export function buildSlotsV7(plan, config) {
+  const tz = config.timezone.value
+  const slots = []
+  for (const item of plan.items) {
+    const group = V7_KIND[item.kind]
+    for (const channel of config.v7Channels[group] ?? []) {
+      const isVideo = group !== 'post'
+      slots.push({
+        slot_id: slotId(channel, item.date, item.time),
+        channel,
+        kind: isVideo ? 'video' : item.kind,
+        planKind: item.kind,
+        date: item.date,
+        localTime: item.time,
+        dueAt: localToUtc(item.date, item.time, tz),
+        content_id: item.content_id,
+        requiresImage: !isVideo,
+        requiresCover: isVideo,
+        conditional: item.kind === 'video30_extra',
+        humor: null,
+      })
+    }
+  }
+  return slots.sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.slot_id.localeCompare(b.slot_id))
 }

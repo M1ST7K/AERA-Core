@@ -17,6 +17,9 @@ Quick reminders:
 - For any AERA social-content work start with the `aera-content-factory` skill; it routes to
   `aera-trend-radar`, `aera-meme-lab`, `aera-visual-studio`, `aera-series-production`, `aera-publisher`,
   `aera-analytics` and the agents in `.claude/agents/`.
-- Week 1 (30.11–06.12.2026) is a fixed baseline: the approved 21-episode series and the schedule are not
-  changed without the owner. Every publish goes through the `cf` ledger (claim → API → confirm/fail).
+- Active plan: AERA Media Master Plan V7 (30.11.2026–04.01.2027, `.claude/content-factory/plan/v7.json`). Owner
+  28.11: V7 replaces the week-1 series and the hourly X/Threads grid; no VK/Dzen/VC; video on Higgsfield from 30.11;
+  product proofs only from real AERA screens (local fictional demo workspace, banner visible). Calendar changes need
+  the owner. Every publish goes through the `cf` ledger (claim → API → confirm/fail); calibration mode = owner
+  approval per material. Other authors' posts are research only — never reposted.
 - Knowledge persists in `.claude/content-factory/data/*` (committed); commit it at the end of each run.
