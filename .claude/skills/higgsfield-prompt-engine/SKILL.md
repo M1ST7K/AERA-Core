@@ -1,6 +1,6 @@
 ---
 name: higgsfield-prompt-engine
-description: "Optional AERA media method for writing or diagnosing a character-driven dramatic scene or sequence when causal stakes, tactics, reversals or audience perception are the actual problem. Not for generic prompts, memes, news, explainers or simple product visuals."
+description: "Optional AERA media method for writing or diagnosing a character-driven dramatic scene or sequence when causal stakes, tactics, reversals or audience perception are the actual problem. Not for generic prompts, news, explainers or simple product visuals."
 ---
 
 # higgsfield-prompt-engine — AERA routing adapter

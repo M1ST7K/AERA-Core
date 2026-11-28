@@ -102,5 +102,5 @@ For a genuinely character-driven dramatic structure problem select
 higgsfield-prompt-engine, then use its exact five-element framework as a
 particular method, not a universal template. For dialogue/performance or
 significant silent reaction select higgsfield-acting-skill independently.
-Do not require either for memes, ordinary explainers, visual gags or
+Do not require either for ordinary explainers, visual gags or
 approved scenes without that problem. Route by PRODUCTION_PROTOCOL §9.3.
