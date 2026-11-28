@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, symlinkSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { validateContract, inspectArtifacts, checkRelease } from './gate.mjs'
 
@@ -63,12 +64,45 @@ test('actual file hash and relative path checks', () => {
     const observed = inspectArtifacts(c, work)
     assert.equal(observed['caption.txt'].sha256, createHash('sha256').update(payload).digest('hex'))
     assert.throws(() => inspectArtifacts({ artifacts: [{ role: 'caption', path: '../outside.txt' }] }, work), /PATH_ESCAPE/)
-    symlinkSync(join(root, 'outside.txt'), join(work, 'link.txt'))
-    assert.throws(() => inspectArtifacts({ artifacts: [{ role: 'caption', path: 'link.txt' }] }, work), /PATH_ESCAPE/)
+    // Windows may require developer mode or elevated privileges for symlinks.
+    if (process.platform !== 'win32') {
+      symlinkSync(join(root, 'outside.txt'), join(work, 'link.txt'))
+      assert.throws(() => inspectArtifacts({ artifacts: [{ role: 'caption', path: 'link.txt' }] }, work), /PATH_ESCAPE/)
+    }
     writeFileSync(join(work, 'candidate.json'), '{}')
     writeFileSync(join(work, 'authority.json'), '{}')
     assert.throws(() => checkRelease(join(work, 'candidate.json'), join(work, 'authority.json')), /AUTHORITY_MUST_BE_OUTSIDE/)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+
+test('media agent definitions pin ten Sonnet workers and one separate read-only Opus', () => {
+  const agentDir = fileURLToPath(new URL('../../../agents/', import.meta.url))
+  const names = readdirSync(agentDir).filter((name) => /^aera-media-.*\.md$/.test(name))
+  assert.equal(names.length, 11)
+  let sonnet = 0
+  let opus = 0
+  for (const name of names) {
+    const content = readFileSync(join(agentDir, name), 'utf8')
+    const front = content.match(/^---\n([\s\S]*?)\n---\n/)?.[1]
+    assert.ok(front, name)
+    const model = front.match(/^model: (.+)$/m)?.[1]
+    const tools = front.match(/^tools: (.+)$/m)?.[1]?.split(', ').sort()
+    assert.ok(tools, name)
+    assert.ok(tools.every((tool) => ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'].includes(tool)), name)
+    if (name === 'aera-media-final-acceptance.md') {
+      assert.equal(model, 'claude-opus-5-5')
+      assert.deepEqual(tools, ['Glob', 'Grep', 'Read'])
+      opus++
+    } else {
+      assert.equal(model, 'claude-sonnet-5-5')
+      sonnet++
+    }
+  }
+  assert.equal(sonnet, 10)
+  assert.equal(opus, 1)
+  const cycle = readFileSync(new URL('../SKILL.md', import.meta.url), 'utf8')
+  assert.doesNotMatch(cycle, /^disable-model-invocation:\s*true/m)
 })

@@ -24,7 +24,9 @@ For static media, follow the editorial-artwork workflow and visual acceptance te
 in [VISUAL_BIBLE](docs/media/VISUAL_BIBLE.md). Default KPI-slide templates are not
 acceptable. Review the actual exported image, not merely a prompt or description.
 
-For media tasks, route work to the pinned Sonnet 5.5 project agents and final
+For media tasks, invoke the aera-content-cycle skill even when the user asks
+in ordinary language; it is not permission to spend or publish. Route work to
+the pinned Sonnet 5.5 project agents and final
 acceptance to the separate Opus 5.5 agent. Follow the executable handoff and
 release gate in [PRODUCTION_PROTOCOL](docs/media/PRODUCTION_PROTOCOL.md).
 No alias, model fallback, self-approval, or publishing without the existing

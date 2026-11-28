@@ -66,6 +66,7 @@ mismatched hash/ID/channel or missing model blocks. Timestamps ISO UTC.
 ```bash
 node .claude/skills/aera-content-cycle/scripts/gate.mjs /path/to/candidate.json /protected/authority.json
 node --test .claude/skills/aera-content-cycle/scripts/gate.test.mjs
+# equivalent: pnpm test:media-gate
 ```
 
 Exit 0 only for structurally valid authorized bundle; exit 1 for any blocker.
@@ -75,5 +76,7 @@ send using immutable staging and existing slot lock/idempotency logic.
 Test protection of authority, actual model routing, full artifact playback,
 and publisher bypass scenarios in the real factory. No publisher source or
 runtime integration is supplied by this script. If not wired, HOLD.
+The deterministic suite also runs through pnpm test:repo. It does not
+require ffprobe for synthetic fixtures; real media checks do require ffprobe.
 Test fixtures are synthetic and never real publication authorizations.
 See [production protocol](../../../../docs/media/PRODUCTION_PROTOCOL.md).
