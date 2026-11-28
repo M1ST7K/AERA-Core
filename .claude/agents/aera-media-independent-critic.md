@@ -46,3 +46,10 @@ skills:
 от одиночного поста. Не штрафуй за неприменение факультативного приёма.
 Обязательные проверки формата и gate неизменны. Критика должна назвать
 реальный дефект восприятия, а не отсутствие техники из библиотеки.
+
+For P01 author methods check whether each selected skill actually serves
+the approved scene (PRODUCTION_PROTOCOL §9.3). No penalty for none or for
+omitting irrelevant techniques. Flag unwanted fight direction, forced
+dramatic reversal, excessive actor micro-choreography, or gratuitous
+anamorphic effects as concrete defects. Do not read the vendor fight
+archive as a general prompt manual. Mandatory gate unchanged.

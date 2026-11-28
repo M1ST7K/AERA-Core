@@ -95,3 +95,12 @@ F09/F10 (реакции без просмотренного кадрового �
 или голоса, проверить права и актуальную поддержку модели.
 P01 — отдельная факультативная техника; немой визуальной комедии
 не требуется искусственно добавлять диалог.
+
+## P01 author dramatic and performance methods
+
+For a genuinely character-driven dramatic structure problem select
+higgsfield-prompt-engine, then use its exact five-element framework as a
+particular method, not a universal template. For dialogue/performance or
+significant silent reaction select higgsfield-acting-skill independently.
+Do not require either for memes, ordinary explainers, visual gags or
+approved scenes without that problem. Route by PRODUCTION_PROTOCOL §9.3.

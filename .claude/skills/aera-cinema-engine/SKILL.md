@@ -199,3 +199,12 @@ region edit при наличии; ошибка геометрии → попр�
 сверить соседние планы, identity, реквизит, звук, стоимость, остаток
 лимита. Сначала монтаж и локальная правка, затем повторная генерация,
 если действительно необходима. Не заменять полную QA красивым preview.
+
+## P01 author adapters
+
+Select via PRODUCTION_PROTOCOL §9.3, per shot/scene. For a meaningful acting
+problem use higgsfield-acting-skill; for explicitly approved fictional staged
+combat use higgsfield-fight-scene (screen staging only); for an intentional
+anamorphic look use anamorphic-look. All may be unnecessary. Do not load
+the original vendor archives by default, do not add action or lens effects
+just to use a skill. Preserve approved aspect ratio, model and edit-plan.

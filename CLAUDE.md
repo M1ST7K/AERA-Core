@@ -38,3 +38,13 @@ aera-cinema-engine (dynamic editing is a non-negotiable owner requirement).
 Both are part of the existing Sonnet → independent Sonnet critic → Opus
 acceptance workflow, not additional agents. Read REFERENCE_STUDY for actual
 source observations; do not copy source assets or claim guaranteed virality.
+
+## Optional author methods (media only)
+
+Four installed P01 adapters: higgsfield-prompt-engine (dramatic structure),
+higgsfield-acting-skill (character performance), higgsfield-fight-scene
+(approved fictional screen action only), anamorphic-look (intentional
+anamorphic look). Apply PRODUCTION_PROTOCOL §9.3 BEFORE reading any of them:
+select zero or only the needed method per scene. Do not read the entire
+vendor library or activate all four on a content ID. No author skill may
+override the existing AERA rules, V7, models, budget, roles or release gate.
