@@ -4056,7 +4056,9 @@
       "created_at": "2026-11-28T09:00:00Z",
       "audience": null,
       "owner_label": null,
-      "premise_locked_at": "2026-11-28T09:00:00Z"
+      "premise_locked_at": "2026-11-28T09:00:00Z",
+      "format": "screen-meme",
+      "updated_at": "2026-11-28T09:05:00Z"
     },
     {
       "run_id": "HE-003",
@@ -4266,7 +4268,9 @@
       "created_at": "2026-11-28T09:00:00Z",
       "audience": null,
       "owner_label": null,
-      "premise_locked_at": "2026-11-28T09:00:00Z"
+      "premise_locked_at": "2026-11-28T09:00:00Z",
+      "format": "chat",
+      "updated_at": "2026-11-28T09:05:00Z"
     },
     {
       "run_id": "HE-003",
@@ -4832,7 +4836,9 @@
       "created_at": "2026-11-28T09:00:00Z",
       "audience": null,
       "owner_label": null,
-      "premise_locked_at": "2026-11-28T09:00:00Z"
+      "premise_locked_at": "2026-11-28T09:00:00Z",
+      "format": "screen-meme",
+      "updated_at": "2026-11-28T09:05:00Z"
     },
     {
       "run_id": "HE-003",
