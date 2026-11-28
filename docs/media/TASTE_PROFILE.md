@@ -16,7 +16,7 @@
 ## Эталоны и антипримеры
 
 На текущий момент финальных художественных эталонов владельца не зарегистрировано.
-Владелец подбирает референсы. Не подменять отсутствие эталона собственным вкусом.
+Владелец передал подборку из 22 источников (см. ниже); содержимое пока не изучено. Не подменять отсутствие эталона собственным вкусом.
 
 | ID | Статус | Наблюдение | Причина/переносимый принцип |
 | --- | --- | --- | --- |
@@ -58,3 +58,73 @@ S01/S11/S24 и один согласованный ORIGINALS/аниматик. �
 Хранить реальные выборы и фактические расходы. Не выдумывать результаты.
 После добавления эталонов повторить тест; не выдавать удачный единичный
 пилот за доказательство масштабируемости.
+
+## Подборка владельца: карусели и видео
+
+Владелец передал 22 конкретных ссылки как референсы дизайна каруселей,
+правил их создания и видеопроизводства. Это подтверждённый выбор источников
+для изучения, не утверждение каждого приёма из них. ChatGPT попытался открыть
+все 22 публикации; содержимое не получено из-за ограничений веб-доступа.
+Поиск по идентификаторам также не дал результатов. Названия, авторы, советы,
+слайды, кадры и транскрипты не проверены. Статус owner-selected / uninspected
+не равен owner-approved для отдельного художественного решения.
+
+### Карусели и правила их создания (14)
+
+| ID | Источник | Статус |
+| --- | --- | --- |
+| C01 | [Instagram](https://www.instagram.com/p/DeyK4apjtQ-/?img_index=9) | owner-selected / uninspected |
+| C02 | [Instagram](https://www.instagram.com/p/DeWmqmBjWku/?img_index=6) | owner-selected / uninspected |
+| C03 | [Instagram](https://www.instagram.com/p/DXCDQLjFEeI/?img_index=8) | owner-selected / uninspected |
+| C04 | [Instagram](https://www.instagram.com/p/Dejhvy4DFN8/?img_index=4) | owner-selected / uninspected |
+| C05 | [Instagram](https://www.instagram.com/p/DYfVqEmk_to/?img_index=7) | owner-selected / uninspected |
+| C06 | [Instagram](https://www.instagram.com/p/DaiY7vmkoYJ/?img_index=3) | owner-selected / uninspected |
+| C07 | [Instagram](https://www.instagram.com/p/Dfppmiwmsn9/?img_index=5) | owner-selected / uninspected |
+| C08 | [Instagram](https://www.instagram.com/p/DfXvcFQGt7O/) | owner-selected / uninspected |
+| C09 | [Instagram](https://www.instagram.com/p/DG_A3kItnfv/) | owner-selected / uninspected |
+| C10 | [Instagram](https://www.instagram.com/p/DdLMKUJAcFo/?img_index=5) | owner-selected / uninspected |
+| C11 | [Instagram](https://www.instagram.com/p/DZLE5xfGg9Y/?img_index=2) | owner-selected / uninspected |
+| C12 | [Instagram](https://www.instagram.com/p/DJ1tYunMggi/?img_index=5) | owner-selected / uninspected |
+| C13 | [Instagram](https://www.instagram.com/p/CvFCGZ7pGjG/) | owner-selected / uninspected |
+| C14 | [Instagram](https://www.instagram.com/p/DZvY3bZDdEM/?img_index=4) | owner-selected / uninspected |
+
+### Создание видео (8)
+
+| ID | Источник | Статус |
+| --- | --- | --- |
+| V01 | [Instagram](https://www.instagram.com/reel/DfWiwyqRP33/) | owner-selected / uninspected |
+| V02 | [Instagram](https://www.instagram.com/reel/DgH3Q2luxpq/) | owner-selected / uninspected |
+| V03 | [Instagram](https://www.instagram.com/p/Dfm-Nubkfdz/?img_index=8) | owner-selected / uninspected |
+| V04 | [Instagram](https://www.instagram.com/reel/DgLDjwPBKVx/) | owner-selected / uninspected |
+| V05 | [Instagram](https://www.instagram.com/reel/Dbur1NctuAb/) | owner-selected / uninspected |
+| V06 | [Instagram](https://www.instagram.com/reel/Da5mDZEh1LT/) | owner-selected / uninspected |
+| V07 | [Instagram](https://www.instagram.com/reel/Debj2V2ovrA/) | owner-selected / uninspected |
+| V08 | [Instagram](https://www.instagram.com/p/DbYl10sksIi/?img_index=4) | owner-selected / uninspected |
+
+### Порядок разбора референсов
+
+Использовать разрешённый доступ к исходной публикации, а при его отсутствии
+запросить у владельца скриншоты всех слайдов, видео/запись экрана, текст
+или транскрипт. Не обходить авторизацию и ограничения доступа.
+Ссылка с img_index указывает на выбранный слайд, но не заменяет полную
+карусель: изучить порядок всех доступных слайдов. Для видео изучить монтаж,
+звук и контекст в полном объёме; кадры/транскрипт — частичное свидетельство.
+
+Для каждого C-ID записать отдельно: наблюдаемую структуру слайдов, обложку,
+хук, ритм, порядок раскрытия мысли, композицию, типографику, цвет, визуальные
+переходы, плотность текста, CTA и прямо сформулированные автором правила.
+Для каждого V-ID: фактически показанные инструменты/этапы, сценарную структуру,
+таймкоды, монтаж, ракурсы, свет, звук, промпты, если они присутствуют, ограничения.
+У каждого наблюдения — номер слайда, таймкод или цитата/локатор источника.
+
+Отделять дословно изложенное правило автора от собственного анализа дизайна
+и предложения адаптации для AERA. Не выдавать советы источника за доказанную
+эффективность. Выявить совместимые и противоречащие друг другу приёмы;
+предложить компактные правила, исключения и тесты результата. Не копировать
+чужую композицию, кадры, текст или активы для публикации. Использование только
+как внутреннее исследование; запрет внешних пересылок сохраняется.
+
+После анализа предложить владельцу конкретные изменения VISUAL_BIBLE,
+EDITORIAL_POLICY, PRODUCTION_PROTOCOL и соответствующих Skills; принять
+в канон только согласованные правила. До получения содержимого не менять
+стиль, календарь и производственные допуски на основе предположений.
