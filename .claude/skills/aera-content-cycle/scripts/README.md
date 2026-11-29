@@ -77,7 +77,12 @@ microfooter for a post with multiple media; edit_dynamics, video_stages,
 sound_direction and video_anti_slop for every short/original; none may be NA.
 These are review receipts, not an automatic aesthetic, staged-render, cost,
 owner-identity or shot-timing analysis. The controller must enforce all actual
-Blender / 480p / 1080p approvals, MAGI-2-only and attempt limits before requests.
+Blender approval by Opus and owner before native MAGI-2 1080p, then per-clip
+Opus and owner approval; no mandatory paid 480p draft or redundant generation.
+Enforce MAGI-2-only, attempt limits, actual quote and authorized dynamic budget
+before requests. The video_stages review includes 30 seconds of generated
+Short action without titles, intro/outro or static padding; the budget review
+includes actual attempts, costs and the 3 credits/finished-second target.
 The release validator requires the shot-review-log and corresponding PASS receipts;
 it cannot independently authenticate the owner or prevent a paid generation call. Only product
 and funnel may be NA for non-product purpose, with rationale. All other
