@@ -714,3 +714,5 @@ Prompt Engine — авторская структурная драматурги
 ## CREF01–03 / Instagram Agent Skill
 
 Три выбранных владельцем поста, подробности и ограничения — CAROUSEL_REFERENCE_STUDY.md. Роль: CREF01 art_direction/structure, CREF02 mechanism_only + production_method (точный репозиторий подтверждён S8), CREF03 owner-priority art_direction/candidate motion. Пакет MIT сохранён без изменения upstream blob SHA, адаптер aera-instagram-toolkit. Скрипты не проверены runtime; источники не являются подтверждением метрик или универсальных правил Instagram.
+
+Дополнительная проверка CREF01–03: 8/8 + 9/9 статических страниц и 15 кадров всех пяти видеостраниц CREF03. Длительности и наблюдения по каждой странице — CAROUSEL_REFERENCE_STUDY.md, раздел предложенного pipeline с кандидатными локальными рендерами. Третий референс — приоритет владельца; не доказательство точного renderer или вирусности. 33 выбранных владельцем референса (30 прежних + 3 новых). Оригинальный skill CREF03 не получен, просмотр не непрерывный.
