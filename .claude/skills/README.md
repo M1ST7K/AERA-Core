@@ -87,3 +87,7 @@ staging. No scripts, hooks, plugins or new tool permissions installed.
 Read [STATIC_MEDIA_OPERATIONS](../../docs/media/STATIC_MEDIA_OPERATIONS.md) before static production or scheduling. It defines required tool fallback, free image generation, exact V7 Moscow-time snapshot, video hold and actual scheduled-task setup. Existing creative Skills and acceptance/gate remain in force.
 
 - **aera-instagram-toolkit** — ситуативная маршрутизация 13 оригинальных MIT Instagram Skills, без глобальной активации vendor; хуки, подписи, исследование, аудит и комментарии по необходимости. Не меняет DAILY_MEDIA_CADENCE, gate или бюджет.
+
+## Полная проверка Skills перед каждой медиа-задачей (29.11.2026)
+
+[SKILL_DISCOVERY_PROTOCOL](../../docs/media/SKILL_DISCOVERY_PROTOCOL.md) обязателен: этот README — только стартовый индекс, не исчерпывающий каталог. Проверять метаданные всех Skills, доступных в реальном контексте выполнения (включая новые установки и допустимые vendor-методы); все применимые разрешённые Skills читать полностью и выполнять по стадиям, с доказательствами. Не читать нерелевантные vendor-файлы, не запускать непроверенные скрипты, не отменять условия §9.3 PRODUCTION_PROTOCOL.
