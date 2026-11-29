@@ -63,8 +63,8 @@ which stays out of git.
 
 ## AERA Media — модель и маршрутизация
 
-Десять read-only рабочих агентов в `.claude/agents/aera-media-*.md` закреплены
-на `claude-sonnet-5-5`; `aera-media-final-acceptance` — `claude-opus-5-5`.
+Девять read-only исполнительских агентов в `.claude/agents/aera-media-*.md` закреплены
+на `claude-sonnet-5-5`; независимый `aera-media-independent-critic` и отдельный `aera-media-final-acceptance` — `claude-opus-5-5`.
 Вызовы и фактические модели проверять по [PRODUCTION_PROTOCOL](../../docs/media/PRODUCTION_PROTOCOL.md),
 не переопределять глобальную модель. Реестр предпочтений и release gate — там же.
 

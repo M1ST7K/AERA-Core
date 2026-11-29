@@ -74,7 +74,7 @@ export function validateContract(c, a, digest, observations, now) {
     if (!obj(run)) { errors.push('RUN_INVALID'); continue }
     const role = String(run.agent).replace(/^aera-media-/, '')
     check(run.agent === 'aera-media-' + role && allowed.has(role), 'WORKER_ROLE')
-    check(run.model === 'claude-sonnet-5-5', 'WORKER_MODEL:' + role)
+    check(run.model === (role === 'independent-critic' ? 'claude-opus-5-5' : 'claude-sonnet-5-5'), 'WORKER_MODEL:' + role)
     check(str(run.runId) && !runIds.has(run.runId) && str(run.runtimeEvidence), 'WORKER_EVIDENCE:' + role)
     runIds.add(run.runId)
     check(run.candidateSha256 === digest && run.status === 'COMPLETE', 'WORKER_REVISION:' + role)

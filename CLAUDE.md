@@ -26,8 +26,7 @@ acceptable. Review the actual exported image, not merely a prompt or description
 
 For media tasks, invoke the aera-content-cycle skill even when the user asks
 in ordinary language; it is not permission to spend or publish. Route work to
-the pinned Sonnet 5.5 project agents and final
-acceptance to the separate Opus 5.5 agent. Follow the executable handoff and
+the pinned Sonnet 5.5 project agents for production and corrections, and independent criticism plus final acceptance to two separate Opus 5.5 agents. Follow the executable handoff and
 release gate in [PRODUCTION_PROTOCOL](docs/media/PRODUCTION_PROTOCOL.md).
 No alias, model fallback, self-approval, or publishing without the existing
 authorization and successful gate. Check actual runtime model; missing evidence
@@ -35,7 +34,7 @@ means HOLD. Consult [TASTE_PROFILE](docs/media/TASTE_PROFILE.md) for owner feedb
 
 For carousels invoke aera-carousel-engine; for every video invoke
 aera-cinema-engine (dynamic editing is a non-negotiable owner requirement).
-Both are part of the existing Sonnet → independent Sonnet critic → Opus
+Both are part of the existing Sonnet production → independent Opus critic → Sonnet corrections → Opus re-review → separate Opus
 acceptance workflow, not additional agents. Read REFERENCE_STUDY for actual
 source observations; do not copy source assets or claim guaranteed virality.
 
@@ -105,3 +104,6 @@ Read docs/media/CAROUSEL_REFERENCE_STUDY.md and aera-instagram-toolkit when rele
 На этапе генерации задавать явно: один кадр/один отдельный файл, портрет 3:4 (ширина:высота), NO HEADER, NO LOGO, NO TOP PAGINATION; никаких коллажей, сеток, контакт-листов вместо отдельных экспортов. Для серии из пяти — пять файлов одинакового размера с последовательной нумерацией 1/5–5/5, не пять вариантов обложки. Единственная служебная навигация: слева внизу мелкий полупрозрачный `подробнее в tg - @AeraPlatform`, справа внизу `i/N`, без подложек, линий, рамок, стрелок или иконок.
 
 Обязательная проверка фактических PNG/JPEG: открыть каждый полный кадр и миниатюру; отдельно проверить отсутствие шапки, реальные пропорции, точный микрофутер, типографику, естественность фото и смысловую последовательность. Любая шапка, AI-slop, неверная геометрия, коллаж или неправильный футер — REWORK соответствующего кадра и повторная проверка; при нерешённом дефекте HOLD всей серии для выпуска. Не объявлять PASS по промпту, не публиковать невалидный результат. Независимая критика, Opus, действующий gate, бюджет и расписание остаются неизменными.
+
+## 29.11.2026 — распределение ролей (последнее решение владельца)
+Sonnet 5.5 — исполнитель: исследует, создаёт, генерирует, пишет, монтирует, проверяет факты/технические параметры как рабочую операцию и исправляет конкретные замечания. Sonnet не выступает независимым редакционным критиком и не принимает материал. Opus 5.5 — независимая творческая/редакционная критика (aera-media-independent-critic) и отдельная финальная приёмка (aera-media-final-acceptance); обе роли read-only, разные подтверждённые runId. Первичная критика Opus → исправление Sonnet → повторная критика Opus по новой ревизии → отдельная финальная приёмка Opus по тому же хешу. Применяется ко всем форматам, каждому ID, тестам и scheduled tasks. Прежняя схема с Sonnet-критиком отменена. Рабочие агенты Sonnet остаются read-only по конфигурации; родительский оркестратор выполняет разрешённое производство/записи. Без фактического свидетельства моделей и артефактов HOLD. Не менять глобальную модель, права, бюджет, расписание, формат authority или условия допуска; gate проверяет новую модель критика, не ослабляя независимость и прочие проверки.

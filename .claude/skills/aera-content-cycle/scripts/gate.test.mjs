@@ -12,7 +12,7 @@ function fixture() {
   const c={schemaVersion:1,id:'P01A',revision:2,workbookVersion:'V7',slotId:'pilot-vk',channel:'vk',format:'post',purpose:'editorial',topicFamily:'economics',visualFamily:'photo',mechanism:'contrast',audience:'owners',hypothesis:'save',concepts:['object','scene','graph'],artifacts:['media','caption','sources','review-log','technical-report'].map(role=>({role,path:role+'.test',sha256:fileHash}))}
   const observations=Object.fromEntries(c.artifacts.map(f=>[f.path,{sha256:fileHash,size:5,...(f.role==='media'?{media:{valid:true,kind:'image',width:1080,height:1350}}:{})}]))
   const roles=['producer','smm-strategist','commercial-strategist','independent-critic','art-director','fact-checker','researcher','copywriter']
-  const runs=roles.map(role=>({agent:'aera-media-'+role,model:'claude-sonnet-5-5',runId:role,runtimeEvidence:'synthetic-fixture-only',candidateSha256:digest,status:'COMPLETE'}))
+  const runs=roles.map(role=>({agent:'aera-media-'+role,model:role==='independent-critic'?'claude-opus-5-5':'claude-sonnet-5-5',runId:role,runtimeEvidence:'synthetic-fixture-only',candidateSha256:digest,status:'COMPLETE'}))
   const a={schemaVersion:1,candidateSha256:digest,runs,critic:{runId:'independent-critic',candidateSha256:digest,verdict:'PASS'},final:{agent:'aera-media-final-acceptance',model:'claude-opus-5-5',runId:'final',runtimeEvidence:'synthetic-fixture-only',candidateSha256:digest,verdict:'PASS',reviewedAt:'2026-11-28T14:00:00Z',checks:Object.fromEntries(['hook','originality','meaning','structure','naturalness','visual','facts','product','rights','legal','platform','commercial','budget','technical','diversity','funnel'].map(key=>[key,{status:'PASS',reason:'synthetic test',evidence:'fixture'}]))},authorization:{approved:true,authorizationId:'test-only',evidence:'fixture',id:c.id,revision:c.revision,slotId:c.slotId,channel:c.channel,candidateSha256:digest,expiresAt:'2026-11-29T15:00:00Z'},slotState:'UNPUBLISHED',slotEvidence:'fixture'}
   return {c,a,digest,observations,now}
 }
@@ -20,6 +20,8 @@ function fixture() {
 const cases = [
   ["valid", ()=>{}, null],
   ["wrong Sonnet", ({a})=>{a.runs[0].model='sonnet'}, "WORKER_MODEL:producer"],
+  ["Sonnet cannot be independent critic", ({a})=>{a.runs.find(r=>r.agent==='aera-media-independent-critic').model='claude-sonnet-5-5'}, "WORKER_MODEL:independent-critic"],
+  ["missing independent Opus critic", ({a})=>{a.runs=a.runs.filter(r=>r.agent!=='aera-media-independent-critic')}, "MISSING_WORKER:independent-critic"],
   ["wrong Opus", ({a})=>{a.final.model='claude-sonnet-5-5'}, "FINAL_MODEL"],
   ["missing Opus", ({a})=>{delete a.final}, "FINAL_MODEL"],
   ["Opus rework", ({a})=>{a.final.verdict='REWORK'}, "FINAL_ACCEPTANCE"],
@@ -78,7 +80,7 @@ test('actual file hash and relative path checks', () => {
 })
 
 
-test('media agent definitions pin ten Sonnet workers and one separate read-only Opus', () => {
+test('media agent definitions pin nine Sonnet workers and two separate read-only Opus reviewers', () => {
   const agentDir = fileURLToPath(new URL('../../../agents/', import.meta.url))
   const names = readdirSync(agentDir).filter((name) => /^aera-media-.*\.md$/.test(name))
   assert.equal(names.length, 11)
@@ -92,17 +94,17 @@ test('media agent definitions pin ten Sonnet workers and one separate read-only 
     const tools = front.match(/^tools: (.+)$/m)?.[1]?.split(', ').sort()
     assert.ok(tools, name)
     assert.ok(tools.every((tool) => ['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch'].includes(tool)), name)
-    if (name === 'aera-media-final-acceptance.md') {
+    if (['aera-media-final-acceptance.md', 'aera-media-independent-critic.md'].includes(name)) {
       assert.equal(model, 'claude-opus-5-5')
-      assert.deepEqual(tools, ['Glob', 'Grep', 'Read'])
+      assert.deepEqual([...tools].sort(), ['Glob', 'Grep', 'Read'])
       opus++
     } else {
       assert.equal(model, 'claude-sonnet-5-5')
       sonnet++
     }
   }
-  assert.equal(sonnet, 10)
-  assert.equal(opus, 1)
+  assert.equal(sonnet, 9)
+  assert.equal(opus, 2)
   const cycle = readFileSync(new URL('../SKILL.md', import.meta.url), 'utf8')
   assert.doesNotMatch(cycle, /^disable-model-invocation:\s*true/m)
 })

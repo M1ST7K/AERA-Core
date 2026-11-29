@@ -42,12 +42,11 @@ do not emit a receipt. Each runtime receipt: agent, model, runId,
 runtimeEvidence, candidateSha256, status=COMPLETE. The controller associates
 earlier authoring runs with the final candidate through verified lineage;
 the critic and final acceptance must inspect the exact final revision.
-Do not mark an earlier draft review as current. Required working roles:
+Do not mark an earlier draft review as current. Required receipt roles:
 producer, smm-strategist, commercial-strategist, independent-critic,
 art-director, fact-checker, plus researcher/copywriter (post) or
-creative-director/screenwriter (short). All use exact claude-sonnet-5-5.
-Approved ORIGINALS do not require new creative writing. Every working role
-in the receipt list must be Sonnet. A role can have multiple calls, but run
+creative-director/screenwriter (short). The independent-critic must use exact claude-opus-5-5; all other roles in runs use exact claude-sonnet-5-5.
+Approved ORIGINALS do not require new creative writing. Only the independent-critic in the receipt list uses Opus; every other role uses Sonnet. A role can have multiple calls, but run
 IDs must be unique and receipt status must be complete.
 
 Authority fields: schemaVersion=1, candidateSha256, runs, critic
@@ -55,7 +54,7 @@ Authority fields: schemaVersion=1, candidateSha256, runs, critic
 {agent,model,runId,runtimeEvidence,candidateSha256,verdict,reviewedAt,checks},
 authorization {approved,authorizationId,evidence,id,revision,slotId,channel,
 candidateSha256,expiresAt}, slotState=UNPUBLISHED, slotEvidence.
-Final model exactly claude-opus-5-5, run different from all workers.
+Final model exactly claude-opus-5-5, run different from all receipt runs, including the independent Opus critic. The critic receipt must point to the Opus critic run on the identical candidate hash. Sonnet-only legacy critic receipts fail closed.
 Each required check has status, evidence, reason. Keys: hook, originality,
 meaning, structure, naturalness, visual, facts, product, rights, legal,
 platform, commercial, budget, technical, diversity, funnel. In addition,
