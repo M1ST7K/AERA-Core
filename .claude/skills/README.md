@@ -85,3 +85,7 @@ staging. No scripts, hooks, plugins or new tool permissions installed.
 ## Active static operations
 
 Read [STATIC_MEDIA_OPERATIONS](../../docs/media/STATIC_MEDIA_OPERATIONS.md) before static production or scheduling. It defines required tool fallback, free image generation, exact V7 Moscow-time snapshot, video hold and actual scheduled-task setup. Existing creative Skills and acceptance/gate remain in force.
+
+## 29.11.2026 — C15–C17 и Instagram Agent Skills
+
+[Разбор C15–C17](../../docs/media/CAROUSEL_REFERENCE_STUDY_C15_C17.md): 8+9 статических изображений и 5 MP4 (14 проверенных кадров); C17 — особо отмеченный владельцем референс, S2 motion reveal. Применять типографический справочник только когда список действительно полезен, конкретную визуализацию функции/результата для техтем, смысловое движение только когда добавляет информацию. Не копировать чужой дизайн, CTA, логотипы, обманчивые обещания. Все 13 оригинальных Instagram Skills из точного репозитория MIT доступны под docs/media/vendor/instagram-agent-skill/original, подключены только через aera-instagram-methods. aera-motion-carousel — собственный адаптер наблюдаемой механики, оригинал автора C17 пока не получен. Не запускать vendor code, не устанавливать plugin автоматически, не применять все Skills одновременно; AERA правила, настоящая бесплатная генерация, действующий gate, Daily Cadence и бюджет имеют приоритет.
