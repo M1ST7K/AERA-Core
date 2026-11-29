@@ -20,7 +20,7 @@ function fixture() {
     concept: {agent:'aera-media-independent-critic',model:'claude-opus-5-5',runId:'concept',runtimeEvidence:'fixture',verdict:'PASS',inputSha256:fileHash,lineageEvidence:'fixture',reviewedAt:'2026-11-28T12:00:00Z'},
   }
   a.critic.reviewedAt = '2026-11-28T13:30:00Z'
-  for (const key of ['text_slop','visual_slop','template_diversity','stop_scroll','native_content','typography','creative_approval']) a.final.checks[key] = {status:'PASS',evidence:'fixture',reason:'fixture'}
+  for (const key of ['text_slop','visual_slop','template_diversity','stop_scroll','native_content','typography','creative_approval','current_rules','higgsfield_web_only']) a.final.checks[key] = {status:'PASS',evidence:'fixture',reason:'fixture'}
   return {c,a,digest,observations,now}
 }
 
@@ -44,6 +44,10 @@ const cases = [
   ["template repetition", ({a})=>{a.final.checks.template_diversity.status='REWORK'}, "FINAL_CHECK:template_diversity"],
   ["missing stop scroll", ({a})=>{delete a.final.checks.stop_scroll}, "FINAL_CHECK:stop_scroll"],
   ["missing native check", ({a})=>{delete a.final.checks.native_content}, "FINAL_CHECK:native_content"],
+  ["missing latest rules receipt", ({a})=>{delete a.final.checks.current_rules}, "FINAL_CHECK:current_rules"],
+  ["stale rules HOLD", ({a})=>{a.final.checks.current_rules.status="HOLD"}, "FINAL_CHECK:current_rules"],
+  ["missing Higgsfield route receipt", ({a})=>{delete a.final.checks.higgsfield_web_only}, "FINAL_CHECK:higgsfield_web_only"],
+  ["forbidden Higgsfield route", ({a})=>{a.final.checks.higgsfield_web_only.status="HOLD"}, "FINAL_CHECK:higgsfield_web_only"],
   ["missing creative approval", ({a})=>{delete a.final.checks.creative_approval}, "FINAL_CHECK:creative_approval"],
   ["creative approval HOLD", ({a})=>{a.final.checks.creative_approval.status="HOLD"}, "FINAL_CHECK:creative_approval"],
   ["typography rejected", ({a})=>{a.final.checks.typography.status='REWORK'}, "FINAL_CHECK:typography"],

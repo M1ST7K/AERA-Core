@@ -108,3 +108,6 @@ The deterministic suite also runs through pnpm test:repo. It does not
 require ffprobe for synthetic fixtures; real media checks do require ffprobe.
 Test fixtures are synthetic and never real publication authorizations.
 See [production protocol](../../../../docs/media/PRODUCTION_PROTOCOL.md).
+
+
+Mandatory final checks for every format: current_rules (verified latest main SHA and actual read evidence), higgsfield_web_only (evidence of permitted native UI via Claude in Chrome for every Higgsfield operation, or verified non-use). MCP/API/CLI/SDK/connectors/integrations are forbidden, including read-only and fallback. The validator checks PASS receipts, not live network provenance or current GitHub HEAD; the actual controller must enforce freshness and the browser-only route before requests. The seven excluded IDs S02/S04/S06/S08/S13/S15/S17 must not pass release. First billing period 30 shorts + 5 ORIGINALS, planned 4,275 credits, reserve 1,725.

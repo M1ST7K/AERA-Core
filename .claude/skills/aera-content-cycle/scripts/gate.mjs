@@ -108,7 +108,7 @@ export function validateContract(c, a, digest, observations, now) {
   check(final.candidateSha256 === digest && final.verdict === 'PASS', 'FINAL_ACCEPTANCE')
   check(date(final.reviewedAt) && date(critic.reviewedAt) && Date.parse(final.reviewedAt) >= Date.parse(critic.reviewedAt) && Date.parse(final.reviewedAt) <= now, 'FINAL_DATE')
   const checks = ['hook', 'originality', 'meaning', 'structure', 'naturalness', 'visual', 'facts', 'product', 'rights', 'legal', 'platform', 'commercial', 'budget', 'technical', 'diversity', 'funnel']
-  checks.push('text_slop', 'visual_slop', 'template_diversity', 'stop_scroll', 'native_content', 'creative_approval')
+  checks.push('text_slop', 'visual_slop', 'template_diversity', 'stop_scroll', 'native_content', 'creative_approval', 'current_rules', 'higgsfield_web_only')
   if (c.format === 'post') checks.push('typography')
   if (carousel) checks.push('carousel_flow', 'save_value', 'zero_header', 'microfooter')
   if (video) checks.push('edit_dynamics', 'video_stages', 'sound_direction', 'video_anti_slop')

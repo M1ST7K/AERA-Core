@@ -91,3 +91,6 @@ Read [STATIC_MEDIA_OPERATIONS](../../docs/media/STATIC_MEDIA_OPERATIONS.md) befo
 ## Полная проверка Skills перед каждой медиа-задачей (29.11.2026)
 
 [SKILL_DISCOVERY_PROTOCOL](../../docs/media/SKILL_DISCOVERY_PROTOCOL.md) обязателен: этот README — только стартовый индекс, не исчерпывающий каталог. Проверять метаданные всех Skills, доступных в реальном контексте выполнения (включая новые установки и допустимые vendor-методы); все применимые разрешённые Skills читать полностью и выполнять по стадиям, с доказательствами. Не читать нерелевантные vendor-файлы, не запускать непроверенные скрипты, не отменять условия §9.3 PRODUCTION_PROTOCOL.
+
+
+Обязательно MEDIA_RUNBOOK §§0–1,4,7,9: LATEST RULES CHECK по актуальному main, HIGGSFIELD WEB ONLY для всех действий без MCP/API/CLI/SDK/коннекторов/интеграций, даже read-only/fallback. Только штатный UI через Claude in Chrome в разрешённом сервисом режиме, при недоступности HOLD_HIGGSFIELD_WEB. Объём первого периода 30 Shorts + 5 ORIGINALS, 4 275/6 000 кредитов, резерв 1 725; 7 дополнительных ID S02/S04/S06/S08/S13/S15/S17 исключены.
