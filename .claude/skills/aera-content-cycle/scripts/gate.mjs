@@ -47,7 +47,7 @@ export function validateContract(c, a, digest, observations, now) {
       }
     }
   }
-  for (const role of ['caption', 'sources', 'review-log', 'technical-report']) {
+  for (const role of ['caption', 'sources', 'review-log', 'technical-report', 'topic-brief', 'concept-brief']) {
     check(artifacts.filter((f) => f?.role === role).length === 1, 'REQUIRED_ROLE:' + role)
   }
   check(c.format === 'post' ? media.length >= 1 : media.length === 1, 'MEDIA_COUNT')
@@ -55,11 +55,16 @@ export function validateContract(c, a, digest, observations, now) {
   const video = c.format === 'short' || c.format === 'original'
   if (carousel) {
     check(artifacts.filter((f) => f?.role === 'slide-map').length === 1, 'REQUIRED_ROLE:slide-map')
+    check(new Set(media.map((f) => f.sha256)).size === media.length, 'CAROUSEL_DUPLICATE_MEDIA')
     const first = observations[media[0].path]?.media
     check(media.every((f) => {
       const m = observations[f.path]?.media
       return !!first && !!m && m.width === first.width && m.height === first.height
     }), 'CAROUSEL_DIMENSIONS')
+    check(media.every((f) => {
+      const m = observations[f.path]?.media
+      return !!m && Number.isSafeInteger(m.width) && Number.isSafeInteger(m.height) && m.width * 4 === m.height * 3
+    }), 'CAROUSEL_ASPECT_RATIO')
   }
   if (video) check(artifacts.filter((f) => f?.role === 'edit-plan').length === 1, 'REQUIRED_ROLE:edit-plan')
   if (c.purpose === 'product') check(artifacts.some((f) => f?.role === 'product-proof'), 'PRODUCT_PROOF')
@@ -80,15 +85,30 @@ export function validateContract(c, a, digest, observations, now) {
     check(run.candidateSha256 === digest && run.status === 'COMPLETE', 'WORKER_REVISION:' + role)
   }
   for (const role of required) check(runs.some((r) => r?.agent === 'aera-media-' + role && r.status === 'COMPLETE'), 'MISSING_WORKER:' + role)
+  const preflight = a.preflight ?? {}
+  check(date(preflight.productionStartedAt) && Date.parse(preflight.productionStartedAt) <= now, 'PRODUCTION_START')
+  for (const stage of ['topic', 'concept']) {
+    const receipt = preflight[stage] ?? {}
+    const brief = artifacts.find((f) => f?.role === stage + '-brief')
+    check(receipt.agent === 'aera-media-independent-critic' && receipt.model === 'claude-opus-5-5', 'PREFLIGHT_MODEL:' + stage)
+    check(str(receipt.runId) && !runIds.has(receipt.runId) && str(receipt.runtimeEvidence), 'PREFLIGHT_INDEPENDENCE:' + stage)
+    runIds.add(receipt.runId)
+    check(receipt.verdict === 'PASS' && !!brief && sha(receipt.inputSha256) && receipt.inputSha256 === brief.sha256 && str(receipt.lineageEvidence), 'PREFLIGHT_ACCEPTANCE:' + stage)
+    check(date(receipt.reviewedAt) && date(preflight.productionStartedAt) && Date.parse(receipt.reviewedAt) < Date.parse(preflight.productionStartedAt), 'PREFLIGHT_BEFORE_PRODUCTION:' + stage)
+  }
+  check(date(preflight.topic?.reviewedAt) && date(preflight.concept?.reviewedAt) && Date.parse(preflight.topic.reviewedAt) <= Date.parse(preflight.concept.reviewedAt), 'PREFLIGHT_ORDER')
   const critic = a.critic ?? {}
   check(critic.verdict === 'PASS' && critic.candidateSha256 === digest && runs.some((r) => r?.agent === 'aera-media-independent-critic' && r.runId === critic.runId), 'CRITIC_ACCEPTANCE')
+  check(date(critic.reviewedAt) && date(preflight.productionStartedAt) && Date.parse(critic.reviewedAt) >= Date.parse(preflight.productionStartedAt) && Date.parse(critic.reviewedAt) <= now, 'CRITIC_DATE')
   const final = a.final ?? {}
   check(final.agent === 'aera-media-final-acceptance' && final.model === 'claude-opus-5-5', 'FINAL_MODEL')
   check(str(final.runId) && !runIds.has(final.runId) && str(final.runtimeEvidence), 'FINAL_INDEPENDENCE')
   check(final.candidateSha256 === digest && final.verdict === 'PASS', 'FINAL_ACCEPTANCE')
-  check(date(final.reviewedAt) && Date.parse(final.reviewedAt) <= now, 'FINAL_DATE')
+  check(date(final.reviewedAt) && date(critic.reviewedAt) && Date.parse(final.reviewedAt) >= Date.parse(critic.reviewedAt) && Date.parse(final.reviewedAt) <= now, 'FINAL_DATE')
   const checks = ['hook', 'originality', 'meaning', 'structure', 'naturalness', 'visual', 'facts', 'product', 'rights', 'legal', 'platform', 'commercial', 'budget', 'technical', 'diversity', 'funnel']
-  if (carousel) checks.push('carousel_flow')
+  checks.push('text_slop', 'visual_slop', 'template_diversity', 'stop_scroll', 'native_content')
+  if (c.format === 'post') checks.push('typography')
+  if (carousel) checks.push('carousel_flow', 'save_value', 'zero_header', 'microfooter')
   if (video) checks.push('edit_dynamics')
   for (const key of checks) {
     const v = final.checks?.[key]

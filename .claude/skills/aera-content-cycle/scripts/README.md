@@ -15,9 +15,10 @@ is hashed as exact bytes. All paths are relative to that directory, real
 files only, no path escape; SHA-256 lowercase hex. Include each final asset
 that will actually be sent (including caption, covers, subtitles, if sent).
 Required roles: media (one or more ordered images for a post, one video for
-short/original), caption, sources, review-log, technical-report. Product
+short/original), caption, sources, review-log, technical-report, topic-brief,
+concept-brief (the exact Opus-reviewed pre-production inputs). Product
 purpose requires product-proof. A post with multiple media requires exactly
-one slide-map and identical media dimensions; every short/original requires
+one slide-map, identical portrait 3:4 dimensions and distinct media hashes; every short/original requires
 exactly one edit-plan. Media array order is publication order. Sources/technical/rights may contain
 explicit reviewed limitations; a file existing is not proof of its contents.
 Images PNG/JPEG/WebP, minimum 720 pixels each dimension; video MP4/MOV,
@@ -49,16 +50,28 @@ creative-director/screenwriter (short). The independent-critic must use exact cl
 Approved ORIGINALS do not require new creative writing. Only the independent-critic in the receipt list uses Opus; every other role uses Sonnet. A role can have multiple calls, but run
 IDs must be unique and receipt status must be complete.
 
-Authority fields: schemaVersion=1, candidateSha256, runs, critic
-{runId,candidateSha256,verdict}, final
+Authority fields: schemaVersion=1, candidateSha256, runs, preflight,
+critic {runId,candidateSha256,verdict,reviewedAt}, final
 {agent,model,runId,runtimeEvidence,candidateSha256,verdict,reviewedAt,checks},
 authorization {approved,authorizationId,evidence,id,revision,slotId,channel,
 candidateSha256,expiresAt}, slotState=UNPUBLISHED, slotEvidence.
+Preflight = {productionStartedAt, topic, concept}. Each stage receipt contains
+agent=aera-media-independent-critic, model=claude-opus-5-5, runId,
+runtimeEvidence, verdict=PASS, inputSha256 (matching its exact *-brief artifact),
+lineageEvidence (trusted controller links that brief to the final candidate),
+reviewedAt. Stage runs are unique and distinct from all runs and final;
+topic <= concept < productionStartedAt <= critic.reviewedAt <= final.reviewedAt <= now.
+The controller must block generation until both actual preflight reviews PASS,
+record actual production start, and repeat affected stages on changed briefs.
+This release validator checks receipts retrospectively, not actual generator access.
+Old authority files without preflight or quality checks fail closed; do not backfill invented receipts.
 Final model exactly claude-opus-5-5, run different from all receipt runs, including the independent Opus critic. The critic receipt must point to the Opus critic run on the identical candidate hash. Sonnet-only legacy critic receipts fail closed.
 Each required check has status, evidence, reason. Keys: hook, originality,
 meaning, structure, naturalness, visual, facts, product, rights, legal,
-platform, commercial, budget, technical, diversity, funnel. In addition,
-carousel_flow is required for a post with multiple media, edit_dynamics for
+platform, commercial, budget, technical, diversity, funnel, text_slop,
+visual_slop, template_diversity, stop_scroll, native_content. In addition,
+typography is required for every post; carousel_flow, save_value, zero_header,
+microfooter for a post with multiple media; edit_dynamics for
 every short/original; neither may be NA. These are review receipts, not an
 automatic aesthetic or shot-timing analysis. Only product
 and funnel may be NA for non-product purpose, with rationale. All other
