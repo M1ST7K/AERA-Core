@@ -264,3 +264,7 @@ production design и соотношение сторон. Оба референ�
 ## 11. Справочный и анимированный editorial
 
 CREF01–03 в CAROUSEL_REFERENCE_STUDY: конкретный полезный типографический справочник, визуальная демонстрация механизма, анимированные карточки. Третья ссылка — приоритет вкуса владельца. Фото не обязано присутствовать на каждом справочном слайде; текст/схема могут быть смысловым центром. Сохранять запрет полностью программных шаблонов, оригинальность, самостоятельный хук и текущий gate. Motion — только кандидат с отдельным статическим master, motion-map и фактической проверкой видео/каналов; см. дополнение aera-carousel-engine.
+
+## Carousel reference intake and selective methods
+
+Motion carousel candidate: use only when motion explains a specific change or reveals evidence; build meaningful generated visual first, preserve legible first/end states, use motion as secondary composition, actual video review and static fallback. See CAROUSEL_REFERENCE_STUDY_2026-11-29.md; no entire code-drawn carousels, no mandatory animation, no change to gate/Higgsfield.

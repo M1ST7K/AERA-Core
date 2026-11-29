@@ -87,3 +87,7 @@ staging. No scripts, hooks, plugins or new tool permissions installed.
 Read [STATIC_MEDIA_OPERATIONS](../../docs/media/STATIC_MEDIA_OPERATIONS.md) before static production or scheduling. It defines required tool fallback, free image generation, exact V7 Moscow-time snapshot, video hold and actual scheduled-task setup. Existing creative Skills and acceptance/gate remain in force.
 
 - **aera-instagram-toolkit** — ситуативная маршрутизация 13 оригинальных MIT Instagram Skills, без глобальной активации vendor; хуки, подписи, исследование, аудит и комментарии по необходимости. Не меняет DAILY_MEDIA_CADENCE, gate или бюджет.
+
+## Carousel reference intake and selective methods
+
+aera-ig-agent-methods — optional routing adapter to pinned 13 MIT Instagram Agent Skill sources under docs/media/vendor; choose only relevant method. See docs/media/CAROUSEL_REFERENCE_STUDY_2026-11-29.md.

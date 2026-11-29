@@ -106,3 +106,7 @@ coverage, expected_effect и alternate_explanation до производства
 ## Instagram toolkit — по задаче
 
 Для 21:00 аудита и ежечасного Community использовать соответствующие методы ig-audit/ig-comment через aera-instagram-toolkit; не использовать чужой scheduler, автокомментарии, спам или непроверенный скоринг. Реальные сопоставимые метрики, оригинальные комментарии и действующие разрешения обязательны.
+
+## Carousel reference intake and selective methods
+
+Optional aera-ig-agent-methods: adapt ig-comment/ig-reply to relevant allowed hourly community drafts and ig-audit to 21:00 evidence audit. No automatic DMs, new schedule, profile changes or keyword funnels. AERA daily cadence and gate remain.

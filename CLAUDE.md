@@ -83,3 +83,7 @@ Read the 29.11 supplement in aera-carousel-engine and STATIC_MEDIA_OPERATIONS §
 ## Carousel references and selective Instagram methods
 
 Read docs/media/CAROUSEL_REFERENCE_STUDY.md and aera-instagram-toolkit when relevant. The exact MIT Instagram Agent Skill upstream is vendored under docs/media/vendor/instagram-agent-skill; do not activate the originals globally or run unaudited Python. CREF03 animated carousel is owner-priority, candidate for a separate validated motion format, not a change to the publication gate or budget. Current DAILY_MEDIA_CADENCE and all existing AERA quality/rights rules take precedence.
+
+## Carousel reference intake and selective methods
+
+For carousel references and Instagram editorial methods, read docs/media/CAROUSEL_REFERENCE_STUDY_2026-11-29.md and use aera-ig-agent-methods selectively. Upstream 13 skills preserved as inert MIT references; never install/execute automatically. CREF03 is an owner-preferred motion-carousel candidate, not a fully inspected visual or downloaded author skill. Existing schedule, gate, image-generation rule and video constraints remain.

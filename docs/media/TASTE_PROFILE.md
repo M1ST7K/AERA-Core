@@ -213,3 +213,7 @@ PRODUCTION_PROTOCOL §9.1.
 ## CREF01–03 — карусели владельца (29.11.2026)
 
 [Подборка @yurasergienko1](https://www.instagram.com/p/DgPJdjrkhn1/), [демонстрация @andrey.fram](https://www.instagram.com/p/DfwpgOgEQqc/), [анимированные карточки @alexmerzliakov](https://www.instagram.com/p/Dfg2XMlnYCL/?img_index=2) — последняя особо понравилась владельцу. Это одобрение направления, не разрешение копировать дизайн или выпускать motion. Покрытие просмотра и ограничения — CAROUSEL_REFERENCE_STUDY.md.
+
+## Carousel reference intake and selective methods
+
+Owner-selected carousel references CREF01–03: see CAROUSEL_REFERENCE_STUDY_2026-11-29.md. CREF03 (@alexmerzliakov, five video slides) especially preferred. Visuals and exact creator workflow not verified; do not infer style from metadata. Motion carousel is a candidate, not a universal format.
