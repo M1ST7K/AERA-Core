@@ -30,7 +30,7 @@ the pinned Sonnet 5.5 project agents for production and corrections, and indepen
 release gate in [PRODUCTION_PROTOCOL](docs/media/PRODUCTION_PROTOCOL.md).
 No alias, model fallback, self-approval, or publishing without the existing
 authorization and successful gate. Check actual runtime model; missing evidence
-means HOLD. Consult [TASTE_PROFILE](docs/media/TASTE_PROFILE.md) for owner feedback.
+means HOLD. Follow the explicit current visual constraints in VISUAL_BIBLE and the mandatory [QUALITY_PROTOCOL](docs/media/QUALITY_PROTOCOL.md): Opus topic and concept PASS before generation, Opus artifact criticism, then separate final Opus acceptance. No owner-rating learning system, no Obsidian access or updates for media tasks. AERA-Core main is the canonical production rule source.
 
 For carousels invoke aera-carousel-engine; for every video invoke
 aera-cinema-engine (dynamic editing is a non-negotiable owner requirement).
