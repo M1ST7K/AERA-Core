@@ -128,3 +128,85 @@ Skill (или бесплатный fallback), версию, фактически
 Сохранять исходные 08/10/13/20/21, ежечасную Community и все ограничения V7.
 На старте и после изменений проверить существующие реальные scheduled tasks,
 dry-run и next run; не создавать дубли и не публиковать тесты.
+
+
+### 6.3. Профессиональная креативная специализация: Instagram, фото, текст, серии
+
+Дополнение к §6.1–6.2. Рейтинг кандидатов по GitHub на 29.11.2026
+(округлено; звёзды репозитория не доказывают качество отдельных навыков).
+Проверены публичные README/описания, не исполнение. Использовать только локальные
+методики и проверенные бесплатные зависимости; не включать vendor MCP, автопостинг,
+DM/funnels, hooks или платные генераторы. Не ставить весь набор автоматически.
+
+| Репозиторий | Звёзды | Отбор и роль |
+| --- | ---: | --- |
+| [anthropics/skills](https://github.com/anthropics/skills) | 202100 | canvas-design, frontend-design (переносимые принципы, не UI), художественная философия, композиция |
+| [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | 156000 | справочник шрифтов, палитр и иерархии, не интерфейсные шаблоны |
+| [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) | 122900 | design-taste-frontend: арт-дирекция, оригинальность, антишаблонность |
+| [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | 118800 | typeset, layout, critique, audit, polish, distill, bolder — адаптировать к статике |
+| [blader/humanizer](https://github.com/blader/humanizer) | 74900 | редактура русского текста по реальным образцам голоса |
+| [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) | 63300 | social/social-content, content-strategy, copywriting, copy-editing, marketing-psychology, customer-research, marketing-ideas, image, ad-creative, ab-testing, analytics; сверить действующие имена |
+| [anthropics/knowledge-work-plugins](https://github.com/anthropics/knowledge-work-plugins) | 37300 | marketing: локальные методы бренд-голоса, кампаний, контента и аналитики; не включать коннекторы автоматически |
+| [JimLiu/baoyu-skills](https://github.com/JimLiu/baoyu-skills) | 28000 | baoyu-xhs-images, baoyu-cover-image, baoyu-infographic, baoyu-slide-deck, baoyu-comic, baoyu-article-illustrator: композиционные и визуальные брифы; не запускать платные image backend |
+| [rampstackco/claude-skills](https://github.com/rampstackco/claude-skills) | 1100 | art-direction, brand-identity, brand-voice, creative-brief-selector; не менять утверждённый бренд |
+| [langchain-ai/design-agent](https://github.com/langchain-ai/design-agent) | 780 | design-wiki и brand-design как локальная методика типографики, композиции, цвета; не разворачивать отдельного агента или платную инфраструктуру |
+| [Ootto-AI/claude-content-skills](https://github.com/Ootto-AI/claude-content-skills) | 613 | series-planner, viral-hook-writer, viral-carousel, carousel-builder, virality, going-viral, story-sequencer, cover/thumbnail brief, A/B hook tester, caption, repurposing, analytics; проверить точные имена и исключить коммерческие коннекторы |
+| [social-media-skills/skills](https://github.com/social-media-skills/skills) | 459 | carousel-writer, storytelling-and-narrative, viral-reverse-engineering, hook-writer, meme-and-culture, design-and-templates, instagram-growth, content-audit; выбрать нужные |
+| [zstvns/design-skills](https://github.com/zstvns/design-skills) | 62 | эксперимент: design-principles, creative-direction, art-direction, collateral-design; не менять бренд |
+| [social-media-skills/instagram-carousel-skill](https://github.com/social-media-skills/instagram-carousel-skill) | 17 | эксперимент: локальные нормы структуры и типографики; не включать публикацию или заменять художественный слой шаблоном |
+
+Последние два — только карантин/сравнительный пилот, не обязательная установка.
+Не дублировать Ootto virality отдельным одноимённым пакетом (21 звезда).
+Не включать малопопулярные Instagram-репозитории без доказанной пользы; Fliqr
+(12 звёзд) зависит от своего MCP для операций. Для UI-first Skills переносить
+только принципы статического дизайна, не HTML-компоненты и не UI-эстетику.
+Обратная связь: независимые обсуждения Reddit
+https://www.reddit.com/r/ThinkingDeeplyAI/comments/1xz479s/how_to_turn_claude_into_an_awesome_designer_5/
+https://www.reddit.com/r/ClaudeCode/comments/1w8udmf/functionality_is_such_a_breeze_while_design_is_so/
+https://www.reddit.com/r/ClaudeDesign/comments/1xin7i1/i_want_to_create_the_instagram_carousel_using/
+https://www.reddit.com/r/AskMarketing/comments/1u758dd/what_claude_skills_have_you_built_that_are/
+Это отдельные отзывы/советы, преимущественно о веб-дизайне и рабочих процессах,
+не репрезентативные оценки конверсии Instagram. Авторские claims о просмотрах
+Ootto не считать независимыми доказательствами.
+
+Обязательный путь для каждого статического ID:
+1. Исследователь: §6.2, сравнимые реальные карусели, визуальные и текстовые
+   хуки, свежесть, источники, доступные метрики и контрпримеры; фото и текст отдельно.
+2. Креативный директор: 3 различимых идеи, 5–10 вариантов хука, выбор по
+   обещанию/новизне/понятности/честности, а не клише. Серия — узнаваемый
+   повторяемый механизм, вариативные истории, обещание следующего эпизода,
+   отдельная ценность каждого выпуска. Применить series-planner и narrative methods
+   для серии, не менять V7/утверждённый канон; новые идеи только кандидаты.
+3. Копирайтер: social/copywriting/copy-editing, carousel-writer, humanizer;
+   живая русская речь, факты, один смысл на слайд, S1→S2 оправдывает обещание,
+   каждый слайд добавляет смысл, финал с payoff, подпись дополняет.
+4. Арт-директор: canvas-design + один выбранный taste/art-direction метод.
+   Три концепции с реальными референсами и причинами выбора; композиция,
+   фокус, негативное пространство, контраст масштаба, визуальная метафора,
+   ракурс, свет, фактура, глубина, связь текста и фото, единая визуальная
+   грамматика с вариативным ритмом. Сначала оригинальный художественный
+   слой разрешённым бесплатным генератором, затем точная типографика.
+5. Типограф: Impeccable typeset/layout и справочник Pro Max по необходимости.
+   Проверить кириллицу/лицензии, оптические размеры, кернинг, трекинг, интерлиньяж,
+   длину строк, переносы, поля, выравнивание, читаемость в масштабе телефона
+   и на обложке в сетке. Не сжимать текст ради вместимости; сокращать или
+   делить смысл. Не навязывать один шрифт или шаблон всем постам.
+6. Независимый критик: реальные экспорты в порядке карусели, контактный лист
+   и каждый слайд на телефоне; critique/audit/polish как методы, затем обязательный
+   aera-carousel-engine, Sonnet critic, исправление, новая ревизия, Opus/gate.
+   Нельзя подменять арт слайда UI-скрином, презентацией, программной заглушкой,
+   стоковым лицом или повторяющимся карточным шаблоном. Контроль текста, прав,
+   фактологии и технических дефектов. Записать конкретные дефекты и повторную проверку.
+7. 21:00: реальные saves/sends/shares/reach/retention/follows/clicks при наличии,
+   сопоставимый возраст публикаций; не приписывать причинность навыку без проверки.
+   Сохранять winning/failed hooks, мотивы дизайна, источники и гипотезы в аудите/Obsidian.
+   Тестировать по одному изменяемому фактору, не публиковать тест без допуска.
+
+При внедрении провести слепой A/B на одном согласованном статическом брифе:
+текущий AERA workflow против выбранного внешнего метода, одинаковые факты/ассеты/
+бюджет; оценка S1, текста, композиции, типографики, S1→S2, оригинальности и пользы.
+Затем отдельный пилот серии. Не объявлять победу без фактических экспортов.
+В существующем брифе отмечать роли и реально применённые методы, версии, результат;
+не загружать все пакеты в контекст одновременно. Устаревший/дублирующий/вредный
+Skill отключать с причиной. Существующие график, V7, бюджет, права, канон,
+Sonnet/Opus и release gate имеют приоритет. Пересылка запрещена.
