@@ -16,6 +16,7 @@ export function validateContract(c, a, digest, observations, now) {
   check(c.schemaVersion === 1 && a.schemaVersion === 1, 'SCHEMA_VERSION')
   check(sha(digest), 'CANDIDATE_HASH')
   for (const f of fields) check(str(c[f]), 'CANDIDATE_' + f)
+  check(!new Set(['S02', 'S04', 'S06', 'S08', 'S13', 'S15', 'S17']).has(String(c.id).trim().toUpperCase()), 'OWNER_EXCLUDED_ID')
   check(Number.isSafeInteger(c.revision) && c.revision > 0, 'REVISION')
   check(['post', 'short', 'original'].includes(c.format), 'FORMAT')
   check(['editorial', 'consideration', 'product'].includes(c.purpose), 'PURPOSE')
