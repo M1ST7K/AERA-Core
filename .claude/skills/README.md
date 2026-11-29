@@ -57,8 +57,8 @@ which stays out of git.
 Запуск: `/aera-content-cycle <workbook> <ID или диапазон> <задача>`.
 Никаких hooks, runtime или изменений действующего контент-плана.
 
-Перед редакционной задачей прочитать [MEDIA_BIBLE](../../docs/media/MEDIA_BIBLE.md)
-и четыре связанных руководства. Контекст объясняет цели и границы, Skills —
+Перед редакционной задачей прочитать [MEDIA_RUNBOOK](../../docs/media/MEDIA_RUNBOOK.md)
+и профильные руководства по карте §3. Контекст объясняет цели и границы, Skills —
 метод, актуальный Excel — конкретные материалы. Не заменять книгу сводкой.
 
 ## AERA Media — модель и маршрутизация
@@ -66,7 +66,7 @@ which stays out of git.
 Девять read-only исполнительских агентов в `.claude/agents/aera-media-*.md` закреплены
 на `claude-sonnet-5-5`; независимый `aera-media-independent-critic` и отдельный `aera-media-final-acceptance` — `claude-opus-5-5`.
 Вызовы и фактические модели проверять по [PRODUCTION_PROTOCOL](../../docs/media/PRODUCTION_PROTOCOL.md),
-не переопределять глобальную модель. Реестр предпочтений и release gate — там же.
+не переопределять глобальную модель. Творческое согласование и release gate — по MEDIA_RUNBOOK; TASTE_PROFILE архив.
 
 Карусели: aera-carousel-engine. Все видео: aera-cinema-engine, обязательный
 динамический монтаж. Подробный разбор источников в docs/media/REFERENCE_STUDY.md.
