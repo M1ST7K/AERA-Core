@@ -58,7 +58,7 @@
 | --- | --- |
 | [Reverse Niche](https://github.com/jutsuhq/reverse-niche-skill) | TikTok/YouTube outliers, слабые и сильные ролики, усталость формата |
 | [Creator Skills](https://github.com/criscatalyst/creator-skills) | content-team, ig-competitor-research, outliers, video-breakdown, transcribe, script-writer, daily-threads, anti-slop-interview |
-| [Claude Viral Radar](https://github.com/thejmvai/claude-viral-radar) | Instagram через Chrome; только бесплатный сбор, локальная транскрипция |
+| [Instagram Agent Skill](https://github.com/Jakeschincariol/instagram-agent-skill) | ig-viral, ig-carousel, ig-reel, ig-caption, ig-audit; локальная аналитика на разрешённых данных из браузера, MIT, 10.3k stars |
 | [Trend Opportunity Radar](https://github.com/datou202307-design/trend-opportunity-radar) | тренды, конкуренты, интересы аудитории |
 | [Scrollmark Social Skills](https://github.com/scrollmark/social-skills) | hook-anatomy, read-the-room, trend-radar, content-autopsy, voice-matching, repurpose-engine |
 | [Last30Days](https://github.com/mvanhorn/last30days-skill) | свежая повестка из доступных бесплатных источников |
@@ -96,7 +96,7 @@ Desktop Commander — только в рамках действующих раз
   Claude in Chrome / Agent Reach собрать свежие первоисточники, тренды AI/CRM/AERA,
   подходящих конкурентов и комментарии. Сравнить с собственными результатами.
   При отсутствии источника отметить недоступность, а не сочинять.
-- Для каждой темы: Reverse Niche / Viral Radar / Creator research по подходящей
+- Для каждой темы: Reverse Niche / ig-viral / Creator research по подходящей
   площадке; сравнить просмотры с медианой сопоставимых публикаций того же автора
   (формат, возраст ролика, окно, размер выборки). Отношение >=3 — кандидат на
   прорыв, не доказательство причинности; нулевая/неизвестная медиана — unavailable.
@@ -210,3 +210,26 @@ Ootto не считать независимыми доказательства�
 не загружать все пакеты в контекст одновременно. Устаревший/дублирующий/вредный
 Skill отключать с причиной. Существующие график, V7, бюджет, права, канон,
 Sonnet/Opus и release gate имеют приоритет. Пересылка запрещена.
+
+
+### 6.4. Замена недоступного Viral Radar (29.11.2026)
+
+Владелец сообщил о недоступности Viral Radar в рабочей среде. Публичный README
+thejmvai/claude-viral-radar доступен при внешней проверке (2 звезды), но это
+не подтверждает работу у владельца. Исключить из обязательной установки.
+Основная замена: [Instagram Agent Skill](https://github.com/Jakeschincariol/instagram-agent-skill)
+(MIT, 10.3k звёзд, 1.7k forks по GitHub на 29.11.2026). Проверить и закрепить
+проектно только ig-viral, ig-reel, ig-carousel, ig-caption, ig-audit; ig-human
+только после проверки пригодности к русскому языку, без удаления нормативной
+типографики. Не устанавливать DM, стороннее планирование или автоматизацию отправки.
+ig-viral/swipe.py ранжирует переданные наблюдения по медиане автора; сбор через
+доступный разрешённый браузер с участием владельца при необходимости, либо импорт
+доступных данных. Не выдавать локальный анализ за самостоятельный сбор.
+Проверить минимальную выборку, источники, возраст публикаций, форматы и пропуски.
+Creator Skills ig-competitor-research и штатный Claude in Chrome — альтернативный
+путь получения разрешённых данных; Reverse Niche — YouTube/TikTok.
+Резервный кандидат w-avw/instagram-viral-reels-research-claude-skill (16 звёзд)
+не устанавливать автоматически; требует проверки Agent Reach/OpenCLI и прав доступа.
+Никаких платных fallback, обхода ограничений или передачи сессий. При отсутствии
+данных Instagram зафиксировать HOLD по неподтверждённым выводам, продолжить другие
+разрешённые исследования. Установка и smoke-test ещё не выполнялись.
