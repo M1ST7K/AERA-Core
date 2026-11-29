@@ -710,3 +710,7 @@ Prompt Engine — авторская структурная драматурги
 извлечены структура ассетов и четыре оригинальных файла; дальнейший
 анализ дополнительных сцен не считать завершённым. Ни один Skill ещё
 не проверен в реальном Claude runtime и платной генерации AERA.
+
+## CREF01–03 / Instagram Agent Skill
+
+Три выбранных владельцем поста, подробности и ограничения — CAROUSEL_REFERENCE_STUDY.md. Роль: CREF01 art_direction/structure, CREF02 mechanism_only + production_method (точный репозиторий подтверждён S8), CREF03 owner-priority art_direction/candidate motion. Пакет MIT сохранён без изменения upstream blob SHA, адаптер aera-instagram-toolkit. Скрипты не проверены runtime; источники не являются подтверждением метрик или универсальных правил Instagram.

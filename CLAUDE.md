@@ -79,3 +79,7 @@ Read the 29.11 supplement in aera-carousel-engine and STATIC_MEDIA_OPERATIONS §
 ## Действующий ежедневный график — 29.11.2026
 
 Обязателен [DAILY_MEDIA_CADENCE](docs/media/DAILY_MEDIA_CADENCE.md): ежечасно Threads и X — релевантные индивидуальные комментарии; 08:00 сначала актуальность, затем производство; 10:00 карусель; 13:00 ежедневный ролик; 20:00 вторая карусель; 21:00 общий аудит. Обе карусели в Instagram, Telegram, X, Threads. Все часы МСК. Вечерние 17/18 и аудит 20:30 отменены. Вечерние PxxB преобразовать из одиночных постов в карусели по исходным темам, ID и датам. Задачи реально создать и проверить, видео и комментарии исполнять только при технической доступности/допуске. Новый график имеет приоритет над прежними часами/форматами V7; права, budget, gate и канон видео неизменны.
+
+## Carousel references and selective Instagram methods
+
+Read docs/media/CAROUSEL_REFERENCE_STUDY.md and aera-instagram-toolkit when relevant. The exact MIT Instagram Agent Skill upstream is vendored under docs/media/vendor/instagram-agent-skill; do not activate the originals globally or run unaudited Python. CREF03 animated carousel is owner-priority, candidate for a separate validated motion format, not a change to the publication gate or budget. Current DAILY_MEDIA_CADENCE and all existing AERA quality/rights rules take precedence.
