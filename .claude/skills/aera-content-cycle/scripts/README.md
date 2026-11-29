@@ -19,7 +19,8 @@ short/original), caption, sources, review-log, technical-report, topic-brief,
 concept-brief (the exact Opus-reviewed pre-production inputs). Product
 purpose requires product-proof. A post with multiple media requires exactly
 one slide-map, identical portrait 3:4 dimensions and distinct media hashes; every short/original requires
-exactly one edit-plan. Media array order is publication order. Sources/technical/rights may contain
+exactly one edit-plan and one shot-review-log (all per-clip stages, actual costs,
+all attempts and owner/Opus approvals, per VIDEO_PRODUCTION_PROTOCOL). Media array order is publication order. Sources/technical/rights may contain
 explicit reviewed limitations; a file existing is not proof of its contents.
 Images PNG/JPEG/WebP, minimum 720 pixels each dimension; video MP4/MOV,
 vertical, short 29.5–30.5 seconds, original 90–120.5 seconds. These are working
@@ -69,11 +70,16 @@ Final model exactly claude-opus-5-5, run different from all receipt runs, includ
 Each required check has status, evidence, reason. Keys: hook, originality,
 meaning, structure, naturalness, visual, facts, product, rights, legal,
 platform, commercial, budget, technical, diversity, funnel, text_slop,
-visual_slop, template_diversity, stop_scroll, native_content. In addition,
+visual_slop, template_diversity, stop_scroll, native_content, creative_approval
+(actual owner agreement to the creative decisions and final creative version). In addition,
 typography is required for every post; carousel_flow, save_value, zero_header,
-microfooter for a post with multiple media; edit_dynamics for
-every short/original; neither may be NA. These are review receipts, not an
-automatic aesthetic or shot-timing analysis. Only product
+microfooter for a post with multiple media; edit_dynamics, video_stages,
+sound_direction and video_anti_slop for every short/original; none may be NA.
+These are review receipts, not an automatic aesthetic, staged-render, cost,
+owner-identity or shot-timing analysis. The controller must enforce all actual
+Blender / 480p / 1080p approvals, MAGI-2-only and attempt limits before requests.
+The release validator requires the shot-review-log and corresponding PASS receipts;
+it cannot independently authenticate the owner or prevent a paid generation call. Only product
 and funnel may be NA for non-product purpose, with rationale. All other
 checks PASS; missing evidence, REWORK/HOLD, expiration, published slot,
 mismatched hash/ID/channel or missing model blocks. Timestamps ISO UTC.

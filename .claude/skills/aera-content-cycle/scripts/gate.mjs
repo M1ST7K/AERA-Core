@@ -66,7 +66,9 @@ export function validateContract(c, a, digest, observations, now) {
       return !!m && Number.isSafeInteger(m.width) && Number.isSafeInteger(m.height) && m.width * 4 === m.height * 3
     }), 'CAROUSEL_ASPECT_RATIO')
   }
-  if (video) check(artifacts.filter((f) => f?.role === 'edit-plan').length === 1, 'REQUIRED_ROLE:edit-plan')
+  if (video) {
+    for (const role of ['edit-plan', 'shot-review-log']) check(artifacts.filter((f) => f?.role === role).length === 1, 'REQUIRED_ROLE:' + role)
+  }
   if (c.purpose === 'product') check(artifacts.some((f) => f?.role === 'product-proof'), 'PRODUCT_PROOF')
   check(a.candidateSha256 === digest, 'AUTHORITY_CANDIDATE_HASH')
   const runs = Array.isArray(a.runs) ? a.runs : []
@@ -106,10 +108,10 @@ export function validateContract(c, a, digest, observations, now) {
   check(final.candidateSha256 === digest && final.verdict === 'PASS', 'FINAL_ACCEPTANCE')
   check(date(final.reviewedAt) && date(critic.reviewedAt) && Date.parse(final.reviewedAt) >= Date.parse(critic.reviewedAt) && Date.parse(final.reviewedAt) <= now, 'FINAL_DATE')
   const checks = ['hook', 'originality', 'meaning', 'structure', 'naturalness', 'visual', 'facts', 'product', 'rights', 'legal', 'platform', 'commercial', 'budget', 'technical', 'diversity', 'funnel']
-  checks.push('text_slop', 'visual_slop', 'template_diversity', 'stop_scroll', 'native_content')
+  checks.push('text_slop', 'visual_slop', 'template_diversity', 'stop_scroll', 'native_content', 'creative_approval')
   if (c.format === 'post') checks.push('typography')
   if (carousel) checks.push('carousel_flow', 'save_value', 'zero_header', 'microfooter')
-  if (video) checks.push('edit_dynamics')
+  if (video) checks.push('edit_dynamics', 'video_stages', 'sound_direction', 'video_anti_slop')
   for (const key of checks) {
     const v = final.checks?.[key]
     const na = ['product', 'funnel'].includes(key) && c.purpose !== 'product' && v?.status === 'NA'

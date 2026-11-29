@@ -20,7 +20,7 @@ function fixture() {
     concept: {agent:'aera-media-independent-critic',model:'claude-opus-5-5',runId:'concept',runtimeEvidence:'fixture',verdict:'PASS',inputSha256:fileHash,lineageEvidence:'fixture',reviewedAt:'2026-11-28T12:00:00Z'},
   }
   a.critic.reviewedAt = '2026-11-28T13:30:00Z'
-  for (const key of ['text_slop','visual_slop','template_diversity','stop_scroll','native_content','typography']) a.final.checks[key] = {status:'PASS',evidence:'fixture',reason:'fixture'}
+  for (const key of ['text_slop','visual_slop','template_diversity','stop_scroll','native_content','typography','creative_approval']) a.final.checks[key] = {status:'PASS',evidence:'fixture',reason:'fixture'}
   return {c,a,digest,observations,now}
 }
 
@@ -44,6 +44,8 @@ const cases = [
   ["template repetition", ({a})=>{a.final.checks.template_diversity.status='REWORK'}, "FINAL_CHECK:template_diversity"],
   ["missing stop scroll", ({a})=>{delete a.final.checks.stop_scroll}, "FINAL_CHECK:stop_scroll"],
   ["missing native check", ({a})=>{delete a.final.checks.native_content}, "FINAL_CHECK:native_content"],
+  ["missing creative approval", ({a})=>{delete a.final.checks.creative_approval}, "FINAL_CHECK:creative_approval"],
+  ["creative approval HOLD", ({a})=>{a.final.checks.creative_approval.status="HOLD"}, "FINAL_CHECK:creative_approval"],
   ["typography rejected", ({a})=>{a.final.checks.typography.status='REWORK'}, "FINAL_CHECK:typography"],
   ["wrong Sonnet", ({a})=>{a.runs[0].model='sonnet'}, "WORKER_MODEL:producer"],
   ["Sonnet cannot be independent critic", ({a})=>{a.runs.find(r=>r.agent==='aera-media-independent-critic').model='claude-sonnet-5-5'}, "WORKER_MODEL:independent-critic"],
@@ -178,12 +180,18 @@ for (const format of ['short', 'original']) {
     const errors = validateContract(f.c, f.a, f.digest, f.observations, f.now)
     assert.ok(errors.includes('REQUIRED_ROLE:edit-plan'))
     assert.ok(errors.includes('FINAL_CHECK:edit_dynamics'))
+    assert.ok(errors.includes('REQUIRED_ROLE:shot-review-log'))
     addArtifact(f, 'edit-plan')
-    f.a.final.checks.edit_dynamics = { status: 'PASS', evidence: 'fixture', reason: 'fixture' }
+    addArtifact(f, 'shot-review-log')
+    const videoChecks = ['edit_dynamics', 'video_stages', 'sound_direction', 'video_anti_slop']
+    for (const key of videoChecks) f.a.final.checks[key] = { status: 'PASS', evidence: 'fixture', reason: 'fixture' }
     assert.deepEqual(validateContract(f.c, f.a, f.digest, f.observations, f.now), [])
-    for (const status of ['NA', 'HOLD', 'REWORK']) {
-      f.a.final.checks.edit_dynamics.status = status
-      assert.ok(validateContract(f.c, f.a, f.digest, f.observations, f.now).includes('FINAL_CHECK:edit_dynamics'))
+    for (const key of videoChecks) {
+      for (const status of ['NA', 'HOLD', 'REWORK']) {
+        f.a.final.checks[key].status = status
+        assert.ok(validateContract(f.c, f.a, f.digest, f.observations, f.now).includes('FINAL_CHECK:' + key))
+      }
+      f.a.final.checks[key].status = 'PASS'
     }
   })
 }
