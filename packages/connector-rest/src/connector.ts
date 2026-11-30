@@ -162,7 +162,26 @@ export function httpStatusError(response: JsonResponse): ConnectorError {
     })
   }
   if (status >= 500) return new ConnectorError('PROVIDER_UNAVAILABLE', `Provider HTTP ${status}`)
-  return new ConnectorError('VALIDATION_FAILED', `Provider HTTP ${status} for the resource path`)
+  const providerCode = providerErrorNumber(response.body)
+  return new ConnectorError(
+    'VALIDATION_FAILED',
+    `Provider HTTP ${status} for the resource path${providerCode ? ` (provider error ${providerCode})` : ''}`,
+  )
+}
+
+/**
+ * The provider's own numeric error code (MoySklad `errors[0].code`, e.g. 1062), for diagnostics.
+ * Only a bounded integer leaves the body: never provider text, which may echo request data.
+ */
+export function providerErrorNumber(body: unknown): number | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const errors = (body as Record<string, unknown>)['errors']
+  const first = Array.isArray(errors) ? (errors[0] as unknown) : null
+  const code =
+    first && typeof first === 'object' ? (first as Record<string, unknown>)['code'] : null
+  return typeof code === 'number' && Number.isInteger(code) && code > 0 && code < 1_000_000
+    ? code
+    : null
 }
 
 /**
