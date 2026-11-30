@@ -118,6 +118,34 @@ describe('2026-12 price list', () => {
     )
   })
 
+  it('replaces an open 2026-11 list (production state) instead of refusing to start', async () => {
+    await activateAera2Catalog(db, '2026-11-18T06:06:36.000Z')
+    const result = await activateRepricedCatalog(db, '2026-11-28T10:30:00.000Z')
+    expect(result.planPricesAdded).toBeGreaterThan(0)
+    const open = await db
+      .select()
+      .from(planPrices)
+      .where(and(eq(planPrices.currency, 'RUB'), isNull(planPrices.activeUntil)))
+    expect(open.length).toBeGreaterThan(0)
+    expect(open.every((row) => row.catalogVersion === '2026-12')).toBe(true)
+    const closed = await db
+      .select()
+      .from(planPrices)
+      .where(and(eq(planPrices.currency, 'RUB'), eq(planPrices.catalogVersion, '2026-11')))
+    // 2026-11 rows are closed at the switch, never changed: their subscribers keep them.
+    expect(
+      closed.every(
+        (row) =>
+          row.activeUntil !== null &&
+          Date.parse(String(row.activeUntil)) === Date.parse('2026-11-28T10:30:00.000Z'),
+      ),
+    ).toBe(true)
+    const onSale = await readOnSaleCatalog(db, new Date('2026-11-28T11:00:00.000Z'), 'RUB')
+    expect(onSale?.version).toBe('2026-12')
+    const earlier = await readOnSaleCatalog(db, new Date('2026-11-25T00:00:00.000Z'), 'RUB')
+    expect(earlier?.version).toBe('2026-11')
+  })
+
   it('an existing subscriber keeps the price and terms paid for; new checkouts and renewals get the new list', async () => {
     const before = new Date('2026-11-20T10:00:00.000Z')
     const old = await buyAndPay({

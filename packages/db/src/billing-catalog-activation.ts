@@ -56,10 +56,13 @@ export async function activateRepricedCatalog(
   activeFrom: string,
 ): Promise<CatalogActivationResult> {
   if (Number.isNaN(Date.parse(activeFrom))) throw new Error('activeFrom must be an ISO time')
+  // 2026-12 is the owner-approved successor of the 2026-11 list (2026-11-28): it replaces an
+  // open 2026-11 list instead of refusing to start. 2026-11 subscriptions keep their rows/terms.
   return activateCatalog(
     db,
     repricedCatalogPriceRows(new Date(activeFrom).toISOString()),
     AERA2_CATALOG,
+    true,
   )
 }
 
@@ -68,6 +71,8 @@ async function activateCatalog(
   rows: CatalogPriceRows,
   /** The other new list: both on sale at once would give a plan two prices. */
   rival: CatalogVersion,
+  /** Close the rival's open RUB plan rows at `activeFrom` instead of refusing to start. */
+  supersedeRival = false,
 ): Promise<CatalogActivationResult> {
   return db.transaction(async (tx) => {
     const [conflict] = await tx
@@ -81,7 +86,7 @@ async function activateCatalog(
         ),
       )
       .limit(1)
-    if (conflict) throw new Error(`The ${rival} list is already on sale`)
+    if (conflict && !supersedeRival) throw new Error(`The ${rival} list is already on sale`)
     const planRows = await tx
       .select({ id: plans.id, code: plans.code })
       .from(plans)
@@ -96,7 +101,9 @@ async function activateCatalog(
       .where(
         and(
           eq(planPrices.currency, 'RUB'),
-          eq(planPrices.catalogVersion, LEGACY_CATALOG),
+          supersedeRival
+            ? inArray(planPrices.catalogVersion, [LEGACY_CATALOG, rival])
+            : eq(planPrices.catalogVersion, LEGACY_CATALOG),
           isNull(planPrices.activeUntil),
           lt(planPrices.activeFrom, rows.planPrices[0]!.activeFrom),
         ),
