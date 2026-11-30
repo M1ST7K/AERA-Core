@@ -5,6 +5,7 @@ import type { RestTransport } from './connector'
 import {
   createRestClient,
   createRestConnector,
+  httpStatusError,
   restCapabilities,
   yandexDirectHttpError,
 } from './connector'
@@ -564,6 +565,53 @@ describe('wizard probes and sync against a real HTTP API', () => {
       name: 'DraftError',
       errors: { 'resources.orders': 'PROVIDER_UNAVAILABLE' },
     })
+  })
+
+  it('connects when a secondary skippable list is refused as a request; never the first one', async () => {
+    const refusing = (refused: string) => ({
+      policy: { allowlist: [] },
+      transport: async ({ url }: { url: URL }) => ({
+        status: url.pathname.endsWith(refused) ? 412 : 200,
+        headers: {},
+        body: url.pathname.endsWith(refused) ? { errors: [{ code: 3005 }] } : [],
+        bytes: 2,
+        durationMs: 1,
+      }),
+    })
+    const input = {
+      connection: { baseUrl: 'https://erp.example.com/api', auth: { kind: 'bearer' } },
+      resources: [
+        resource({ onDenied: 'skip' }),
+        resource({
+          key: 'products',
+          entityType: 'product_or_service',
+          path: '/products',
+          onDenied: 'skip',
+        }),
+      ],
+      secrets: { token: 't' },
+      fieldMaps: {},
+      statusMaps: {},
+    }
+    await expect(validateRestDraft(input, refusing('/products'))).resolves.toMatchObject({
+      config: expect.anything(),
+    })
+    await expect(validateRestDraft(input, refusing('/orders'))).rejects.toMatchObject({
+      name: 'DraftError',
+      errors: { 'resources.orders': 'VALIDATION_FAILED' },
+    })
+  })
+
+  it('keeps the provider error number, never its text', () => {
+    const error = httpStatusError({
+      status: 412,
+      headers: {},
+      body: { errors: [{ code: 3005, error: 'secret echo' }] },
+      bytes: 1,
+      durationMs: 1,
+    })
+    expect(error.message).toContain('provider error 3005')
+    expect(error.message).not.toContain('secret')
   })
 
   it('validates a draft against a fresh server-side sample', async () => {

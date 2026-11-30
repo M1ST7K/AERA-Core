@@ -294,6 +294,17 @@ export async function validateRestDraft(
         samples[resource.key] = []
         continue
       }
+      // Same rule as the sync: a secondary skippable resource refused as a request is sampled as
+      // empty and reported unavailable after the first sync; the first resource must pass.
+      if (
+        resource !== config.resources[0] &&
+        (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
+        e instanceof ConnectorError &&
+        e.code === 'VALIDATION_FAILED'
+      ) {
+        samples[resource.key] = []
+        continue
+      }
       throw new DraftError({
         [`resources.${resource.key}`]: e instanceof ConnectorError ? e.code : 'SYNC_FAILED',
       })
