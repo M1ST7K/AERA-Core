@@ -791,6 +791,7 @@ export const ru = {
   'sync.error.IDENTITY_UNRESOLVED': 'Не удалось связать записи',
   'sync.error.DATA_STALE': 'Данные устарели',
   'sync.error.VALIDATION_FAILED': 'Проверка не пройдена',
+  'sync.error.RESOURCE_ACCESS_DENIED': 'Нет прав на чтение раздела — выдайте доступ в источнике',
   'sync.error.RESOURCE_UNAVAILABLE': 'Раздел отключён в аккаунте источника',
 
   'warning.RECORD_WITHOUT_EXTERNAL_ID': 'записи без внешнего id пропущены',

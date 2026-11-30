@@ -48,6 +48,27 @@ export const syncable = (c: Connection) =>
     (c.config?.['template'] === 'airtable' && c.health.lastErrorCode === 'MAPPING_REQUIRED')) &&
   (c.capabilities.polling || c.capabilities.incrementalSync)
 
+/** How often a source stopped on refused credentials is re-checked by itself. */
+export const CREDENTIAL_PROBE_INTERVAL_MS = 60 * 60_000
+
+const REFUSED_CREDENTIALS = new Set(['AUTH_INVALID', 'AUTH_EXPIRED', 'AUTH_REVOKED'])
+
+/**
+ * A source stopped on refused credentials is re-checked once an hour, so a provider-side
+ * incident that refused valid credentials heals without the owner reconnecting. A refusal that
+ * repeats keeps it stopped; one successful read returns it to healthy.
+ */
+export function credentialProbeDue(c: Connection, now: number, intervalMs: number): boolean {
+  if (c.health.status !== 'action_required') return false
+  if (!REFUSED_CREDENTIALS.has(c.health.lastErrorCode ?? '')) return false
+  if (!(c.capabilities.polling || c.capabilities.incrementalSync)) return false
+  const every = Math.max(1, Math.round(CREDENTIAL_PROBE_INTERVAL_MS / intervalMs))
+  return Math.floor(now / intervalMs) % every === 0
+}
+
+const scheduledNow = (c: Connection, now: number, intervalMs: number) =>
+  syncable(c) || credentialProbeDue(c, now, intervalMs)
+
 /** Enqueues one incremental sync per syncable connection per interval bucket. */
 export async function scheduleSyncs(
   queue: JobQueue,
@@ -62,7 +83,7 @@ export async function scheduleSyncs(
     const repo = await store.forWorkspace(workspaceId)
     const paused = new Set((await repo.listConnectionPauses()).map((p) => p.connectionId))
     for (const connection of (await repo.listConnections()).filter(
-      (c) => syncable(c) && !paused.has(c.id),
+      (c) => scheduledNow(c, now, intervalMs) && !paused.has(c.id),
     )) {
       const before = queue.list().length
       queue.enqueue<SyncPayload>({
@@ -122,7 +143,7 @@ export async function scheduleDurableSyncs(
     const repo = await store.forWorkspace(workspaceId)
     const paused = new Set((await repo.listConnectionPauses()).map((p) => p.connectionId))
     for (const connection of (await repo.listConnections()).filter(
-      (c) => syncable(c) && !paused.has(c.id),
+      (c) => scheduledNow(c, now, intervalMs) && !paused.has(c.id),
     )) {
       const { created } = await enqueueSyncJob(repo, {
         id: `scheduled:${connection.id}:${bucket}`,

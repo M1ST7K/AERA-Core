@@ -23,6 +23,7 @@ export const ERROR_CODES = [
   'CURRENCY_MISMATCH',
   'VALIDATION_FAILED',
   'RESOURCE_UNAVAILABLE',
+  'RESOURCE_ACCESS_DENIED',
 ] as const
 export type ErrorCode = (typeof ERROR_CODES)[number]
 

@@ -10,6 +10,8 @@ import {
 import { describe, expect, it } from 'vitest'
 import { JobQueue } from './queue'
 import {
+  credentialProbeDue,
+  CREDENTIAL_PROBE_INTERVAL_MS,
   syncableWorkspaces,
   claimFairWorkspaces,
   startWorkspaceIndex,
@@ -316,5 +318,27 @@ describe('frozen workspaces', () => {
       'ws_trial',
     ])
     expect(await syncableWorkspaces(['ws_any'])).toEqual(['ws_any'])
+  })
+})
+
+describe('credential re-check', () => {
+  const interval = 5 * 60_000
+  const source = (lastErrorCode: string, status: 'action_required' | 'healthy' = 'action_required') =>
+    ({
+      health: { status, errorCount: 2, lastErrorCode },
+      capabilities: { polling: true, incrementalSync: true },
+    }) as unknown as Parameters<typeof credentialProbeDue>[0]
+
+  it('re-checks a source stopped on refused credentials once an hour', () => {
+    const due = Array.from({ length: 24 }, (_, i) => i * interval).filter((at) =>
+      credentialProbeDue(source('AUTH_INVALID'), at, interval),
+    )
+    expect(due).toEqual([0, CREDENTIAL_PROBE_INTERVAL_MS])
+  })
+
+  it('never re-checks mapping problems, missing scopes or healthy sources this way', () => {
+    expect(credentialProbeDue(source('MAPPING_REQUIRED'), 0, interval)).toBe(false)
+    expect(credentialProbeDue(source('AUTH_SCOPE_MISSING'), 0, interval)).toBe(false)
+    expect(credentialProbeDue(source('AUTH_INVALID', 'healthy'), 0, interval)).toBe(false)
   })
 })

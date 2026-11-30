@@ -8,6 +8,7 @@ import { createPgliteDb, DrizzleTenantStore } from '@aera/db'
 import type { ErrorCode, SyncJob } from '@aera/domain'
 import {
   ActiveSyncJobExistsError,
+  CREDENTIAL_CONFIRM_DELAY_MS,
   enqueueSyncJob,
   leaseHeartbeatMs,
   MemoryTenantStore,
@@ -540,12 +541,12 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       expect(await h.tick()).toBe(1)
       expect(await h.job('partial-rights')).toMatchObject({
         state: 'partial',
-        errorCode: 'RESOURCE_UNAVAILABLE',
+        errorCode: 'RESOURCE_ACCESS_DENIED',
       })
       const health = (await h.repo.getConnection(CRM))?.health
       expect(health).toMatchObject({
         status: 'degraded',
-        lastErrorCode: 'RESOURCE_UNAVAILABLE',
+        lastErrorCode: 'RESOURCE_ACCESS_DENIED',
         errorCount: 1,
         lastApiSuccessAt: h.now().toISOString(),
       })
@@ -636,31 +637,60 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
     TIMEOUT,
   )
 
-  it.each<[ErrorCode, SyncJob['state']]>([
-    ['AUTH_EXPIRED', 'auth_required'],
-    ['AUTH_REVOKED', 'auth_required'],
-    ['MAPPING_REQUIRED', 'mapping_required'],
+  it.each<[ErrorCode, SyncJob['state'], number]>([
+    ['AUTH_EXPIRED', 'auth_required', 2],
+    ['AUTH_REVOKED', 'auth_required', 2],
+    ['AUTH_INVALID', 'auth_required', 2],
+    ['MAPPING_REQUIRED', 'mapping_required', 1],
   ])(
-    '%s needs a person and is never retried automatically',
-    (code, state) =>
+    '%s needs a person and is not retried once confirmed',
+    (code, state, attempts) =>
       withHarness(async (h) => {
         h.script(() => {
           throw new ConnectorError(code, 'needs a person')
         })
         await h.enqueue('human')
         await h.tick()
+        if (attempts === 2) {
+          // One refusal is re-checked before anyone is asked to reconnect.
+          expect(await h.job('human')).toMatchObject({ state: 'queued', retryCount: 1 })
+          expect((await h.repo.getConnection(CRM))?.health.status).toBe('degraded')
+          h.clock.t += CREDENTIAL_CONFIRM_DELAY_MS
+          await h.tick()
+        }
         expect(await h.job('human')).toMatchObject({
           state,
           errorCode: code,
-          retryCount: 0,
+          retryCount: attempts - 1,
           nextRetryAt: null,
           leaseOwner: null,
         })
         expect((await h.repo.getConnection(CRM))?.health.status).toBe('action_required')
         h.clock.t += 24 * 3_600_000
         expect(await h.tick()).toBe(0)
-        expect(h.calls()).toBe(1)
+        expect(h.calls()).toBe(attempts)
       })(),
+    TIMEOUT,
+  )
+
+  it(
+    'heals by itself when a provider refuses valid credentials once',
+    withHarness(async (h) => {
+      let refuse = true
+      h.script(() => {
+        if (refuse) {
+          refuse = false
+          throw new ConnectorError('AUTH_INVALID', 'provider incident')
+        }
+        return page('after-incident')
+      })
+      await h.enqueue('blip')
+      await h.tick()
+      h.clock.t += CREDENTIAL_CONFIRM_DELAY_MS
+      await h.tick()
+      expect(await h.job('blip')).toMatchObject({ state: 'succeeded' })
+      expect((await h.repo.getConnection(CRM))?.health).toMatchObject({ status: 'healthy', errorCount: 0 })
+    }),
     TIMEOUT,
   )
 

@@ -271,13 +271,18 @@ export function projectRevenueControl(input: {
   const connectionNames = new Map(
     analysis.connections.map((connection) => [connection.id, connection.displayName]),
   )
-  const staleSources = analysis.dataQuality.issues
-    .filter((issue) => issue.section === 'freshness')
-    .map((issue) =>
-      issue.connectionId
-        ? (connectionNames.get(issue.connectionId) ?? issue.connectionId)
-        : issue.id,
-    )
+  // One name per source: several freshness issues of the same connection are one stale source.
+  const staleSources = [
+    ...new Set(
+      analysis.dataQuality.issues
+        .filter((issue) => issue.section === 'freshness')
+        .map((issue) =>
+          issue.connectionId
+            ? (connectionNames.get(issue.connectionId) ?? issue.connectionId)
+            : issue.id,
+        ),
+    ),
+  ]
   const staleConnectionIds = new Set(
     analysis.dataQuality.issues.flatMap((issue) =>
       issue.section === 'freshness' && issue.connectionId ? [issue.connectionId] : [],

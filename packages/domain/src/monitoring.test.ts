@@ -104,6 +104,20 @@ describe('source health model', () => {
     expect(model({ status: 'disconnected', errorCount: 0 })).toMatchObject({ reason: 'disconnected', action: 'reconnect' })
   })
 
+  it('asks for access, not «interruptions», when a source reads but may not read a section', () => {
+    // T-Bank with a token lacking the statement permission: fresh syncs, no data.
+    expect(
+      model({ status: 'degraded', errorCount: 9, lastErrorCode: 'RESOURCE_ACCESS_DENIED', lastIncrementalSyncAt: ago(1) }),
+    ).toMatchObject({ state: 'needs_action', reason: 'access_denied', action: 'open_source' })
+    expect(
+      projectSourceHealth({
+        id: 'c',
+        displayName: 'Т-Банк',
+        health: { status: 'degraded', errorCount: 9, lastErrorCode: 'RESOURCE_ACCESS_DENIED', lastIncrementalSyncAt: ago(1) },
+      }),
+    ).toMatchObject({ reconnect: false, reason: 'access_denied' })
+  })
+
   it('never calls an event-only source delayed', () => {
     expect(
       sourceHealthModel({ health: { status: 'healthy', errorCount: 0 }, capabilities: defineCapabilities({ webhooks: true }) }, now).state,

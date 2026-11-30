@@ -112,7 +112,7 @@ function actionReason(health: ConnectionHealth): SourceActionReason {
   if (health.status === 'disconnected') return 'disconnected'
   const code = health.lastErrorCode
   if (isCredentialFailure(code)) return 'credentials_invalid'
-  if (code === 'AUTH_SCOPE_MISSING') return 'access_denied'
+  if (code === 'AUTH_SCOPE_MISSING' || code === 'RESOURCE_ACCESS_DENIED') return 'access_denied'
   if (code === 'MAPPING_REQUIRED' || code === 'MAPPING_INVALID') return 'mapping_required'
   if (code === 'PROVIDER_APP_APPROVAL_REQUIRED') return 'provider_approval'
   return 'source_error'
@@ -147,7 +147,7 @@ export function sourceHealthModel(
 ): SourceHealthModel {
   const health = connection.health
   const lastSuccessAt = lastSuccess(health)
-  if (health.status === 'disconnected' || health.status === 'action_required') {
+  if (needsPerson(health)) {
     const reason = actionReason(health)
     return {
       state: 'needs_action',
@@ -174,6 +174,18 @@ export function sourceHealthModel(
   }
 }
 
+/**
+ * A person must act: the source is stopped, or it reads but the connected user may not read a
+ * resource (fresh timestamps with no data are not a healthy source).
+ */
+function needsPerson(health: ConnectionHealth): boolean {
+  return (
+    health.status === 'disconnected' ||
+    health.status === 'action_required' ||
+    (health.status === 'degraded' && health.lastErrorCode === 'RESOURCE_ACCESS_DENIED')
+  )
+}
+
 export type SourceHealthProjection = {
   connectionId: string
   displayName: string
@@ -198,9 +210,7 @@ export function projectSourceHealth(
   const reported = sourceHealthState(connection.health)
   // A connector that reports healthy but missed the freshness SLA is delayed, not healthy.
   const state = reported === 'HEALTHY' && options.stale ? 'DELAYED' : reported
-  const needsAction =
-    connection.health.status === 'action_required' || connection.health.status === 'disconnected'
-  const reason = needsAction ? actionReason(connection.health) : null
+  const reason = needsPerson(connection.health) ? actionReason(connection.health) : null
   return {
     connectionId: connection.id,
     displayName: connection.displayName || connection.id,
