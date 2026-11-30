@@ -811,12 +811,25 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
         isConnectorError(error) &&
         error.code === 'AUTH_SCOPE_MISSING'
+      // A secondary skippable resource the provider refuses as a request (HTTP 4xx, not auth or
+      // rate limit) is reported unavailable instead of failing the whole scan: one reference list
+      // must not stop orders and payments from arriving. The first resource is never softened.
+      const refusedSkips = (error: unknown) =>
+        firstPage &&
+        state.r > 0 &&
+        (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
+        isConnectorError(error) &&
+        error.code === 'VALIDATION_FAILED'
       let available: boolean
       try {
         available =
           !firstPage ||
           (await client.isAvailable(resource, ctx.credentials, ctx.now(), oauthContextOf(ctx)))
       } catch (error) {
+        if (refusedSkips(error)) {
+          skip('switched_off')
+          continue
+        }
         if (!deniedSkips(error)) throw error
         skip('access_denied')
         continue
@@ -838,6 +851,10 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
           oauthContextOf(ctx),
         )
       } catch (error) {
+        if (refusedSkips(error)) {
+          skip('switched_off')
+          continue
+        }
         if (!deniedSkips(error)) throw error
         skip('access_denied')
         continue
