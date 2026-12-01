@@ -1,5 +1,11 @@
 import type { TelegramLanguage } from '@aera/db'
-import type { AiRequestUsage, Connection, MetricResult, TrustClass } from '@aera/domain'
+import {
+  lastSuccess,
+  type AiRequestUsage,
+  type Connection,
+  type MetricResult,
+  type TrustClass,
+} from '@aera/domain'
 import type { MetricKey } from '@aera/metrics'
 import { selectHomeKpis, type WorkspaceAnalysis } from '@aera/semantic-layer'
 
@@ -192,6 +198,7 @@ const CONNECTION_STATUS: Record<string, string> = {
   rate_limited: 'CRM временно ограничила запросы',
   disconnected: 'отключён',
   pending: 'ждёт первой загрузки данных',
+  stale: 'данные не обновляются',
 }
 
 const CONNECTION_STATUS_EN: Record<string, string> = {
@@ -202,6 +209,7 @@ const CONNECTION_STATUS_EN: Record<string, string> = {
   rate_limited: 'the CRM is limiting requests for now',
   disconnected: 'disconnected',
   pending: 'waiting for the first data load',
+  stale: 'data is not updating',
 }
 
 /** A connection status in plain words; an unknown status is never shown raw. */
@@ -855,16 +863,94 @@ export function composeSignalAlert(
   ].join('\n')
 }
 
-/** Alert about broken data: how many serious errors and broken connections there are. */
+/** One affected source in a data-problem alert. `lastUpdateAt` is null when it never brought data. */
+export type DataProblemSource = { name: string; status: string; lastUpdateAt: string | null }
+
+/** «1 дек., 09:15» in the workspace time zone; unknown stays «—», never a made-up time. */
+export function sourceUpdateTime(iso: string | null, timeZone: string, lang: Lang = 'ru'): string {
+  const time = iso ? Date.parse(iso) : NaN
+  if (!Number.isFinite(time)) return '—'
+  return new Intl.DateTimeFormat(numberLocale(lang), {
+    timeZone,
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(time))
+}
+
+/**
+ * The sources behind a data-problem alert, one per connection: a broken connection keeps its
+ * own status, a source with a stale-data issue reads «данные не обновляются».
+ */
+export function dataProblemSources(
+  connections: readonly Connection[],
+  issues: readonly { connectionId?: string | null; section: string }[],
+  broken: readonly Connection[],
+): DataProblemSource[] {
+  const byId = new Map(connections.map((connection) => [connection.id, connection]))
+  const out = new Map<string, DataProblemSource>()
+  for (const connection of broken)
+    out.set(connection.id, {
+      name: connection.displayName || connection.id,
+      status: connection.health.status,
+      lastUpdateAt: lastSuccess(connection.health),
+    })
+  for (const issue of issues) {
+    const connection = issue.connectionId ? byId.get(issue.connectionId) : undefined
+    if (!connection || out.has(connection.id)) continue
+    out.set(connection.id, {
+      name: connection.displayName || connection.id,
+      status: issue.section === 'freshness' ? 'stale' : connection.health.status,
+      lastUpdateAt: lastSuccess(connection.health),
+    })
+  }
+  return [...out.values()]
+}
+
+/**
+ * Alert about broken data: how many serious errors and broken connections there are and, for
+ * each affected source, its name, state and when it last brought data, so the owner knows what
+ * to open without visiting AERA first.
+ */
 export function composeDataProblemAlert(
   workspaceName: string,
   issueCount: number,
   brokenCount: number,
   lang: Lang = 'ru',
+  sources: readonly DataProblemSource[] = [],
+  timeZone = 'Europe/Moscow',
 ): string {
+  const lines = sources
+    .slice(0, 5)
+    .map(
+      (source) =>
+        `• ${escapeHtml(source.name)} — ${escapeHtml(connectionStatusLabel(source.status, lang))}, ${pick(lang, 'последнее обновление', 'last update')} ${escapeHtml(sourceUpdateTime(source.lastUpdateAt, timeZone, lang))}`,
+    )
+  const more =
+    sources.length > 5
+      ? [pick(lang, `…и ещё ${sources.length - 5}`, `…and ${sources.length - 5} more`)]
+      : []
+  const detail = lines.length ? ['', ...lines, ...more] : []
   if (lang === 'en')
-    return `<b>⚠️ Data problem · ${escapeHtml(workspaceName)}</b>\n\nSerious data errors: <b>${issueCount}</b>\nConnections with errors: <b>${brokenCount}</b>\n\nUntil this is fixed, some numbers may be incomplete.`
-  return `<b>⚠️ Проблема с данными · ${escapeHtml(workspaceName)}</b>\n\nСерьёзных ошибок в данных: <b>${issueCount}</b>\nПодключений с ошибками: <b>${brokenCount}</b>\n\nПока это не исправлено, часть цифр может быть неполной.`
+    return [
+      `<b>⚠️ Data problem · ${escapeHtml(workspaceName)}</b>`,
+      '',
+      `Serious data errors: <b>${issueCount}</b>`,
+      `Connections with errors: <b>${brokenCount}</b>`,
+      ...detail,
+      '',
+      'Until this is fixed, some numbers may be incomplete.',
+    ].join('\n')
+  return [
+    `<b>⚠️ Проблема с данными · ${escapeHtml(workspaceName)}</b>`,
+    '',
+    `Серьёзных ошибок в данных: <b>${issueCount}</b>`,
+    `Подключений с ошибками: <b>${brokenCount}</b>`,
+    ...detail,
+    '',
+    'Пока это не исправлено, часть цифр может быть неполной.',
+  ].join('\n')
 }
 
 // ---------------------------------------------------------------------------------------------

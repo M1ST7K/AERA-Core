@@ -12,6 +12,7 @@ import {
   composeSources,
   describeInsight,
   composeDataProblemAlert,
+  dataProblemSources,
   composeInsightList,
   composeSummary,
   formatChange,
@@ -547,6 +548,46 @@ describe('telegram: English answers, digests and alerts', () => {
     expect(data).toContain('A &amp; B')
     expect(data).not.toMatch(CYRILLIC)
     expect(composeDataProblemAlert('Тест', 2, 1)).toContain('Проблема с данными')
+  })
+
+  it('names each affected source with its state and last update, unknown as «—»', () => {
+    const health = (status: string, lastIncrementalSyncAt?: string) =>
+      ({
+        status,
+        errorCount: 1,
+        ...(lastIncrementalSyncAt ? { lastIncrementalSyncAt } : {}),
+      }) as never
+    const connections = [
+      {
+        id: 'c1',
+        displayName: 'МойСклад <1>',
+        health: health('action_required', '2026-11-30T06:15:00.000Z'),
+      },
+      { id: 'c2', displayName: 'Т-Банк', health: health('healthy', '2026-11-28T09:00:00.000Z') },
+      { id: 'c3', displayName: 'amoCRM', health: health('degraded') },
+    ] as never[]
+    const sources = dataProblemSources(
+      connections,
+      [
+        { connectionId: 'c2', section: 'freshness' },
+        { connectionId: 'c1', section: 'connection_health' },
+        { connectionId: 'c3', section: 'connection_health' },
+      ],
+      [connections[0]] as never[],
+    )
+    expect(sources.map((s) => [s.name, s.status])).toEqual([
+      ['МойСклад <1>', 'action_required'],
+      ['Т-Банк', 'stale'],
+      ['amoCRM', 'degraded'],
+    ])
+    const text = composeDataProblemAlert('Ws', 1, 1, 'ru', sources, 'Europe/Moscow')
+    expect(text).toContain(
+      'МойСклад &lt;1&gt; — нужно действие, последнее обновление 30 нояб., 09:15',
+    )
+    expect(text).toContain('Т-Банк — данные не обновляются, последнее обновление 28 нояб., 12:00')
+    expect(text).toContain('amoCRM — работает с ошибками, последнее обновление —')
+    const en = composeDataProblemAlert('Ws', 1, 1, 'en', sources, 'Europe/Moscow')
+    expect(en).toContain('Т-Банк — data is not updating, last update')
   })
 
   it('shows evidence money ÷ 100 in English', () => {

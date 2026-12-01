@@ -5,7 +5,7 @@ import { analyzeWorkspace } from '@aera/semantic-layer'
 import { isDataAlertDue } from './data-alert-frequency'
 import { plainText } from './notifications'
 import { loadSuppressionMatcher } from './signal-suppression'
-import { composeDataProblemAlert, windowFor } from './telegram-text'
+import { composeDataProblemAlert, dataProblemSources, windowFor } from './telegram-text'
 
 export type MaxDataAlertSchedulerOptions = {
   tenantStore: TenantStore
@@ -86,7 +86,14 @@ export function startMaxDataAlertScheduler(options: MaxDataAlertSchedulerOptions
             continue
 
           const message = plainText(
-            composeDataProblemAlert(workspace.name, issues.length, broken.length, account.language),
+            composeDataProblemAlert(
+              workspace.name,
+              issues.length,
+              broken.length,
+              account.language,
+              dataProblemSources(analysis.connections, issues, broken),
+              workspace.timezone,
+            ),
           )
           const result = await options.send(account.chatId, message)
           // An unknown outcome may already be delivered. Do not blindly retry before the next
