@@ -11,6 +11,7 @@ import {
   BUSINESS_SIGNALS,
   signalAlertKey,
   composeDataProblemAlert,
+  dataProblemSources,
   composeDigest,
   composeSignalAlert,
   comparisonLabel,
@@ -170,7 +171,11 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
 
   const getState = async (telegramUserId: string) =>
     (await options.deliveryStore?.get(telegramUserId)) ??
-    memory.get(telegramUserId) ?? { lastAlertFingerprint: null, lastDigestDate: null, lastDataAlertAt: null }
+    memory.get(telegramUserId) ?? {
+      lastAlertFingerprint: null,
+      lastDigestDate: null,
+      lastDataAlertAt: null,
+    }
 
   const setState = async (
     telegramUserId: string,
@@ -328,10 +333,21 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             if (sendData) {
               const issueCount = dataKeys.filter((key) => key.startsWith('issue:')).length
               const brokenCount = dataKeys.length - issueCount
+              const alertedIssues = issues.filter((issue) => dataKeys.includes(`issue:${issue.id}`))
+              const alertedBroken = analysis.connections.filter((connection) =>
+                dataKeys.includes(`connection:${connection.id}:${connection.health.status}`),
+              )
               await send(
                 options.config,
                 account.telegramUserId,
-                composeDataProblemAlert(workspace.name, issueCount, brokenCount, lang),
+                composeDataProblemAlert(
+                  workspace.name,
+                  issueCount,
+                  brokenCount,
+                  lang,
+                  dataProblemSources(analysis.connections, alertedIssues, alertedBroken),
+                  workspace.timezone,
+                ),
                 lang,
               )
               await remember(dataKeys)
@@ -362,8 +378,7 @@ export function startTelegramNotificationScheduler(options: SchedulerOptions): (
             // Resolved problems are forgotten, so a recurrence is reported again. The active
             // mature CAC-period key above is deliberately retained until a newer period takes over.
             const stale = [...known].some((key) => !current.includes(key))
-            if (stale && fresh.length === 0 && !sendData && !sentExtra)
-              await remember([])
+            if (stale && fresh.length === 0 && !sendData && !sentExtra) await remember([])
           }
 
           if (digestDue) {
