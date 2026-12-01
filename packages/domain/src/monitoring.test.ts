@@ -135,7 +135,7 @@ describe('source health model', () => {
   })
 
   it('asks for access, not «interruptions», when a source reads but may not read a section', () => {
-    // T-Bank with a token lacking the statement permission: fresh syncs, no data.
+    // A payment source whose access lacks read rights on its only resource: fresh syncs, no data.
     expect(
       model({
         status: 'degraded',
@@ -147,7 +147,7 @@ describe('source health model', () => {
     expect(
       projectSourceHealth({
         id: 'c',
-        displayName: 'Т-Банк',
+        displayName: 'Payments source',
         health: {
           status: 'degraded',
           errorCount: 9,
