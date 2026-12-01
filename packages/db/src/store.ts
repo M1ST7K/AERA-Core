@@ -5,6 +5,8 @@ import {
   dataQualityIssueKey,
   assertBusinessSourceSlotAvailable,
   nextBusinessConnectionPosition,
+  occupiesSourceSlot,
+  SOURCE_SLOT_CAPABILITIES,
   type AuditEntry,
   type AnalyticsAnnotation,
   type SavedChart,
@@ -54,7 +56,7 @@ import {
   type WorkspaceRepository,
   type SealedAirtableSelection,
 } from '@aera/ingestion'
-import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, max, or, sql } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, max, or, sql, type SQL } from 'drizzle-orm'
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import { inheritRegistrationTrial } from './grant-registration-trial'
 import { drizzleLifecycle, findLifecyclePortal } from './customer-lifecycle-store'
@@ -64,6 +66,19 @@ import { salesWriter } from './sales-store'
 import { drizzleWork } from './work-store'
 
 export type AeraDatabase = PgDatabase<PgQueryResultHKT, typeof s>
+
+/**
+ * SQL twin of the domain `occupiesSourceSlot` for a row already filtered to kind 'business':
+ * false only for a payment-only source (payments and no other slot capability) in the stored
+ * capabilities. Containment is never null on the NOT NULL column; missing keys count as false.
+ */
+function occupiesSourceSlotSql(capabilities: typeof s.connections.capabilities): SQL {
+  const declares = (key: string) => sql`${capabilities} @> ${JSON.stringify({ [key]: true })}::jsonb`
+  return sql`not (${declares('payments')} and not (${sql.join(
+    SOURCE_SLOT_CAPABILITIES.map(declares),
+    sql` or `,
+  )}))`
+}
 
 /** Postgres returns `YYYY-MM-DD HH:MM:SS+00`; the domain compares ISO-8601 strings. */
 const iso = (value: string): string => new Date(value).toISOString()
@@ -890,15 +905,18 @@ export class DrizzleTenantStore implements TenantStore {
                 .from(s.workspaces)
                 .where(eq(s.workspaces.id, workspaceId))
               if (!workspace) throw new Error('Workspace not found')
+              // Counted under the lock from the stored capabilities, so the slot rule stays
+              // atomic. A payment-only source gets a position but needs no free slot.
               const [slot] = await tx
                 .select({
-                  used: sql<number>`count(*) filter (where ${s.connections.status} <> 'disconnected')`,
+                  used: sql<number>`count(*) filter (where ${s.connections.status} <> 'disconnected' and ${occupiesSourceSlotSql(s.connections.capabilities)})`,
                   maxPosition: max(s.connections.position),
                 })
                 .from(s.connections)
                 .where(and(W(s.connections), eq(s.connections.kind, 'business')))
               const used = Number(slot?.used ?? 0)
-              assertBusinessSourceSlotAvailable(used, workspace.maxBusinessConnections)
+              if (occupiesSourceSlot(connection))
+                assertBusinessSourceSlotAvailable(used, workspace.maxBusinessConnections)
               committed = {
                 ...connection,
                 position: nextBusinessConnectionPosition(

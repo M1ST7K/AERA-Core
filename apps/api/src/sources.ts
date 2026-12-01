@@ -46,6 +46,7 @@ import {
   connectionKindFor,
   EntitlementError,
   isOutcomeBearing,
+  occupiesSourceSlot,
   type AuditAction,
   type Connection,
   type ConnectionCategory,
@@ -1368,6 +1369,9 @@ export function registerSourceRoutes(app: Hono<Env>, deps: SourceRouteDeps) {
       config: draft.config as unknown as Record<string, unknown>,
       capabilities: draft.capabilities,
     }
+    // The store refuses this too; a payment-only source cannot be edited into a CRM-like one.
+    if (!occupiesSourceSlot(connection) && occupiesSourceSlot(updated))
+      throw new HttpError(409, 'ENTITLEMENT_EXCEEDED', 'errors.entitlementExceeded')
     if (body['secrets'] !== undefined) {
       // Connection and encrypted credentials must commit atomically. If the database
       // rejects credential rotation, the old config remains intact as well.

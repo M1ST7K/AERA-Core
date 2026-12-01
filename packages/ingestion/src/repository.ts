@@ -11,8 +11,10 @@ import {
   assertBusinessSourceSlotAvailable,
   CANONICAL_TYPES,
   dataQualityIssueKey,
+  EntitlementError,
   externalReferenceKey,
   nextBusinessConnectionPosition,
+  occupiesSourceSlot,
   type AuditEntry,
   type CanonicalRecord,
   type CanonicalType,
@@ -154,6 +156,14 @@ export function assertConnectionUpdateAllowed(existing: Connection, next: Connec
       )
     }
   }
+  // A payment-only source holds no plan slot. Editing it into a CRM-like source would take a
+  // slot without the atomic creation check, so that must be a new connection instead.
+  if (
+    next.health.status !== 'disconnected' &&
+    !occupiesSourceSlot(existing) &&
+    occupiesSourceSlot(next)
+  )
+    throw new EntitlementError('A payment-only source cannot take a business source slot')
 }
 
 /** Checks the optional parts of a creation bundle; both stores run it before writing. */
@@ -1145,10 +1155,15 @@ export class MemoryTenantStore implements TenantStore {
           let committed = connection
           if (connection.kind === 'business') {
             const business = [...d.connections.values()].filter((c) => c.kind === 'business')
-            assertBusinessSourceSlotAvailable(
-              business.filter((candidate) => candidate.health.status !== 'disconnected').length,
-              d.workspace.entitlements.maxBusinessConnections,
-            )
+            // A payment-only source keeps a business position but never needs a free slot.
+            if (occupiesSourceSlot(connection))
+              assertBusinessSourceSlotAvailable(
+                business.filter(
+                  (candidate) =>
+                    occupiesSourceSlot(candidate) && candidate.health.status !== 'disconnected',
+                ).length,
+                d.workspace.entitlements.maxBusinessConnections,
+              )
             committed = {
               ...connection,
               position: nextBusinessConnectionPosition(business.map((c) => c.position)),

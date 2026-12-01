@@ -53,6 +53,7 @@ import {
   connectionKindFor,
   effectiveAttemptState,
   EntitlementError,
+  occupiesSourceSlot,
   workspaceRoleHasPermission,
   type ConnectionCategory,
 } from '@aera/domain'
@@ -774,7 +775,7 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
       throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
     let vals: Record<string, string> | undefined
     let authorizeScope: string | undefined
-    let business = true
+    let occupiesSlot = true
     if (!SPECIAL.has(provider)) {
       const preset = oauthPreset(provider)
       const hasTokenEndpoint = preset?.oauth?.tokenEndpoint
@@ -827,13 +828,14 @@ export function registerOAuthRoutes(app: Hono<Env>, deps: OAuthRouteDeps) {
           return sourceError(error)
         }
       })()
-      business =
-        connectionKindFor(restCapabilities(compiled.config, compiled.fieldMaps)) === 'business'
+      const capabilities = restCapabilities(compiled.config, compiled.fieldMaps)
+      occupiesSlot = occupiesSourceSlot({ kind: connectionKindFor(capabilities), capabilities })
     }
-    // Fail before the consent page when no business slot is free (ad platforms take none).
+    // Fail before the consent page when no business slot is free (ad platforms and
+    // payment-only sources take none).
     try {
       // A reconnect keeps the source's slot.
-      if (business && reconnectId === undefined)
+      if (occupiesSlot && reconnectId === undefined)
         assertCanAddBusinessConnection(await repo.getWorkspace(), await repo.listConnections())
     } catch (error) {
       if (error instanceof EntitlementError)

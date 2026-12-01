@@ -27,7 +27,8 @@ export function IntegrationsPage() {
                 {workspace.expectedBusinessSources !== null &&
                   ` · ${t('integrations.planned', { count: workspace.expectedBusinessSources })}`}
               </span>
-              {canManage && !workspace.isDemo && !full && (
+              {/* Payment-only sources take no slot, so a full plan can still add one. */}
+              {canManage && !workspace.isDemo && (
                 <Link to="/integrations/new" className="aera-button" data-testid="add-source">
                   {t('integrations.addSource')}
                 </Link>
@@ -40,7 +41,7 @@ export function IntegrationsPage() {
               <div className="integration-section__head">
                 <h2>{t('integrations.business')}</h2>
                 <span className="integration-section__count">
-                  {business.length}/{d.businessSlots.max}
+                  {d.businessSlots.used}/{d.businessSlots.max}
                 </span>
               </div>
               {business.length === 0 ? (

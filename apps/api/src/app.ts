@@ -39,6 +39,7 @@ import {
   isWorkspaceReportingPeriod,
   MVP_ENTITLEMENTS,
   normalizePhone,
+  occupiesSourceSlot,
   PINNABLE_KPI_METRIC_KEYS,
   PINNED_KPI_LIMITS,
   resolveWorkspaceFreeze,
@@ -1268,11 +1269,12 @@ export function createApp(options: ApiOptions) {
     ])
     const latest = latestJobs(jobs)
     const at = now()
-    const business = connections.filter(
-      (conn) => conn.kind === 'business' && conn.health.status !== 'disconnected',
-    )
+    // Same rule as the slot check on connect: payment-only sources take no slot.
+    const used = connections.filter(
+      (conn) => occupiesSourceSlot(conn) && conn.health.status !== 'disconnected',
+    ).length
     return c.json<ConnectionsDto>({
-      businessSlots: { used: business.length, max: workspace.entitlements.maxBusinessConnections },
+      businessSlots: { used, max: workspace.entitlements.maxBusinessConnections },
       connections: connections
         .filter((conn) => conn.health.status !== 'disconnected')
         .map((conn) => connectionDto(conn, records, at, latest.get(conn.id))),

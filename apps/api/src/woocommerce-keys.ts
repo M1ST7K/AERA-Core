@@ -12,6 +12,7 @@ import {
   assertCanAddBusinessConnection,
   connectionKindFor,
   EntitlementError,
+  occupiesSourceSlot,
   type ConnectionCategory,
 } from '@aera/domain'
 import type { Hono } from 'hono'
@@ -143,7 +144,8 @@ export function registerWooCommerceKeyRoutes(app: Hono<Env>, deps: OAuthRouteDep
       consumerSecret: `cs_${'0'.repeat(40)}`,
     })
     try {
-      if (connectionKindFor(restCapabilities(compiled.config, compiled.fieldMaps)) === 'business')
+      const capabilities = restCapabilities(compiled.config, compiled.fieldMaps)
+      if (occupiesSourceSlot({ kind: connectionKindFor(capabilities), capabilities }))
         assertCanAddBusinessConnection(await repo.getWorkspace(), await repo.listConnections())
     } catch (error) {
       if (error instanceof EntitlementError)

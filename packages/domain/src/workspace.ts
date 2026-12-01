@@ -169,8 +169,9 @@ export type WorkspaceMembershipInput = Pick<
   Partial<Pick<WorkspaceMembership, 'id' | 'status' | 'invitedAt' | 'joinedAt' | 'createdAt'>>
 
 /**
- * Business sources consume one of the (entitlement-limited) slots.
- * Auxiliary sources (web analytics, AERA tracking, ad spend) never do (blueprint §44).
+ * Business sources consume one of the (entitlement-limited) slots, except payment-only sources
+ * (see `occupiesSourceSlot`). Auxiliary sources (web analytics, AERA tracking, ad spend) never do
+ * (blueprint §44).
  */
 export type ConnectionKind = 'business' | 'auxiliary'
 
@@ -192,6 +193,33 @@ const BUSINESS_CAPABILITIES = [
   'staff',
   'locations',
 ] as const satisfies ReadonlyArray<keyof ConnectorCapabilities>
+
+/**
+ * Business capabilities that make a source a business system (CRM, ERP, booking or commerce
+ * platform) for the plan limit. `payments` is not among them: a source that only reports money
+ * movement (a bank statement, an acquiring account) is still a business source for analytics,
+ * but it does not occupy one of the entitlement-limited slots.
+ */
+export const SOURCE_SLOT_CAPABILITIES = BUSINESS_CAPABILITIES.filter(
+  (key): key is Exclude<(typeof BUSINESS_CAPABILITIES)[number], 'payments'> => key !== 'payments',
+)
+
+/** Declares payments and no other business capability (a bank statement, an acquiring account). */
+export function isPaymentOnlySource(capabilities: ConnectorCapabilities): boolean {
+  return (
+    capabilities.payments === true &&
+    !SOURCE_SLOT_CAPABILITIES.some((key) => capabilities[key] === true)
+  )
+}
+
+/**
+ * The single rule for the business-source plan limit: a business connection occupies a slot
+ * unless it is payment-only. `kind` itself is unchanged, so analytics still treats a
+ * payment-only source as a business source. Persistence repeats this predicate atomically.
+ */
+export function occupiesSourceSlot(connection: Pick<Connection, 'kind' | 'capabilities'>): boolean {
+  return connection.kind === 'business' && !isPaymentOnlySource(connection.capabilities)
+}
 
 export function connectionKindFor(capabilities: ConnectorCapabilities): ConnectionKind {
   const business = BUSINESS_CAPABILITIES.some((key) => capabilities[key])
@@ -298,13 +326,17 @@ export function nextBusinessConnectionPosition(
   return (existingBusinessPositions.length === 0 ? 0 : Math.max(...existingBusinessPositions)) + 1
 }
 
+/**
+ * Asserts that one more slot-occupying source fits the plan. Callers check `occupiesSourceSlot`
+ * for the new source first: a payment-only source never needs a free slot.
+ */
 export function assertCanAddBusinessConnection(
   workspace: Workspace,
   existing: readonly Connection[],
 ): void {
   const used = existing.filter(
     (c) =>
-      c.workspaceId === workspace.id && c.kind === 'business' && c.health.status !== 'disconnected',
+      c.workspaceId === workspace.id && occupiesSourceSlot(c) && c.health.status !== 'disconnected',
   ).length
   assertBusinessSourceSlotAvailable(used, workspace.entitlements.maxBusinessConnections)
 }

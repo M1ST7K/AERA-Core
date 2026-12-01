@@ -397,7 +397,6 @@ export function SourceWizardPage() {
             type="button"
             className="source-type source-type--catalog"
             onClick={() => setStep('catalog')}
-            disabled={slotsFull}
             data-testid="source-type-catalog"
           >
             <strong>{t('wizard.type.catalog')}</strong>

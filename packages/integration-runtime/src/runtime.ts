@@ -12,6 +12,7 @@ import type {
 } from '@aera/connector-sdk'
 import {
   assertCanAddBusinessConnection,
+  occupiesSourceSlot,
   type Connection,
   type ConnectionCategory,
   type ConnectionKind,
@@ -129,7 +130,9 @@ export class IntegrationRuntime {
       )
     )
       throw new Error('Connection already exists')
-    if (kind === 'business') assertCanAddBusinessConnection(workspace, existing)
+    // A payment-only source (bank statement, acquiring) is business data without a plan slot.
+    if (occupiesSourceSlot({ kind, capabilities: input.connector.capabilities }))
+      assertCanAddBusinessConnection(workspace, existing)
     const at = this.now().toISOString()
     const connection: Connection = {
       id: input.id ?? `conn_${randomUUID()}`,

@@ -5,6 +5,8 @@ import {
   connectionKindFor,
   coverageLevel,
   defineCapabilities,
+  isPaymentOnlySource,
+  occupiesSourceSlot,
   pickAuthoritative,
   policyFromSuggestions,
   resolveStatus,
@@ -117,6 +119,35 @@ describe('entitlements', () => {
     expect(() =>
       assertCanAddBusinessConnection(workspace, [...existing, connection('c', 3, {})]),
     ).toThrow(/limit/)
+  })
+})
+
+describe('payment-only sources and plan slots', () => {
+  const start: Workspace = {
+    ...workspace,
+    entitlements: { ...MVP_ENTITLEMENTS, maxBusinessConnections: 1 },
+  }
+  const crm = connection('crm', 1, { customers: true, leads: true, opportunities: true })
+  const bank = connection('bank', 2, { payments: true, verifiedRevenue: true, polling: true })
+
+  it('a payment-only source is a business source that takes no slot', () => {
+    expect(connectionKindFor(bank.capabilities)).toBe('business')
+    expect(isPaymentOnlySource(bank.capabilities)).toBe(true)
+    expect(occupiesSourceSlot(bank)).toBe(false)
+    expect(occupiesSourceSlot(crm)).toBe(true)
+    // Payments next to any business entity is a business system again.
+    expect(occupiesSourceSlot(connection('shop', 3, { orders: true, payments: true }))).toBe(true)
+    // No declared business capability keeps a slot: unknown is not payment-only.
+    expect(occupiesSourceSlot(connection('blank', 4, {}))).toBe(true)
+    expect(occupiesSourceSlot({ ...bank, kind: 'auxiliary' })).toBe(false)
+  })
+
+  it('a Start plan with one slot holds one CRM-like source plus payment-only sources', () => {
+    expect(() => assertCanAddBusinessConnection(start, [])).not.toThrow()
+    // The bank does not count, so the slot is still free for the CRM.
+    expect(() => assertCanAddBusinessConnection(start, [bank])).not.toThrow()
+    // With the CRM in place a second CRM-like source is refused.
+    expect(() => assertCanAddBusinessConnection(start, [bank, crm])).toThrow(/limit/)
   })
 })
 
