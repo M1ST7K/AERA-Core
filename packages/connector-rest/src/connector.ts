@@ -162,7 +162,26 @@ export function httpStatusError(response: JsonResponse): ConnectorError {
     })
   }
   if (status >= 500) return new ConnectorError('PROVIDER_UNAVAILABLE', `Provider HTTP ${status}`)
-  return new ConnectorError('VALIDATION_FAILED', `Provider HTTP ${status} for the resource path`)
+  const providerCode = providerErrorNumber(response.body)
+  return new ConnectorError(
+    'VALIDATION_FAILED',
+    `Provider HTTP ${status} for the resource path${providerCode ? ` (provider error ${providerCode})` : ''}`,
+  )
+}
+
+/**
+ * The provider's own numeric error code (MoySklad `errors[0].code`, e.g. 1062), for diagnostics.
+ * Only a bounded integer leaves the body: never provider text, which may echo request data.
+ */
+export function providerErrorNumber(body: unknown): number | null {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null
+  const errors = (body as Record<string, unknown>)['errors']
+  const first = Array.isArray(errors) ? (errors[0] as unknown) : null
+  const code =
+    first && typeof first === 'object' ? (first as Record<string, unknown>)['code'] : null
+  return typeof code === 'number' && Number.isInteger(code) && code > 0 && code < 1_000_000
+    ? code
+    : null
 }
 
 /**
@@ -792,12 +811,25 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
         (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
         isConnectorError(error) &&
         error.code === 'AUTH_SCOPE_MISSING'
+      // A secondary skippable resource the provider refuses as a request (HTTP 4xx, not auth or
+      // rate limit) is reported unavailable instead of failing the whole scan: one reference list
+      // must not stop orders and payments from arriving. The first resource is never softened.
+      const refusedSkips = (error: unknown) =>
+        firstPage &&
+        state.r > 0 &&
+        (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
+        isConnectorError(error) &&
+        error.code === 'VALIDATION_FAILED'
       let available: boolean
       try {
         available =
           !firstPage ||
           (await client.isAvailable(resource, ctx.credentials, ctx.now(), oauthContextOf(ctx)))
       } catch (error) {
+        if (refusedSkips(error)) {
+          skip('switched_off')
+          continue
+        }
         if (!deniedSkips(error)) throw error
         skip('access_denied')
         continue
@@ -819,6 +851,10 @@ export function createRestConnector(options: RestConnectorOptions): ConnectorDef
           oauthContextOf(ctx),
         )
       } catch (error) {
+        if (refusedSkips(error)) {
+          skip('switched_off')
+          continue
+        }
         if (!deniedSkips(error)) throw error
         skip('access_denied')
         continue

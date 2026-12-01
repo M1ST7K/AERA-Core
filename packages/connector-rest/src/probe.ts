@@ -273,12 +273,34 @@ export async function validateRestDraft(
         /* diagnostic is best effort */
       }
       const e = connectorErrorFromHttp(error)
+      // Which resource a provider refused, and how, without credentials or provider text: without
+      // it a failed connect leaves no trace and cannot be diagnosed.
+      console.warn(
+        `[source-probe] ${JSON.stringify({
+          op: 'draft.probe_failed',
+          template: config.template ?? null,
+          resource: resource.key,
+          code: e instanceof ConnectorError ? e.code : 'SYNC_FAILED',
+          detail: e instanceof ConnectorError ? e.message.slice(0, 160) : null,
+        })}`,
+      )
       // Same rule as the sync: a skippable resource refused for missing read rights is sampled
       // as empty, so the source still connects and its other resources sync.
       if (
         (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
         e instanceof ConnectorError &&
         e.code === 'AUTH_SCOPE_MISSING'
+      ) {
+        samples[resource.key] = []
+        continue
+      }
+      // Same rule as the sync: a secondary skippable resource refused as a request is sampled as
+      // empty and reported unavailable after the first sync; the first resource must pass.
+      if (
+        resource !== config.resources[0] &&
+        (resource.onDenied === 'skip' || resource.availability?.onDenied === 'skip') &&
+        e instanceof ConnectorError &&
+        e.code === 'VALIDATION_FAILED'
       ) {
         samples[resource.key] = []
         continue

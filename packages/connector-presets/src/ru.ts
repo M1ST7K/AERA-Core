@@ -413,11 +413,19 @@ const moysklad: ApiPreset = {
     currencyField(),
   ],
   build: (v) => {
-    const list = (key: string, entityType: string, path: string, expand: string) => ({
+    const list = (
+      key: string,
+      entityType: string,
+      path: string,
+      expand: string,
+      ordered = true,
+    ) => ({
       key,
       entityType,
       path,
-      query: { ...(expand ? { expand } : {}), order: 'created,asc' },
+      // Reference entities (products, stores…) have no `created` field: MoySklad answers 412 to
+      // `order=created`, so they are read in the API's own stable order.
+      query: { ...(expand ? { expand } : {}), ...(ordered ? { order: 'created,asc' } : {}) },
       responseRoot: 'rows',
       pagination: { kind: 'offset', offsetParam: 'offset', limitParam: 'limit' },
       // expand works with at most 100 rows per request.
@@ -448,11 +456,11 @@ const moysklad: ApiPreset = {
         list('counterparties', 'customer', '/entity/counterparty', 'owner'),
         // Safe reference-only reads. Never map invoices, outgoing payments or stock movements
         // onto canonical paid revenue or orders: that would inflate business metrics.
-        list('products', 'product_or_service', '/entity/product', ''),
-        list('variants', 'product_or_service', '/entity/variant', ''),
-        list('services', 'product_or_service', '/entity/service', ''),
-        list('bundles', 'product_or_service', '/entity/bundle', ''),
-        list('stores', 'location', '/entity/store', ''),
+        list('products', 'product_or_service', '/entity/product', '', false),
+        list('variants', 'product_or_service', '/entity/variant', '', false),
+        list('services', 'product_or_service', '/entity/service', '', false),
+        list('bundles', 'product_or_service', '/entity/bundle', '', false),
+        list('stores', 'location', '/entity/store', '', false),
       ],
       fieldMaps: {
         orders: {
