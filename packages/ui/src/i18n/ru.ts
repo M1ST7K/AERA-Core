@@ -268,7 +268,7 @@ export const ru = {
   'dq.action.waitRetry': 'Повторим автоматически',
 
   'integrations.title': 'Подключения',
-  'integrations.slots': 'Бизнес-подключения: {used} из {max}',
+  'integrations.slots': 'Слоты бизнес-систем: {used} из {max}',
   'integrations.auxiliary': 'Вспомогательные подключения',
   'integrations.business': 'Бизнес-подключения',
   'integrations.records': 'Записей: {count}',
@@ -361,7 +361,8 @@ export const ru = {
   'errors.connectionNotFound': 'Источник не найден.',
   'errors.presetNotFound': 'Такой системы нет в каталоге.',
   'errors.notRestSource': 'Этот источник нельзя настроить как REST API.',
-  'errors.entitlementExceeded': 'Достигнут лимит бизнес-источников для этого пространства.',
+  'errors.entitlementExceeded':
+    'Достигнут лимит бизнес-систем для этого пространства. Банк и эквайринг слот не занимают.',
   'errors.oauthNotConfigured': 'Подключение в один клик для этой системы пока недоступно.',
   'errors.oauthRequired':
     'Эта система подключается только кнопкой «Подключить» (вход через OAuth).',
@@ -469,7 +470,7 @@ export const ru = {
   'integrations.addSource': 'Добавить подключение',
   'integrations.planned': 'в плане: {count}',
   'integrations.slotsFull':
-    'Все слоты бизнес-подключений заняты. Отключите одно или измените план в настройках.',
+    'Все слоты бизнес-систем заняты. Банк и эквайринг подключаются без слота; для ещё одной CRM или учётной системы отключите источник или измените план.',
   'integrations.empty.title': 'Пока нет подключений',
   'integrations.empty.body':
     'Подключите REST API своей системы. Официальные коннекторы появятся позже и не имитируются.',

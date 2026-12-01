@@ -496,7 +496,9 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
       `/workspaces/${workspace.id}/connections`,
       { token: session.accessToken },
     )
-    expect(connections.body.businessSlots).toEqual({ used: 2, max: 3 })
+    // A payment-only source keeps a business position but takes no plan slot.
+    expect(sourceB.connection.kind).toBe('business')
+    expect(connections.body.businessSlots).toEqual({ used: 1, max: 3 })
     expect(
       connections.body.connections.map((c) => [c.displayName, c.syncState, c.recordCount]),
     ).toEqual([

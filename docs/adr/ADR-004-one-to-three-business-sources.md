@@ -13,6 +13,12 @@ The MVP entitlement allows up to three business systems per workspace. Slots mus
 - Auxiliary sources (AERA tracking, web analytics, ad spend) never consume a slot.
 - A source whose only data capability is `adSpend` (an ad cabinet) is auxiliary by
   `connectionKindFor`; it never needs a free slot to connect (ADR-018).
+- Amendment (2026-12, owner-approved: plans limit CRMs): a payment-only source (declares
+  `payments` and no other business capability, e.g. a bank statement or an acquiring account)
+  stays `kind: business` for analytics but does not occupy a slot. `occupiesSourceSlot` is the
+  single rule; both stores repeat it atomically under the slot lock, and the connections API
+  reports `businessSlots.used` with it. A payment-only source cannot be edited into a
+  slot-occupying one; that needs a new connection.
 - The same provider can be connected twice. Connections are keyed by id, never by provider.
 - Behaviour comes from declared **capabilities**, never from category or provider name (ADR-006).
 

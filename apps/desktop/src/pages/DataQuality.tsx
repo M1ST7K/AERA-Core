@@ -7,6 +7,10 @@ export function DataQualityPage() {
   const { t, locale } = useI18n()
   const query = useDataQuality()
   const connections = useConnections()
+  // Any active business source, payment-only included: slot usage is not the same question.
+  const noBusinessSource =
+    connections.data !== undefined &&
+    !connections.data.connections.some((connection) => connection.kind === 'business')
 
   return (
     <QueryView query={query}>
@@ -50,12 +54,8 @@ export function DataQualityPage() {
             {d.issues.length === 0 ? (
               <Card>
                 <EmptyState
-                  title={t(
-                    connections.data?.businessSlots.used === 0 ? 'dq.noSources' : 'dq.empty',
-                  )}
-                  {...(connections.data?.businessSlots.used === 0
-                    ? { body: t('dq.noSourcesBody') }
-                    : {})}
+                  title={t(noBusinessSource ? 'dq.noSources' : 'dq.empty')}
+                  {...(noBusinessSource ? { body: t('dq.noSourcesBody') } : {})}
                 />
               </Card>
             ) : (
