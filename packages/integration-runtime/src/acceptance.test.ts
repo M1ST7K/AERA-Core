@@ -13,11 +13,17 @@ import {
   suggestAuthority,
   type Workspace,
 } from '@aera/domain'
-import { MemoryTenantStore, reprocessMapping, type WorkspaceRepository } from '@aera/ingestion'
+import {
+  CREDENTIAL_CONFIRM_DELAY_MS,
+  MemoryTenantStore,
+  reprocessMapping,
+  type WorkspaceRepository,
+} from '@aera/ingestion'
 import { analyzeWorkspace } from '@aera/semantic-layer'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DEMO_COMMERCE_REQUIRED_FIELDS, DEMO_MAPPINGS } from './demo'
 import { IntegrationRuntime } from './index'
+import { runDueSyncJobs } from './jobs'
 
 const NOW = new Date('2026-09-24T12:00:00.000Z')
 const PERIOD = { from: '2026-09-01T00:00:00.000Z', to: '2026-10-01T00:00:00.000Z' }
@@ -116,6 +122,12 @@ async function setup(
 async function syncAll({ runtime, repo }: Setup) {
   for (const c of await repo.listConnections())
     if (c.kind === 'business' && c.health.status !== 'disconnected') await runtime.sync(repo, c.id)
+}
+
+/** Runs the queued re-check of a first credential refusal once its confirmation delay passes. */
+async function recheckRefusals({ runtime, repo }: Setup) {
+  const at = new Date(NOW.getTime() + CREDENTIAL_CONFIRM_DELAY_MS)
+  await runDueSyncJobs(runtime, repo, { limit: 10, now: () => at })
 }
 
 const analysis = (repo: WorkspaceRepository) =>
@@ -258,6 +270,9 @@ describe('MVP acceptance — multi-source (blueprint §123)', () => {
       { at: LATER },
     )
     await syncAll(s)
+    // A single refusal is re-checked before anyone is asked to reconnect.
+    expect((await s.repo.getConnection('commerce'))?.health.status).toBe('degraded')
+    await recheckRefusals(s)
     const commerce = await s.repo.getConnection('commerce')
     expect(commerce?.health.status).toBe('action_required')
     expect((await s.repo.getConnection('crm'))?.health.status).toBe('healthy')
@@ -591,6 +606,9 @@ describe('MVP acceptance — data quality (blueprint §127)', () => {
       { at: AT },
     )
     await syncAll(s)
+    // A single refusal is re-checked before anyone is asked to reconnect.
+    expect((await s.repo.getConnection('booking'))?.health.status).toBe('degraded')
+    await recheckRefusals(s)
     expect((await s.repo.getConnection('booking'))?.health.status).toBe('action_required')
     expect((await s.repo.getConnection('crm'))?.health.status).toBe('healthy')
     expect((await s.repo.listRecords()).some((r) => r.connectionId === 'crm')).toBe(true)

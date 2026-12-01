@@ -183,7 +183,17 @@ export type RevenueControlProjectionDto = {
     displayName: string
     state: 'HEALTHY' | 'DELAYED' | 'PARTIAL' | 'BROKEN' | 'AUTH_EXPIRED' | 'RATE_LIMITED'
     lastSuccessAt: string | null
+    /** True only when reconnecting fixes it (confirmed invalid credentials or a disconnect). */
     reconnect: boolean
+    /** Why a person must act; null while AERA retries by itself. */
+    reason:
+      | 'credentials_invalid'
+      | 'access_denied'
+      | 'mapping_required'
+      | 'provider_approval'
+      | 'disconnected'
+      | 'source_error'
+      | null
   }>
 }
 

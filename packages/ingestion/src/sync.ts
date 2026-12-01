@@ -221,13 +221,28 @@ type FailureOutcome = {
   retried: boolean
 }
 
+/** How long AERA waits before re-checking a first credential refusal. */
+export const CREDENTIAL_CONFIRM_DELAY_MS = 2 * 60_000
+
+const CREDENTIAL_REFUSALS = new Set(['AUTH_EXPIRED', 'AUTH_REVOKED', 'AUTH_INVALID'])
+
 function classifyFailure(
   error: unknown,
   code: string,
   attempt: number,
   policy: SyncPolicy,
   now: Date,
+  previousCode: string | undefined,
 ): FailureOutcome {
+  // A single 401 is not proof the credentials are gone: providers return spurious refusals during
+  // their own incidents. Ask a person to reconnect only after the same refusal repeats.
+  if (CREDENTIAL_REFUSALS.has(code) && previousCode !== code)
+    return {
+      state: 'queued',
+      health: 'degraded',
+      nextRetryAt: new Date(now.getTime() + CREDENTIAL_CONFIRM_DELAY_MS).toISOString(),
+      retried: true,
+    }
   const humanState = HUMAN_ACTION[code]
   if (humanState)
     return { state: humanState, health: 'action_required', nextRetryAt: null, retried: false }
@@ -501,33 +516,42 @@ async function executeLeasedSync(
         ? 'NORMALIZATION_FAILED'
         : haltedOnMissingExternalId
           ? 'PROVIDER_SCHEMA_CHANGED'
-          : unavailable.size > 0
-            ? 'RESOURCE_UNAVAILABLE'
-            : 'SYNC_SCAN_INCOMPLETE'
+          : [...unavailable.values()].some((u) => u.reason === 'access_denied')
+            ? // The credentials work but may not read a resource: only a person can grant it.
+              'RESOURCE_ACCESS_DENIED'
+            : unavailable.size > 0
+              ? 'RESOURCE_UNAVAILABLE'
+              : 'SYNC_SCAN_INCOMPLETE'
     // Clients read both source health and the latest sync-job DTO. A partial job
     // without errorCode used to look like a successful import in job history.
     if (job.state === 'partial') job.errorCode = incompleteCode
-    await updateHealth(repo, connection, now, (h) => {
-      const corrected = { ...h }
-      // Reset prior failures only after a complete ingest of all permitted resources.
-      delete corrected.lastErrorCode
-      return {
-        ...corrected,
-        status: airtableMappingRequired ? 'action_required' : incomplete ? 'degraded' : 'healthy',
-        ...(airtableMappingRequired || incomplete
-          ? {
-              lastErrorCode: airtableMappingRequired ? 'MAPPING_REQUIRED' : incompleteCode,
-            }
-          : {}),
-        lastApiSuccessAt: now().toISOString(),
-        ...(kind === 'reconciliation'
-          ? { lastReconciliationAt: now().toISOString() }
-          : { lastIncrementalSyncAt: now().toISOString() }),
-        // Do not increment the error counter on empty successful reads while an
-        // older unresolved snapshot remains pending, though health stays degraded.
-        errorCount: incomplete ? h.errorCount + (failureObservedNow ? 1 : 0) : 0,
-      }
-    })
+    await updateHealth(
+      repo,
+      connection,
+      now,
+      (h) => {
+        const corrected = { ...h }
+        // Reset prior failures only after a complete ingest of all permitted resources.
+        delete corrected.lastErrorCode
+        return {
+          ...corrected,
+          status: airtableMappingRequired ? 'action_required' : incomplete ? 'degraded' : 'healthy',
+          ...(airtableMappingRequired || incomplete
+            ? {
+                lastErrorCode: airtableMappingRequired ? 'MAPPING_REQUIRED' : incompleteCode,
+              }
+            : {}),
+          lastApiSuccessAt: now().toISOString(),
+          ...(kind === 'reconciliation'
+            ? { lastReconciliationAt: now().toISOString() }
+            : { lastIncrementalSyncAt: now().toISOString() }),
+          // Do not increment the error counter on empty successful reads while an
+          // older unresolved snapshot remains pending, though health stays degraded.
+          errorCount: incomplete ? h.errorCount + (failureObservedNow ? 1 : 0) : 0,
+        }
+      },
+      deps.logger,
+    )
     await repo.clearDataQualityIssues(
       (i) => i.connectionId === connectionId && i.section === 'connection_health',
     )
@@ -615,17 +639,25 @@ async function executeLeasedSync(
     // The new holder owns the job's outcome and the connection's health from here on.
     assertLease()
     const code = isConnectorError(error) ? error.code : 'SYNC_FAILED'
-    const outcome = classifyFailure(error, code, job.retryCount + 1, policy, now())
+    const previousCode = ((await repo.getConnection(connectionId)) ?? connection).health
+      .lastErrorCode
+    const outcome = classifyFailure(error, code, job.retryCount + 1, policy, now(), previousCode)
     job.state = outcome.state
     job.errorCode = code
     job.nextRetryAt = outcome.nextRetryAt
     if (outcome.retried) job.retryCount += 1
-    await updateHealth(repo, connection, now, (h) => ({
-      ...h,
-      status: outcome.health,
-      errorCount: h.errorCount + 1,
-      lastErrorCode: code,
-    }))
+    await updateHealth(
+      repo,
+      connection,
+      now,
+      (h) => ({
+        ...h,
+        status: outcome.health,
+        errorCount: h.errorCount + 1,
+        lastErrorCode: code,
+      }),
+      deps.logger,
+    )
     const waiting = outcome.state === 'queued' || outcome.state === 'rate_limited'
     await repo.upsertDataQualityIssue(
       {
@@ -681,24 +713,31 @@ export async function processWebhook(
   // Authenticating a webhook is not the same as accepting data. A heartbeat,
   // unsupported entity or failed normalization must never become a healthy source.
   // Preserve disconnects even when an in-flight delivery finishes after removal.
-  await updateHealth(repo, connection, now, (health) => {
-    if (health.status === 'disconnected') return health
-    const status =
-      stats.failed > 0
-        ? 'degraded'
-        : stats.normalized > 0 &&
-            (health.status === 'syncing' ||
-              (health.status === 'action_required' && connection.providerKey === 'generic-webhook'))
-          ? 'healthy'
-          : health.status
-    // An authenticated handshake, heartbeat, unsupported event or failed ingest
-    // is not evidence of provider data. Preserve the last proven accepted delivery.
-    return {
-      ...health,
-      status,
-      ...(stats.normalized > 0 ? { lastWebhookAt: now().toISOString() } : {}),
-    }
-  })
+  await updateHealth(
+    repo,
+    connection,
+    now,
+    (health) => {
+      if (health.status === 'disconnected') return health
+      const status =
+        stats.failed > 0
+          ? 'degraded'
+          : stats.normalized > 0 &&
+              (health.status === 'syncing' ||
+                (health.status === 'action_required' &&
+                  connection.providerKey === 'generic-webhook'))
+            ? 'healthy'
+            : health.status
+      // An authenticated handshake, heartbeat, unsupported event or failed ingest
+      // is not evidence of provider data. Preserve the last proven accepted delivery.
+      return {
+        ...health,
+        status,
+        ...(stats.normalized > 0 ? { lastWebhookAt: now().toISOString() } : {}),
+      }
+    },
+    deps.logger,
+  )
   return stats
 }
 
@@ -707,9 +746,24 @@ async function updateHealth(
   connection: Connection,
   _now: () => Date,
   update: (health: ConnectionHealth) => ConnectionHealth,
+  logger?: ConnectorLogger,
 ) {
   const current = (await repo.getConnection(connection.id)) ?? connection
-  await repo.saveConnection({ ...current, health: update(current.health) })
+  const next = update(current.health)
+  await repo.saveConnection({ ...current, health: next })
+  // Every status change is logged with its cause, so «why did this source turn red» has an answer.
+  if (
+    logger &&
+    (next.status !== current.health.status || next.lastErrorCode !== current.health.lastErrorCode)
+  )
+    logger.info('source health changed', {
+      connectionId: connection.id,
+      provider: connection.providerKey,
+      from: current.health.status,
+      to: next.status,
+      fromCode: current.health.lastErrorCode ?? null,
+      toCode: next.lastErrorCode ?? null,
+    })
 }
 
 function accumulate(into: IngestStats, from: IngestStats) {
