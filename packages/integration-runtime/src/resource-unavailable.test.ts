@@ -62,7 +62,9 @@ describe.each(STORES)('a resource switched off in the account: %s', (_, makeStor
         unavailable: [{ providerEntityType: 'leads', canonicalType: 'lead' }],
       }
       const job = await sync('job-off')
-      expect(job?.state).toBe('succeeded')
+      // A scan that skipped a resource is partial, with the reason as its error code.
+      expect(job?.state).toBe('partial')
+      expect(job?.errorCode).toBe('RESOURCE_UNAVAILABLE')
       expect(job?.warnings).toContain('RESOURCE_UNAVAILABLE')
       const issues = (await repo.listDataQualityIssues()).filter(
         (i) => i.code === 'RESOURCE_UNAVAILABLE',
@@ -117,8 +119,14 @@ describe.each(STORES)('a resource switched off in the account: %s', (_, makeStor
       })
       await runDueSyncJobs(runtime, repo, { limit: 10, now: () => NOW, workerId: 'w1' })
       const job = await repo.getSyncJob('job-denied')
-      expect(job?.state).toBe('succeeded')
+      expect(job?.state).toBe('partial')
+      // Job and source health name the missing rights; the data-quality issue stays per resource.
+      expect(job?.errorCode).toBe('RESOURCE_ACCESS_DENIED')
       expect(job?.warnings).toContain('RESOURCE_ACCESS_DENIED')
+      expect((await repo.getConnection(CRM))?.health).toMatchObject({
+        status: 'degraded',
+        lastErrorCode: 'RESOURCE_ACCESS_DENIED',
+      })
       const issues = (await repo.listDataQualityIssues()).filter(
         (i) => i.code === 'RESOURCE_UNAVAILABLE',
       )

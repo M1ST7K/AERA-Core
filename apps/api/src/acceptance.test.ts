@@ -18,6 +18,7 @@ import type {
   WorkspaceSummaryDto,
 } from '@aera/contracts'
 import { createPgliteDb, DrizzleTenantStore, type PgliteDb } from '@aera/db'
+import { CREDENTIAL_CONFIRM_DELAY_MS } from '@aera/ingestion'
 import {
   createBuiltinConnectorRegistry,
   CredentialVault,
@@ -70,8 +71,11 @@ async function call<T>(
   return { status: res.status, body: (text ? JSON.parse(text) : null) as T }
 }
 
-/** The production worker's execution path: a separate runtime rebuilt from persisted state. */
-async function runWorker(workspaceId: string) {
+/**
+ * The production worker's execution path: a separate runtime rebuilt from persisted state.
+ * `aheadMs` lets the clock pass a scheduled retry (such as a credential re-check).
+ */
+async function runWorker(workspaceId: string, aheadMs = 0) {
   const registry = createBuiltinConnectorRegistry({ restEgress: config.restEgress })
   const worker = new IntegrationRuntime({
     store: new DrizzleTenantStore(pg.db),
@@ -83,7 +87,7 @@ async function runWorker(workspaceId: string) {
   for (let i = 0; i < 10; i += 1) {
     const n = await runDueSyncJobs(worker, repo, {
       limit: 4,
-      now: () => new Date(),
+      now: () => new Date(Date.now() + aheadMs),
       workerId: 'acceptance',
     })
     claimed += n
@@ -732,6 +736,8 @@ describe('v0.1 acceptance: two REST sources, durable sync, restart, revenue sepa
       token: session.accessToken,
     })
     await runWorker(workspace.id)
+    // A single refusal is re-checked before the source asks for new credentials.
+    await runWorker(workspace.id, CREDENTIAL_CONFIRM_DELAY_MS)
     const broken = await call<ConnectionDetailDto>(
       api.app,
       'GET',
