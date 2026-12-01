@@ -521,31 +521,37 @@ async function executeLeasedSync(
               'RESOURCE_ACCESS_DENIED'
             : unavailable.size > 0
               ? 'RESOURCE_UNAVAILABLE'
-            : 'SYNC_SCAN_INCOMPLETE'
+              : 'SYNC_SCAN_INCOMPLETE'
     // Clients read both source health and the latest sync-job DTO. A partial job
     // without errorCode used to look like a successful import in job history.
     if (job.state === 'partial') job.errorCode = incompleteCode
-    await updateHealth(repo, connection, now, (h) => {
-      const corrected = { ...h }
-      // Reset prior failures only after a complete ingest of all permitted resources.
-      delete corrected.lastErrorCode
-      return {
-        ...corrected,
-        status: airtableMappingRequired ? 'action_required' : incomplete ? 'degraded' : 'healthy',
-        ...(airtableMappingRequired || incomplete
-          ? {
-              lastErrorCode: airtableMappingRequired ? 'MAPPING_REQUIRED' : incompleteCode,
-            }
-          : {}),
-        lastApiSuccessAt: now().toISOString(),
-        ...(kind === 'reconciliation'
-          ? { lastReconciliationAt: now().toISOString() }
-          : { lastIncrementalSyncAt: now().toISOString() }),
-        // Do not increment the error counter on empty successful reads while an
-        // older unresolved snapshot remains pending, though health stays degraded.
-        errorCount: incomplete ? h.errorCount + (failureObservedNow ? 1 : 0) : 0,
-      }
-    }, deps.logger)
+    await updateHealth(
+      repo,
+      connection,
+      now,
+      (h) => {
+        const corrected = { ...h }
+        // Reset prior failures only after a complete ingest of all permitted resources.
+        delete corrected.lastErrorCode
+        return {
+          ...corrected,
+          status: airtableMappingRequired ? 'action_required' : incomplete ? 'degraded' : 'healthy',
+          ...(airtableMappingRequired || incomplete
+            ? {
+                lastErrorCode: airtableMappingRequired ? 'MAPPING_REQUIRED' : incompleteCode,
+              }
+            : {}),
+          lastApiSuccessAt: now().toISOString(),
+          ...(kind === 'reconciliation'
+            ? { lastReconciliationAt: now().toISOString() }
+            : { lastIncrementalSyncAt: now().toISOString() }),
+          // Do not increment the error counter on empty successful reads while an
+          // older unresolved snapshot remains pending, though health stays degraded.
+          errorCount: incomplete ? h.errorCount + (failureObservedNow ? 1 : 0) : 0,
+        }
+      },
+      deps.logger,
+    )
     await repo.clearDataQualityIssues(
       (i) => i.connectionId === connectionId && i.section === 'connection_health',
     )
@@ -633,18 +639,25 @@ async function executeLeasedSync(
     // The new holder owns the job's outcome and the connection's health from here on.
     assertLease()
     const code = isConnectorError(error) ? error.code : 'SYNC_FAILED'
-    const previousCode = ((await repo.getConnection(connectionId)) ?? connection).health.lastErrorCode
+    const previousCode = ((await repo.getConnection(connectionId)) ?? connection).health
+      .lastErrorCode
     const outcome = classifyFailure(error, code, job.retryCount + 1, policy, now(), previousCode)
     job.state = outcome.state
     job.errorCode = code
     job.nextRetryAt = outcome.nextRetryAt
     if (outcome.retried) job.retryCount += 1
-    await updateHealth(repo, connection, now, (h) => ({
-      ...h,
-      status: outcome.health,
-      errorCount: h.errorCount + 1,
-      lastErrorCode: code,
-    }), deps.logger)
+    await updateHealth(
+      repo,
+      connection,
+      now,
+      (h) => ({
+        ...h,
+        status: outcome.health,
+        errorCount: h.errorCount + 1,
+        lastErrorCode: code,
+      }),
+      deps.logger,
+    )
     const waiting = outcome.state === 'queued' || outcome.state === 'rate_limited'
     await repo.upsertDataQualityIssue(
       {
@@ -700,24 +713,31 @@ export async function processWebhook(
   // Authenticating a webhook is not the same as accepting data. A heartbeat,
   // unsupported entity or failed normalization must never become a healthy source.
   // Preserve disconnects even when an in-flight delivery finishes after removal.
-  await updateHealth(repo, connection, now, (health) => {
-    if (health.status === 'disconnected') return health
-    const status =
-      stats.failed > 0
-        ? 'degraded'
-        : stats.normalized > 0 &&
-            (health.status === 'syncing' ||
-              (health.status === 'action_required' && connection.providerKey === 'generic-webhook'))
-          ? 'healthy'
-          : health.status
-    // An authenticated handshake, heartbeat, unsupported event or failed ingest
-    // is not evidence of provider data. Preserve the last proven accepted delivery.
-    return {
-      ...health,
-      status,
-      ...(stats.normalized > 0 ? { lastWebhookAt: now().toISOString() } : {}),
-    }
-  }, deps.logger)
+  await updateHealth(
+    repo,
+    connection,
+    now,
+    (health) => {
+      if (health.status === 'disconnected') return health
+      const status =
+        stats.failed > 0
+          ? 'degraded'
+          : stats.normalized > 0 &&
+              (health.status === 'syncing' ||
+                (health.status === 'action_required' &&
+                  connection.providerKey === 'generic-webhook'))
+            ? 'healthy'
+            : health.status
+      // An authenticated handshake, heartbeat, unsupported event or failed ingest
+      // is not evidence of provider data. Preserve the last proven accepted delivery.
+      return {
+        ...health,
+        status,
+        ...(stats.normalized > 0 ? { lastWebhookAt: now().toISOString() } : {}),
+      }
+    },
+    deps.logger,
+  )
   return stats
 }
 

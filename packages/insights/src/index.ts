@@ -10,7 +10,6 @@ import {
   type TrustClass,
 } from '@aera/domain'
 import {
-  STALE_AFTER_SECONDS,
   type Analysis,
   type MatureCacPlan,
   type MetricKey,
@@ -443,7 +442,9 @@ export const INSIGHT_RULES: InsightRule[] = [
       return {
         id: `CONNECTION_STALE:${stale.map(({ c }) => c.id).join(',')}`,
         type: 'CONNECTION_STALE',
-        severity: stale.some(({ health }) => health.state === 'needs_action') ? 'critical' : 'warning',
+        severity: stale.some(({ health }) => health.state === 'needs_action')
+          ? 'critical'
+          : 'warning',
         trust: 'VERIFIED',
         titleKey: 'insight.connectionStale',
         params: {

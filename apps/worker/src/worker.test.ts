@@ -109,8 +109,9 @@ describe('durable worker cross-tenant fairness', () => {
     })
     expect(result.attempted).toBe(3)
     expect(calls.filter((id) => id === 'busy')).toHaveLength(3)
-    await expect(claimFairWorkspaces(['bad'], 4, 0, async () => 2))
-      .rejects.toThrow('SYNC_CLAIM_CONTRACT_VIOLATION')
+    await expect(claimFairWorkspaces(['bad'], 4, 0, async () => 2)).rejects.toThrow(
+      'SYNC_CLAIM_CONTRACT_VIOLATION',
+    )
   })
 
   it('uses a time-rotating initial tenant after restart without a durable process-local cursor', () => {
@@ -323,7 +324,10 @@ describe('frozen workspaces', () => {
 
 describe('credential re-check', () => {
   const interval = 5 * 60_000
-  const source = (lastErrorCode: string, status: 'action_required' | 'healthy' = 'action_required') =>
+  const source = (
+    lastErrorCode: string,
+    status: 'action_required' | 'healthy' = 'action_required',
+  ) =>
     ({
       health: { status, errorCount: 2, lastErrorCode },
       capabilities: { polling: true, incrementalSync: true },

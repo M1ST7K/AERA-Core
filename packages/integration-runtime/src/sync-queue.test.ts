@@ -689,7 +689,10 @@ describe.each(STORES)('durable sync reliability: %s', (_, makeStore) => {
       h.clock.t += CREDENTIAL_CONFIRM_DELAY_MS
       await h.tick()
       expect(await h.job('blip')).toMatchObject({ state: 'succeeded' })
-      expect((await h.repo.getConnection(CRM))?.health).toMatchObject({ status: 'healthy', errorCount: 0 })
+      expect((await h.repo.getConnection(CRM))?.health).toMatchObject({
+        status: 'healthy',
+        errorCount: 0,
+      })
     }),
     TIMEOUT,
   )

@@ -131,7 +131,9 @@ export function lastSuccess(health: ConnectionHealth): string | null {
 }
 
 /** Milliseconds without data after which a polled source is delayed. */
-export function sourceDelayThresholdMs(syncIntervalMs: number = SOURCE_HEALTH_THRESHOLDS.syncIntervalMs) {
+export function sourceDelayThresholdMs(
+  syncIntervalMs: number = SOURCE_HEALTH_THRESHOLDS.syncIntervalMs,
+) {
   // Last success at t0: the syncs due at t0+I and t0+2I are missed once t0+3I passes
   // (one interval of grace for the second run to finish).
   return Math.max(
@@ -152,11 +154,13 @@ export function sourceHealthModel(
     return {
       state: 'needs_action',
       reason,
-      action: reason === 'credentials_invalid' || reason === 'disconnected' ? 'reconnect' : 'open_source',
+      action:
+        reason === 'credentials_invalid' || reason === 'disconnected' ? 'reconnect' : 'open_source',
       lastSuccessAt,
     }
   }
-  if (isEventOnlyConnection(connection)) return { state: 'ok', reason: null, action: null, lastSuccessAt }
+  if (isEventOnlyConnection(connection))
+    return { state: 'ok', reason: null, action: null, lastSuccessAt }
   const since = lastSuccessAt ?? connection.createdAt ?? null
   const age = since === null ? Number.POSITIVE_INFINITY : now.getTime() - Date.parse(since)
   if (age <= sourceDelayThresholdMs(options.syncIntervalMs))

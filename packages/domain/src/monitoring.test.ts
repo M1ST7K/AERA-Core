@@ -65,8 +65,12 @@ describe('source health model', () => {
   it('calls a source delayed only after two missed scheduled syncs, never under an hour', () => {
     expect(sourceDelayThresholdMs(5 * 60_000)).toBe(60 * 60_000)
     expect(sourceDelayThresholdMs(30 * 60_000)).toBe(90 * 60_000)
-    expect(model({ status: 'healthy', errorCount: 0, lastIncrementalSyncAt: ago(59) }).state).toBe('ok')
-    expect(model({ status: 'healthy', errorCount: 0, lastIncrementalSyncAt: ago(61) })).toMatchObject({
+    expect(model({ status: 'healthy', errorCount: 0, lastIncrementalSyncAt: ago(59) }).state).toBe(
+      'ok',
+    )
+    expect(
+      model({ status: 'healthy', errorCount: 0, lastIncrementalSyncAt: ago(61) }),
+    ).toMatchObject({
       state: 'delayed',
       action: 'open_source',
       lastSuccessAt: ago(61),
@@ -75,52 +79,94 @@ describe('source health model', () => {
 
   it('does not surface one retried transient error between successes', () => {
     expect(
-      model({ status: 'degraded', errorCount: 1, lastErrorCode: 'PROVIDER_UNAVAILABLE', lastIncrementalSyncAt: ago(1) }),
+      model({
+        status: 'degraded',
+        errorCount: 1,
+        lastErrorCode: 'PROVIDER_UNAVAILABLE',
+        lastIncrementalSyncAt: ago(1),
+      }),
     ).toMatchObject({ state: 'ok', reason: null, action: null })
     // A partial scan with fresh data is a data-quality issue, not a broken connection.
     expect(
-      model({ status: 'degraded', errorCount: 1, lastErrorCode: 'RESOURCE_UNAVAILABLE', lastIncrementalSyncAt: ago(1) }).state,
+      model({
+        status: 'degraded',
+        errorCount: 1,
+        lastErrorCode: 'RESOURCE_UNAVAILABLE',
+        lastIncrementalSyncAt: ago(1),
+      }).state,
     ).toBe('ok')
   })
 
   it('says AERA is retrying when data is late because of transient failures', () => {
     expect(
-      model({ status: 'degraded', errorCount: 4, lastErrorCode: 'PROVIDER_UNAVAILABLE', lastIncrementalSyncAt: ago(180) }),
+      model({
+        status: 'degraded',
+        errorCount: 4,
+        lastErrorCode: 'PROVIDER_UNAVAILABLE',
+        lastIncrementalSyncAt: ago(180),
+      }),
     ).toMatchObject({ state: 'retrying', action: null })
-    expect(model({ status: 'rate_limited', errorCount: 1, lastIncrementalSyncAt: ago(180) }).state).toBe('retrying')
+    expect(
+      model({ status: 'rate_limited', errorCount: 1, lastIncrementalSyncAt: ago(180) }).state,
+    ).toBe('retrying')
   })
 
   it('asks to reconnect only for confirmed credential failures', () => {
-    expect(model({ status: 'action_required', errorCount: 2, lastErrorCode: 'AUTH_INVALID' })).toMatchObject({
+    expect(
+      model({ status: 'action_required', errorCount: 2, lastErrorCode: 'AUTH_INVALID' }),
+    ).toMatchObject({
       state: 'needs_action',
       reason: 'credentials_invalid',
       action: 'reconnect',
     })
-    expect(model({ status: 'action_required', errorCount: 2, lastErrorCode: 'AUTH_SCOPE_MISSING' })).toMatchObject({
+    expect(
+      model({ status: 'action_required', errorCount: 2, lastErrorCode: 'AUTH_SCOPE_MISSING' }),
+    ).toMatchObject({
       reason: 'access_denied',
       action: 'open_source',
     })
-    expect(model({ status: 'action_required', errorCount: 1, lastErrorCode: 'MAPPING_REQUIRED' }).reason).toBe('mapping_required')
-    expect(model({ status: 'disconnected', errorCount: 0 })).toMatchObject({ reason: 'disconnected', action: 'reconnect' })
+    expect(
+      model({ status: 'action_required', errorCount: 1, lastErrorCode: 'MAPPING_REQUIRED' }).reason,
+    ).toBe('mapping_required')
+    expect(model({ status: 'disconnected', errorCount: 0 })).toMatchObject({
+      reason: 'disconnected',
+      action: 'reconnect',
+    })
   })
 
   it('asks for access, not «interruptions», when a source reads but may not read a section', () => {
     // T-Bank with a token lacking the statement permission: fresh syncs, no data.
     expect(
-      model({ status: 'degraded', errorCount: 9, lastErrorCode: 'RESOURCE_ACCESS_DENIED', lastIncrementalSyncAt: ago(1) }),
+      model({
+        status: 'degraded',
+        errorCount: 9,
+        lastErrorCode: 'RESOURCE_ACCESS_DENIED',
+        lastIncrementalSyncAt: ago(1),
+      }),
     ).toMatchObject({ state: 'needs_action', reason: 'access_denied', action: 'open_source' })
     expect(
       projectSourceHealth({
         id: 'c',
         displayName: 'Т-Банк',
-        health: { status: 'degraded', errorCount: 9, lastErrorCode: 'RESOURCE_ACCESS_DENIED', lastIncrementalSyncAt: ago(1) },
+        health: {
+          status: 'degraded',
+          errorCount: 9,
+          lastErrorCode: 'RESOURCE_ACCESS_DENIED',
+          lastIncrementalSyncAt: ago(1),
+        },
       }),
     ).toMatchObject({ reconnect: false, reason: 'access_denied' })
   })
 
   it('never calls an event-only source delayed', () => {
     expect(
-      sourceHealthModel({ health: { status: 'healthy', errorCount: 0 }, capabilities: defineCapabilities({ webhooks: true }) }, now).state,
+      sourceHealthModel(
+        {
+          health: { status: 'healthy', errorCount: 0 },
+          capabilities: defineCapabilities({ webhooks: true }),
+        },
+        now,
+      ).state,
     ).toBe('ok')
   })
 })
@@ -129,10 +175,20 @@ describe('reconnect flag', () => {
   it('is not raised for a missing scope, a delay or a rate limit', () => {
     const base = { id: 'c', displayName: 'Склад' }
     expect(
-      projectSourceHealth({ ...base, health: { status: 'action_required', errorCount: 2, lastErrorCode: 'AUTH_SCOPE_MISSING' } }),
+      projectSourceHealth({
+        ...base,
+        health: { status: 'action_required', errorCount: 2, lastErrorCode: 'AUTH_SCOPE_MISSING' },
+      }),
     ).toMatchObject({ state: 'BROKEN', reconnect: false, reason: 'access_denied' })
-    expect(projectSourceHealth({ ...base, health: { status: 'healthy', errorCount: 0 } }, { stale: true }).reconnect).toBe(false)
-    expect(projectSourceHealth({ ...base, health: { status: 'rate_limited', errorCount: 1 } }).reconnect).toBe(false)
+    expect(
+      projectSourceHealth(
+        { ...base, health: { status: 'healthy', errorCount: 0 } },
+        { stale: true },
+      ).reconnect,
+    ).toBe(false)
+    expect(
+      projectSourceHealth({ ...base, health: { status: 'rate_limited', errorCount: 1 } }).reconnect,
+    ).toBe(false)
   })
 })
 
