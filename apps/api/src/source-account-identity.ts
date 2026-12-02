@@ -317,7 +317,6 @@ export async function verifiedRemoteAccountIdentity(
     return 'account:uis:' + appId
   }
 
-
   if (provider === 'intercom') {
     // A shared API hostname and the authenticating admin do not identify a tenant.
     // Authenticate GET /me and bind the immutable workspace app.id_code + region.
@@ -552,7 +551,12 @@ export async function verifiedRemoteAccountIdentity(
   try {
     response = await transport({
       url: new URL(probe.url),
-      headers: { accept: 'application/json', ...copperHeaders, ...headers },
+      // MoySklad JSON API 1.2 answers 400 (error 1062) to any Accept other than this exact value.
+      headers: {
+        accept: provider === 'moysklad' ? 'application/json;charset=utf-8' : 'application/json',
+        ...copperHeaders,
+        ...headers,
+      },
       timeoutMs: 8_000,
       policy,
     })
@@ -564,8 +568,14 @@ export async function verifiedRemoteAccountIdentity(
     !response.body ||
     typeof response.body !== 'object' ||
     Array.isArray(response.body)
-  )
+  ) {
+    // Which provider refused and how, without credentials or the provider's text: a failed
+    // identity check otherwise leaves no trace (01.12.2026: MoySklad connects failed silently).
+    console.warn(
+      `[source-identity] ${JSON.stringify({ op: 'identity.refused', provider, status: response.status })}`,
+    )
     throw new AccountIdentityVerificationError()
+  }
   // Close /me/ may have an organizations list instead of a top-level org id.
   // Only one organization is unambiguous; never use the employee's user id.
   const closeOrgs = (response.body as Record<string, unknown>)['organizations']
