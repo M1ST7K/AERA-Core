@@ -20,8 +20,10 @@ Decisions: [docs/adr/](docs/adr/README.md). Durable agent guidance: [.ai/rules.m
 6. **Deterministic attribution.** No probabilistic matching. Ambiguous identity → unattributed.
 7. **Trust classes** on every metric: `VERIFIED`, `ATTRIBUTED`, `DERIVED`, `DEGRADED`,
    `UNAVAILABLE`.
-8. **Business sources:** 1–3, in untyped slots (any capability mix). Auxiliary sources (tracking,
-   webhooks) do not use slots.
+8. **Business sources:** limited per plan, in untyped slots (any capability mix). Payment-only
+   sources (a bank statement, an acquiring account: `payments` and no other business capability)
+   and auxiliary sources (tracking, webhooks) do not use slots; see `occupiesSourceSlot` and
+   ADR-004.
 9. **Tenancy.** Every table row carries `workspace_id`; every query goes through
    `TenantStore.forWorkspace(id)`. `audit_log` and `mapping_profiles` are append-only (DB triggers).
 10. **Demo data is fictional** and labelled as demo in the UI.
