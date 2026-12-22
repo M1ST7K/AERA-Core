@@ -158,6 +158,11 @@ export function createPostgresDb(databaseUrl: string): {
   db: PostgresDb
   close: () => Promise<void>
 } {
-  const client = postgres(databaseUrl)
+  const client = postgres(databaseUrl, {
+    max: 20,
+    idle_timeout: 30,
+    max_lifetime: 1800,
+    connect_timeout: 10,
+  })
   return { db: drizzlePostgres(client, { schema }), close: () => client.end() }
 }
