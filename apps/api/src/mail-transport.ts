@@ -326,10 +326,11 @@ export class ImapMailTransport implements MailTransport {
   }
 
   async send(server: MailServer, raw: { to: string; data: string }): Promise<void> {
-    await publicAddress(server.smtpHost)
+    const resolvedIp = await publicAddress(server.smtpHost)
     try {
       await sendSmtpDelivery({
         host: server.smtpHost,
+        resolvedIp,
         port: server.smtpPort,
         username: server.address,
         password: server.password,

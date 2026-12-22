@@ -369,11 +369,35 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
     return c.json({ record: recordDto(result.record) }, result.created ? 201 : 200)
   })
 
+  const requirePolicyRecordAccess = async (
+    workspaceId: string,
+    role: WorkspaceRole,
+    actor: CrmActor,
+    type: CrmObjectType,
+    action: 'read' | 'update' | 'delete',
+    record: CrmRecord,
+  ) => {
+    if (!deps.policies || !actor.userId) return
+    const loaded = await loadAccessActor(
+      deps.policies.forWorkspace(workspaceId),
+      actor.userId,
+      role,
+    )
+    const filter = recordListFilter(loaded.actor, type, loaded.teams, action)
+    if (
+      filter.kind === 'none' ||
+      (filter.kind === 'owned_by' &&
+        (!record.ownerUserId || !filter.ownerIds.includes(record.ownerUserId)))
+    )
+      throw new HttpError(403, 'PERMISSION_DENIED', 'errors.forbidden')
+  }
+
   app.get(`${base}/:type/:id`, async (c) => {
     const type = typeFromPath(c.req.param('type'))
-    const { workspaceId, role } = await access(c, 'crm.read')
+    const { workspaceId, role, actor } = await access(c, 'crm.read')
     const detail = await service.get(workspaceId, type, c.req.param('id'))
     requireRecordAccess(role, 'read', detail.record)
+    await requirePolicyRecordAccess(workspaceId, role, actor, type, 'read', detail.record)
     if (detail.record.deletedAt && !canAccessCrmRecord(role, 'delete', detail.record))
       throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     // Each association carries the other side's label so the card renders without N calls.
@@ -419,6 +443,7 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
     const current = await deps.crm.getRecord(workspaceId, type, c.req.param('id'))
     if (!current || current.deletedAt) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     requireRecordAccess(role, 'update', current)
+    await requirePolicyRecordAccess(workspaceId, role, actor, type, 'update', current)
     const { expectedVersion: _version, ...input } = await jsonObject(c).then((body) => {
       versionField(body)
       return body
@@ -439,6 +464,7 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
     const current = await deps.crm.getRecord(workspaceId, 'deal', c.req.param('id'))
     if (!current || current.deletedAt) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     requireRecordAccess(role, 'update', current)
+    await requirePolicyRecordAccess(workspaceId, role, actor, 'deal', 'update', current)
     const body = await jsonObject(c)
     const expectedVersion = versionField(body)
     if (typeof body.stageId !== 'string') throw invalid({ stageId: 'REQUIRED' })
@@ -466,6 +492,7 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
     const current = await deps.crm.getRecord(workspaceId, type, c.req.param('id'))
     if (!current || current.deletedAt) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     requireRecordAccess(role, 'delete', current)
+    await requirePolicyRecordAccess(workspaceId, role, actor, type, 'delete', current)
     const raw = c.req.query('expectedVersion')
     const expectedVersion = raw === undefined ? null : Number(raw)
     if (expectedVersion !== null && (!Number.isInteger(expectedVersion) || expectedVersion < 1))
@@ -484,10 +511,11 @@ export function registerCrmRoutes(app: Hono<Env>, deps: CrmRouteDeps): CrmServic
 
   app.get(`${base}/:type/:id/history`, async (c) => {
     const type = typeFromPath(c.req.param('type'))
-    const { workspaceId, role } = await access(c, 'crm.read')
+    const { workspaceId, role, actor } = await access(c, 'crm.read')
     const record = await deps.crm.getRecord(workspaceId, type, c.req.param('id'))
     if (!record) throw new HttpError(404, 'NOT_FOUND', 'errors.notFound')
     requireRecordAccess(role, 'read', record)
+    await requirePolicyRecordAccess(workspaceId, role, actor, type, 'read', record)
     const rawLimit = c.req.query('limit')
     const limit = rawLimit === undefined ? 25 : Number(rawLimit)
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw invalid({ limit: 'INVALID' })

@@ -8,7 +8,8 @@ import { timingSafeEqual } from 'node:crypto'
  * bind a workspace from event.auth.member_id alone. The API must persist verified
  * provider grants in its encrypted store and require an owner-initiated claim.
  */
-const PORTAL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.bitrix24\.(?:ru|by|kz|ua|com|de|es|eu|fr|it|pl|uk|in|jp|cn|vn|id|mx|co|com\.br|com\.tr)$/
+const PORTAL =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.bitrix24\.(?:ru|by|kz|ua|com|de|es|eu|fr|it|pl|uk|in|jp|cn|vn|id|mx|co|com\.br|com\.tr)$/
 const MEMBER = /^[A-Za-z0-9_-]{8,128}$/
 const TOKEN = /^[\x21-\x7e]{8,8192}$/
 const APPLICATION_TOKEN = /^[\x21-\x7e]{8,512}$/
@@ -30,16 +31,21 @@ export type BitrixInstallGrant = Readonly<{
 }>
 
 export class BitrixInstallError extends Error {
-  constructor(readonly code: 'BITRIX_INSTALL_INVALID' | 'BITRIX_INSTALL_UNVERIFIED' | 'BITRIX_INSTALL_TOKEN_MISMATCH') {
+  constructor(
+    readonly code:
+      'BITRIX_INSTALL_INVALID' | 'BITRIX_INSTALL_UNVERIFIED' | 'BITRIX_INSTALL_TOKEN_MISMATCH',
+  ) {
     super(code)
     this.name = 'BitrixInstallError'
   }
 }
 
 function object(v: unknown): Record<string, unknown> | null {
-  return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
 }
-function invalid(): never { throw new BitrixInstallError('BITRIX_INSTALL_INVALID') }
+function invalid(): never {
+  throw new BitrixInstallError('BITRIX_INSTALL_INVALID')
+}
 
 function normalizeHost(v: unknown): string {
   if (typeof v !== 'string' || !PORTAL.test(v) || v !== v.toLowerCase()) return invalid()
@@ -60,10 +66,19 @@ export function parseBitrixInstallForm(
   const auth: Record<string, string> = Object.create(null) as Record<string, string>
   const data: Record<string, string> = Object.create(null) as Record<string, string>
   const permitted = new Set([
-    'auth[domain]', 'auth[member_id]', 'auth[application_token]',
-    'auth[access_token]', 'auth[refresh_token]', 'auth[expires_in]',
-    'auth[scope]', 'data[access_token]', 'data[refresh_token]',
-    'data[expires_in]', 'data[scope]', 'data[member_id]', 'data[client_endpoint]',
+    'auth[domain]',
+    'auth[member_id]',
+    'auth[application_token]',
+    'auth[access_token]',
+    'auth[refresh_token]',
+    'auth[expires_in]',
+    'auth[scope]',
+    'data[access_token]',
+    'data[refresh_token]',
+    'data[expires_in]',
+    'data[scope]',
+    'data[member_id]',
+    'data[client_endpoint]',
   ])
   let event: string | null = null
   const seen = new Set<string>()
@@ -98,19 +113,25 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
   const applicationToken = auth?.['application_token']
   const installerAccessToken = auth?.['access_token']
   if (
-    typeof memberId !== 'string' || !MEMBER.test(memberId) ||
-    typeof applicationToken !== 'string' || !APPLICATION_TOKEN.test(applicationToken) ||
+    typeof memberId !== 'string' ||
+    !MEMBER.test(memberId) ||
+    typeof applicationToken !== 'string' ||
+    !APPLICATION_TOKEN.test(applicationToken) ||
     (installerAccessToken !== undefined &&
       (typeof installerAccessToken !== 'string' || !TOKEN.test(installerAccessToken)))
-  ) return invalid()
+  )
+    return invalid()
   // ONAPPUSERREADY: system-user tokens are in data; auth contains installer grant.
   const source = event === 'ONAPPUSERREADY' ? data : auth
   const accessToken = source?.['access_token']
   const refreshToken = source?.['refresh_token']
   const expiresRaw = source?.['expires_in']
   const scopes = source?.['scope']
-  const hasAny = accessToken !== undefined || refreshToken !== undefined ||
-    expiresRaw !== undefined || scopes !== undefined
+  const hasAny =
+    accessToken !== undefined ||
+    refreshToken !== undefined ||
+    expiresRaw !== undefined ||
+    scopes !== undefined
   // Official REST-only install callbacks can carry no grant. Do not clear or
   // replace existing encrypted credentials just because a provider omitted them.
   let normalizedAccess: string | null = null
@@ -118,16 +139,26 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
   let normalizedExpiry: number | null = null
   let scope: string[] = []
   if (hasAny) {
-    const expiresIn = typeof expiresRaw === 'string' && /^[1-9]\d{1,5}$/.test(expiresRaw)
-      ? Number(expiresRaw)
-      : expiresRaw
+    const expiresIn =
+      typeof expiresRaw === 'string' && /^[1-9]\d{1,5}$/.test(expiresRaw)
+        ? Number(expiresRaw)
+        : expiresRaw
     if (
-      typeof accessToken !== 'string' || !TOKEN.test(accessToken) ||
-      typeof refreshToken !== 'string' || !TOKEN.test(refreshToken) ||
-      !Number.isSafeInteger(expiresIn) || (expiresIn as number) < 60 || (expiresIn as number) > 172800 ||
-      typeof scopes !== 'string' || scopes.length > 1024
-    ) return invalid()
-    scope = scopes.split(',').map((x) => x.trim()).filter(Boolean)
+      typeof accessToken !== 'string' ||
+      !TOKEN.test(accessToken) ||
+      typeof refreshToken !== 'string' ||
+      !TOKEN.test(refreshToken) ||
+      !Number.isSafeInteger(expiresIn) ||
+      (expiresIn as number) < 60 ||
+      (expiresIn as number) > 172800 ||
+      typeof scopes !== 'string' ||
+      scopes.length > 1024
+    )
+      return invalid()
+    scope = scopes
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)
     if (!scope.length || !scope.every((x) => /^[a-z0-9_.-]{1,64}$/.test(x))) return invalid()
     normalizedAccess = accessToken
     normalizedRefresh = refreshToken
@@ -136,8 +167,8 @@ export function parseBitrixInstallEvent(raw: unknown, expectedPortal: string): B
   // ONAPPUSERREADY names the actual system-user tenant separately. The app may
   // not claim a different customer when auth.member_id and data.member_id differ.
   if (event === 'ONAPPUSERREADY') {
-    if (data?.['member_id'] !== memberId ||
-        data?.['client_endpoint'] !== `https://${portal}/rest/`) return invalid()
+    if (data?.['member_id'] !== memberId || data?.['client_endpoint'] !== `https://${portal}/rest/`)
+      return invalid()
   }
   return {
     event,
@@ -172,7 +203,7 @@ function sameSecret(a: string, b: string): boolean {
 async function readBoundedAppInfo(response: Response): Promise<unknown> {
   const maxBytes = 32_768
   const size = response.headers.get('content-length')
-  if (size !== null && (!/^\\d+$/.test(size) || Number(size) > maxBytes))
+  if (size !== null && (!/^\d+$/.test(size) || Number(size) > maxBytes))
     throw new Error('BITRIX_INSTALL_RESPONSE_INVALID')
   if (!response.body) throw new Error('BITRIX_INSTALL_RESPONSE_INVALID')
   const reader = response.body.getReader()
@@ -223,21 +254,26 @@ export async function attestBitrixInstall(
     !APPLICATION_TOKEN.test(input.applicationToken) ||
     (input.installerAccessToken !== null && !TOKEN.test(input.installerAccessToken)) ||
     !/^[A-Za-z0-9._-]{4,256}$/.test(expectedClientId)
-  ) return invalid()
+  )
+    return invalid()
   if (savedApplicationToken !== null && sameSecret(input.applicationToken, savedApplicationToken))
     return
-  if (!input.installerAccessToken)
-    throw new BitrixInstallError('BITRIX_INSTALL_UNVERIFIED')
+  if (!input.installerAccessToken) throw new BitrixInstallError('BITRIX_INSTALL_UNVERIFIED')
 
   let verified = false
   try {
-    const response = await verifier(new Request('https://oauth.bitrix24.tech/rest/app.info', {
-      method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-      body: new URLSearchParams({ auth: input.installerAccessToken }).toString(),
-      signal: AbortSignal.timeout(10_000),
-      redirect: 'error',
-    }))
+    const response = await verifier(
+      new Request('https://oauth.bitrix24.tech/rest/app.info', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/x-www-form-urlencoded',
+          accept: 'application/json',
+        },
+        body: new URLSearchParams({ auth: input.installerAccessToken }).toString(),
+        signal: AbortSignal.timeout(10_000),
+        redirect: 'error',
+      }),
+    )
     if (response.status === 200) {
       const raw = await readBoundedAppInfo(response)
       // The OAuth-server app.info has a DIFFERENT shape from the portal

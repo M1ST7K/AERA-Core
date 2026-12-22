@@ -54,6 +54,12 @@ function equalHex(actual: string, expected: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+function equalSecret(actual: string, expected: string): boolean {
+  const a = Buffer.from(actual, 'utf8')
+  const b = Buffer.from(expected, 'utf8')
+  return a.length > 0 && a.length === b.length && timingSafeEqual(a, b)
+}
+
 /** Parses the documented x-www-form-urlencoded MANGO Realtime envelope and verifies its sign. */
 export function parseMangoRecordAdded(
   body: string,
@@ -63,7 +69,7 @@ export function parseMangoRecordAdded(
   const apiKey = form.get('vpbx_api_key') ?? ''
   const sign = form.get('sign') ?? ''
   const json = form.get('json') ?? ''
-  if (!apiKey || apiKey !== credentials.apiKey || !json) {
+  if (!equalSecret(apiKey, credentials.apiKey) || !json) {
     throw new MangoOfficeError('MANGO_WEBHOOK_AUTH_INVALID')
   }
   if (!equalHex(sign, mangoSign(credentials.apiKey, json, credentials.apiSalt))) {
@@ -150,7 +156,7 @@ function verifiedMangoJson(
   const apiKey = form.get('vpbx_api_key') ?? ''
   const sign = form.get('sign') ?? ''
   const json = form.get('json') ?? ''
-  if (!apiKey || apiKey !== credentials.apiKey || !json) {
+  if (!equalSecret(apiKey, credentials.apiKey) || !json) {
     throw new MangoOfficeError('MANGO_WEBHOOK_AUTH_INVALID')
   }
   if (!equalHex(sign, mangoSign(credentials.apiKey, json, credentials.apiSalt))) {

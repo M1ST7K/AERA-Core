@@ -309,17 +309,17 @@ export function registerTeamRoutes(app: Hono<Env>, deps: TeamRouteDeps): void {
       if (active.length + pending.length >= cap)
         throw new HttpError(409, 'PLAN_LIMIT_SEATS', 'errors.limitReached', { limit: String(cap) })
     }
+    if (
+      !invitesByAddress.allow(`${workspace.id}:${email}`) ||
+      !invitesByActor.allow(actorId) ||
+      !invitesGlobal.allow('all')
+    )
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
     const user = await deps.profiles.findUserByEmail(email)
     // A disabled account hides from the lookup but still owns its address: no invite for it.
     if (!user && deps.invites && !(await deps.profiles.emailRegistered(email))) {
       if (!isAccountEmail(email))
         throw new HttpError(400, 'VALIDATION_FAILED', 'errors.validation', { email: 'INVALID' })
-      if (
-        !invitesByAddress.allow(`${workspace.id}:${email}`) ||
-        !invitesByActor.allow(actorId) ||
-        !invitesGlobal.allow('all')
-      )
-        throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
       const invites = deps.invites
       const token = newInviteToken(workspace.id)
       const at = now()

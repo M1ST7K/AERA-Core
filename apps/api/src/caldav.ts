@@ -176,6 +176,15 @@ export class CalDavClient {
     this.authorization = `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`, 'utf8').toString('base64')}`
   }
 
+  /** Allow same host or same registrable parent (e.g. caldav.icloud.com -> p42-caldav.icloud.com). */
+  private sameSite(baseUrl: string, targetUrl: string): boolean {
+    const a = new URL(baseUrl).hostname.toLowerCase()
+    const b = new URL(targetUrl).hostname.toLowerCase()
+    if (a === b) return true
+    const root = (h: string) => h.split('.').slice(-2).join('.')
+    return root(a) === root(b) && a.split('.').length >= 2 && b.split('.').length >= 2
+  }
+
   /** One request; follows a few HTTPS redirects with the same method (iCloud moves accounts). */
   private async call(
     method: string,
@@ -197,7 +206,7 @@ export class CalDavClient {
       })
       if (response.status >= 300 && response.status < 400 && response.headers['location']) {
         const next = normalizeDavUrl(response.headers['location'], current)
-        if (!next) throw new CalDavError('URL')
+        if (!next || !this.sameSite(url, next)) throw new CalDavError('BLOCKED')
         current = next
         continue
       }
@@ -228,14 +237,14 @@ export class CalDavClient {
     const principalHref = textOf(element(first, 'current-user-principal') ?? '', 'href')
     if (!principalHref) throw new CalDavError('NO_CALENDAR')
     const principalUrl = normalizeDavUrl(principalHref, start.url)
-    if (!principalUrl) throw new CalDavError('URL')
+    if (!principalUrl || !this.sameSite(start.url, principalUrl)) throw new CalDavError('BLOCKED')
     const principal = await this.propfind(principalUrl, '0', '<c:calendar-home-set/>')
     const homeHref = textOf(
       element(okProps(responses(principal.body)[0] ?? ''), 'calendar-home-set') ?? '',
       'href',
     )
     const homeUrl = homeHref ? normalizeDavUrl(homeHref, principal.url) : null
-    if (!homeUrl) throw new CalDavError('NO_CALENDAR')
+    if (!homeUrl || !this.sameSite(start.url, homeUrl)) throw new CalDavError('BLOCKED')
     const home = await this.propfind(
       homeUrl,
       '1',

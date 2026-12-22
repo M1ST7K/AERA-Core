@@ -4,7 +4,8 @@ import {
   modelTextToTelegramHtml,
   type AskChannelModel,
 } from './ask-aera-channel'
-import type { AuthService } from '@aera/auth'
+import { normalizeEmail, type AuthService } from '@aera/auth'
+import { RateLimiter } from './rate-limit'
 import type { TelegramAccount, TelegramLanguage, TelegramStore } from '@aera/db'
 import {
   DATA_ALERT_INTERVAL_MINUTES,
@@ -445,6 +446,18 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
   const tenantStore: TenantStore = options.runtime.store
   const configuredAdmins = new Set(options.config.adminUserIds)
   const isFrozen = async (workspaceId: string) => (await options.isFrozen?.(workspaceId)) ?? false
+  const linkByTelegram = new RateLimiter(now, 10, 15 * 60_000)
+  const linkByEmail = new RateLimiter(now, 10, 15 * 60_000)
+  const seenUpdates = new Set<number>()
+  const markUpdateSeen = (updateId: number): boolean => {
+    if (seenUpdates.has(updateId)) return true
+    if (seenUpdates.size >= 5_000) {
+      const oldest = seenUpdates.values().next().value
+      if (oldest !== undefined) seenUpdates.delete(oldest)
+    }
+    seenUpdates.add(updateId)
+    return false
+  }
 
   const initFromHeader = (header: string | undefined) => {
     if (!header) throw new Error('TELEGRAM_INIT_MISSING')
@@ -635,6 +648,11 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
         workspaceId?: string
       }
       if (!body.email || !body.password) return c.json({ error: 'VALIDATION_FAILED' }, 400)
+      if (
+        !linkByTelegram.allow(`tg:${init.user.id}`) ||
+        !linkByEmail.allow(`email:${normalizeEmail(body.email)}`)
+      )
+        return c.json({ error: 'RATE_LIMITED' }, 429)
       const code = typeof body.code === 'string' ? body.code.slice(0, 32) : undefined
       const { user, session } = await options.auth.login(
         { email: body.email, password: body.password, ...(code ? { code } : {}) },
@@ -928,6 +946,8 @@ export function registerTelegramRoutes(app: ApiApp, options: TelegramRouteOption
     )
       return c.json({ ok: false }, 401)
     const update = (await c.req.json()) as TgUpdate
+    if (typeof update.update_id === 'number' && markUpdateSeen(update.update_id))
+      return c.json({ ok: true })
     try {
       if (update.callback_query) {
         const query = update.callback_query

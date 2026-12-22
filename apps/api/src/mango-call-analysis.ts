@@ -101,7 +101,12 @@ async function manageAccess(c: Context<Env>, auth: AuthService, runtime: Integra
       membership ? 'errors.forbidden' : 'errors.workspaceNotFound',
     )
   }
-  return { userId, workspaceId, repo: await runtime.store.forWorkspace(workspaceId) }
+  const repo = await runtime.store.forWorkspace(workspaceId)
+  const workspace = await repo.getWorkspace()
+  if ((workspace.status ?? 'active') !== 'active') {
+    throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+  }
+  return { userId, workspaceId, repo }
 }
 
 export async function upsertMangoConnection(input: {

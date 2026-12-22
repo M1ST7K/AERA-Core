@@ -416,6 +416,7 @@ export function registerEffectiveEntitlementRoutes(
   const askReadLimiter = new RateLimiter(now, 30, 60_000)
   /** Ask questions: 20 a minute per person, across workspaces and devices. */
   const askRateWindows = deps.askRateWindows ?? new MemoryRateWindowStore()
+  const inFlightOpenRequests = new Map<string, number>()
 
   registerRevenueControlRoutes(app, {
     auth: deps.auth,
@@ -2239,13 +2240,15 @@ export function registerEffectiveEntitlementRoutes(
       // only after the model has answered, so a provider failure never costs the customer.
       const at = now()
       const usage = await deps.aiRequests.getUsage(workspace.id, at)
-      if (!alreadyPaid && usage.remaining <= 0)
+      const inFlight = inFlightOpenRequests.get(workspace.id) ?? 0
+      if (!alreadyPaid && usage.remaining - inFlight <= 0)
         throw new HttpError(429, 'AI_REQUEST_LIMIT_REACHED', 'errors.aiRequestLimitReached', {
           used: String(usage.used),
           limit: String(usage.limit),
-          remaining: String(usage.remaining),
+          remaining: String(Math.max(0, usage.remaining - inFlight)),
           periodEnd: usage.periodEnd,
         })
+      if (!alreadyPaid) inFlightOpenRequests.set(workspace.id, inFlight + 1)
       try {
         const open = await openQuestionFacts({
           repo,
@@ -2309,6 +2312,12 @@ export function registerEffectiveEntitlementRoutes(
         if (fileQuestion)
           throw new HttpError(503, 'ASK_ATTACHMENTS_UNAVAILABLE', 'errors.aiRequestsUnavailable')
         return c.json<AskAeraResponseDto>(await remember(coreResponse))
+      } finally {
+        if (!alreadyPaid) {
+          const current = (inFlightOpenRequests.get(workspace.id) ?? 1) - 1
+          if (current <= 0) inFlightOpenRequests.delete(workspace.id)
+          else inFlightOpenRequests.set(workspace.id, current)
+        }
       }
     }
 

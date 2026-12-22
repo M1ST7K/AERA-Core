@@ -42,6 +42,8 @@ export type AskChannelResult =
  * answer, the model explains it in its own words from all imported data; one question
  * spends one request. Write requests, grant answers and owner field reads stay Core's.
  */
+const inFlightChannelRequests = new Map<string, number>()
+
 export async function answerChannelQuestion(input: {
   model: AskChannelModel | undefined
   repo: WorkspaceRepository
@@ -82,8 +84,12 @@ export async function answerChannelQuestion(input: {
   if (!coreFact && !(core.kind === 'help' && !core.recognized)) return { kind: 'core', outcome }
 
   const alreadyPaid = core.aiRequests !== null
-  if (!alreadyPaid && (await input.aiRequests.getUsage(repo.workspaceId, at)).remaining <= 0)
-    return { kind: 'core', outcome }
+  if (!alreadyPaid) {
+    const usage = await input.aiRequests.getUsage(repo.workspaceId, at)
+    const inFlight = inFlightChannelRequests.get(repo.workspaceId) ?? 0
+    if (usage.remaining - inFlight <= 0) return { kind: 'core', outcome }
+    inFlightChannelRequests.set(repo.workspaceId, inFlight + 1)
+  }
   try {
     const open = await openQuestionFacts({
       repo,
@@ -116,6 +122,12 @@ export async function answerChannelQuestion(input: {
       error instanceof Error ? error.message : error,
     )
     return { kind: 'core', outcome }
+  } finally {
+    if (!alreadyPaid) {
+      const current = (inFlightChannelRequests.get(repo.workspaceId) ?? 1) - 1
+      if (current <= 0) inFlightChannelRequests.delete(repo.workspaceId)
+      else inFlightChannelRequests.set(repo.workspaceId, current)
+    }
   }
 }
 

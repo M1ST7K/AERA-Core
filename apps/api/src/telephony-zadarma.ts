@@ -58,7 +58,11 @@ export function registerZadarmaRoutes(
         membership ? 'PERMISSION_DENIED' : 'WORKSPACE_NOT_FOUND',
         membership ? 'errors.forbidden' : 'errors.workspaceNotFound',
       )
-    return { userId, workspaceId, repo: await deps.runtime.store.forWorkspace(workspaceId) }
+    const repo = await deps.runtime.store.forWorkspace(workspaceId)
+    const workspace = await repo.getWorkspace()
+    if ((workspace.status ?? 'active') !== 'active')
+      throw new HttpError(404, 'WORKSPACE_NOT_FOUND', 'errors.workspaceNotFound')
+    return { userId, workspaceId, repo }
   }
 
   const describe = (workspaceId: string, connection: Connection | undefined) => {

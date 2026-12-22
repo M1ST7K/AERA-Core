@@ -576,11 +576,12 @@ describe('language', () => {
   const CYRILLIC = /[а-яё]/i
   const texts = () =>
     sent.filter((s) => s.method === 'sendMessage').map((s) => String(s.payload['text']))
+  let nextUpdateId = 100
   const message = (text: string, from: Record<string, unknown> = {}) =>
     webhook({
-      update_id: 100,
+      update_id: nextUpdateId++,
       message: {
-        message_id: 100,
+        message_id: nextUpdateId,
         chat: { id: Number(from['id'] ?? 4242), type: 'private' },
         from: { id: 4242, first_name: 'Анна', ...from },
         text,
@@ -588,7 +589,7 @@ describe('language', () => {
     })
   const choose = (lang: string) =>
     webhook({
-      update_id: 101,
+      update_id: nextUpdateId++,
       callback_query: {
         id: `q-${lang}`,
         data: `language:${lang}`,

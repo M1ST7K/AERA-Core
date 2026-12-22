@@ -494,11 +494,13 @@ describe('api: tracking intake', () => {
     expect(res.status).toBe(403)
   })
 
-  it('bounds rate-limit state so spoofed client keys cannot grow it', () => {
+  it('bounds rate-limit state by evicting oldest keys without locking out new clients', () => {
     const limiter = new RateLimiter(() => new Date(0), 1, 60_000, 2)
     expect(limiter.allow('a')).toBe(true)
     expect(limiter.allow('a')).toBe(false)
     expect(limiter.allow('b')).toBe(true)
+    expect(limiter.allow('spoofed-c')).toBe(true)
+    expect(limiter.allow('b')).toBe(false)
     expect(limiter.allow('spoofed-c')).toBe(false)
   })
 

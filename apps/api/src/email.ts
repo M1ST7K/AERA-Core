@@ -14,6 +14,8 @@ export type VerificationEmailConfig = {
 
 export type SmtpDelivery = {
   host: string
+  /** Optional pre-validated IP address to pin the TLS connection while preserving SNI. */
+  resolvedIp?: string
   port: number
   username: string
   password: string
@@ -200,10 +202,20 @@ function dotStuff(value: string): string {
   return value.replace(/(^|\r\n)\./g, '$1..')
 }
 
-function openSmtpSocket(host: string, port: number, timeoutMs: number): Promise<TLSSocket> {
+function openSmtpSocket(
+  host: string,
+  port: number,
+  timeoutMs: number,
+  resolvedIp?: string,
+): Promise<TLSSocket> {
   return new Promise((resolve, reject) => {
     let settled = false
-    const socket = connectTls({ host, port, servername: host, rejectUnauthorized: true })
+    const socket = connectTls({
+      host: resolvedIp ?? host,
+      port,
+      servername: host,
+      rejectUnauthorized: true,
+    })
     const timer = setTimeout(() => {
       if (settled) return
       settled = true
@@ -311,7 +323,12 @@ export async function sendSmtpDelivery(delivery: SmtpDelivery): Promise<void> {
   if (delivery.username.includes('\0') || delivery.password.includes('\0'))
     throw new Error('SMTP credentials contain an invalid null byte')
 
-  const socket = await openSmtpSocket(delivery.host, delivery.port, delivery.timeoutMs)
+  const socket = await openSmtpSocket(
+    delivery.host,
+    delivery.port,
+    delivery.timeoutMs,
+    delivery.resolvedIp,
+  )
   let lastSocketError: Error | undefined
   const onSocketError = (error: Error) => {
     lastSocketError = error
