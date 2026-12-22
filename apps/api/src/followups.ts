@@ -269,10 +269,9 @@ export function callAdviceText(
   const objections = (a.objections ?? []).map((o) => o.text).filter((t): t is string => Boolean(t))
   if (objections.length)
     lines.push(
-      (ru ? 'Возражения: ' : 'Objections: ') + esc(objections.slice(0, 3).join('; ')),
       ru
-        ? 'Совет: ответьте на возражение в следующем контакте, начните с него.'
-        : 'Advice: open the next contact with the objection.',
+        ? `В разговоре отмечены возражения (${objections.length}) — подробности в кабинете AERA.`
+        : `Objections noted on the call (${objections.length}) — see details in AERA.`,
     )
   if (a.nextStep?.text)
     lines.push((ru ? 'Следующий шаг: ' : 'Next step: ') + esc(a.nextStep.text.slice(0, 200)))

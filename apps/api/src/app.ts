@@ -415,6 +415,9 @@ const FROZEN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['PATCH', /^\/access(\/|$)/],
   ['PUT', /^\/access(\/|$)/],
   ['DELETE', /^\/access(\/|$)/],
+  ['POST', /^\/call-analysis(\/|$)/],
+  ['DELETE', /^\/call-analysis(\/|$)/],
+  ['POST', /^\/ask-aera\/voice(\/|$)/],
 ]
 
 const CURRENCY = /^[A-Z]{3}$/
@@ -506,13 +509,15 @@ export function createApp(options: ApiOptions) {
       })(c, next)
     return bodyLimit({
       maxSize:
-        c.req.method === 'POST' && /\/ask-aera\/voice\/transcribe$/.test(c.req.path)
-          ? ASK_VOICE_MAX_BYTES
-          : // One file to a Wazzup chat: up to 2 MB, sent as base64 (checklist 16).
-            c.req.method === 'POST' &&
-              /\/inbox\/conversations\/wlchat_[A-Za-z0-9_-]+\/messages$/.test(c.req.path)
-            ? 3 * 1024 * 1024
-            : 256 * 1024,
+        c.req.method === 'POST' && /\/workspaces\/[^/]+\/call-analysis$/.test(c.req.path)
+          ? 26 * 1024 * 1024
+          : c.req.method === 'POST' && /\/ask-aera\/voice\/transcribe$/.test(c.req.path)
+            ? ASK_VOICE_MAX_BYTES
+            : // One file to a Wazzup chat: up to 2 MB, sent as base64 (checklist 16).
+              c.req.method === 'POST' &&
+                /\/inbox\/conversations\/wlchat_[A-Za-z0-9_-]+\/messages$/.test(c.req.path)
+              ? 3 * 1024 * 1024
+              : 256 * 1024,
       onError: () => {
         throw new HttpError(413, 'PAYLOAD_TOO_LARGE', 'errors.payloadTooLarge')
       },
@@ -793,9 +798,14 @@ export function createApp(options: ApiOptions) {
     return c.json<AuthSessionDto>(sessionDto(user, session))
   })
 
+  const refreshLimiter = new RateLimiter(now, 60, 15 * 60_000)
+
   app.post('/auth/refresh', async (c) => {
     const body = await jsonObject(c)
-    const session = await auth.refresh(stringField(body, 'refreshToken', { max: 512 }))
+    const token = stringField(body, 'refreshToken', { max: 512 })
+    if (token && !refreshLimiter.allow(`refresh:${token.slice(0, 24)}`))
+      throw new HttpError(429, 'RATE_LIMITED', 'errors.rateLimited')
+    const session = await auth.refresh(token)
     const user = await auth.store.getUser(session.userId)
     if (!user) throw new AuthError('UNAUTHENTICATED')
     return c.json<AuthSessionDto>(sessionDto(user, session))

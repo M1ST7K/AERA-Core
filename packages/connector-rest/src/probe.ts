@@ -260,9 +260,17 @@ export async function validateRestDraft(
   const samples: Record<string, unknown[]> = {}
   for (const resource of config.resources) {
     const credentials = options.credentials ?? secretsRecord(secrets)
+    const probeResource =
+      config.template === 'moysklad'
+        ? { ...resource, pageSize: Math.min(resource.pageSize, 10) }
+        : resource
     try {
-      samples[resource.key] = (await client.isAvailable(resource, credentials, options.now?.()))
-        ? (await client.fetchPage(resource, credentials, null)).records
+      samples[resource.key] = (await client.isAvailable(
+        probeResource,
+        credentials,
+        options.now?.(),
+      ))
+        ? (await client.fetchPage(probeResource, credentials, null)).records
         : []
     } catch (error) {
       // Keep evidence of the original failure before mapping it to a generic DraftError.

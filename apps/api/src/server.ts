@@ -417,6 +417,7 @@ if (config.mode === 'production') {
         ...(followupTelegram && botToken
           ? {
               telegram: async (userId, text, link) => {
+                if (!(await auth.isUserActive(userId))) return 'skipped'
                 const account = await followupTelegram.getAccountByUserId(userId)
                 if (!account || !account.notificationsEnabled) return 'skipped'
                 return (await sendTelegramWithLink(botToken, account.telegramUserId, text, link))
@@ -428,6 +429,7 @@ if (config.mode === 'production') {
         ...(followupMax
           ? {
               max: async (userId, text) => {
+                if (!(await auth.isUserActive(userId))) return 'skipped'
                 const account = await maxStore.getAccountByUserId(userId)
                 if (!account || account.stoppedAt || !account.notificationsEnabled) return 'skipped'
                 const result = await followupMax.sendText(account.chatId, text)
