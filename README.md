@@ -12,6 +12,19 @@ The shipped workspace is a **clearly labelled fictional demo** (mock CRM, mock c
 tracking). Real accounts connect through the amoCRM connector, the universal REST connector or
 the generic webhook.
 
+## How to trace a sales figure
+
+Suppose a customer visits the website, opens a deal worth 1,000 and pays 400. What should the assistant report?
+
+| Question | Expected result | Where to look |
+| --- | --- | --- |
+| How much did we collect? | 400 in confirmed payments. The deal amount stays separate. | [Revenue rules](./packages/domain) and [metrics](./packages/metrics) |
+| What if the same payment arrives twice? | Replaying the same record must leave the total at 400. | [Ingestion](./packages/ingestion) |
+| Which channel gets credit? | If the customer match is ambiguous, leave the payment unattributed. | [Identity](./packages/identity) and [attribution](./packages/attribution) |
+| What if payment data is unavailable? | Show an unknown amount and explain which source is missing. | [Data quality](./packages/data-quality) and [KPI selection](./packages/semantic-layer) |
+
+These are illustrative checks using fictional amounts. To inspect how external data enters AERA, start with the [connector contract](./packages/connector-sdk) and run `pnpm test:contracts` after the setup below.
+
 ## Principles (non-negotiable)
 
 - Core packages never import connectors and never contain provider names.
